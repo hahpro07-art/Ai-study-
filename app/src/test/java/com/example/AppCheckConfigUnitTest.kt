@@ -5,8 +5,6 @@ import com.example.core.isFirebaseAppCheckReadyForFallback
 import com.example.core.markAppCheckFallbackRejected
 import com.example.core.resetAppCheckStateForTesting
 import com.example.core.resolveAppCheckProviderDecision
-import com.example.data.ai.AiProvider
-import com.example.data.ai.ExternalAiProvidersClient
 import com.example.data.ai.GeminiDirectRestClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -107,11 +105,10 @@ class AppCheckConfigUnitTest {
     }
 
     @Test
-    fun externalClientDelegatesGeminiKeyTestWithoutThrowingError() = runBlocking {
-        val result = ExternalAiProvidersClient.testProviderApiKey(AiProvider.GEMINI, "   ")
+    fun geminiDirectClientRejectsBlankApiKeyWithoutNetworkCall() = runBlocking {
+        val result = GeminiDirectRestClient.testApiKey("   ")
         assertTrue(result.isFailure)
         val msg = result.exceptionOrNull()?.message.orEmpty()
-        assertFalse("Must never throw 'Gemini uses GeminiDirectRestClient'", msg.contains("Gemini uses GeminiDirectRestClient"))
         assertTrue("Expected empty key validation from GeminiDirectRestClient, got: $msg", msg.contains("empty", ignoreCase = true))
     }
 

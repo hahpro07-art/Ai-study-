@@ -8,7 +8,6 @@ import com.example.data.ai.AiProvider
 import com.example.data.ai.AiRetryPolicy
 import com.example.data.ai.AiSecretRedactor
 import com.example.data.ai.AiStreamingInterruptedException
-import com.example.data.ai.ExternalAiProvidersClient
 import com.example.data.ai.GeminiApiHttpException
 import com.example.data.ai.GeminiDirectRestClient
 import com.example.data.ai.GeminiModelOption
@@ -38,8 +37,7 @@ private const val GATEWAY_TAG = "ScholarAiGateway"
 
 enum class GatewayExecutionMode {
     REMOTE_HYBRID_GATEWAY,
-    DIRECT_GEMINI_REST,
-    DIRECT_EXTERNAL_PROVIDER
+    DIRECT_GEMINI_REST
 }
 
 /**
@@ -104,14 +102,11 @@ data class GatewayStreamCompletion(
  * Independent, secure Hybrid AI Gateway for ScholarAI.
  *
  * Design guarantees:
- * 1. Gemini remains primary by default; Groq, OpenRouter, DeepSeek, OpenAI, and Anthropic are
- *    supported cleanly without duplicating provider clients.
- * 2. **No silent provider switching**: honors [GatewayGenerationRequest.selectedModel] and
- *    [UserProviderKeys.allowExternalFallbackFromGemini]. Every response explicitly reports
- *    [GatewayResponse.providerUsed], [GatewayResponse.modelUsed], and [GatewayResponse.wasFallback].
+ * 1. Gemini is the sole supported AI provider.
+ * 2. **Explicit internal telemetry**: every response reports [GatewayResponse.providerUsed],
+ *    [GatewayResponse.modelUsed], and [GatewayResponse.wasFallback].
  * 3. **Hybrid routing**: routes via the configured remote backend proxy (with Bearer auth token and
- *    zero shared secrets in APK) when enabled, or executes directly via [GeminiDirectRestClient] /
- *    [ExternalAiProvidersClient] with user-supplied locally encrypted keys.
+ *    zero shared secrets in APK) when enabled, or executes directly via [GeminiDirectRestClient].
  * 4. **Resilient error handling & streaming**: classifies HTTP 400/401/403/429/500/503/504 via
  *    [AiErrorDiagnostics], uses bounded exponential backoff + jitter on transient failures only,
  *    never retries permanent 400/401/403, preserves partial streamed output via
@@ -121,25 +116,10 @@ class ScholarAiGateway(
     private val configProvider: () -> ScholarAiGatewayConfig = { ScholarAiGatewayConfig() }
 ) {
     /**
-     * Resolves the ordered execution plan respecting user provider choice and fallback settings.
-     * NEVER silently injects another provider unless `allowExternalFallbackFromGemini == true`.
+     * Resolves the ordered Gemini execution plan for a request.
      */
     fun resolveExecutionPlan(request: GatewayGenerationRequest): List<Pair<AiProvider, String>> {
-        val primary = request.selectedModel.provider to request.selectedModel.modelId
-        val plan = mutableListOf(primary)
-        if (request.selectedModel.provider == AiProvider.GEMINI &&
-            request.providerKeys.allowExternalFallbackFromGemini
-        ) {
-            for (fallbackProvider in listOf(AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.DEEPSEEK, AiProvider.OPENAI, AiProvider.ANTHROPIC)) {
-                if (request.providerKeys.hasKeyFor(fallbackProvider)) {
-                    val fallbackModel = GeminiModelOption.forProvider(fallbackProvider).firstOrNull()?.modelId
-                    if (!fallbackModel.isNullOrBlank()) {
-                        plan += fallbackProvider to fallbackModel
-                    }
-                }
-            }
-        }
-        return plan.distinctBy { it.first }
+        return listOf(AiProvider.GEMINI to request.selectedModel.modelId)
     }
 
     /**
@@ -177,52 +157,28 @@ class ScholarAiGateway(
                 continue
             }
             try {
-                val result = if (provider == AiProvider.GEMINI) {
-                    val promptWithSystem = combineSystemAndPrompt(request.systemInstruction, request.prompt)
-                    GeminiDirectRestClient.generateContent(
-                        apiKey = rawKey,
-                        modelCandidates = listOf(modelId),
-                        inlineParts = request.inlineParts,
-                        textPrompt = promptWithSystem,
-                        responseSchemaKey = if (request.expectJson) request.responseSchemaKey else null,
-                        readTimeoutMs = cfg.unaryReadTimeoutMs,
-                        maxOutputTokens = request.maxOutputTokens,
-                        connectTimeoutMs = cfg.connectTimeoutMs,
-                        maxTransientRetries = cfg.maxTransientRetries,
-                        taskLabel = request.taskLabel
-                    )
-                } else {
-                    ExternalAiProvidersClient.generateContent(
-                        provider = provider,
-                        rawApiKey = rawKey,
-                        modelCandidates = listOf(modelId),
-                        inlineParts = request.inlineParts,
-                        textPrompt = request.prompt,
-                        expectJson = request.expectJson,
-                        responseSchemaKey = request.responseSchemaKey,
-                        readTimeoutMs = cfg.unaryReadTimeoutMs,
-                        maxOutputTokens = request.maxOutputTokens,
-                        systemInstruction = request.systemInstruction,
-                        conversationHistory = request.conversationHistory
-                    )
-                }
+                val promptWithSystem = combineSystemAndPrompt(request.systemInstruction, request.prompt)
+                val result = GeminiDirectRestClient.generateContent(
+                    apiKey = rawKey,
+                    modelCandidates = listOf(modelId),
+                    inlineParts = request.inlineParts,
+                    textPrompt = promptWithSystem,
+                    responseSchemaKey = if (request.expectJson) request.responseSchemaKey else null,
+                    readTimeoutMs = cfg.unaryReadTimeoutMs,
+                    maxOutputTokens = request.maxOutputTokens,
+                    connectTimeoutMs = cfg.connectTimeoutMs,
+                    maxTransientRetries = cfg.maxTransientRetries,
+                    taskLabel = request.taskLabel
+                )
                 return GatewayResponse(
                     text = result.text,
-                    providerUsed = provider,
+                    providerUsed = AiProvider.GEMINI,
                     modelUsed = result.modelUsed.ifBlank { modelId },
-                    executionMode = if (provider == AiProvider.GEMINI) {
-                        GatewayExecutionMode.DIRECT_GEMINI_REST
-                    } else {
-                        GatewayExecutionMode.DIRECT_EXTERNAL_PROVIDER
-                    },
+                    executionMode = GatewayExecutionMode.DIRECT_GEMINI_REST,
                     usage = result.usage,
                     latencyMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L),
                     wasFallback = isFallbackAttempt,
-                    diagnosticNote = if (isFallbackAttempt) {
-                        "Explicitly fell back from ${requestedProvider.displayNameEn} to ${provider.displayNameEn} (user-approved fallback)."
-                    } else {
-                        ""
-                    }
+                    diagnosticNote = ""
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -302,40 +258,22 @@ class ScholarAiGateway(
             var completedModel = modelId
             var completedUsage = RestUsage()
             try {
-                val sourceFlow = if (provider == AiProvider.GEMINI) {
-                    val promptWithSystem = combineSystemAndPrompt(request.systemInstruction, request.prompt)
-                    GeminiDirectRestClient.streamGenerateContent(
-                        apiKey = rawKey,
-                        modelCandidates = listOf(modelId),
-                        inlineParts = request.inlineParts,
-                        textPrompt = promptWithSystem,
-                        maxOutputTokens = request.maxOutputTokens,
-                        readTimeoutMs = cfg.streamReadTimeoutMs,
-                        connectTimeoutMs = cfg.connectTimeoutMs,
-                        maxTransientRetries = cfg.maxTransientRetries,
-                        taskLabel = request.taskLabel,
-                        onCompleted = { usedModel, usage ->
-                            completedModel = usedModel
-                            completedUsage = usage
-                        }
-                    )
-                } else {
-                    ExternalAiProvidersClient.streamGenerateContent(
-                        provider = provider,
-                        rawApiKey = rawKey,
-                        modelCandidates = listOf(modelId),
-                        inlineParts = request.inlineParts,
-                        textPrompt = request.prompt,
-                        maxOutputTokens = request.maxOutputTokens,
-                        readTimeoutMs = cfg.streamReadTimeoutMs,
-                        systemInstruction = request.systemInstruction,
-                        conversationHistory = request.conversationHistory,
-                        onCompleted = { usedModel, usage ->
-                            completedModel = usedModel
-                            completedUsage = usage
-                        }
-                    )
-                }
+                val promptWithSystem = combineSystemAndPrompt(request.systemInstruction, request.prompt)
+                val sourceFlow = GeminiDirectRestClient.streamGenerateContent(
+                    apiKey = rawKey,
+                    modelCandidates = listOf(modelId),
+                    inlineParts = request.inlineParts,
+                    textPrompt = promptWithSystem,
+                    maxOutputTokens = request.maxOutputTokens,
+                    readTimeoutMs = cfg.streamReadTimeoutMs,
+                    connectTimeoutMs = cfg.connectTimeoutMs,
+                    maxTransientRetries = cfg.maxTransientRetries,
+                    taskLabel = request.taskLabel,
+                    onCompleted = { usedModel, usage ->
+                        completedModel = usedModel
+                        completedUsage = usage
+                    }
+                )
                 sourceFlow.collect { delta ->
                     if (delta.isNotEmpty()) {
                         acc.append(delta)
@@ -345,13 +283,9 @@ class ScholarAiGateway(
                 onCompleted(
                     GatewayStreamCompletion(
                         fullText = acc.toString(),
-                        providerUsed = provider,
+                        providerUsed = AiProvider.GEMINI,
                         modelUsed = completedModel,
-                        executionMode = if (provider == AiProvider.GEMINI) {
-                            GatewayExecutionMode.DIRECT_GEMINI_REST
-                        } else {
-                            GatewayExecutionMode.DIRECT_EXTERNAL_PROVIDER
-                        },
+                        executionMode = GatewayExecutionMode.DIRECT_GEMINI_REST,
                         usage = completedUsage,
                         latencyMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L),
                         wasFallback = isFallbackAttempt
@@ -414,10 +348,7 @@ class ScholarAiGateway(
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("X-ScholarAI-Provider", request.selectedModel.provider.name)
                     setRequestProperty("X-ScholarAI-Model", request.selectedModel.modelId)
-                    setRequestProperty(
-                        "X-ScholarAI-Allow-Fallback",
-                        request.providerKeys.allowExternalFallbackFromGemini.toString()
-                    )
+                    setRequestProperty("X-ScholarAI-Allow-Fallback", "false")
                     if (authToken.isNotBlank()) {
                         setRequestProperty("Authorization", "Bearer $authToken")
                     }
@@ -522,10 +453,7 @@ class ScholarAiGateway(
                 setRequestProperty("Accept", "text/event-stream")
                 setRequestProperty("X-ScholarAI-Provider", request.selectedModel.provider.name)
                 setRequestProperty("X-ScholarAI-Model", request.selectedModel.modelId)
-                setRequestProperty(
-                    "X-ScholarAI-Allow-Fallback",
-                    request.providerKeys.allowExternalFallbackFromGemini.toString()
-                )
+                setRequestProperty("X-ScholarAI-Allow-Fallback", "false")
                 if (authToken.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer $authToken")
                 }
@@ -603,7 +531,7 @@ class ScholarAiGateway(
         val root = JSONObject().apply {
             put("provider", request.selectedModel.provider.name)
             put("model", request.selectedModel.modelId)
-            put("allowFallback", request.providerKeys.allowExternalFallbackFromGemini)
+            put("allowFallback", false)
             put("stream", stream)
             put("prompt", request.prompt)
             put("maxOutputTokens", request.maxOutputTokens.coerceIn(128, 32_768))

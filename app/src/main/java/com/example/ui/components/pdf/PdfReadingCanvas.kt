@@ -168,22 +168,24 @@ internal fun PdfContinuousPageSurface(
         val f = pdfLocalFile
         val exists = f != null && f.exists() && f.length() > 0L
         val mod = if (exists) f?.lastModified() ?: 0L else 0L
-        exists to mod
+        val len = if (exists) f?.length() ?: 0L else 0L
+        Triple(exists, mod, len)
     }
     val fileExists = fileMeta.first
     val fileModified = fileMeta.second
+    val fileLength = fileMeta.third
     val adaptiveBaseWidthPx = remember(basePageWidthPx) {
         com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(basePageWidthPx.coerceAtLeast(720), 1.0f)
     }
 
-    var lastValidBitmap by remember(pdfFileId, pageNumber) {
+    var lastValidBitmap by remember(pdfFileId, pageNumber, fileModified, fileLength) {
         mutableStateOf(
             pdfLocalFile?.takeIf { fileExists }?.let { file ->
                 pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, 1.0f)
             } ?: fallbackCurrentPageBitmap
         )
     }
-    var isPageRenderInFlight by remember(pdfFileId, pageNumber, fileExists) {
+    var isPageRenderInFlight by remember(pdfFileId, pageNumber, fileExists, fileModified, fileLength) {
         mutableStateOf(fileExists && lastValidBitmap == null)
     }
 
@@ -213,18 +215,28 @@ internal fun PdfContinuousPageSurface(
         zoomBucket,
         pdfLocalFile?.absolutePath,
         fileExists,
-        fileModified
+        fileModified,
+        fileLength
     ) {
         val file = pdfLocalFile
         val renderer = pdfPageRenderer
         if (file != null && renderer != null && fileExists) {
+            // Fast path: exact target-resolution cache hit avoids mutex contention & re-render
+            val exact = renderer.getExactCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+            if (exact != null && !exact.isRecycled) {
+                lastValidBitmap = exact
+                value = exact
+                isPageRenderInFlight = false
+                return@produceState
+            }
+            // Instant zero-flicker preview from best available bucket while exact bucket renders
+            val preview = renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+            if (preview != null && !preview.isRecycled) {
+                lastValidBitmap = preview
+                value = preview
+            }
             isPageRenderInFlight = true
             try {
-                val cached = renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
-                if (cached != null && !cached.isRecycled) {
-                    lastValidBitmap = cached
-                    value = cached
-                }
                 if (zoomBucket > 1.0f) {
                     delay(110L)
                 }

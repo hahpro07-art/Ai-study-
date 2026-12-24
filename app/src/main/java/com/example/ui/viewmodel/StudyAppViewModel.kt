@@ -83,8 +83,11 @@ import com.example.domain.assistant.CentralAssistantOrchestrator
 import com.example.domain.assistant.CentralAssistantRequest
 import com.example.domain.core.AssistantIntentKind
 import com.example.domain.exam.BatchedInteractiveExamEngine
+import com.example.domain.exam.ExamDifficultyPreset
+import com.example.domain.exam.ExamGenerationStatus
 import com.example.domain.exam.ExamQuestionDifficulty
 import com.example.domain.exam.ExamQuestionSelectionType
+import com.example.domain.exam.ExamSourceValidationResult
 import com.example.domain.exam.InteractiveExamQuestion
 import com.example.domain.exam.InteractiveExamSession
 import com.example.domain.rag.KnowledgeSearchFilter
@@ -209,6 +212,10 @@ class StudyAppViewModel(
 
     private val navStateController = com.example.domain.pdf.PdfNavigationStateController()
     private val readingPositionRepository = ReadingPositionRepository(localDao)
+    private val documentPreparationScheduler = com.example.domain.office.DocumentPreparationScheduler(
+        scope = viewModelScope,
+        pageRenderer = pageRenderer
+    )
     private val readingPositionRestoreNonceCounter = java.util.concurrent.atomic.AtomicLong(0L)
     private val knowledgeLifecycleManager: DocumentKnowledgeLifecycleManager? by lazy {
         val wDao = appContext?.let { com.example.data.local.StudyLocalDatabase.getInstance(it).workspaceLocalDao() }
@@ -674,17 +681,30 @@ class StudyAppViewModel(
     private val lastTutorPromptBySubject = LinkedHashMap<String, Pair<String, String?>>()
 
     // --- PREFERENCES ---
-    fun toggleLanguage() {
+    fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
-            val next = if (preferences.value.language == AppLanguage.AR) AppLanguage.EN else AppLanguage.AR
-            prefsRepo.setLanguage(next)
+            prefsRepo.setLanguage(language)
+        }
+    }
+
+    fun toggleLanguage() {
+        val next = if (preferences.value.language == AppLanguage.AR) AppLanguage.EN else AppLanguage.AR
+        setLanguage(next)
+    }
+
+    fun setTheme(theme: ThemePreference) {
+        val normalized = when (theme) {
+            ThemePreference.DARK -> ThemePreference.DARK
+            ThemePreference.LIGHT -> ThemePreference.LIGHT
+            ThemePreference.SYSTEM -> ThemePreference.LIGHT
+        }
+        viewModelScope.launch {
+            prefsRepo.setTheme(normalized)
         }
     }
 
     fun toggleTheme(currentlyDark: Boolean) {
-        viewModelScope.launch {
-            prefsRepo.setTheme(if (currentlyDark) ThemePreference.LIGHT else ThemePreference.DARK)
-        }
+        setTheme(if (currentlyDark) ThemePreference.LIGHT else ThemePreference.DARK)
     }
 
     fun toggleKeepScreenOn() {
@@ -823,14 +843,22 @@ class StudyAppViewModel(
             )
         }
         attachAutonomousObservers(subjectId)
+        refreshSavedBatchedExams(subjectId)
+        documentPreparationScheduler.cancelAll()
         viewModelScope.launch {
             refreshExtractionReport(subjectId)
-            val files = localDao.getPdfFiles(subjectId)
+            val files = withContext(Dispatchers.IO) { localDao.getPdfFiles(subjectId) }
             val target = initialPdfFileId?.let { id -> files.firstOrNull { it.id == id } }
                 ?: files.firstOrNull()
             if (target != null) {
                 selectPdfFile(target.id, pageNumber = null, isExplicitNavigation = true)
             }
+            // Bounded, cancellable background warm-up for likely next files (never blocks first view)
+            documentPreparationScheduler.scheduleSubjectPreparation(
+                subjectId = subjectId,
+                files = files,
+                excludeFileId = target?.id
+            )
             // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore if signed in
             launch(Dispatchers.IO) {
                 runCatching {
@@ -1831,11 +1859,21 @@ class StudyAppViewModel(
     fun saveQaAsFlashcard(question: String, answer: String, sourceLabel: String = "") {
         val subjectId = _workspace.value.activeSubjectId ?: return
         if (question.isBlank() || answer.isBlank()) return
+        val resolvedLabel = sourceLabel.ifBlank {
+            val activeFileId = _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId
+            val activeFileName = subjectPdfFiles.value.firstOrNull { it.id == activeFileId }?.displayName
+            com.example.domain.assistant.SmartTeacherEngine.formatFlashcardSourceLabel(
+                citationFileName = null,
+                citationPage = null,
+                activeScopeFileName = activeFileName,
+                isExplicitAllFiles = _workspace.value.isExplicitAllFilesScope
+            )
+        }
         onLocalDataMutated()
         viewModelScope.launch {
             val res = cloudRepo.addFlashcards(
                 subjectId = subjectId,
-                cards = listOf(Triple(question, answer, sourceLabel))
+                cards = listOf(Triple(question, answer, resolvedLabel))
             )
             val isAr = preferences.value.language == AppLanguage.AR
             _workspace.update {
@@ -1844,6 +1882,38 @@ class StudyAppViewModel(
                         if (isAr) "تم حفظ البطاقة في مراجعة المادة." else "Saved as flashcard."
                     } else {
                         if (isAr) "تعذّر حفظ البطاقة." else "Could not save flashcard."
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveFlashcardsBatch(items: List<com.example.domain.assistant.StructuredQaItem>) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val valid = items.filter { it.question.isNotBlank() && it.answer.isNotBlank() }
+        if (valid.isEmpty()) return
+        val activeFileId = _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId
+        val activeFileName = subjectPdfFiles.value.firstOrNull { it.id == activeFileId }?.displayName
+        val isAllFiles = _workspace.value.isExplicitAllFilesScope
+        val triples = valid.map { qa ->
+            val label = com.example.domain.assistant.SmartTeacherEngine.formatFlashcardSourceLabel(
+                citationFileName = qa.sourceFileName.takeIf { it.isNotBlank() },
+                citationPage = qa.sourcePage,
+                activeScopeFileName = activeFileName,
+                isExplicitAllFiles = isAllFiles
+            )
+            Triple(qa.question.trim(), qa.answer.trim(), label)
+        }
+        onLocalDataMutated()
+        viewModelScope.launch {
+            val res = cloudRepo.addFlashcards(subjectId = subjectId, cards = triples)
+            val isAr = preferences.value.language == AppLanguage.AR
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (res.isSuccess) {
+                        if (isAr) "تم حفظ ${triples.size} بطاقات في مراجعة المادة." else "Saved ${triples.size} flashcards."
+                    } else {
+                        if (isAr) "تعذّر حفظ البطاقات." else "Could not save flashcards."
                     }
                 )
             }
@@ -1880,26 +1950,49 @@ class StudyAppViewModel(
     private fun examSessionsDir(): java.io.File? = appContext?.filesDir
 
     fun openBatchedExamSheet() {
-        _workspace.update { it.copy(showBatchedExamSheet = true, examBatchError = null) }
-        refreshSavedBatchedExams()
+        val activeSubj = _workspace.value.activeSubjectId
+        _workspace.update {
+            val safeActive = it.activeBatchedExam?.takeIf { s -> s.blueprint.subjectId == activeSubj }
+            it.copy(showBatchedExamSheet = true, activeBatchedExam = safeActive, examBatchError = null)
+        }
+        refreshSavedBatchedExams(activeSubj)
     }
 
     fun closeBatchedExamSheet() {
         _workspace.update { it.copy(showBatchedExamSheet = false) }
     }
 
-    fun refreshSavedBatchedExams() {
+    fun refreshSavedBatchedExams(targetSubjectId: String? = _workspace.value.activeSubjectId) {
         val baseDir = examSessionsDir() ?: return
+        val filterSubject = targetSubjectId?.takeIf { it.isNotBlank() }
         viewModelScope.launch(Dispatchers.IO) {
             val dir = java.io.File(baseDir, "interactive_exams")
-            val loaded = if (dir.exists()) {
+            val loadedAll = if (dir.exists()) {
                 dir.listFiles { f -> f.extension == "json" }
                     .orEmpty()
                     .mapNotNull { BatchedInteractiveExamEngine.loadSessionFromFile(it) }
                     .sortedByDescending { it.updatedAtMillis }
-                    .take(12)
             } else emptyList()
-            _workspace.update { it.copy(savedBatchedExams = loaded) }
+            val isolated = if (filterSubject != null) {
+                BatchedInteractiveExamEngine.filterSessionsForSubject(loadedAll, filterSubject).take(24)
+            } else {
+                emptyList()
+            }
+            _workspace.update { prev ->
+                val currentSubject = prev.activeSubjectId
+                val shouldApply = filterSubject == null || currentSubject == null || currentSubject == filterSubject
+                if (!shouldApply) prev
+                else {
+                    val refreshedActive = prev.activeBatchedExam?.let { active ->
+                        if (filterSubject != null && active.blueprint.subjectId != filterSubject) null
+                        else isolated.firstOrNull { it.blueprint.examId == active.blueprint.examId } ?: active
+                    }
+                    prev.copy(
+                        savedBatchedExams = isolated,
+                        activeBatchedExam = refreshedActive
+                    )
+                }
+            }
         }
     }
 
@@ -1910,35 +2003,147 @@ class StudyAppViewModel(
         }
     }
 
+    fun canRegenerateBatchedExam(session: InteractiveExamSession, subjectFiles: List<PdfFileEntity>): Boolean {
+        val bp = session.blueprint
+        if (bp.subjectId.isBlank() || subjectFiles.none { it.subjectId == bp.subjectId }) return false
+        return BatchedInteractiveExamEngine.canRegenerate(
+            session = session,
+            subjectFiles = subjectFiles,
+            hasIndexedChunksForScope = true
+        )
+    }
+
+    fun deleteSavedBatchedExam(examId: String) {
+        val baseDir = examSessionsDir() ?: return
+        val activeSubject = _workspace.value.activeSubjectId
+        viewModelScope.launch(Dispatchers.IO) {
+            val match = _workspace.value.savedBatchedExams.firstOrNull { it.blueprint.examId == examId }
+            if (match != null && activeSubject != null && match.blueprint.subjectId != activeSubject) return@launch
+            BatchedInteractiveExamEngine.deleteSessionFromFile(baseDir, examId)
+            _workspace.update { prev ->
+                prev.copy(
+                    savedBatchedExams = prev.savedBatchedExams.filterNot { it.blueprint.examId == examId },
+                    activeBatchedExam = prev.activeBatchedExam?.takeIf { it.blueprint.examId != examId }
+                )
+            }
+        }
+    }
+
+    fun regenerateBatchedExam(examId: String) {
+        val previous = _workspace.value.savedBatchedExams.firstOrNull { it.blueprint.examId == examId }
+            ?: _workspace.value.activeBatchedExam?.takeIf { it.blueprint.examId == examId }
+            ?: return
+        val isAr = preferences.value.language == AppLanguage.AR
+        val activeSubject = _workspace.value.activeSubjectId
+        if (!activeSubject.isNullOrBlank() && previous.blueprint.subjectId != activeSubject) return
+
+        viewModelScope.launch {
+            val subjectFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(previous.blueprint.subjectId) }
+            val scopeId = previous.blueprint.scopeFileId
+            val isAll = previous.blueprint.isExplicitAllFilesScope || scopeId.isNullOrBlank()
+            val allChunks = withContext(Dispatchers.IO) {
+                localDao.getActiveChunksForSubject(previous.blueprint.subjectId)
+                    .filter { isAll || it.pdfFileId == scopeId }
+            }
+            val topics = docIntelligenceDao?.let { dao ->
+                withContext(Dispatchers.IO) {
+                    if (!isAll && !scopeId.isNullOrBlank()) dao.getTopicsForDocument(scopeId)
+                    else emptyList()
+                }
+            }.orEmpty().map { it.title }
+            val newBlueprint = BatchedInteractiveExamEngine.buildRegenerateBlueprint(
+                previous = previous,
+                subjectFiles = subjectFiles,
+                availableEvidenceChunkCount = allChunks.size,
+                topicTitles = topics
+            )
+            if (newBlueprint == null) {
+                _workspace.update {
+                    it.copy(
+                        examBatchError = if (isAr) "تعذّر إعادة التوليد لأن ملف المصدر الأصلي لم يعد متاحاً."
+                        else "Cannot regenerate because the original source file is no longer available."
+                    )
+                }
+                return@launch
+            }
+            startBatchedInteractiveExam(
+                subjectId = newBlueprint.subjectId,
+                requestedCount = newBlueprint.totalTargetQuestions,
+                scopeFileId = newBlueprint.scopeFileId,
+                title = newBlueprint.title,
+                isExplicitAllFilesScope = newBlueprint.isExplicitAllFilesScope,
+                allowedQuestionTypes = newBlueprint.allowedQuestionTypes,
+                difficultyPreset = newBlueprint.parsedDifficultyPreset
+            )
+        }
+    }
+
     fun startBatchedInteractiveExam(
         subjectId: String,
         requestedCount: Int = 20,
         scopeFileId: String? = null,
         title: String = "",
-        weakTopicsOnly: List<String> = emptyList()
+        weakTopicsOnly: List<String> = emptyList(),
+        isExplicitAllFilesScope: Boolean = scopeFileId.isNullOrBlank(),
+        allowedQuestionTypes: List<String> = BatchedInteractiveExamEngine.SUPPORTED_QUESTION_TYPES,
+        difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED
     ) {
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
         batchedExamJob?.cancel()
         viewModelScope.launch {
             val isAr = preferences.value.language == AppLanguage.AR
+            val subjectFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(subjectId) }
+            val allKnownMap = if (!scopeFileId.isNullOrBlank() && subjectFiles.none { it.id == scopeFileId }) {
+                val foreign = withContext(Dispatchers.IO) { localDao.getPdfFileById(scopeFileId) }
+                if (foreign != null) mapOf(foreign.id to foreign.subjectId) else emptyMap()
+            } else emptyMap()
+
+            val validation = BatchedInteractiveExamEngine.validateSourceScope(
+                subjectId = subjectId,
+                scopeFileId = scopeFileId,
+                isExplicitAllFiles = isExplicitAllFilesScope,
+                subjectFiles = subjectFiles,
+                allKnownFileSubjectMap = allKnownMap
+            )
+            if (validation !is ExamSourceValidationResult.Valid) {
+                val errorText = when (validation) {
+                    is ExamSourceValidationResult.CrossSubjectMismatch ->
+                        if (isAr) "تم منع تعارض بين المواد: الملف لا ينتمي إلى هذه المادة." else "Cross-subject mismatch blocked: file does not belong to this subject."
+                    is ExamSourceValidationResult.MissingSourceFile ->
+                        if (isAr) "ملف المصدر المحدد غير موجود أو تم حذفه." else "The selected source file is missing or was deleted."
+                    else ->
+                        if (isAr) "أضف ملفات إلى هذه المادة أولاً لتوليد امتحان مسند بالمصادر." else "Add files to this subject first to generate a grounded exam."
+                }
+                _workspace.update {
+                    it.copy(showBatchedExamSheet = true, examBatchError = errorText, isGeneratingExamBatch = false)
+                }
+                return@launch
+            }
+
+            val resolvedScopeId = validation.resolvedScopeFileId
             val allChunks = withContext(Dispatchers.IO) {
                 localDao.getActiveChunksForSubject(subjectId)
-                    .filter { scopeFileId.isNullOrBlank() || it.pdfFileId == scopeFileId }
+                    .filter { resolvedScopeId == null || it.pdfFileId == resolvedScopeId }
             }
             val topics = if (weakTopicsOnly.isNotEmpty()) {
                 weakTopicsOnly
             } else {
                 val intelTopics = docIntelligenceDao?.let { dao ->
                     withContext(Dispatchers.IO) {
-                        if (!scopeFileId.isNullOrBlank()) dao.getTopicsForDocument(scopeFileId)
+                        if (!resolvedScopeId.isNullOrBlank()) dao.getTopicsForDocument(resolvedScopeId)
                         else emptyList()
                     }
                 }.orEmpty().map { it.title }
                 intelTopics.ifEmpty { listOf(subject.title) }
             }
+            val sourceLabel = if (validation.isExplicitAllFiles) {
+                if (isAr) "كل ملفات المادة (${validation.matchedFiles.size})" else "All files (${validation.matchedFiles.size})"
+            } else {
+                validation.sourceScopeLabel
+            }
             val blueprint = BatchedInteractiveExamEngine.buildBlueprint(
                 subjectId = subjectId,
-                scopeFileId = scopeFileId,
+                scopeFileId = resolvedScopeId,
                 title = title.ifBlank {
                     if (isAr) "امتحان ${subject.title} (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} سؤال)"
                     else "${subject.title} Exam (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} Q)"
@@ -1946,17 +2151,27 @@ class StudyAppViewModel(
                 requestedQuestions = requestedCount,
                 topicTitles = topics,
                 availableEvidenceChunkCount = allChunks.size,
-                batchSize = BatchedInteractiveExamEngine.DEFAULT_BATCH_SIZE
+                batchSize = BatchedInteractiveExamEngine.DEFAULT_BATCH_SIZE,
+                sourceScopeLabel = sourceLabel,
+                isExplicitAllFilesScope = validation.isExplicitAllFiles,
+                allowedQuestionTypes = allowedQuestionTypes,
+                difficultyPreset = difficultyPreset
             )
             val initialSession = InteractiveExamSession(blueprint = blueprint)
+            examSessionsDir()?.let { baseDir ->
+                withContext(Dispatchers.IO) {
+                    runCatching { BatchedInteractiveExamEngine.saveSessionToFile(baseDir, initialSession) }
+                }
+            }
             _workspace.update {
                 it.copy(
                     activeBatchedExam = initialSession,
+                    savedBatchedExams = (listOf(initialSession) + it.savedBatchedExams.filterNot { s -> s.blueprint.examId == blueprint.examId })
+                        .filter { s -> s.blueprint.subjectId == subjectId },
                     showBatchedExamSheet = true,
                     examBatchError = null
                 )
             }
-            persistBatchedExamAsync(initialSession)
             generateNextExamBatch(weakTopicsFocus = weakTopicsOnly)
         }
     }
@@ -1979,11 +2194,116 @@ class StudyAppViewModel(
             return
         }
 
+        // Persist synchronously-first and enqueue via Phase 1 WorkManager infrastructure for durable multi-batch execution
+        val bgCtx = appContext
+        if (bgCtx != null && session.blueprint.totalTargetQuestions >= 20) {
+            viewModelScope.launch {
+                val baseDir = examSessionsDir()
+                if (baseDir != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            BatchedInteractiveExamEngine.saveSessionToFile(
+                                baseDir,
+                                session.copy(
+                                    blueprint = session.blueprint.copy(
+                                        generationStatus = ExamGenerationStatus.GENERATING.storageKey,
+                                        lastGenerationError = ""
+                                    )
+                                )
+                            )
+                        }
+                    }
+                }
+                val payload = org.json.JSONObject().apply {
+                    put("examId", session.blueprint.examId)
+                    put("subjectTitle", subject.title)
+                    put("singleBatchOnly", false)
+                    put("weakTopicsFocus", org.json.JSONArray(weakTopicsFocus))
+                }
+                val enqueued = runCatching {
+                    com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                        context = bgCtx,
+                        request = com.example.domain.background.BackgroundTaskRequest(
+                            ownerUserId = backgroundOwnerUserId,
+                            taskType = com.example.data.local.BackgroundTaskType.EXAM_BATCH_GENERATION,
+                            subjectId = session.blueprint.subjectId,
+                            documentId = session.blueprint.scopeFileId.orEmpty(),
+                            documentName = session.blueprint.sourceScopeLabel.ifBlank { subject.title },
+                            scopeKey = session.blueprint.examId,
+                            titleAr = "توليد امتحان: ${session.blueprint.title}",
+                            titleEn = "Generating exam: ${session.blueprint.title}",
+                            initialStageAr = "جارٍ توليد الأسئلة في الخلفية...",
+                            initialStageEn = "Generating exam questions in background...",
+                            payloadJson = payload.toString(),
+                            totalItems = session.blueprint.totalTargetQuestions,
+                            requiresNetwork = true
+                        ),
+                        language = preferences.value.language
+                    )
+                }.isSuccess
+                if (enqueued) {
+                    _workspace.update {
+                        it.copy(
+                            isGeneratingExamBatch = true,
+                            examBatchError = null,
+                            activeBatchedExam = it.activeBatchedExam?.let { s ->
+                                if (s.blueprint.examId == session.blueprint.examId) {
+                                    s.copy(
+                                        blueprint = s.blueprint.copy(
+                                            generationStatus = ExamGenerationStatus.GENERATING.storageKey,
+                                            lastGenerationError = ""
+                                        )
+                                    )
+                                } else s
+                            }
+                        )
+                    }
+                    // Poll saved session file cleanly while background worker runs so UI shows live progress without blocking
+                    batchedExamJob?.cancel()
+                    batchedExamJob = viewModelScope.launch(Dispatchers.IO) {
+                        val file = java.io.File(java.io.File(bgCtx.filesDir, "interactive_exams"), "${session.blueprint.examId}.json")
+                        var attempts = 0
+                        while (attempts < 180) {
+                            kotlinx.coroutines.delay(1500L)
+                            attempts++
+                            val latest = BatchedInteractiveExamEngine.loadSessionFromFile(file) ?: break
+                            val status = latest.blueprint.parsedGenerationStatus
+                            _workspace.update { prev ->
+                                val updatedActive = prev.activeBatchedExam?.let { cur ->
+                                    if (cur.blueprint.examId == latest.blueprint.examId) {
+                                        latest.copy(
+                                            selectedAnswersByIndex = cur.selectedAnswersByIndex + latest.selectedAnswersByIndex,
+                                            flaggedIndices = cur.flaggedIndices + latest.flaggedIndices,
+                                            currentIndex = cur.currentIndex
+                                        )
+                                    } else cur
+                                }
+                                val stillBusy = status == ExamGenerationStatus.GENERATING
+                                prev.copy(
+                                    activeBatchedExam = updatedActive,
+                                    isGeneratingExamBatch = stillBusy,
+                                    examBatchError = latest.blueprint.lastGenerationError.takeIf { it.isNotBlank() && !stillBusy }
+                                )
+                            }
+                            if (status != ExamGenerationStatus.GENERATING && status != ExamGenerationStatus.IDLE) {
+                                refreshSavedBatchedExams(session.blueprint.subjectId)
+                                break
+                            }
+                        }
+                        _workspace.update { it.copy(isGeneratingExamBatch = false) }
+                    }
+                    return@launch
+                }
+            }
+        }
+
         batchedExamJob?.cancel()
         batchedExamJob = viewModelScope.launch {
             _workspace.update { it.copy(isGeneratingExamBatch = true, examBatchError = null) }
             try {
-                val batchSizeNeeded = (nextRange.last - nextRange.first + 1).coerceIn(4, 15)
+                val batchSizeNeeded = (nextRange.last - nextRange.first + 1)
+                    .coerceAtMost(BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE)
+                    .coerceIn(4, 15)
                 val allChunks = withContext(Dispatchers.IO) {
                     localDao.getActiveChunksForSubject(session.blueprint.subjectId)
                         .filter { session.blueprint.scopeFileId.isNullOrBlank() || it.pdfFileId == session.blueprint.scopeFileId }
@@ -1994,15 +2314,20 @@ class StudyAppViewModel(
                         else "No indexed study chunks available yet to generate grounded questions."
                     )
                 }
-                // Rotate chunk window deterministically per batch for broader topic coverage & fewer duplicates
-                val batchIndex = (nextRange.first - 1) / session.blueprint.batchSize.coerceAtLeast(1)
+                val batchIndex = (nextRange.first - 1) / BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE
                 val windowSize = 18.coerceAtMost(allChunks.size)
                 val startOffset = (batchIndex * windowSize) % allChunks.size
                 val rotatedChunks = (0 until windowSize).map { i -> allChunks[(startOffset + i) % allChunks.size] }
-                val difficulty = when (batchIndex % 3) {
-                    0 -> ExamDifficulty.MEDIUM
-                    1 -> ExamDifficulty.EASY
-                    else -> ExamDifficulty.HARD
+                val suppliedSources = rotatedChunks.map { it.fileName to it.pageNumber }.distinct()
+                val difficulty = when (session.blueprint.parsedDifficultyPreset) {
+                    ExamDifficultyPreset.EASY -> ExamDifficulty.EASY
+                    ExamDifficultyPreset.MEDIUM -> ExamDifficulty.MEDIUM
+                    ExamDifficultyPreset.HARD -> ExamDifficulty.HARD
+                    ExamDifficultyPreset.MIXED -> when (batchIndex % 3) {
+                        0 -> ExamDifficulty.MEDIUM
+                        1 -> ExamDifficulty.EASY
+                        else -> ExamDifficulty.HARD
+                    }
                 }
                 val generated = aiService.generateQuiz(
                     subjectTitle = subject.title,
@@ -2015,7 +2340,9 @@ class StudyAppViewModel(
                     difficulty = difficulty,
                     weakTopicsFocus = weakTopicsFocus
                 )
+                val allowedTypes = session.blueprint.allowedQuestionTypes.toSet()
                 val mappedQuestions = generated.questions.mapIndexedNotNull { idx, q ->
+                    if (allowedTypes.isNotEmpty() && q.type.name !in allowedTypes) return@mapIndexedNotNull null
                     val options = when (q.type) {
                         QuizQuestionType.TRUE_FALSE -> q.options.ifEmpty {
                             if (isAr) listOf("صحيح", "خطأ") else listOf("True", "False")
@@ -2025,6 +2352,11 @@ class StudyAppViewModel(
                     }
                     val correctIdx = options.indexOfFirst { it.trim().equals(q.correctAnswer.trim(), ignoreCase = true) }
                         .takeIf { it >= 0 } ?: 0
+                    val (safeFile, safePage) = BatchedInteractiveExamEngine.sanitizeQuestionSource(
+                        reportedFileName = q.fileName,
+                        reportedPageNumber = q.pageNumber,
+                        suppliedSources = suppliedSources
+                    )
                     if (options.size < 2 || q.question.isBlank()) null
                     else InteractiveExamQuestion(
                         id = "bq_${session.blueprint.examId}_${nextRange.first + idx}_${java.util.UUID.randomUUID().toString().take(6)}",
@@ -2034,14 +2366,15 @@ class StudyAppViewModel(
                         options = options,
                         correctOptionIndices = setOf(correctIdx),
                         explanation = q.explanation.trim(),
-                        sourceFileName = q.fileName.trim(),
-                        sourcePageNumber = q.pageNumber.takeIf { it > 0 },
+                        sourceFileName = safeFile,
+                        sourcePageNumber = safePage,
                         selectionType = ExamQuestionSelectionType.SINGLE_CHOICE,
                         difficulty = when (difficulty) {
                             ExamDifficulty.EASY -> ExamQuestionDifficulty.EASY
                             ExamDifficulty.MEDIUM -> ExamQuestionDifficulty.MEDIUM
                             ExamDifficulty.HARD -> ExamQuestionDifficulty.HARD
-                        }
+                        },
+                        questionType = q.type.name
                     )
                 }
 
@@ -2059,7 +2392,7 @@ class StudyAppViewModel(
                     )
                 }
                 persistBatchedExamAsync(updated)
-                refreshSavedBatchedExams()
+                refreshSavedBatchedExams(updated.blueprint.subjectId)
             } catch (e: CancellationException) {
                 _workspace.update { it.copy(isGeneratingExamBatch = false) }
                 throw e
@@ -2103,10 +2436,12 @@ class StudyAppViewModel(
 
     fun submitBatchedExam() {
         val current = _workspace.value.activeBatchedExam ?: return
+        val activeSubject = _workspace.value.activeSubjectId
+        if (!activeSubject.isNullOrBlank() && current.blueprint.subjectId != activeSubject) return
         val graded = BatchedInteractiveExamEngine.submitAndGrade(current)
         _workspace.update { it.copy(activeBatchedExam = graded) }
         persistBatchedExamAsync(graded)
-        refreshSavedBatchedExams()
+        refreshSavedBatchedExams(graded.blueprint.subjectId)
         onLocalDataMutated()
     }
 
@@ -2121,12 +2456,18 @@ class StudyAppViewModel(
             requestedCount = (weakTopics.size * 5).coerceIn(10, 30),
             scopeFileId = current.blueprint.scopeFileId,
             title = if (preferences.value.language == AppLanguage.AR) "إعادة اختبار نقاط الضعف" else "Weak Topics Retest",
-            weakTopicsOnly = weakTopics
+            weakTopicsOnly = weakTopics,
+            isExplicitAllFilesScope = current.blueprint.isExplicitAllFilesScope || current.blueprint.scopeFileId.isNullOrBlank(),
+            allowedQuestionTypes = current.blueprint.allowedQuestionTypes,
+            difficultyPreset = current.blueprint.parsedDifficultyPreset
         )
     }
 
     fun resumeSavedBatchedExam(examId: String) {
-        val match = _workspace.value.savedBatchedExams.firstOrNull { it.blueprint.examId == examId } ?: return
+        val activeSubject = _workspace.value.activeSubjectId
+        val match = _workspace.value.savedBatchedExams.firstOrNull {
+            it.blueprint.examId == examId && (activeSubject.isNullOrBlank() || it.blueprint.subjectId == activeSubject)
+        } ?: return
         _workspace.update {
             it.copy(
                 activeBatchedExam = match,
@@ -2280,8 +2621,10 @@ class StudyAppViewModel(
             val needsFallbackBitmap = false
 
             _workspace.update {
+                val followOpenFileScope = !isSameFile && !it.isExplicitAllFilesScope
                 it.copy(
                     selectedPdfFileId = pdfFileId,
+                    scopeFileId = if (followOpenFileScope || it.scopeFileId.isNullOrBlank() && !it.isExplicitAllFilesScope) pdfFileId else it.scopeFileId,
                     currentPageNumber = navSnapshot.authoritativePage,
                     explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) navSnapshot.sequenceToken else it.explicitPageNavNonce,
                     activeReadingPosition = savedPosition,
@@ -2831,12 +3174,18 @@ class StudyAppViewModel(
         }
     }
 
+    fun observeDocumentAiMemory(pdfFileId: String): Flow<DocumentAiMemory?> =
+        cloudRepo.observeDocumentAiMemory(pdfFileId).distinctUntilChanged()
+
     fun updateDocumentAiMemory(
         instructions: String,
         isEnabled: Boolean,
-        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty()
+        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty(),
+        subjectIdOverride: String? = null
     ) {
-        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subjectId = subjectIdOverride?.takeIf { it.isNotBlank() }
+            ?: _workspace.value.activeSubjectId
+            ?: return
         if (pdfFileId.isBlank()) return
         viewModelScope.launch {
             val existing = cloudRepo.getDocumentAiMemory(pdfFileId)
@@ -2856,9 +3205,12 @@ class StudyAppViewModel(
         title: String,
         content: String,
         pageHint: Int? = null,
-        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty()
+        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty(),
+        subjectIdOverride: String? = null
     ) {
-        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subjectId = subjectIdOverride?.takeIf { it.isNotBlank() }
+            ?: _workspace.value.activeSubjectId
+            ?: return
         val cleanContent = content.trim()
         if (pdfFileId.isBlank() || cleanContent.isBlank()) return
         viewModelScope.launch {
@@ -2882,9 +3234,12 @@ class StudyAppViewModel(
 
     fun deleteDocumentMemoryNote(
         noteId: String,
-        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty()
+        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty(),
+        subjectIdOverride: String? = null
     ) {
-        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subjectId = subjectIdOverride?.takeIf { it.isNotBlank() }
+            ?: _workspace.value.activeSubjectId
+            ?: return
         if (pdfFileId.isBlank() || noteId.isBlank()) return
         viewModelScope.launch {
             val existing = cloudRepo.getDocumentAiMemory(pdfFileId) ?: return@launch
@@ -2942,6 +3297,7 @@ class StudyAppViewModel(
         _workspace.update {
             it.copy(
                 scopeFileId = fileId,
+                isExplicitAllFilesScope = (fileId == null),
                 selectedStudyTopicIds = emptySet(),
                 wholeStudyPartialResumeAvailable = false
             )
@@ -4925,6 +5281,21 @@ class StudyAppViewModel(
         sendTutorQuestionInternal(questionText = questionText)
     }
 
+    fun sendSmartTeacherPrompt(
+        prompt: String,
+        intent: AssistantIntentKind,
+        styleOverride: TutorTeachingStyle? = null
+    ) {
+        if (styleOverride != null) {
+            _workspace.update { it.copy(tutorTeachingStyle = styleOverride) }
+        }
+        onLocalDataMutated()
+        sendTutorQuestionInternal(
+            questionText = prompt,
+            intentOverride = intent
+        )
+    }
+
     fun retryLastTutorQuestion() {
         val subjectId = _workspace.value.activeSubjectId ?: return
         val remembered = lastTutorPromptBySubject[subjectId]
@@ -4957,7 +5328,13 @@ class StudyAppViewModel(
         val reqKey = "chat:$subjectId"
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
-        val scopeId = _workspace.value.scopeFileId
+        val subjectFileIds = subjectPdfFiles.value.map { it.id }.toSet()
+        val scopeId = com.example.domain.assistant.SmartTeacherEngine.resolveEffectiveScopeFileId(
+            scopeFileId = _workspace.value.scopeFileId,
+            selectedPdfFileId = _workspace.value.selectedPdfFileId,
+            isExplicitAllFilesScope = _workspace.value.isExplicitAllFilesScope,
+            subjectFileIds = subjectFileIds
+        )
         val scopeName = selectedFileNameOverride?.takeIf { it.isNotBlank() }
             ?: subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
         val snippet = snippetOverride?.takeIf { it.isNotBlank() }
@@ -5218,8 +5595,22 @@ class StudyAppViewModel(
                     sufficiency = assistantSufficiency,
                     searchResult = unifiedSearchResult
                 )
+                val indexCoverage = com.example.domain.assistant.SmartTeacherEngine.assessDocumentIndexCoverage(
+                    files = allFiles,
+                    pages = allPages,
+                    effectiveScopeFileId = scopeId,
+                    subjectId = subjectId
+                )
+                val coverageDirective = if (indexCoverage.isEmpty || indexCoverage.isPartial) {
+                    buildString {
+                        appendLine("\n[DOCUMENT EXTRACTION COVERAGE — BE HONEST]")
+                        appendLine("Indexed ${indexCoverage.indexedPages}/${indexCoverage.totalPages} pages in active scope.")
+                        appendLine("Do NOT pretend the entire file was read. Clearly label any general knowledge you add beyond indexed pages.")
+                    }
+                } else ""
                 val combinedSubjectMemory = buildString {
                     if (contextBundle.targetedMemoryBlock.isNotBlank()) appendLine(contextBundle.targetedMemoryBlock)
+                    if (coverageDirective.isNotBlank()) appendLine(coverageDirective)
                     if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
                     appendLine(groundedOrchestratorDirectives)
                 }.trim()
@@ -9564,11 +9955,13 @@ class StudyAppViewModel(
         deepTopicTeachingJob?.cancel()
         duplicateAnalysisJob?.cancel()
         selectionAiJob?.cancel()
+        documentPreparationScheduler.cancelAll()
         // Flush any dirty reading positions & release open native PdfRenderer sessions cleanly
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
             runCatching { readingPositionRepository.flushAllPending() }
             runCatching { pageRenderer.closeAllSessions() }
             runCatching { pageRenderer.renderCache.clear() }
+            runCatching { com.example.domain.office.OfficeDocumentCache.clear() }
         }
     }
 }

@@ -3,7 +3,10 @@ package com.example.domain.office
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -22,6 +25,9 @@ object DocxVisualParser {
 
     private const val MAX_IMAGE_DIM_PX = 2400
     private const val MAX_MEDIA_BYTES = 24 * 1024 * 1024
+    private const val MAX_CUMULATIVE_MEDIA_BYTES = 28L * 1024L * 1024L
+    private val parseMediaBudgetUsed = ThreadLocal.withInitial { LongArray(1) }
+    private val parseDownscaledMedia = ThreadLocal.withInitial { BooleanArray(1) }
 
     private data class WordStyleDef(
         val styleId: String,
@@ -41,24 +47,44 @@ object DocxVisualParser {
         val isMonospace: Boolean? = null
     )
 
-    suspend fun parse(file: File): DocxDocument = withContext(Dispatchers.IO) {
+    suspend fun parse(file: File, useCache: Boolean = true): DocxDocument = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!file.exists() || file.length() < 20L) {
+            OfficeDocumentCache.invalidateFile(file)
             return@withContext DocxDocument(warningMessage = "Word file is missing or empty.")
         }
+        if (useCache) {
+            OfficeDocumentCache.getDocx(file)?.let { return@withContext it }
+        }
+        val startNs = System.nanoTime()
+        parseMediaBudgetUsed.get()?.set(0, 0L)
+        parseDownscaledMedia.get()?.set(0, false)
         try {
-            ZipFile(file).use { zip ->
+            val result = ZipFile(file).use { zip ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val rels = parseRelationships(zip, "word/_rels/document.xml.rels")
                 val xml = zip.getEntry("word/document.xml")?.let { entry ->
                     zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
                 } ?: return@withContext DocxDocument(warningMessage = "Invalid DOCX structure.")
 
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val bitmapCache = HashMap<String, Bitmap>()
                 val styles = parseStyles(zip)
                 val numberingFormats = parseNumberingFormats(zip)
                 val headers = extractHeadersOrFooters(zip, "header")
                 val footers = extractHeadersOrFooters(zip, "footer")
                 val geometry = parsePageGeometry(xml)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val blocks = parseDocumentBlocks(xml, rels, zip, bitmapCache, numberingFormats, styles)
+
+                val unsupported = detectUnsupportedFeatures(xml, zip)
+                if (parseDownscaledMedia.get()?.get(0) == true) {
+                    unsupported.add("large images scaled for memory safety")
+                }
+                val warning = if (unsupported.isNotEmpty()) {
+                    "Partial preview: ${unsupported.joinToString(", ")}."
+                } else null
+
                 DocxDocument(
                     blocks = blocks,
                     headers = headers,
@@ -68,12 +94,48 @@ object DocxVisualParser {
                     marginTopPt = geometry.marginTopPt,
                     marginRightPt = geometry.marginRightPt,
                     marginBottomPt = geometry.marginBottomPt,
-                    marginLeftPt = geometry.marginLeftPt
+                    marginLeftPt = geometry.marginLeftPt,
+                    warningMessage = warning
                 )
             }
+            if (useCache && result.blocks.isNotEmpty()) {
+                OfficeDocumentCache.putDocx(file, result)
+            }
+            com.example.core.PerformanceMonitor.recordCategoryMs(
+                "office_parse_docx",
+                (System.nanoTime() - startNs) / 1_000_000L,
+                slowThresholdMs = 450L
+            )
+            result
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
+            OfficeDocumentCache.invalidateFile(file)
             DocxDocument(warningMessage = e.message ?: "Unable to parse DOCX file.")
+        } finally {
+            parseMediaBudgetUsed.remove()
+            parseDownscaledMedia.remove()
         }
+    }
+
+    private fun detectUnsupportedFeatures(xml: String, zip: ZipFile): MutableList<String> {
+        val items = mutableListOf<String>()
+        if (xml.contains(":oMath", ignoreCase = true) || xml.contains("<oMath", ignoreCase = true)) {
+            items.add("math equations")
+        }
+        if (xml.contains(":chart", ignoreCase = true) || zip.getEntry("word/charts/chart1.xml") != null) {
+            items.add("embedded charts")
+        }
+        if (xml.contains("dgm:", ignoreCase = true) || zip.getEntry("word/diagrams/data1.xml") != null) {
+            items.add("SmartArt diagrams")
+        }
+        if (xml.contains("OLEObject", ignoreCase = true) || xml.contains(":object", ignoreCase = true)) {
+            items.add("embedded OLE objects")
+        }
+        if (xml.contains("v:imagedata", ignoreCase = true)) {
+            items.add("legacy VML graphics")
+        }
+        return items
     }
 
     private fun parseStyles(zip: ZipFile): Map<String, WordStyleDef> {
@@ -895,9 +957,19 @@ object DocxVisualParser {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val budgetArr = parseMediaBudgetUsed.get() ?: LongArray(1)
+            val usedBytes = budgetArr[0]
+            val targetCap = when {
+                usedBytes >= MAX_CUMULATIVE_MEDIA_BYTES -> 960
+                usedBytes >= (MAX_CUMULATIVE_MEDIA_BYTES * 2L) / 3L -> 1440
+                else -> MAX_IMAGE_DIM_PX
+            }
             var sample = 1
-            while (bounds.outWidth / sample > MAX_IMAGE_DIM_PX || bounds.outHeight / sample > MAX_IMAGE_DIM_PX) {
+            while (bounds.outWidth / sample > targetCap || bounds.outHeight / sample > targetCap) {
                 sample *= 2
+            }
+            if (targetCap < MAX_IMAGE_DIM_PX && (bounds.outWidth > targetCap || bounds.outHeight > targetCap)) {
+                parseDownscaledMedia.get()?.set(0, true)
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
@@ -906,10 +978,18 @@ object DocxVisualParser {
             val bmp = try {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             } catch (_: OutOfMemoryError) {
+                parseDownscaledMedia.get()?.set(0, true)
                 opts.inSampleSize = (sample * 2).coerceAtLeast(2)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
-            if (bmp != null) cache[entryPath] = bmp
+            if (bmp != null) {
+                val estBytes = runCatching { bmp.allocationByteCount.toLong() }
+                    .getOrDefault(0L)
+                    .takeIf { it > 0L }
+                    ?: (bmp.width.toLong() * bmp.height.toLong() * 4L)
+                budgetArr[0] = usedBytes + estBytes
+                cache[entryPath] = bmp
+            }
             bmp
         }.getOrNull()
     }

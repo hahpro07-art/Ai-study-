@@ -54,7 +54,6 @@ import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.KnowledgeBasePane
 import com.example.ui.components.PdfSplitWorkspace
 import com.example.ui.components.PdfViewerPane
-import com.example.ui.components.StudyModesPane
 import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.screens.workspace.WorkspaceAssistantTabs
 import com.example.ui.screens.workspace.WorkspaceBottomNavBar
@@ -62,6 +61,7 @@ import com.example.ui.screens.workspace.WorkspaceChromeActions
 import com.example.ui.screens.workspace.WorkspaceDataBundle
 import com.example.ui.screens.workspace.WorkspaceDestination
 import com.example.ui.screens.workspace.WorkspaceDocumentActions
+import com.example.ui.screens.workspace.WorkspaceExamsPane
 import com.example.ui.screens.workspace.WorkspaceFilesBottomSheet
 import com.example.ui.screens.workspace.WorkspaceFilesSidebar
 import com.example.ui.screens.workspace.WorkspaceKnowledgeActions
@@ -76,11 +76,11 @@ import java.io.File
 
 /**
  * Modular, calm Subject Workspace orchestrator built around four canonical destinations:
- * Document · Study · Tutor · Knowledge.
+ * Document · AI Tutor · Exams · Knowledge.
  *
  * State and callbacks are grouped into cohesive @Immutable bundles backed directly by the
- * single ViewModel source of truth. Phones use a crisp 4-destination NavigationBar;
- * tablets and landscape windows use an adaptive split layout with a 3-tab assistant pane.
+ * single ViewModel source of truth. Compact screens use a 4-destination NavigationBar;
+ * wide screens use an RTL/LTR-aware split layout with a 3-tab AI learning pane.
  */
 @Composable
 fun SubjectWorkspaceScreen(
@@ -98,13 +98,12 @@ fun SubjectWorkspaceScreen(
 
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showFilesDrawer by rememberSaveable { mutableStateOf(false) }
-    var showAiMemoryDialog by rememberSaveable { mutableStateOf(false) }
     var showNotebookDialog by rememberSaveable { mutableStateOf(false) }
     var showWhiteboardDialog by rememberSaveable { mutableStateOf(false) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
 
     var phoneDestination by rememberSaveable { mutableStateOf(WorkspaceDestination.DOCUMENT) }
-    var assistantTab by rememberSaveable { mutableStateOf(WorkspaceDestination.STUDY) }
+    var assistantTab by rememberSaveable { mutableStateOf(WorkspaceDestination.TUTOR) }
 
     var splitDisplayMode by rememberSaveable { mutableStateOf(data.initialSplitDisplayMode) }
     var splitRatio by rememberSaveable {
@@ -135,6 +134,7 @@ fun SubjectWorkspaceScreen(
         when {
             showFilesDrawer -> showFilesDrawer = false
             isPdfFullscreen -> isPdfFullscreen = false
+            phoneDestination != WorkspaceDestination.DOCUMENT -> phoneDestination = WorkspaceDestination.DOCUMENT
             else -> chromeActions.onBack()
         }
     }
@@ -328,74 +328,27 @@ fun SubjectWorkspaceScreen(
             onSelectSplitMode = updateSplitMode,
             keepScreenOn = data.keepScreenOn,
             onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
-            onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
             modifier = panelModifier
         )
     }
 
     val assistantContent: @Composable (WorkspaceDestination, Modifier) -> Unit = { target, contentModifier ->
         when (target) {
-            WorkspaceDestination.STUDY -> StudyModesPane(
-                strings = strings,
-                language = language,
-                isOnline = data.isOnline,
-                activeMode = workspace.activeStudyMode,
-                selectedModel = data.selectedModel,
-                pdfFiles = data.pdfFiles,
-                pdfPages = data.pdfPages,
-                pdfChunks = data.pdfChunks,
-                scopeFileId = workspace.scopeFileId,
-                artifacts = data.artifacts,
-                flashcards = data.flashcards,
+            WorkspaceDestination.EXAMS -> WorkspaceExamsPane(
+                isArabic = isArabic,
+                subjectTitle = data.subject.title,
+                selectedPdf = selectedPdf,
+                savedSessions = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
+                    workspace.savedBatchedExams,
+                    data.subject.id
+                ),
                 quizResults = data.quizResults,
-                activeQuiz = workspace.activeQuiz,
-                whiteboardTurns = workspace.whiteboardTurns,
-                isProfessorEvaluating = workspace.isProfessorEvaluating,
-                whiteboardFeedbackError = workspace.whiteboardFeedbackError,
-                latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
-                autonomousTutorState = data.autonomousTutorState,
-                streamingText = workspace.streamingStudyText,
-                isGenerating = workspace.isGeneratingStudy,
-                errorMessage = workspace.studyError,
-                availableTopics = data.documentIntelligenceState.knowledgeTopics,
-                selectedStudyTopicIds = workspace.selectedStudyTopicIds,
-                wholeStudyProgress = workspace.wholeStudyProgress,
-                wholeStudyPartialResumeAvailable = workspace.wholeStudyPartialResumeAvailable,
-                onToggleStudyTopicSelection = studyActions.onToggleStudyTopicSelection,
-                onClearStudyTopicSelection = studyActions.onClearStudyTopicSelection,
-                onOpenAiEngineClick = chromeActions.onOpenAiEngineClick,
-                onSelectMode = studyActions.onSelectStudyMode,
-                onSelectScopeFile = studyActions.onSelectScopeFile,
-                onGenerateMode = studyActions.onGenerateStudyMode,
-                onSubmitWhiteboardTurn = studyActions.onSubmitWhiteboardTurn,
-                onConsumeLatestProfessorReplyEvent = studyActions.onConsumeLatestProfessorReplyEvent,
-                onBuildAutonomousSyllabus = studyActions.onBuildAutonomousSyllabus,
-                onRunRemainingOcr = studyActions.onRunRemainingOcr,
-                onSelectAutonomousTopic = studyActions.onSelectAutonomousTopic,
-                onUpdateAutonomousTopicStatus = studyActions.onUpdateAutonomousTopicStatus,
-                onSelectAutonomousTeachingStyle = studyActions.onSelectAutonomousTeachingStyle,
-                onRequestNextAutonomousTurn = studyActions.onRequestNextAutonomousTurn,
-                onResumeFromInterrupt = studyActions.onResumeFromInterrupt,
-                onConsumeAutonomousTurnEvent = studyActions.onConsumeAutonomousTurnEvent,
-                onTurnPresentationFinished = studyActions.onTurnPresentationFinished,
-                onToggleAutonomousAutopilot = studyActions.onToggleAutonomousAutopilot,
-                onToggleAutonomousVoiceAutoListen = studyActions.onToggleAutonomousVoiceAutoListen,
-                onToggleAutonomousLessonPause = studyActions.onToggleAutonomousLessonPause,
-                onConsumeAutoListenTrigger = studyActions.onConsumeAutoListenTrigger,
-                onListeningStateChanged = studyActions.onListeningStateChanged,
-                onRetryScientificImage = studyActions.onRetryScientificImage,
-                onClearSmartboard = studyActions.onClearSmartboard,
-                onLoadSourcePageBitmap = studyActions.onLoadSourcePageBitmap,
-                onSynthesizeCloudSpeech = studyActions.onSynthesizeCloudSpeech,
-                onSelectQuizAnswer = studyActions.onSelectQuizAnswer,
-                onSubmitQuiz = studyActions.onSubmitQuiz,
-                onResetQuiz = studyActions.onResetQuiz,
-                onToggleFlashcardMastery = studyActions.onToggleFlashcardMastery,
-                onJumpToCitation = { file, page ->
-                    navigateToSourceAnchor(PdfSourceAnchor(documentName = file, pageNumber = page))
-                },
-                onNavigateToSourceAnchor = navigateToSourceAnchor,
-                classroomActions = studyActions.classroomActions,
+                onStartExamClick = chromeActions.onOpenBatchedExamSheet,
+                onResumeSavedExam = chromeActions.onResumeSavedBatchedExam,
+                onChangeFileClick = { showFilesDrawer = true },
+                onDeleteSavedExam = chromeActions.onDeleteSavedBatchedExam,
+                onRegenerateSavedExam = chromeActions.onRegenerateSavedBatchedExam,
+                canRegenerateExam = chromeActions.canRegenerateBatchedExam,
                 modifier = contentModifier
             )
 
@@ -431,7 +384,7 @@ fun SubjectWorkspaceScreen(
                         navigateToSourceAnchor(PdfSourceAnchor(documentName = file, pageNumber = page))
                     },
                     onNavigateToSourceAnchor = navigateToSourceAnchor,
-                    onOpenAiEngineClick = chromeActions.onOpenAiEngineClick,
+                    onOpenAiEngineClick = null,
                     onRetryLastQuestion = tutorActions.onRetryTutorQuestion,
                     onClearChat = tutorActions.onClearTutorChat,
                     hasActiveAiMemory = hasActiveAiMemory,
@@ -447,27 +400,21 @@ fun SubjectWorkspaceScreen(
                     onLoadOlderMessages = tutorActions.onLoadOlderMessages,
                     structuredResponsesByMsgKey = workspace.centralAssistantResponsesByMsgKey,
                     onSaveQaAsFlashcard = tutorActions.onSaveQaAsFlashcard,
+                    isExplicitAllFilesScope = workspace.isExplicitAllFilesScope,
+                    flashcards = data.flashcards,
+                    weakTopicsCount = workspace.savedBatchedExams.sumOf { it.weakTopicWrongCounts.size },
+                    onSendSmartTeacherPrompt = tutorActions.onSendSmartTeacherPrompt,
+                    onSaveAllFlashcards = tutorActions.onSaveFlashcardsBatch,
+                    onRateFlashcardSm2 = tutorActions.onRateFlashcardSm2,
                     onSmartAction = { action, resp ->
                         when (action) {
-                            AssistantSmartActionKind.OPEN_WHITEBOARD -> {
-                                studyActions.onSelectStudyMode(StudyMode.WHITEBOARD)
-                                assistantTab = WorkspaceDestination.STUDY
-                                phoneDestination = WorkspaceDestination.STUDY
-                            }
-                            AssistantSmartActionKind.OPEN_3D_SCENE -> {
-                                studyActions.onSelectStudyMode(StudyMode.EXPLAIN_3D)
-                                assistantTab = WorkspaceDestination.STUDY
-                                phoneDestination = WorkspaceDestination.STUDY
-                            }
-                            AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> {
-                                if (data.autonomousTutorState.syllabusTopics.isEmpty()) {
-                                    studyActions.onBuildAutonomousSyllabus()
-                                }
-                                studyActions.onSelectStudyMode(StudyMode.WHITEBOARD)
-                                assistantTab = WorkspaceDestination.STUDY
-                                phoneDestination = WorkspaceDestination.STUDY
-                            }
+                            // Hidden in Phase 4 ordinary UI (underlying code retained)
+                            AssistantSmartActionKind.OPEN_WHITEBOARD,
+                            AssistantSmartActionKind.OPEN_3D_SCENE,
+                            AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> Unit
                             AssistantSmartActionKind.START_INTERACTIVE_EXAM -> {
+                                assistantTab = WorkspaceDestination.EXAMS
+                                phoneDestination = WorkspaceDestination.EXAMS
                                 val reqCount = resp.requestedExamQuestionCount
                                 if (reqCount != null && reqCount >= 10) {
                                     chromeActions.onStartBatchedExam(reqCount)
@@ -520,7 +467,7 @@ fun SubjectWorkspaceScreen(
                 pdfChunks = data.pdfChunks,
                 onNavigateToSourceAnchor = navigateToSourceAnchor,
                 language = language,
-                onOpenAiEngineClick = chromeActions.onOpenAiEngineClick,
+                onOpenAiEngineClick = null,
                 documentIntelligenceState = data.documentIntelligenceState,
                 selectedPdfFileId = workspace.selectedPdfFileId,
                 currentPageNumber = workspace.currentPageNumber,
@@ -543,6 +490,43 @@ fun SubjectWorkspaceScreen(
                 onSelectPdfFile = { fileId -> documentActions.onSelectPdf(fileId, null) },
                 onSelectExplanationVersion = knowledgeActions.onSelectExplanationVersion,
                 onReexplainTopic = knowledgeActions.onReexplainTopic,
+                subjectId = data.subject.id,
+                pipelineSnapshots = data.pipelineSnapshots,
+                isExplicitAllFilesScope = workspace.isExplicitAllFilesScope,
+                onSelectScopeFile = studyActions.onSelectScopeFile,
+                onOpenSmartTeacher = {
+                    assistantTab = WorkspaceDestination.TUTOR
+                    phoneDestination = WorkspaceDestination.TUTOR
+                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+                    }
+                },
+                onOpenExams = {
+                    assistantTab = WorkspaceDestination.EXAMS
+                    phoneDestination = WorkspaceDestination.EXAMS
+                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+                    }
+                },
+                onAskSmartTeacherForTopic = { topicTitle, pageNumber ->
+                    assistantTab = WorkspaceDestination.TUTOR
+                    phoneDestination = WorkspaceDestination.TUTOR
+                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+                    }
+                    val prompt = if (isArabic) {
+                        if (pageNumber != null) "اشرح موضوع «$topicTitle» (ص $pageNumber) بالتفصيل مع أمثلة."
+                        else "اشرح موضوع «$topicTitle» بالتفصيل مع أمثلة."
+                    } else {
+                        if (pageNumber != null) "Explain the topic \"$topicTitle\" (page $pageNumber) clearly with examples."
+                        else "Explain the topic \"$topicTitle\" clearly with examples."
+                    }
+                    tutorActions.onSendSmartTeacherPrompt(
+                        prompt,
+                        com.example.domain.core.AssistantIntentKind.EXPLAIN,
+                        null
+                    )
+                },
                 modifier = contentModifier
             )
         }
@@ -613,17 +597,12 @@ fun SubjectWorkspaceScreen(
                                             strings = strings,
                                             onSelectDestination = { assistantTab = it },
                                             language = language,
-                                            backgroundTasks = data.backgroundTasks,
                                             showBackAndFilesControls = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
                                             keepScreenOn = data.keepScreenOn,
-                                            hasActiveAiMemory = hasActiveAiMemory,
-                                            selectedModel = data.selectedModel,
-                                            aiUsageStats = data.aiUsageStats,
                                             splitDisplayMode = splitDisplayMode,
                                             splitRatio = splitRatio,
                                             onBack = chromeActions.onBack,
                                             onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
-                                            onOpenTaskCenter = chromeActions.onOpenTaskCenterClick,
                                             onCreateQuickNote = documentActions.onCreateQuickNote,
                                             onOpenWhiteboardCreator = { showWhiteboardDialog = true },
                                             onOpenNotebookCreator = { showNotebookDialog = true },
@@ -632,9 +611,6 @@ fun SubjectWorkspaceScreen(
                                             onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
                                             onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
                                             onSelectSplitMode = updateSplitMode,
-                                            onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
-                                            onOpenAiMemory = { showAiMemoryDialog = true },
-                                            onOpenAiEngine = chromeActions.onOpenAiEngineClick,
                                             isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
                                             onExportAnnotatedPdf = documentActions.onExportAnnotatedPdf
                                         )
@@ -736,13 +712,8 @@ fun SubjectWorkspaceScreen(
                                         pdfFiles = data.pdfFiles,
                                         language = language,
                                         keepScreenOn = data.keepScreenOn,
-                                        hasActiveAiMemory = hasActiveAiMemory,
-                                        selectedModel = data.selectedModel,
-                                        aiUsageStats = data.aiUsageStats,
-                                        backgroundTasks = data.backgroundTasks,
                                         onBack = chromeActions.onBack,
                                         onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
-                                        onOpenTaskCenter = chromeActions.onOpenTaskCenterClick,
                                         onCreateQuickNote = documentActions.onCreateQuickNote,
                                         onOpenWhiteboardCreator = { showWhiteboardDialog = true },
                                         onOpenNotebookCreator = { showNotebookDialog = true },
@@ -750,9 +721,6 @@ fun SubjectWorkspaceScreen(
                                         onImportPdfOnly = documentActions.onImportPdfOnly,
                                         onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
                                         onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
-                                        onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
-                                        onOpenAiMemory = { showAiMemoryDialog = true },
-                                        onOpenAiEngine = chromeActions.onOpenAiEngineClick,
                                         isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
                                         onExportAnnotatedPdf = documentActions.onExportAnnotatedPdf
                                     )
@@ -826,7 +794,7 @@ fun SubjectWorkspaceScreen(
                     AiActionableErrorCard(
                         message = bannerText,
                         language = language,
-                        onOpenAiEngineClick = chromeActions.onOpenAiEngineClick,
+                        onOpenAiEngineClick = null,
                         onDismiss = chromeActions.onDismissBanner
                     )
                 }
@@ -838,23 +806,13 @@ fun SubjectWorkspaceScreen(
         strings = strings,
         language = language,
         pdfToRename = pdfToRename,
-        showAiMemoryDialog = showAiMemoryDialog,
         showNotebookDialog = showNotebookDialog,
         showWhiteboardDialog = showWhiteboardDialog,
-        selectedPdf = selectedPdf,
-        currentPageNumber = workspace.currentPageNumber,
-        globalAiMemory = data.globalAiMemory,
-        activeDocumentAiMemory = data.activeDocumentAiMemory,
         onDismissRename = { pdfToRename = null },
         onConfirmRename = { file, newName ->
             documentActions.onRenamePdf(file.id, newName)
             pdfToRename = null
         },
-        onDismissAiMemory = { showAiMemoryDialog = false },
-        onUpdateGlobalAiMemory = chromeActions.onUpdateGlobalAiMemory,
-        onUpdateDocumentAiMemory = chromeActions.onUpdateDocumentAiMemory,
-        onAddDocumentMemoryNote = chromeActions.onAddDocumentMemoryNote,
-        onDeleteDocumentMemoryNote = chromeActions.onDeleteDocumentMemoryNote,
         onDismissNotebookDialog = { showNotebookDialog = false },
         onConfirmNotebook = { title, template, color, pageCount ->
             showNotebookDialog = false
@@ -868,11 +826,16 @@ fun SubjectWorkspaceScreen(
     )
 
     if (workspace.showBatchedExamSheet) {
+        val subjectScopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
+            workspace.savedBatchedExams,
+            data.subject.id
+        )
+        val subjectScopedActive = workspace.activeBatchedExam?.takeIf { it.blueprint.subjectId == data.subject.id }
         BatchedInteractiveExamDialog(
             isArabic = isArabic,
             subjectTitle = data.subject.title,
-            activeSession = workspace.activeBatchedExam,
-            savedSessions = workspace.savedBatchedExams,
+            activeSession = subjectScopedActive,
+            savedSessions = subjectScopedSaved,
             isGeneratingBatch = workspace.isGeneratingExamBatch,
             batchError = workspace.examBatchError,
             onStartExam = chromeActions.onStartBatchedExam,
@@ -887,7 +850,13 @@ fun SubjectWorkspaceScreen(
                 chromeActions.onCloseBatchedExamSheet()
                 navigateToSourceAnchor(PdfSourceAnchor(documentName = file, pageNumber = page))
             },
-            onClose = chromeActions.onCloseBatchedExamSheet
+            onClose = chromeActions.onCloseBatchedExamSheet,
+            subjectFiles = data.pdfFiles.filter { it.subjectId == data.subject.id },
+            defaultSelectedFileId = selectedPdf?.id,
+            onConfigureAndStartExam = chromeActions.onConfigureAndStartBatchedExam,
+            onDeleteSavedExam = chromeActions.onDeleteSavedBatchedExam,
+            onRegenerateSavedExam = chromeActions.onRegenerateSavedBatchedExam,
+            canRegenerateExam = chromeActions.canRegenerateBatchedExam
         )
     }
 }

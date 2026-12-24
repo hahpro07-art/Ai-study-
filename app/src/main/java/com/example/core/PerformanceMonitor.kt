@@ -19,6 +19,14 @@ object PerformanceMonitor {
 
     private val pdfCacheHits = AtomicLong(0L)
     private val pdfCacheMisses = AtomicLong(0L)
+    private val thumbnailCacheHits = AtomicLong(0L)
+    private val thumbnailCacheMisses = AtomicLong(0L)
+    private val officeCacheHits = AtomicLong(0L)
+    private val officeCacheMisses = AtomicLong(0L)
+    private val trimMemoryEventsCount = AtomicLong(0L)
+    private val coldStartFirstFrameMs = AtomicLong(0L)
+    @Volatile
+    private var appStartTimestampNs: Long = 0L
     private val pdfRenderCount = AtomicLong(0L)
     private val pdfRenderTotalMs = AtomicLong(0L)
     private val pdfRenderMaxMs = AtomicLong(0L)
@@ -39,13 +47,47 @@ object PerformanceMonitor {
         val stylusCrossPageTransitions: Long,
         val stylusMaxBatchUs: Long,
         val slowOperationsCount: Long,
-        val categoryAvgMs: Map<String, Double>
+        val categoryAvgMs: Map<String, Double>,
+        val thumbnailCacheHits: Long = 0L,
+        val thumbnailCacheMisses: Long = 0L,
+        val officeCacheHits: Long = 0L,
+        val officeCacheMisses: Long = 0L,
+        val trimMemoryEventsCount: Long = 0L,
+        val coldStartFirstFrameMs: Long = 0L
     ) {
         val pdfCacheHitRatePercent: Int
             get() {
                 val total = pdfCacheHits + pdfCacheMisses
                 return if (total <= 0L) 0 else ((pdfCacheHits * 100L) / total).toInt().coerceIn(0, 100)
             }
+
+        val officeCacheHitRatePercent: Int
+            get() {
+                val total = officeCacheHits + officeCacheMisses
+                return if (total <= 0L) 0 else ((officeCacheHits * 100L) / total).toInt().coerceIn(0, 100)
+            }
+
+        val thumbnailCacheHitRatePercent: Int
+            get() {
+                val total = thumbnailCacheHits + thumbnailCacheMisses
+                return if (total <= 0L) 0 else ((thumbnailCacheHits * 100L) / total).toInt().coerceIn(0, 100)
+            }
+    }
+
+    fun markAppProcessCreate() {
+        if (appStartTimestampNs == 0L) {
+            appStartTimestampNs = System.nanoTime()
+        }
+    }
+
+    fun markFirstUsableFrame() {
+        val start = appStartTimestampNs
+        if (start > 0L && coldStartFirstFrameMs.get() == 0L) {
+            val elapsed = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(0L)
+            if (coldStartFirstFrameMs.compareAndSet(0L, elapsed)) {
+                recordCategoryMs("cold_start_first_frame", elapsed, slowThresholdMs = 1_500L)
+            }
+        }
     }
 
     fun recordPdfCacheHit() {
@@ -54,6 +96,26 @@ object PerformanceMonitor {
 
     fun recordPdfCacheMiss() {
         pdfCacheMisses.incrementAndGet()
+    }
+
+    fun recordThumbnailCacheHit() {
+        thumbnailCacheHits.incrementAndGet()
+    }
+
+    fun recordThumbnailCacheMiss() {
+        thumbnailCacheMisses.incrementAndGet()
+    }
+
+    fun recordOfficeCacheHit() {
+        officeCacheHits.incrementAndGet()
+    }
+
+    fun recordOfficeCacheMiss() {
+        officeCacheMisses.incrementAndGet()
+    }
+
+    fun recordTrimMemoryEvent() {
+        trimMemoryEventsCount.incrementAndGet()
     }
 
     fun recordPdfRenderMs(durationMs: Long) {
@@ -121,13 +183,26 @@ object PerformanceMonitor {
             stylusCrossPageTransitions = stylusCrossPageTransitions.get(),
             stylusMaxBatchUs = stylusMaxBatchUs.get(),
             slowOperationsCount = slowOperationsCount.get(),
-            categoryAvgMs = avgs
+            categoryAvgMs = avgs,
+            thumbnailCacheHits = thumbnailCacheHits.get(),
+            thumbnailCacheMisses = thumbnailCacheMisses.get(),
+            officeCacheHits = officeCacheHits.get(),
+            officeCacheMisses = officeCacheMisses.get(),
+            trimMemoryEventsCount = trimMemoryEventsCount.get(),
+            coldStartFirstFrameMs = coldStartFirstFrameMs.get()
         )
     }
 
     fun reset() {
         pdfCacheHits.set(0L)
         pdfCacheMisses.set(0L)
+        thumbnailCacheHits.set(0L)
+        thumbnailCacheMisses.set(0L)
+        officeCacheHits.set(0L)
+        officeCacheMisses.set(0L)
+        trimMemoryEventsCount.set(0L)
+        coldStartFirstFrameMs.set(0L)
+        appStartTimestampNs = 0L
         pdfRenderCount.set(0L)
         pdfRenderTotalMs.set(0L)
         pdfRenderMaxMs.set(0L)

@@ -21,14 +21,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,30 +43,43 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.PdfFileEntity
 import com.example.domain.exam.BatchedInteractiveExamEngine
+import com.example.domain.exam.ExamDifficultyPreset
+import com.example.domain.exam.ExamGenerationStatus
 import com.example.domain.exam.InteractiveExamSession
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 
+data class ExamCreationRequest(
+    val requestedCount: Int,
+    val scopeFileId: String?,
+    val isExplicitAllFiles: Boolean,
+    val allowedQuestionTypes: List<String>,
+    val difficultyPreset: ExamDifficultyPreset
+)
+
 /**
- * Full-screen adaptive host dialog for ScholarAI's batched interactive exam workflow (10..100+ questions).
- * Connects setup, saved-session resume, live batch generation, [BatchedInteractiveExamScreen],
- * and weak-topic retesting into one real, crash-safe user flow.
+ * Full-screen adaptive host dialog for creating, running, resuming, regenerating, and deleting
+ * subject-scoped interactive batched exams (5..100+ questions in 20-question persisted batches).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -80,10 +99,42 @@ fun BatchedInteractiveExamDialog(
     onRetestWeakTopics: () -> Unit,
     onResumeSavedExam: (examId: String) -> Unit,
     onJumpToSource: (fileName: String, pageNumber: Int) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    subjectFiles: List<PdfFileEntity> = emptyList(),
+    defaultSelectedFileId: String? = null,
+    onConfigureAndStartExam: ((ExamCreationRequest) -> Unit)? = null,
+    onDeleteSavedExam: ((examId: String) -> Unit)? = null,
+    onRegenerateSavedExam: ((examId: String) -> Unit)? = null,
+    canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null
 ) {
     var selectedQuestionCount by remember { mutableIntStateOf(20) }
-    val countChoices = remember { listOf(10, 20, 50, 100) }
+    var useAllFilesExplicitly by remember(defaultSelectedFileId, subjectFiles) {
+        mutableStateOf(defaultSelectedFileId == null && subjectFiles.isEmpty())
+    }
+    var selectedScopeFileId by remember(defaultSelectedFileId, subjectFiles) {
+        mutableStateOf(defaultSelectedFileId ?: subjectFiles.firstOrNull()?.id)
+    }
+    var includeMcq by remember { mutableStateOf(true) }
+    var includeTrueFalse by remember { mutableStateOf(true) }
+    var selectedDifficulty by remember { mutableStateOf(ExamDifficultyPreset.MIXED) }
+    var pendingDeleteExamId by remember { mutableStateOf<String?>(null) }
+
+    val countChoices = remember { listOf(5, 10, 20, 40, 60, 100) }
+    val selectedFileEntity = remember(selectedScopeFileId, subjectFiles) {
+        subjectFiles.firstOrNull { it.id == selectedScopeFileId }
+    }
+    val hasValidSource = if (useAllFilesExplicitly) {
+        subjectFiles.isNotEmpty()
+    } else {
+        selectedFileEntity != null || subjectFiles.isEmpty()
+    }
+    val sourceSummaryText = when {
+        useAllFilesExplicitly && subjectFiles.isNotEmpty() ->
+            if (isArabic) "كل ملفات هذه المادة (${subjectFiles.size})" else "All files in this subject (${subjectFiles.size})"
+        selectedFileEntity != null -> selectedFileEntity.displayName
+        subjectFiles.isEmpty() -> if (isArabic) "لا توجد ملفات مضافة بعد" else "No files added yet"
+        else -> if (isArabic) "اختر ملفاً" else "Select a file"
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -95,10 +146,11 @@ fun BatchedInteractiveExamDialog(
                 TopAppBar(
                     title = {
                         Text(
-                            text = if (isArabic) "الامتحان التفاعلي • $subjectTitle" else "Interactive Exam • $subjectTitle",
+                            text = if (isArabic) "الامتحانات • $subjectTitle" else "Exams • $subjectTitle",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -148,23 +200,72 @@ fun BatchedInteractiveExamDialog(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = if (isArabic) "إعداد امتحان جديد بالدفعات" else "Configure Batched Exam",
+                                        text = if (isArabic) "إعداد امتحان جديد" else "Create New Exam",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+
+                                // Source scope selector (selected file default, explicit All Files opt-in)
+                                if (subjectFiles.isNotEmpty()) {
+                                    Text(
+                                        text = if (isArabic) "المصدر" else "Source",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        subjectFiles.forEach { file ->
+                                            FilterChip(
+                                                selected = !useAllFilesExplicitly && selectedScopeFileId == file.id,
+                                                onClick = {
+                                                    useAllFilesExplicitly = false
+                                                    selectedScopeFileId = file.id
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = file.displayName,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("exam_source_file_${file.id}")
+                                            )
+                                        }
+                                        FilterChip(
+                                            selected = useAllFilesExplicitly,
+                                            onClick = { useAllFilesExplicitly = true },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = if (isArabic) "كل ملفات هذه المادة" else "All files in this subject"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("exam_source_all_files")
+                                        )
+                                    }
+                                }
+
+                                // Question count
                                 Text(
-                                    text = if (isArabic) {
-                                        "توليد دفعات ذكية (10 أسئلة لكل دفعة) مع حفظ تلقائي فوري، ومنع التكرار، وإظهار صريح عند نقص تغطية المادة."
-                                    } else {
-                                        "Generates in resumable 10-question batches with auto-save, deduplication, and explicit coverage disclosure."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = if (isArabic) "عدد الأسئلة" else "Question Count",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     countChoices.forEach { count ->
                                         FilterChip(
@@ -182,8 +283,134 @@ fun BatchedInteractiveExamDialog(
                                         )
                                     }
                                 }
+
+                                // Supported question types
+                                Text(
+                                    text = if (isArabic) "أنواع الأسئلة" else "Question Types",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = includeMcq,
+                                        onClick = {
+                                            if (!includeMcq || includeTrueFalse) includeMcq = !includeMcq
+                                        },
+                                        label = { Text(if (isArabic) "اختيار من متعدد" else "Multiple Choice") },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("exam_type_mcq")
+                                    )
+                                    FilterChip(
+                                        selected = includeTrueFalse,
+                                        onClick = {
+                                            if (!includeTrueFalse || includeMcq) includeTrueFalse = !includeTrueFalse
+                                        },
+                                        label = { Text(if (isArabic) "صح / خطأ" else "True / False") },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("exam_type_tf")
+                                    )
+                                }
+
+                                // Difficulty preset
+                                Text(
+                                    text = if (isArabic) "مستوى الصعوبة" else "Difficulty",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ExamDifficultyPreset.entries.forEach { preset ->
+                                        FilterChip(
+                                            selected = selectedDifficulty == preset,
+                                            onClick = { selectedDifficulty = preset },
+                                            label = { Text(if (isArabic) preset.arLabel else preset.enLabel) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("exam_difficulty_${preset.storageKey.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                // Pre-generation context confirmation strip
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.md),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = studioHairlineBorder(0.55f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("exam_pre_generation_summary")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isArabic) "ملخص قبل التوليد" else "Summary before generation",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = if (isArabic) {
+                                                "المادة: $subjectTitle • المصدر: $sourceSummaryText • الأسئلة: $selectedQuestionCount (دفعات من 20)"
+                                            } else {
+                                                "Subject: $subjectTitle • Source: $sourceSummaryText • Questions: $selectedQuestionCount (batches of 20)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+
+                                if (onConfigureAndStartExam != null && subjectFiles.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(ScholarRadius.sm),
+                                        color = MaterialTheme.scholarColors.warningContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.scholarColors.warning, modifier = Modifier.size(18.dp))
+                                            Text(
+                                                text = if (isArabic) {
+                                                    "أضف ملفات إلى هذه المادة أولاً لتوليد امتحان مسند بالمصادر."
+                                                } else {
+                                                    "Add files to this subject first to generate a source-grounded exam."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.scholarColors.warning
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Button(
-                                    onClick = { onStartExam(selectedQuestionCount) },
+                                    onClick = {
+                                        val chosenTypes = buildList {
+                                            if (includeMcq) add("MCQ")
+                                            if (includeTrueFalse) add("TRUE_FALSE")
+                                        }.ifEmpty { listOf("MCQ", "TRUE_FALSE") }
+                                        if (onConfigureAndStartExam != null) {
+                                            onConfigureAndStartExam(
+                                                ExamCreationRequest(
+                                                    requestedCount = selectedQuestionCount,
+                                                    scopeFileId = if (useAllFilesExplicitly) null else selectedScopeFileId,
+                                                    isExplicitAllFiles = useAllFilesExplicitly,
+                                                    allowedQuestionTypes = chosenTypes,
+                                                    difficultyPreset = selectedDifficulty
+                                                )
+                                            )
+                                        } else {
+                                            onStartExam(selectedQuestionCount)
+                                        }
+                                    },
+                                    enabled = hasValidSource && (subjectFiles.isNotEmpty() || onConfigureAndStartExam == null),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
@@ -212,51 +439,109 @@ fun BatchedInteractiveExamDialog(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = if (isArabic) "امتحانات محفوظة قابلة للاستئناف" else "Saved Exams (Resume)",
+                                        text = if (isArabic) "سجل امتحانات هذه المادة" else "Exam History",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 savedSessions.forEach { saved ->
+                                    val canRegen = canRegenerateExam?.invoke(saved) ?: false
                                     Surface(
-                                        onClick = { onResumeSavedExam(saved.blueprint.examId) },
                                         shape = RoundedCornerShape(ScholarRadius.md),
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         border = studioHairlineBorder(0.7f),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
                                             .testTag("saved_exam_${saved.blueprint.examId}")
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier.padding(14.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = saved.blueprint.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                Text(
-                                                    text = if (saved.isSubmitted) {
-                                                        if (isArabic) "مكتمل • ${saved.scoreCorrect}/${saved.questions.size}"
-                                                        else "Submitted • ${saved.scoreCorrect}/${saved.questions.size}"
-                                                    } else {
-                                                        if (isArabic) "تم توليد ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • مجاب: ${saved.answeredCount}"
-                                                        else "Generated ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • Answered: ${saved.answeredCount}"
-                                                    },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = saved.blueprint.title,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (saved.blueprint.sourceScopeLabel.isNotBlank()) {
+                                                        Text(
+                                                            text = saved.blueprint.sourceScopeLabel,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.secondary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = if (saved.isSubmitted) {
+                                                            if (isArabic) "مكتمل • ${saved.scoreCorrect}/${saved.questions.size}"
+                                                            else "Submitted • ${saved.scoreCorrect}/${saved.questions.size}"
+                                                        } else {
+                                                            if (isArabic) "تم توليد ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • مجاب: ${saved.answeredCount}"
+                                                            else "Generated ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • Answered: ${saved.answeredCount}"
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = { onResumeSavedExam(saved.blueprint.examId) },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("saved_exam_open_${saved.blueprint.examId}")
+                                                ) {
+                                                    Text(if (isArabic) "فتح" else "Open", fontWeight = FontWeight.SemiBold)
+                                                }
                                             }
-                                            Text(
-                                                text = if (isArabic) "فتح" else "Open",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                                            if ((canRegen && onRegenerateSavedExam != null) || onDeleteSavedExam != null) {
+                                                HorizontalDivider(color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.45f))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (canRegen && onRegenerateSavedExam != null) {
+                                                        TextButton(
+                                                            onClick = { onRegenerateSavedExam(saved.blueprint.examId) },
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("saved_exam_regen_${saved.blueprint.examId}")
+                                                        ) {
+                                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text(if (isArabic) "إعادة التوليد" else "Regenerate")
+                                                        }
+                                                    }
+                                                    if (onDeleteSavedExam != null) {
+                                                        TextButton(
+                                                            onClick = { pendingDeleteExamId = saved.blueprint.examId },
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("saved_exam_delete_${saved.blueprint.examId}")
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Rounded.DeleteOutline,
+                                                                contentDescription = if (isArabic) "حذف الامتحان" else "Delete exam",
+                                                                tint = MaterialTheme.colorScheme.error,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text(
+                                                                if (isArabic) "حذف" else "Delete",
+                                                                color = MaterialTheme.colorScheme.error
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -265,7 +550,8 @@ fun BatchedInteractiveExamDialog(
                     }
                 } else {
                     val nextRange = BatchedInteractiveExamEngine.nextBatchRange(activeSession)
-                    // Batch status / next batch bar
+                    val isBusy = isGeneratingBatch || activeSession.blueprint.parsedGenerationStatus == ExamGenerationStatus.GENERATING
+                    // Batch status / retry / next batch bar
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(0.65.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
@@ -293,12 +579,12 @@ fun BatchedInteractiveExamDialog(
                                 if (nextRange != null && !activeSession.isSubmitted) {
                                     OutlinedButton(
                                         onClick = onGenerateNextBatch,
-                                        enabled = !isGeneratingBatch,
+                                        enabled = !isBusy,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("batched_exam_next_batch_button")
                                     ) {
-                                        if (isGeneratingBatch) {
+                                        if (isBusy) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(16.dp),
                                                 strokeWidth = 2.dp
@@ -314,12 +600,13 @@ fun BatchedInteractiveExamDialog(
                                     }
                                 }
                             }
-                            if (isGeneratingBatch) {
+                            if (isBusy) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
-                            if (!batchError.isNullOrBlank()) {
+                            val errorMsg = batchError ?: activeSession.blueprint.lastGenerationError.takeIf { it.isNotBlank() }
+                            if (!errorMsg.isNullOrBlank()) {
                                 Text(
-                                    text = batchError,
+                                    text = errorMsg,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -327,7 +614,7 @@ fun BatchedInteractiveExamDialog(
                         }
                     }
 
-                    if (activeSession.questions.isEmpty() && isGeneratingBatch) {
+                    if (activeSession.questions.isEmpty() && isBusy) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -339,7 +626,7 @@ fun BatchedInteractiveExamDialog(
                             CircularProgressIndicator()
                             Spacer(Modifier.height(14.dp))
                             Text(
-                                text = if (isArabic) "جارٍ إعداد الدفعة الأولى من الأسئلة المسندة بالمادة..." else "Generating first batch of grounded questions...",
+                                text = if (isArabic) "جارٍ إعداد أسئلة الامتحان في الخلفية..." else "Preparing exam questions in the background...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -394,5 +681,37 @@ fun BatchedInteractiveExamDialog(
                 }
             }
         }
+    }
+
+    pendingDeleteExamId?.let { examId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteExamId = null },
+            title = { Text(if (isArabic) "حذف الامتحان؟" else "Delete Exam?") },
+            text = {
+                Text(
+                    if (isArabic) "سيتم حذف هذا الامتحان المحفوظ وإجاباته نهائياً من هذه المادة."
+                    else "This saved exam and its answers will be permanently deleted from this subject."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteExamId = null
+                        onDeleteSavedExam?.invoke(examId)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("exam_delete_confirm_button")
+                ) {
+                    Text(if (isArabic) "حذف" else "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteExamId = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(if (isArabic) "إلغاء" else "Cancel")
+                }
+            }
+        )
     }
 }

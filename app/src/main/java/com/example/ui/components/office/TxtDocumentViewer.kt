@@ -148,12 +148,38 @@ internal fun TxtDocumentViewer(
     val inkColor = if (effectiveDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
     val gutterColor = if (effectiveDark) Color(0xFF64748B) else Color(0xFF94A3B8)
 
-    val lines = remember(rawText) { rawText.split('\n') }
-    val matchLineIndices = remember(lines, searchQuery) {
+    val lines by androidx.compose.runtime.produceState(
+        initialValue = if (rawText.length <= 80_000) rawText.split('\n') else emptyList(),
+        rawText
+    ) {
+        if (rawText.length <= 80_000) {
+            value = rawText.split('\n')
+        } else {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                rawText.split('\n')
+            }
+        }
+    }
+    val matchLineIndices by androidx.compose.runtime.produceState<List<Int>>(
+        initialValue = emptyList(),
+        lines,
+        searchQuery
+    ) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) emptyList()
-        else lines.mapIndexedNotNull { idx, line ->
-            if (line.contains(q, ignoreCase = true)) idx else null
+        if (q.isEmpty() || lines.isEmpty()) {
+            value = emptyList()
+            return@produceState
+        }
+        if (lines.size <= 2_000) {
+            value = lines.mapIndexedNotNull { idx, line ->
+                if (line.contains(q, ignoreCase = true)) idx else null
+            }
+        } else {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                lines.mapIndexedNotNull { idx, line ->
+                    if (line.contains(q, ignoreCase = true)) idx else null
+                }
+            }
         }
     }
 

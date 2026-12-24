@@ -1,5 +1,6 @@
 package com.example.domain.exam
 
+import com.example.data.local.PdfFileEntity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,9 +12,52 @@ enum class ExamQuestionDifficulty(val storageKey: String) {
     HARD("HARD")
 }
 
+enum class ExamDifficultyPreset(
+    val storageKey: String,
+    val arLabel: String,
+    val enLabel: String
+) {
+    MIXED("MIXED", "متنوع", "Mixed"),
+    EASY("EASY", "سهل", "Easy"),
+    MEDIUM("MEDIUM", "متوسط", "Medium"),
+    HARD("HARD", "صعب", "Hard");
+
+    companion object {
+        fun fromKey(raw: String?): ExamDifficultyPreset =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: MIXED
+    }
+}
+
 enum class ExamQuestionSelectionType(val storageKey: String) {
     SINGLE_CHOICE("SINGLE_CHOICE"),
     MULTI_CHOICE("MULTI_CHOICE")
+}
+
+enum class ExamGenerationStatus(val storageKey: String) {
+    IDLE("IDLE"),
+    GENERATING("GENERATING"),
+    PAUSED_RETRYABLE("PAUSED_RETRYABLE"),
+    COMPLETED("COMPLETED"),
+    PARTIAL_WARNING("PARTIAL_WARNING"),
+    SOURCE_MISSING("SOURCE_MISSING");
+
+    companion object {
+        fun fromKey(raw: String?): ExamGenerationStatus =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: IDLE
+    }
+}
+
+sealed class ExamSourceValidationResult {
+    data class Valid(
+        val resolvedScopeFileId: String?,
+        val sourceScopeLabel: String,
+        val isExplicitAllFiles: Boolean,
+        val matchedFiles: List<PdfFileEntity>
+    ) : ExamSourceValidationResult()
+
+    data class MissingSourceFile(val missingFileId: String) : ExamSourceValidationResult()
+    data class CrossSubjectMismatch(val foreignFileId: String, val expectedSubjectId: String) : ExamSourceValidationResult()
+    data object NoSourceFiles : ExamSourceValidationResult()
 }
 
 data class TopicExamAllocation(
@@ -27,17 +71,31 @@ data class InteractiveExamBlueprint(
     val scopeFileId: String?,
     val title: String,
     val totalTargetQuestions: Int,
-    val batchSize: Int = 10,
+    val batchSize: Int = BatchedInteractiveExamEngine.DEFAULT_BATCH_SIZE,
     val easyCount: Int,
     val mediumCount: Int,
     val hardCount: Int,
     val topicAllocations: List<TopicExamAllocation>,
     val coverageSufficient: Boolean,
     val coverageWarningAr: String = "",
-    val coverageWarningEn: String = ""
+    val coverageWarningEn: String = "",
+    // Phase 6 backward-compatible metadata fields (defaults preserve old JSON files)
+    val sourceScopeLabel: String = "",
+    val isExplicitAllFilesScope: Boolean = false,
+    val allowedQuestionTypes: List<String> = listOf("MCQ", "TRUE_FALSE"),
+    val difficultyPreset: String = ExamDifficultyPreset.MIXED.storageKey,
+    val generationStatus: String = ExamGenerationStatus.IDLE.storageKey,
+    val lastGenerationError: String = "",
+    val completedBatches: Int = 0
 ) {
     val totalBatches: Int
         get() = ((totalTargetQuestions + batchSize - 1) / batchSize.coerceAtLeast(1)).coerceAtLeast(1)
+
+    val parsedGenerationStatus: ExamGenerationStatus
+        get() = ExamGenerationStatus.fromKey(generationStatus)
+
+    val parsedDifficultyPreset: ExamDifficultyPreset
+        get() = ExamDifficultyPreset.fromKey(difficultyPreset)
 
     fun coverageWarning(isArabic: Boolean): String = if (isArabic) coverageWarningAr else coverageWarningEn
 }
@@ -53,7 +111,8 @@ data class InteractiveExamQuestion(
     val sourceFileName: String = "",
     val sourcePageNumber: Int? = null,
     val selectionType: ExamQuestionSelectionType = ExamQuestionSelectionType.SINGLE_CHOICE,
-    val difficulty: ExamQuestionDifficulty = ExamQuestionDifficulty.MEDIUM
+    val difficulty: ExamQuestionDifficulty = ExamQuestionDifficulty.MEDIUM,
+    val questionType: String = "MCQ"
 ) {
     val isValid: Boolean
         get() = questionText.isNotBlank() &&
@@ -79,15 +138,139 @@ data class InteractiveExamSession(
 }
 
 /**
- * Resumable, batch-based interactive exam engine supporting up to 100+ questions safely
- * (default batch size = 10) with explicit coverage-shortage reporting, deduplication,
- * validation, grading, weak-topic memory, and crash-safe local JSON persistence.
+ * Resumable, batch-based interactive exam engine supporting small and large exams (e.g., 5..150 questions)
+ * in persistent 20-question batches with multi-question pagination (5 per page), strict subject/file
+ * isolation, non-fabricated source citations, deduplication, retry safety, and atomic JSON persistence.
  */
 object BatchedInteractiveExamEngine {
 
-    const val DEFAULT_BATCH_SIZE = 10
+    const val DEFAULT_BATCH_SIZE = 20
+    const val SUB_BATCH_MAX_SIZE = 10
+    const val QUESTIONS_PER_PAGE = 5
     const val MAX_QUESTIONS = 150
-    private const val MIN_CHUNKS_PER_SUPPORTED_QUESTION_RATIO = 0.5 // At least ~1 substantive chunk per 2 questions
+    private const val MIN_CHUNKS_PER_SUPPORTED_QUESTION_RATIO = 0.5
+
+    val SUPPORTED_QUESTION_TYPES: List<String> = listOf("MCQ", "TRUE_FALSE")
+
+    /**
+     * Validates that the requested exam scope strictly belongs to [subjectId].
+     * Never silently broadens a single-file exam to All Files or allows foreign-subject files.
+     */
+    fun validateSourceScope(
+        subjectId: String,
+        scopeFileId: String?,
+        isExplicitAllFiles: Boolean,
+        subjectFiles: List<PdfFileEntity>,
+        allKnownFileSubjectMap: Map<String, String> = emptyMap()
+    ): ExamSourceValidationResult {
+        if (subjectId.isBlank()) return ExamSourceValidationResult.NoSourceFiles
+        val ownFiles = subjectFiles.filter { it.subjectId == subjectId }
+        if (isExplicitAllFiles) {
+            return if (ownFiles.isEmpty()) {
+                ExamSourceValidationResult.NoSourceFiles
+            } else {
+                ExamSourceValidationResult.Valid(
+                    resolvedScopeFileId = null,
+                    sourceScopeLabel = "All files (${ownFiles.size})",
+                    isExplicitAllFiles = true,
+                    matchedFiles = ownFiles
+                )
+            }
+        }
+        val targetId = scopeFileId?.trim().orEmpty()
+        if (targetId.isBlank()) {
+            return ExamSourceValidationResult.NoSourceFiles
+        }
+        val foreignOwner = allKnownFileSubjectMap[targetId]
+        if (foreignOwner != null && foreignOwner != subjectId) {
+            return ExamSourceValidationResult.CrossSubjectMismatch(
+                foreignFileId = targetId,
+                expectedSubjectId = subjectId
+            )
+        }
+        val matched = ownFiles.firstOrNull { it.id == targetId }
+            ?: return ExamSourceValidationResult.MissingSourceFile(targetId)
+        return ExamSourceValidationResult.Valid(
+            resolvedScopeFileId = matched.id,
+            sourceScopeLabel = matched.displayName,
+            isExplicitAllFiles = false,
+            matchedFiles = listOf(matched)
+        )
+    }
+
+    /**
+     * Strictly isolates exam library/history lists to a single subject.
+     */
+    fun filterSessionsForSubject(
+        sessions: List<InteractiveExamSession>,
+        subjectId: String
+    ): List<InteractiveExamSession> =
+        if (subjectId.isBlank()) emptyList()
+        else sessions.filter { it.blueprint.subjectId == subjectId }
+
+    /**
+     * Sanitizes a model-reported source reference against the exact `(fileName, pageNumber)` pairs
+     * actually supplied to Gemini for that generation batch. Never fabricates unverified page refs.
+     */
+    fun sanitizeQuestionSource(
+        reportedFileName: String,
+        reportedPageNumber: Int,
+        suppliedSources: List<Pair<String, Int>>
+    ): Pair<String, Int?> {
+        val cleanName = reportedFileName.trim()
+        if (cleanName.isBlank() || suppliedSources.isEmpty()) return "" to null
+        val exactMatch = suppliedSources.firstOrNull { (name, page) ->
+            name.trim().equals(cleanName, ignoreCase = true) && page == reportedPageNumber
+        }
+        if (exactMatch != null) return exactMatch.first to exactMatch.second
+        val fileOnlyMatch = suppliedSources.firstOrNull { (name, _) ->
+            name.trim().equals(cleanName, ignoreCase = true)
+        }
+        return if (fileOnlyMatch != null) fileOnlyMatch.first to null else "" to null
+    }
+
+    /**
+     * Determines whether an exam can be safely regenerated using its ORIGINAL subject and source scope.
+     */
+    fun canRegenerate(
+        session: InteractiveExamSession,
+        subjectFiles: List<PdfFileEntity>,
+        hasIndexedChunksForScope: Boolean
+    ): Boolean {
+        if (!hasIndexedChunksForScope) return false
+        val bp = session.blueprint
+        val validation = validateSourceScope(
+            subjectId = bp.subjectId,
+            scopeFileId = bp.scopeFileId,
+            isExplicitAllFiles = bp.isExplicitAllFilesScope || bp.scopeFileId.isNullOrBlank(),
+            subjectFiles = subjectFiles
+        )
+        return validation is ExamSourceValidationResult.Valid
+    }
+
+    fun pageCount(totalQuestions: Int, pageSize: Int = QUESTIONS_PER_PAGE): Int {
+        if (totalQuestions <= 0) return 0
+        val safeSize = pageSize.coerceAtLeast(1)
+        return (totalQuestions + safeSize - 1) / safeSize
+    }
+
+    fun pageForQuestionIndex(questionIndexZeroBased: Int, pageSize: Int = QUESTIONS_PER_PAGE): Int {
+        val safeSize = pageSize.coerceAtLeast(1)
+        return (questionIndexZeroBased.coerceAtLeast(0)) / safeSize
+    }
+
+    fun questionsForPage(
+        questions: List<InteractiveExamQuestion>,
+        pageIndex: Int,
+        pageSize: Int = QUESTIONS_PER_PAGE
+    ): List<InteractiveExamQuestion> {
+        if (questions.isEmpty()) return emptyList()
+        val safeSize = pageSize.coerceAtLeast(1)
+        val clampedPage = pageIndex.coerceIn(0, (pageCount(questions.size, safeSize) - 1).coerceAtLeast(0))
+        val from = clampedPage * safeSize
+        val to = (from + safeSize).coerceAtMost(questions.size)
+        return if (from < to) questions.subList(from, to) else emptyList()
+    }
 
     fun buildBlueprint(
         subjectId: String,
@@ -96,10 +279,16 @@ object BatchedInteractiveExamEngine {
         requestedQuestions: Int,
         topicTitles: List<String>,
         availableEvidenceChunkCount: Int,
-        batchSize: Int = DEFAULT_BATCH_SIZE
+        batchSize: Int = DEFAULT_BATCH_SIZE,
+        sourceScopeLabel: String = "",
+        isExplicitAllFilesScope: Boolean = scopeFileId.isNullOrBlank(),
+        allowedQuestionTypes: List<String> = SUPPORTED_QUESTION_TYPES,
+        difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED
     ): InteractiveExamBlueprint {
         val target = requestedQuestions.coerceIn(1, MAX_QUESTIONS)
         val safeBatch = batchSize.coerceIn(5, 25)
+        val cleanTypes = allowedQuestionTypes.filter { it in SUPPORTED_QUESTION_TYPES }
+            .ifEmpty { SUPPORTED_QUESTION_TYPES }
         val cleanTopics = topicTitles.map { it.trim() }.filter { it.isNotBlank() }.distinct()
             .ifEmpty { listOf("General Course Topics") }
 
@@ -114,12 +303,17 @@ object BatchedInteractiveExamEngine {
             "Indexed evidence ($availableEvidenceChunkCount chunks) may be insufficient for $target fully grounded questions; generation will notify instead of padding with unsupported items."
         } else ""
 
-        // Balanced 30% easy / 50% medium / 20% hard distribution
-        val easy = (target * 0.30).toInt()
-        val hard = (target * 0.20).toInt()
-        val medium = (target - easy - hard).coerceAtLeast(0)
+        val (easy, medium, hard) = when (difficultyPreset) {
+            ExamDifficultyPreset.EASY -> Triple(target, 0, 0)
+            ExamDifficultyPreset.MEDIUM -> Triple(0, target, 0)
+            ExamDifficultyPreset.HARD -> Triple(0, 0, target)
+            ExamDifficultyPreset.MIXED -> {
+                val e = (target * 0.30).toInt()
+                val h = (target * 0.20).toInt()
+                Triple(e, (target - e - h).coerceAtLeast(0), h)
+            }
+        }
 
-        // Even distribution across topics
         val base = target / cleanTopics.size
         var remainder = target % cleanTopics.size
         val allocations = cleanTopics.map { topic ->
@@ -140,14 +334,48 @@ object BatchedInteractiveExamEngine {
             topicAllocations = allocations,
             coverageSufficient = sufficient,
             coverageWarningAr = warningAr,
-            coverageWarningEn = warningEn
+            coverageWarningEn = warningEn,
+            sourceScopeLabel = sourceScopeLabel,
+            isExplicitAllFilesScope = isExplicitAllFilesScope,
+            allowedQuestionTypes = cleanTypes,
+            difficultyPreset = difficultyPreset.storageKey,
+            generationStatus = ExamGenerationStatus.IDLE.storageKey
         )
     }
 
     /**
-     * Returns the inclusive 1-based range for the next batch to generate (e.g., 1..10, 11..20).
-     * Returns null once target question count is reached.
+     * Builds a fresh regeneration blueprint strictly preserving the original exam's
+     * subject ID, source file/scope, question count, question types, and difficulty preset.
      */
+    fun buildRegenerateBlueprint(
+        previous: InteractiveExamSession,
+        subjectFiles: List<PdfFileEntity>,
+        availableEvidenceChunkCount: Int,
+        topicTitles: List<String>
+    ): InteractiveExamBlueprint? {
+        val prev = previous.blueprint
+        val validation = validateSourceScope(
+            subjectId = prev.subjectId,
+            scopeFileId = prev.scopeFileId,
+            isExplicitAllFiles = prev.isExplicitAllFilesScope || prev.scopeFileId.isNullOrBlank(),
+            subjectFiles = subjectFiles
+        )
+        if (validation !is ExamSourceValidationResult.Valid) return null
+        return buildBlueprint(
+            subjectId = prev.subjectId,
+            scopeFileId = validation.resolvedScopeFileId,
+            title = prev.title,
+            requestedQuestions = prev.totalTargetQuestions,
+            topicTitles = topicTitles,
+            availableEvidenceChunkCount = availableEvidenceChunkCount,
+            batchSize = prev.batchSize,
+            sourceScopeLabel = prev.sourceScopeLabel.ifBlank { validation.sourceScopeLabel },
+            isExplicitAllFilesScope = validation.isExplicitAllFiles,
+            allowedQuestionTypes = prev.allowedQuestionTypes,
+            difficultyPreset = prev.parsedDifficultyPreset
+        )
+    }
+
     fun nextBatchRange(session: InteractiveExamSession): IntRange? {
         val current = session.questions.size
         val target = session.blueprint.totalTargetQuestions
@@ -157,10 +385,6 @@ object BatchedInteractiveExamEngine {
         return start..end
     }
 
-    /**
-     * Validates incoming batch questions and removes exact/normalized duplicates against existing questions.
-     * Re-indexes accepted questions sequentially from `existing.size + 1`.
-     */
     fun deduplicateAndValidateBatch(
         existing: List<InteractiveExamQuestion>,
         incoming: List<InteractiveExamQuestion>,
@@ -188,8 +412,19 @@ object BatchedInteractiveExamEngine {
             incoming = incoming,
             maxTotal = session.blueprint.totalTargetQuestions
         )
+        val merged = session.questions + accepted
+        val isComplete = merged.size >= session.blueprint.totalTargetQuestions
+        val newStatus = if (isComplete) ExamGenerationStatus.COMPLETED else session.blueprint.parsedGenerationStatus
+        val completedBatches = if (accepted.isNotEmpty()) {
+            (merged.size + session.blueprint.batchSize - 1) / session.blueprint.batchSize.coerceAtLeast(1)
+        } else session.blueprint.completedBatches
         return session.copy(
-            questions = session.questions + accepted,
+            blueprint = session.blueprint.copy(
+                generationStatus = newStatus.storageKey,
+                completedBatches = completedBatches,
+                lastGenerationError = if (accepted.isNotEmpty()) "" else session.blueprint.lastGenerationError
+            ),
+            questions = merged,
             updatedAtMillis = System.currentTimeMillis()
         )
     }
@@ -256,6 +491,13 @@ object BatchedInteractiveExamEngine {
                 put("coverageSufficient", bp.coverageSufficient)
                 put("coverageWarningAr", bp.coverageWarningAr)
                 put("coverageWarningEn", bp.coverageWarningEn)
+                put("sourceScopeLabel", bp.sourceScopeLabel)
+                put("isExplicitAllFilesScope", bp.isExplicitAllFilesScope)
+                put("allowedQuestionTypes", JSONArray(bp.allowedQuestionTypes))
+                put("difficultyPreset", bp.difficultyPreset)
+                put("generationStatus", bp.generationStatus)
+                put("lastGenerationError", bp.lastGenerationError)
+                put("completedBatches", bp.completedBatches)
                 put("topicAllocations", JSONArray().apply {
                     bp.topicAllocations.forEach { alloc ->
                         put(JSONObject().apply {
@@ -279,6 +521,7 @@ object BatchedInteractiveExamEngine {
                         if (q.sourcePageNumber != null) put("sourcePageNumber", q.sourcePageNumber)
                         put("selectionType", q.selectionType.storageKey)
                         put("difficulty", q.difficulty.storageKey)
+                        put("questionType", q.questionType)
                     })
                 }
             })
@@ -308,10 +551,15 @@ object BatchedInteractiveExamEngine {
             TopicExamAllocation(o.getString("topicTitle"), o.getInt("targetCount"))
         }
         val scopeRaw = bpObj.opt("scopeFileId")
+        val resolvedScopeId = if (scopeRaw == null || scopeRaw == JSONObject.NULL) null else scopeRaw.toString()
+        val typesArr = bpObj.optJSONArray("allowedQuestionTypes")
+        val allowedTypes = if (typesArr != null && typesArr.length() > 0) {
+            (0 until typesArr.length()).mapNotNull { i -> typesArr.optString(i).takeIf { it.isNotBlank() } }
+        } else SUPPORTED_QUESTION_TYPES
         val blueprint = InteractiveExamBlueprint(
             examId = bpObj.getString("examId"),
             subjectId = bpObj.getString("subjectId"),
-            scopeFileId = if (scopeRaw == null || scopeRaw == JSONObject.NULL) null else scopeRaw.toString(),
+            scopeFileId = resolvedScopeId,
             title = bpObj.getString("title"),
             totalTargetQuestions = bpObj.getInt("totalTargetQuestions"),
             batchSize = bpObj.optInt("batchSize", DEFAULT_BATCH_SIZE),
@@ -321,7 +569,14 @@ object BatchedInteractiveExamEngine {
             topicAllocations = allocs,
             coverageSufficient = bpObj.optBoolean("coverageSufficient", true),
             coverageWarningAr = bpObj.optString("coverageWarningAr", ""),
-            coverageWarningEn = bpObj.optString("coverageWarningEn", "")
+            coverageWarningEn = bpObj.optString("coverageWarningEn", ""),
+            sourceScopeLabel = bpObj.optString("sourceScopeLabel", ""),
+            isExplicitAllFilesScope = bpObj.optBoolean("isExplicitAllFilesScope", resolvedScopeId.isNullOrBlank()),
+            allowedQuestionTypes = allowedTypes,
+            difficultyPreset = bpObj.optString("difficultyPreset", ExamDifficultyPreset.MIXED.storageKey),
+            generationStatus = bpObj.optString("generationStatus", ExamGenerationStatus.IDLE.storageKey),
+            lastGenerationError = bpObj.optString("lastGenerationError", ""),
+            completedBatches = bpObj.optInt("completedBatches", 0)
         )
         val qArr = root.optJSONArray("questions") ?: JSONArray()
         val questions = (0 until qArr.length()).map { i ->
@@ -337,13 +592,14 @@ object BatchedInteractiveExamEngine {
                 correctOptionIndices = (0 until corrArr.length()).map { corrArr.getInt(it) }.toSet(),
                 explanation = o.optString("explanation", ""),
                 sourceFileName = o.optString("sourceFileName", ""),
-                sourcePageNumber = if (o.has("sourcePageNumber")) o.getInt("sourcePageNumber") else null,
+                sourcePageNumber = if (o.has("sourcePageNumber") && !o.isNull("sourcePageNumber")) o.getInt("sourcePageNumber") else null,
                 selectionType = ExamQuestionSelectionType.entries.firstOrNull {
                     it.storageKey == o.optString("selectionType")
                 } ?: ExamQuestionSelectionType.SINGLE_CHOICE,
                 difficulty = ExamQuestionDifficulty.entries.firstOrNull {
                     it.storageKey == o.optString("difficulty")
-                } ?: ExamQuestionDifficulty.MEDIUM
+                } ?: ExamQuestionDifficulty.MEDIUM,
+                questionType = o.optString("questionType", "MCQ").ifBlank { "MCQ" }
             )
         }
         val ansObj = root.optJSONObject("answers") ?: JSONObject()
@@ -372,13 +628,29 @@ object BatchedInteractiveExamEngine {
         )
     }
 
+    /**
+     * Atomically writes the exam session JSON via a temp file + rename so interruption or
+     * process termination mid-write never corrupts already-saved questions or answers.
+     */
     fun saveSessionToFile(baseDir: File, session: InteractiveExamSession): File {
         val dir = File(baseDir, "interactive_exams").apply { mkdirs() }
-        val file = File(dir, "${session.blueprint.examId}.json")
-        file.writeText(toJson(session))
-        return file
+        val target = File(dir, "${session.blueprint.examId}.json")
+        val tmp = File(dir, "${session.blueprint.examId}.json.tmp")
+        tmp.writeText(toJson(session))
+        if (!tmp.renameTo(target)) {
+            target.writeText(tmp.readText())
+            runCatching { tmp.delete() }
+        }
+        return target
     }
 
     fun loadSessionFromFile(file: File): InteractiveExamSession? =
         if (file.exists()) runCatching { fromJson(file.readText()) }.getOrNull() else null
+
+    fun deleteSessionFromFile(baseDir: File, examId: String): Boolean {
+        val safeId = examId.trim()
+        if (safeId.isBlank() || safeId.contains("/") || safeId.contains("..")) return false
+        val file = File(File(baseDir, "interactive_exams"), "$safeId.json")
+        return !file.exists() || file.delete()
+    }
 }

@@ -93,23 +93,40 @@ internal fun ImageAndScanViewer(
         return
     }
 
-    var zoomScale by remember(file.absolutePath) { mutableFloatStateOf(1f) }
-    var panOffset by remember(file.absolutePath) { mutableStateOf(Offset.Zero) }
-    var rotationDeg by remember(file.absolutePath) { mutableIntStateOf(0) }
-    var scanFilter by remember(file.absolutePath) { mutableStateOf(ScanEnhancementFilter.ORIGINAL) }
+    val fileMod = file.lastModified()
+    val fileLen = file.length()
+    var zoomScale by remember(file.absolutePath, fileMod, fileLen) { mutableFloatStateOf(1f) }
+    var panOffset by remember(file.absolutePath, fileMod, fileLen) { mutableStateOf(Offset.Zero) }
+    var rotationDeg by remember(file.absolutePath, fileMod, fileLen) { mutableIntStateOf(0) }
+    var scanFilter by remember(file.absolutePath, fileMod, fileLen) { mutableStateOf(ScanEnhancementFilter.ORIGINAL) }
 
-    val targetDecodeMaxPx = if (zoomScale >= 1.55f) 4096 else 2048
-    val nativeDimensions by produceState<Pair<Int, Int>?>(initialValue = null, file.absolutePath, file.lastModified()) {
+    val desiredDecodeMaxPx = if (zoomScale >= 1.55f) 4096 else 2048
+    val nativeDimensions by produceState<Pair<Int, Int>?>(
+        initialValue = null,
+        file.absolutePath,
+        fileMod,
+        fileLen
+    ) {
         value = MultiFormatDocumentExtractor.readImageMetadata(file)
     }
+    val nativeMaxDim = nativeDimensions?.let { maxOf(it.first, it.second) } ?: Int.MAX_VALUE
+    val targetDecodeMaxPx = minOf(desiredDecodeMaxPx, nativeMaxDim.coerceAtLeast(1))
 
-    var lastStableBitmap by remember(file.absolutePath, file.lastModified()) { mutableStateOf<Bitmap?>(null) }
+    var lastStableBitmap by remember(file.absolutePath, fileMod, fileLen) { mutableStateOf<Bitmap?>(null) }
+    var lastDecodedCap by remember(file.absolutePath, fileMod, fileLen) { mutableIntStateOf(0) }
     val decodedBitmap by produceState<Bitmap?>(
         initialValue = lastStableBitmap,
         file.absolutePath,
-        file.lastModified(),
+        fileMod,
+        fileLen,
         targetDecodeMaxPx
     ) {
+        // Skip wasteful re-decode if we already decoded at or above the effective target cap
+        val existing = lastStableBitmap
+        if (existing != null && !existing.isRecycled && lastDecodedCap >= targetDecodeMaxPx) {
+            value = existing
+            return@produceState
+        }
         val loaded = MultiFormatDocumentExtractor.decodeImageForViewing(
             file = file,
             maxDimensionPx = targetDecodeMaxPx,
@@ -117,6 +134,7 @@ internal fun ImageAndScanViewer(
         )
         if (loaded != null) {
             lastStableBitmap = loaded
+            lastDecodedCap = targetDecodeMaxPx
             value = loaded
         }
     }

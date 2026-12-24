@@ -65,19 +65,19 @@ fun HomeAcademicGreetingHeader(
     }
     val contextualLine = when {
         subjectCount == 0 -> if (isAr) {
-            "أنشئ مادتك الأولى وأضف ملفاتك لبدء الدراسة."
+            "أنشئ مادتك الأولى للبدء."
         } else {
-            "Create your first subject and import study materials to begin."
+            "Create your first subject to begin."
         }
         dueFlashcardsCount > 0 -> if (isAr) {
-            "لديك $dueFlashcardsCount بطاقة مراجعة مستحقة اليوم."
+            "$dueFlashcardsCount بطاقة مستحقة اليوم."
         } else {
-            "You have $dueFlashcardsCount flashcards due for review today."
+            "$dueFlashcardsCount flashcards due today."
         }
         else -> if (isAr) {
-            "اختر مادة أو مستنداً للمتابعة من حيث توقفت."
+            "تابع من حيث توقفت."
         } else {
-            "Pick up where you left off or explore a new topic."
+            "Pick up where you left off."
         }
     }
 

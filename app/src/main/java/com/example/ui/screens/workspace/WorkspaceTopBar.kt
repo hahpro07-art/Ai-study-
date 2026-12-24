@@ -1,6 +1,5 @@
 package com.example.ui.screens.workspace
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,20 +9,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.WbSunny
@@ -48,9 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
-import com.example.data.ai.AiUsageStats
-import com.example.data.ai.GeminiModelOption
-import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.PdfFileEntity
 import com.example.ui.components.CreationPlusDropdownMenu
 import com.example.ui.components.WorkspaceSplitDisplayMode
@@ -58,9 +49,9 @@ import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 
 /**
- * Compact single-row header used ONLY on portrait phones inside the Study / Tutor / Knowledge tabs
- * (since PdfViewerTopBar owns navigation when the PDF Document tab is active, and tablets merge
- * all chrome directly into the PDF and AI pane headers).
+ * Compact single-row header used ONLY on compact screens inside the Tutor / Exams / Knowledge tabs
+ * (since PdfViewerTopBar owns navigation when the Document tab is active, and wide layouts merge
+ * controls directly into the document and AI pane headers).
  */
 @Composable
 fun WorkspacePhoneAssistantHeader(
@@ -69,13 +60,8 @@ fun WorkspacePhoneAssistantHeader(
     pdfFiles: List<PdfFileEntity>,
     language: AppLanguage,
     keepScreenOn: Boolean,
-    hasActiveAiMemory: Boolean,
-    selectedModel: GeminiModelOption,
-    aiUsageStats: AiUsageStats,
-    backgroundTasks: List<BackgroundTaskEntity>,
     onBack: () -> Unit,
     onToggleFilesDrawer: () -> Unit,
-    onOpenTaskCenter: () -> Unit,
     onCreateQuickNote: () -> Unit,
     onOpenWhiteboardCreator: () -> Unit,
     onOpenNotebookCreator: () -> Unit,
@@ -85,9 +71,7 @@ fun WorkspacePhoneAssistantHeader(
     isExportingAnnotatedPdf: Boolean = false,
     onExportAnnotatedPdf: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
-    onOpenBatchedExam: () -> Unit,
-    onOpenAiMemory: () -> Unit,
-    onOpenAiEngine: () -> Unit
+    onOpenBatchedExam: (() -> Unit)? = null
 ) {
     val isAr = language == AppLanguage.AR
     var showCreateMenu by remember { mutableStateOf(false) }
@@ -135,14 +119,19 @@ fun WorkspacePhoneAssistantHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val subtitle = remember(selectedPdf?.id, selectedPdf?.displayName, pdfFiles.size) {
+                    val subtitle = remember(selectedPdf?.id, selectedPdf?.displayName, selectedPdf?.pageCount, pdfFiles.size, isAr) {
                         when {
                             selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else "Open or import a file"
-                            pdfFiles.size > 1 -> {
-                                val idx = (pdfFiles.indexOfFirst { it.id == selectedPdf.id }.takeIf { it >= 0 } ?: 0) + 1
-                                "${selectedPdf.displayName} ($idx/${pdfFiles.size})"
+                            else -> {
+                                val pages = selectedPdf.pageCount.coerceAtLeast(1)
+                                val pageSuffix = if (isAr) "$pages ص" else "$pages p"
+                                if (pdfFiles.size > 1) {
+                                    val idx = (pdfFiles.indexOfFirst { it.id == selectedPdf.id }.takeIf { it >= 0 } ?: 0) + 1
+                                    "${selectedPdf.displayName} · $pageSuffix ($idx/${pdfFiles.size})"
+                                } else {
+                                    "${selectedPdf.displayName} · $pageSuffix"
+                                }
                             }
-                            else -> selectedPdf.displayName
                         }
                     }
                     Text(
@@ -161,8 +150,6 @@ fun WorkspacePhoneAssistantHeader(
                     )
                 }
             }
-
-            val hasTaskBadge = backgroundTasks.any { it.isActive || !it.isDismissedFromBanner }
 
             Box {
                 IconButton(
@@ -210,18 +197,6 @@ fun WorkspacePhoneAssistantHeader(
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
-                        if (hasTaskBadge || hasActiveAiMemory) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (hasTaskBadge) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.secondary
-                                    )
-                            )
-                        }
                     }
                 }
 
@@ -230,23 +205,15 @@ fun WorkspacePhoneAssistantHeader(
                     isArabic = isAr,
                     isWideWorkspace = false,
                     keepScreenOn = keepScreenOn,
-                    hasActiveAiMemory = hasActiveAiMemory,
-                    selectedModel = selectedModel,
-                    aiUsageStats = aiUsageStats,
                     splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
                     splitRatio = 0.56f,
-                    backgroundTasksCount = backgroundTasks.size,
                     isExportingAnnotatedPdf = isExportingAnnotatedPdf,
                     showFilesActionInMenu = false,
                     onDismiss = { showOverflowMenu = false },
                     onToggleFilesDrawer = onToggleFilesDrawer,
-                    onOpenTaskCenter = onOpenTaskCenter,
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onSelectSplitMode = { _, _ -> },
-                    onOpenBatchedExam = onOpenBatchedExam,
-                    onExportAnnotatedPdf = onExportAnnotatedPdf,
-                    onOpenAiMemory = onOpenAiMemory,
-                    onOpenAiEngine = onOpenAiEngine
+                    onExportAnnotatedPdf = onExportAnnotatedPdf
                 )
             }
         }
@@ -260,23 +227,16 @@ fun WorkspaceActionMenu(
     isArabic: Boolean,
     isWideWorkspace: Boolean,
     keepScreenOn: Boolean,
-    hasActiveAiMemory: Boolean,
-    selectedModel: GeminiModelOption,
-    aiUsageStats: AiUsageStats,
     splitDisplayMode: WorkspaceSplitDisplayMode,
     splitRatio: Float,
-    backgroundTasksCount: Int = 0,
     isExportingAnnotatedPdf: Boolean = false,
     showFilesActionInMenu: Boolean = true,
     onDismiss: () -> Unit,
     onToggleFilesDrawer: (() -> Unit)? = null,
-    onOpenTaskCenter: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
     onSelectSplitMode: (WorkspaceSplitDisplayMode, Float?) -> Unit,
-    onOpenBatchedExam: () -> Unit,
-    onExportAnnotatedPdf: (() -> Unit)? = null,
-    onOpenAiMemory: () -> Unit,
-    onOpenAiEngine: () -> Unit
+    onOpenBatchedExam: (() -> Unit)? = null,
+    onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -338,7 +298,6 @@ fun WorkspaceActionMenu(
             HorizontalDivider()
         }
 
-        // Group 2: Document & Tasks
         if (showFilesActionInMenu && onToggleFilesDrawer != null) {
             DropdownMenuItem(
                 text = {
@@ -379,46 +338,7 @@ fun WorkspaceActionMenu(
             )
         }
 
-        if (onOpenTaskCenter != null) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (backgroundTasksCount > 0) {
-                            if (isArabic) "مركز المهام الخلفية ($backgroundTasksCount)" else "Background Tasks ($backgroundTasksCount)"
-                        } else {
-                            if (isArabic) "مركز المهام الخلفية" else "Background Tasks"
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onOpenTaskCenter()
-                }
-            )
-        }
-
         HorizontalDivider()
-
-        // Group 3: Study & Display Controls (restored previously unwired actions)
-        DropdownMenuItem(
-            text = {
-                Text(if (isArabic) "اختبار شامل متدرّج" else "Interactive Batched Exam")
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Quiz,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            onClick = {
-                onDismiss()
-                onOpenBatchedExam()
-            },
-            modifier = Modifier.testTag("workspace_menu_batched_exam_button")
-        )
 
         DropdownMenuItem(
             text = {
@@ -443,53 +363,6 @@ fun WorkspaceActionMenu(
                 onToggleKeepScreenOn()
             },
             modifier = Modifier.testTag("workspace_menu_keep_screen_on_button")
-        )
-
-        HorizontalDivider()
-
-        // Group 4: AI Memory & Engine
-
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (hasActiveAiMemory) {
-                        if (isArabic) "ذاكرة وتعليمات AI (مفعّلة ●)" else "AI Memory (Active ●)"
-                    } else {
-                        if (isArabic) "ذاكرة وتعليمات AI" else "AI Memory & Instructions"
-                    }
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Psychology,
-                    contentDescription = null,
-                    tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            onClick = {
-                onDismiss()
-                onOpenAiMemory()
-            },
-            modifier = Modifier.testTag("top_bar_ai_memory_button")
-        )
-
-        DropdownMenuItem(
-            text = {
-                Column {
-                    Text(if (isArabic) "محرك الذكاء الاصطناعي والاستهلاك" else "AI Engine & Usage")
-                    Text(
-                        text = "${selectedModel.shortLabel} • ${aiUsageStats.totalRequests}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-            },
-            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            onClick = {
-                onDismiss()
-                onOpenAiEngine()
-            }
         )
     }
 }

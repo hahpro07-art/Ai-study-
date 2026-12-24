@@ -614,7 +614,8 @@ fun PdfAnnotationToolbar(
                         setSettingsExpanded(false)
                         onOpenStylusSettings()
                     },
-                    onDismiss = { setSettingsExpanded(false) }
+                    onDismiss = { setSettingsExpanded(false) },
+                    language = language
                 )
             }
 

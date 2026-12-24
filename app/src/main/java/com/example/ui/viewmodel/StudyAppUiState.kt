@@ -207,7 +207,8 @@ data class WorkspaceUiState(
     val renderedBitmap: Bitmap? = null,
     val isRenderingPage: Boolean = false,
     val currentPageEntity: PdfPageEntity? = null,
-    val scopeFileId: String? = null, // null = Unified All Files, non-null = specific file
+    val scopeFileId: String? = null, // null when explicit All Files or when no file exists
+    val isExplicitAllFilesScope: Boolean = false, // Only true after explicit user opt-in to All Files
     val selectedSnippet: String = "",
     val activeStudyMode: StudyMode = StudyMode.EXPLAIN,
     val streamingStudyText: String? = null,

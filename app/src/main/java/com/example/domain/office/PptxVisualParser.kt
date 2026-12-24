@@ -3,7 +3,10 @@ package com.example.domain.office
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -22,26 +25,42 @@ object PptxVisualParser {
 
     private const val MAX_IMAGE_DIM_PX = 2400
     private const val MAX_MEDIA_BYTES = 24 * 1024 * 1024
+    private const val MAX_CUMULATIVE_MEDIA_BYTES = 28L * 1024L * 1024L
     private const val MAX_SLIDES = 250
+    private val parseMediaBudgetUsed = ThreadLocal.withInitial { LongArray(1) }
+    private val parseDownscaledMedia = ThreadLocal.withInitial { BooleanArray(1) }
 
-    suspend fun parse(file: File): PptxPresentation = withContext(Dispatchers.IO) {
+    suspend fun parse(file: File, useCache: Boolean = true): PptxPresentation = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!file.exists() || file.length() < 20L) {
+            OfficeDocumentCache.invalidateFile(file)
             return@withContext PptxPresentation(warningMessage = "Presentation file is missing or empty.")
         }
+        if (useCache) {
+            OfficeDocumentCache.getPptx(file)?.let { return@withContext it }
+        }
+        val startNs = System.nanoTime()
+        parseMediaBudgetUsed.get()?.set(0, 0L)
+        parseDownscaledMedia.get()?.set(0, false)
         try {
-            ZipFile(file).use { zip ->
+            val result = ZipFile(file).use { zip ->
                 val (slideW, slideH) = parseSlideSize(zip)
                 val theme = parseThemePalette(zip)
-                val orderedSlidePaths = resolveOrderedSlidePaths(zip).take(MAX_SLIDES)
+                val allSlidePaths = resolveOrderedSlidePaths(zip)
+                val truncatedSlides = allSlidePaths.size > MAX_SLIDES
+                val orderedSlidePaths = allSlidePaths.take(MAX_SLIDES)
                 val bitmapCache = HashMap<String, Bitmap>()
+                val unsupported = linkedSetOf<String>()
 
                 val slides = orderedSlidePaths.mapIndexed { idx, slidePath ->
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     val relsPath = slidePath.replace(
                         Regex("^ppt/slides/([^/]+)$"),
                         "ppt/slides/_rels/$1.rels"
                     )
                     val rels = parseRelationships(zip, relsPath)
                     val slideXml = readEntryText(zip, slidePath) ?: ""
+                    collectUnsupportedSlideFeatures(slideXml, unsupported)
                     val notesPath = rels.values.firstOrNull { it.contains("notesSlides/") }
                         ?.let { normalizeZipPath("ppt/slides", it) }
                     val notesText = notesPath?.let { parseNotesText(readEntryText(zip, it)) }.orEmpty()
@@ -88,14 +107,52 @@ object PptxVisualParser {
                     )
                 }
 
+                if (truncatedSlides) {
+                    unsupported.add("slides beyond $MAX_SLIDES omitted")
+                }
+                if (parseDownscaledMedia.get()?.get(0) == true) {
+                    unsupported.add("large images scaled for memory safety")
+                }
+                val warning = if (unsupported.isNotEmpty()) {
+                    "Partial preview: ${unsupported.joinToString(", ")}."
+                } else null
+
                 PptxPresentation(
                     slideWidthEmu = slideW,
                     slideHeightEmu = slideH,
-                    slides = slides
+                    slides = slides,
+                    warningMessage = warning
                 )
             }
+            if (useCache && result.slides.isNotEmpty()) {
+                OfficeDocumentCache.putPptx(file, result)
+            }
+            com.example.core.PerformanceMonitor.recordCategoryMs(
+                "office_parse_pptx",
+                (System.nanoTime() - startNs) / 1_000_000L,
+                slowThresholdMs = 500L
+            )
+            result
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
+            OfficeDocumentCache.invalidateFile(file)
             PptxPresentation(warningMessage = e.message ?: "Unable to parse PPTX file.")
+        } finally {
+            parseMediaBudgetUsed.remove()
+            parseDownscaledMedia.remove()
+        }
+    }
+
+    private fun collectUnsupportedSlideFeatures(slideXml: String, target: MutableSet<String>) {
+        if (slideXml.contains("dgm:", ignoreCase = true) || slideXml.contains("diagram", ignoreCase = true)) {
+            target.add("SmartArt diagrams")
+        }
+        if (slideXml.contains("videoFile", ignoreCase = true) || slideXml.contains("audioFile", ignoreCase = true)) {
+            target.add("embedded audio/video")
+        }
+        if (slideXml.contains("oleObj", ignoreCase = true)) {
+            target.add("embedded OLE objects")
         }
     }
 
@@ -990,9 +1047,19 @@ object PptxVisualParser {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val budgetArr = parseMediaBudgetUsed.get() ?: LongArray(1)
+            val usedBytes = budgetArr[0]
+            val targetCap = when {
+                usedBytes >= MAX_CUMULATIVE_MEDIA_BYTES -> 960
+                usedBytes >= (MAX_CUMULATIVE_MEDIA_BYTES * 2L) / 3L -> 1440
+                else -> MAX_IMAGE_DIM_PX
+            }
             var sample = 1
-            while (bounds.outWidth / sample > MAX_IMAGE_DIM_PX || bounds.outHeight / sample > MAX_IMAGE_DIM_PX) {
+            while (bounds.outWidth / sample > targetCap || bounds.outHeight / sample > targetCap) {
                 sample *= 2
+            }
+            if (targetCap < MAX_IMAGE_DIM_PX && (bounds.outWidth > targetCap || bounds.outHeight > targetCap)) {
+                parseDownscaledMedia.get()?.set(0, true)
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
@@ -1001,10 +1068,18 @@ object PptxVisualParser {
             val bmp = try {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             } catch (_: OutOfMemoryError) {
+                parseDownscaledMedia.get()?.set(0, true)
                 opts.inSampleSize = (sample * 2).coerceAtLeast(2)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
-            if (bmp != null) cache[entryPath] = bmp
+            if (bmp != null) {
+                val estBytes = runCatching { bmp.allocationByteCount.toLong() }
+                    .getOrDefault(0L)
+                    .takeIf { it > 0L }
+                    ?: (bmp.width.toLong() * bmp.height.toLong() * 4L)
+                budgetArr[0] = usedBytes + estBytes
+                cache[entryPath] = bmp
+            }
             bmp
         }.getOrNull()
     }

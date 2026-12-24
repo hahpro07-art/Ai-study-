@@ -39,40 +39,82 @@ class PdfRenderCache(
         }
     }
 
-    fun get(fileKey: String, pageIndexZeroBased: Int, bucketWidthPx: Int): Bitmap? {
+    fun get(fileKey: String, pageIndexZeroBased: Int, bucketWidthPx: Int): Bitmap? =
+        getExact(fileKey, pageIndexZeroBased, bucketWidthPx, recordStats = true)
+
+    fun getExact(
+        fileKey: String,
+        pageIndexZeroBased: Int,
+        bucketWidthPx: Int,
+        recordStats: Boolean = true
+    ): Bitmap? {
         val key = buildKey(fileKey, pageIndexZeroBased, bucketWidthPx)
         synchronized(lock) {
             val entry = lruMap[key]
             if (entry == null) {
-                PerformanceMonitor.recordPdfCacheMiss()
+                if (recordStats) PerformanceMonitor.recordPdfCacheMiss()
                 return null
             }
             if (isBitmapRecycledSafely(entry.bitmap)) {
                 lruMap.remove(key)
                 currentBytes = (currentBytes - entry.sizeBytes).coerceAtLeast(0L)
-                PerformanceMonitor.recordPdfCacheMiss()
+                if (recordStats) PerformanceMonitor.recordPdfCacheMiss()
                 return null
             }
-            PerformanceMonitor.recordPdfCacheHit()
+            if (recordStats) PerformanceMonitor.recordPdfCacheHit()
             return entry.bitmap
         }
     }
 
     /**
-     * Returns the best available cached bitmap for `(fileKey, pageIndexZeroBased)` even if rendered
-     * at a different zoom resolution bucket, allowing instant zero-flicker display while a higher-res
-     * bucket renders in the background.
+     * Returns the best available cached bitmap for `(fileKey, pageIndexZeroBased)` without
+     * double-quantizing [preferredWidthPx].
+     *
+     * Quality priority:
+     * 1. Exact bucket match.
+     * 2. Smallest cached bitmap whose width is `>= preferredWidthPx` (preserves sharpness).
+     * 3. Largest cached bitmap whose width is `< preferredWidthPx` (zero-flicker preview while
+     *    the caller re-renders the exact target bucket).
      */
     fun getBestAvailable(fileKey: String, pageIndexZeroBased: Int, preferredWidthPx: Int): Bitmap? {
-        val exact = get(fileKey, pageIndexZeroBased, quantizeTargetWidthPx(preferredWidthPx, 1f))
-        if (exact != null) return exact
+        val targetWidth = preferredWidthPx.coerceAtLeast(1)
+        val exactKey = buildKey(fileKey, pageIndexZeroBased, targetWidth)
         val prefix = "$fileKey#$pageIndexZeroBased#"
         synchronized(lock) {
-            val candidates = lruMap.values.filter {
-                it.key.startsWith(prefix) && !isBitmapRecycledSafely(it.bitmap)
+            val exact = lruMap[exactKey]
+            if (exact != null && !isBitmapRecycledSafely(exact.bitmap)) {
+                PerformanceMonitor.recordPdfCacheHit()
+                return exact.bitmap
             }
-            if (candidates.isEmpty()) return null
-            return candidates.minByOrNull { kotlin.math.abs(it.widthPx - preferredWidthPx) }?.bitmap
+            if (exact != null) {
+                lruMap.remove(exactKey)
+                currentBytes = (currentBytes - exact.sizeBytes).coerceAtLeast(0L)
+            }
+            val candidates = ArrayList<CacheEntry>(4)
+            val staleKeys = ArrayList<String>(2)
+            for ((k, entry) in lruMap) {
+                if (!k.startsWith(prefix)) continue
+                if (isBitmapRecycledSafely(entry.bitmap)) {
+                    staleKeys.add(k)
+                } else {
+                    candidates.add(entry)
+                }
+            }
+            for (stale in staleKeys) {
+                lruMap.remove(stale)?.let { currentBytes = (currentBytes - it.sizeBytes).coerceAtLeast(0L) }
+            }
+            if (candidates.isEmpty()) {
+                PerformanceMonitor.recordPdfCacheMiss()
+                return null
+            }
+            val sharper = candidates.filter { it.widthPx >= targetWidth }.minByOrNull { it.widthPx }
+            val chosen = sharper ?: candidates.maxByOrNull { it.widthPx }
+            if (chosen != null) {
+                PerformanceMonitor.recordPdfCacheHit()
+            } else {
+                PerformanceMonitor.recordPdfCacheMiss()
+            }
+            return chosen?.bitmap
         }
     }
 
@@ -105,12 +147,13 @@ class PdfRenderCache(
     }
 
     fun invalidateFile(fileKey: String) {
-        val prefix = "$fileKey#"
+        val exactPrefix = "$fileKey#"
+        val versionedPrefix = "$fileKey@"
         synchronized(lock) {
             val iter = lruMap.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next().value
-                if (entry.key.startsWith(prefix)) {
+                if (entry.key.startsWith(exactPrefix) || entry.key.startsWith(versionedPrefix)) {
                     iter.remove()
                     currentBytes = (currentBytes - entry.sizeBytes).coerceAtLeast(0L)
                 }

@@ -15,9 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +37,8 @@ import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 
 /**
- * Compact floating/inline diagnostic pill for warnings, errors, and brief confirmations.
- * Keeps screen real estate clean while letting users expand details or jump straight to AI Engine / Retry.
+ * Compact floating/inline notice pill for warnings, errors, and brief confirmations.
+ * Keeps screen real estate clean while letting users expand details or retry.
  */
 @Composable
 fun AiActionableErrorCard(
@@ -56,15 +54,6 @@ fun AiActionableErrorCard(
     val looksLikeInfo = remember(lower) {
         isInfoBannerMessage(lower)
     }
-    val looksLikeTokenOrKeyIssue = !looksLikeInfo && (
-        lower.contains("app check") ||
-            lower.contains("firebase") ||
-            lower.contains("token") ||
-            lower.contains("api key") ||
-            lower.contains("مفتاح") ||
-            lower.contains("الحصة") ||
-            lower.contains("quota")
-        )
 
     val lines = remember(message) {
         message.lines().map { it.trim() }.filter { it.isNotBlank() }
@@ -119,10 +108,10 @@ fun AiActionableErrorCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(
-                    imageVector = when {
-                        looksLikeInfo -> Icons.Rounded.CheckCircleOutline
-                        looksLikeTokenOrKeyIssue -> Icons.Rounded.Key
-                        else -> Icons.Rounded.ErrorOutline
+                    imageVector = if (looksLikeInfo) {
+                        Icons.Rounded.CheckCircleOutline
+                    } else {
+                        Icons.Rounded.ErrorOutline
                     },
                     contentDescription = null,
                     tint = accentColor,
@@ -138,22 +127,6 @@ fun AiActionableErrorCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-
-                if (!looksLikeInfo && onOpenAiEngineClick != null) {
-                    IconButton(
-                        onClick = onOpenAiEngineClick,
-                        modifier = Modifier
-                            .size(ScholarSizes.minTouchTarget)
-                            .testTag("error_open_ai_engine_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = if (isAr) "محرك الذكاء الاصطناعي / API" else "AI Engine / API Key",
-                            tint = accentColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
 
                 if (!looksLikeInfo && onRetry != null) {
                     IconButton(

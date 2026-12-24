@@ -182,9 +182,9 @@ fun AccountSignInDialog(
                             }
                             Text(
                                 text = if (isAr) {
-                                    "الجلسة نشطة ومستمرة عبر حساب Google. يمكنك تفعيل النسخ الاحتياطي الكامل على Google Drive من الإعدادات. تسجيل الخروج لن يحذف أي بيانات دراسية محفوظة محلياً على جهازك."
+                                    "الجلسة نشطة. تسجيل الخروج يحتفظ ببياناتك المحلية."
                                 } else {
-                                    "Your Google session is active and persistent. Manage personal Google Drive backups in Settings. Signing out preserves all local study data on your device."
+                                    "Session active. Signing out keeps your local data."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -237,9 +237,9 @@ fun AccountSignInDialog(
                                 )
                                 Text(
                                     text = if (isAr) {
-                                        "سجّل الدخول بحساب Google فقط لحفظ هويتك وتفعيل النسخ الاحتياطي التلقائي والاستعادة الكاملة لملفاتك ومحادثاتك على Google Drive. لن تُفقد بياناتك المحلية الحالية عند تسجيل الدخول."
+                                        "سجّل الدخول بحساب Google لتفعيل النسخ الاحتياطي والمزامنة. بياناتك المحلية محفوظة."
                                     } else {
-                                        "Sign in exclusively with Google to keep a persistent session and enable complete personal Google Drive backup & restore. Your existing local study data is preserved safely."
+                                        "Sign in with Google for cloud backup and sync. Your local data stays safe."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

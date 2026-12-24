@@ -46,11 +46,13 @@ import com.example.ui.viewmodel.WorkspaceUiState
 
 /**
  * The four canonical primary destinations inside a Subject Workspace.
+ * Study Methods is no longer a separate destination (underlying implementations remain intact);
+ * Exams and Knowledge Base are kept as distinct destinations for subsequent phases.
  */
 enum class WorkspaceDestination {
     DOCUMENT,
-    STUDY,
     TUTOR,
+    EXAMS,
     KNOWLEDGE
 }
 
@@ -278,6 +280,9 @@ data class WorkspaceStudyActions(
 data class WorkspaceTutorActions(
     val onSelectTutorStyle: (TutorTeachingStyle) -> Unit = {},
     val onSendTutorQuestion: (String) -> Unit,
+    val onSendSmartTeacherPrompt: (prompt: String, intent: com.example.domain.core.AssistantIntentKind, styleOverride: TutorTeachingStyle?) -> Unit = { p, _, _ ->
+        onSendTutorQuestion(p)
+    },
     val onRetryTutorQuestion: (() -> Unit)? = null,
     val onClearTutorChat: (() -> Unit)? = null,
     val onSelectConversation: (String) -> Unit = {},
@@ -288,7 +293,9 @@ data class WorkspaceTutorActions(
     val onLoadOlderMessages: () -> Unit = {},
     val onSetSelectedSnippet: (String) -> Unit,
     val onCompareSelectedSnippet: (selectedText: String, fileName: String, pageNumber: Int) -> Unit = { _, _, _ -> },
-    val onSaveQaAsFlashcard: (StructuredQaItem) -> Unit = {}
+    val onSaveQaAsFlashcard: (StructuredQaItem) -> Unit = {},
+    val onSaveFlashcardsBatch: (List<StructuredQaItem>) -> Unit = { items -> items.forEach(onSaveQaAsFlashcard) },
+    val onRateFlashcardSm2: (cardId: String, quality: com.example.domain.study.RecallQuality) -> Unit = { _, _ -> }
 )
 
 @Immutable
@@ -313,9 +320,7 @@ data class WorkspaceKnowledgeActions(
 data class WorkspaceChromeActions(
     val onBack: () -> Unit,
     val onToggleKeepScreenOn: () -> Unit = {},
-    val onOpenAiEngineClick: () -> Unit,
     val onDismissBanner: () -> Unit,
-    val onOpenTaskCenterClick: () -> Unit = {},
     val onUpdateGlobalAiMemory: (GlobalAiMemoryConfig) -> Unit = {},
     val onUpdateDocumentAiMemory: (instructions: String, isEnabled: Boolean) -> Unit = { _, _ -> },
     val onAddDocumentMemoryNote: (title: String, content: String, pageHint: Int?) -> Unit = { _, _, _ -> },
@@ -330,5 +335,9 @@ data class WorkspaceChromeActions(
     val onNavigateBatchedExamIndex: (Int) -> Unit = {},
     val onSubmitBatchedExam: () -> Unit = {},
     val onRetestWeakBatchedExamTopics: () -> Unit = {},
-    val onResumeSavedBatchedExam: (String) -> Unit = {}
+    val onResumeSavedBatchedExam: (String) -> Unit = {},
+    val onConfigureAndStartBatchedExam: ((com.example.ui.components.ExamCreationRequest) -> Unit)? = null,
+    val onDeleteSavedBatchedExam: ((String) -> Unit)? = null,
+    val onRegenerateSavedBatchedExam: ((String) -> Unit)? = null,
+    val canRegenerateBatchedExam: ((com.example.domain.exam.InteractiveExamSession) -> Boolean)? = null
 )

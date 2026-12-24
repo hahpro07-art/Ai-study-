@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">KNOWRA</string>
+
+    <!-- Widgets -->
+    <string name="widget_dashboard_label">متابعة الدراسة</string>
+    <string name="widget_dashboard_desc">استئناف آخر مستند ومادة وصفحة قراءة.</string>
+    <string name="widget_revision_label">المراجعة اليومية</string>
+    <string name="widget_revision_desc">بطاقات المراجعة المستحقة وتقدّم اليوم.</string>
+    <string name="widget_quick_actions_label">إجراءات دراسية سريعة</string>
+    <string name="widget_quick_actions_desc">انتقل مباشرة إلى الحل الذكي أو المواد أو الاختبارات.</string>
+    <string name="widget_progress_label">تقدّم الدراسة</string>
+    <string name="widget_progress_desc">ملخص الجلسات والأداء ونقاط الضعف.</string>
+    <string name="widget_minimal_label">استئناف سريع</string>
+    <string name="widget_minimal_desc">وصول سريع لآخر مادة درستها.</string>
+    <string name="widget_action_continue">متابعة</string>
+    <string name="widget_action_resume">استئناف</string>
+    <string name="widget_action_start_review">ابدأ المراجعة</string>
+
+    <!-- App Shortcuts -->
+    <string name="shortcut_solver_short">حل المسائل</string>
+    <string name="shortcut_solver_long">فتح حل المسائل بالذكاء الاصطناعي</string>
+    <string name="shortcut_materials_short">موادي</string>
+    <string name="shortcut_materials_long">تصفح المواد الدراسية</string>
+    <string name="shortcut_tools_short">الأدوات</string>
+    <string name="shortcut_tools_long">فتح أدوات الدراسة</string>
+
+    <!-- Quick Settings Tiles -->
+    <string name="tile_study_session_label">جلسة مذاكرة</string>
+    <string name="tile_quick_solver_label">حل المسائل</string>
+
+    <!-- Subject Workspace (Phase 4) -->
+    <string name="workspace_nav_document">المستند</string>
+    <string name="workspace_nav_tutor">المعلّم</string>
+    <string name="workspace_nav_exams">الاختبارات</string>
+    <string name="workspace_nav_knowledge">المعرفة</string>
+    <string name="workspace_exams_title">الاختبارات</string>
+    <string name="workspace_exams_subtitle">تدرّب وتابع اختبارات هذه المادة مباشرة من مساحة العمل.</string>
+    <string name="workspace_exams_start_cta">بدء اختبار</string>
+    <string name="workspace_exams_saved_section">الاختبارات المحفوظة</string>
+    <string name="workspace_exams_resume">استئناف</string>
+    <string name="workspace_exams_history_section">النتائج الأخيرة</string>
+    <string name="workspace_exams_empty_history">لا توجد نتائج اختبارات مكتملة بعد.</string>
+    <string name="workspace_exams_change_file">تغيير الملف</string>
+    <string name="workspace_exams_no_file">لا يوجد ملف محدد</string>
+</resources>

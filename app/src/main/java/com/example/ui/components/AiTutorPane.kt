@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.foundation.background
@@ -79,7 +80,10 @@ import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.TutorConversation
+import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.TutorChatMessage
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.domain.assistant.AssistantSmartActionKind
 import com.example.domain.assistant.CentralAssistantOrchestrator
@@ -87,17 +91,22 @@ import com.example.domain.assistant.CentralAssistantRequest
 import com.example.domain.assistant.CentralAssistantResponse
 import com.example.domain.assistant.CentralAssistantSourceCitation
 import com.example.domain.assistant.EvidenceSufficiencyAssessment
+import com.example.domain.assistant.SmartTeacherAction
+import com.example.domain.assistant.SmartTeacherEngine
 import com.example.domain.assistant.StructuredQaItem
 import com.example.domain.core.AssistantIntentKind
 import com.example.domain.core.KnowledgeQueryScope
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
+import com.example.domain.study.RecallQuality
+import com.example.ui.components.tutor.SmartTeacherFlashcardReviewDialog
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -154,12 +163,21 @@ fun AiTutorPane(
     structuredResponsesByMsgKey: Map<String, CentralAssistantResponse> = emptyMap(),
     onSaveQaAsFlashcard: (StructuredQaItem) -> Unit = {},
     onSmartAction: (AssistantSmartActionKind, CentralAssistantResponse) -> Unit = { _, _ -> },
+    isExplicitAllFilesScope: Boolean = false,
+    flashcards: List<StudyFlashcard> = emptyList(),
+    weakTopicsCount: Int = 0,
+    onSendSmartTeacherPrompt: (prompt: String, intent: AssistantIntentKind, styleOverride: TutorTeachingStyle?) -> Unit = { q, _, _ ->
+        onSendQuestion(q)
+    },
+    onSaveAllFlashcards: ((List<StructuredQaItem>) -> Unit)? = null,
+    onRateFlashcardSm2: (cardId: String, quality: RecallQuality) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
     var showScopeMenu by remember { mutableStateOf(false) }
     var showStyleMenu by remember { mutableStateOf(false) }
     var showQuickPrompts by remember { mutableStateOf(false) }
+    var showFlashcardReviewDialog by remember { mutableStateOf(false) }
     var showClearChatDialog by remember { mutableStateOf(false) }
     var showConversationsDialog by remember { mutableStateOf(false) }
     // Keep long page-by-page study sessions silky smooth by rendering the latest window first
@@ -170,12 +188,62 @@ fun AiTutorPane(
     }
 
     val isAr = language == AppLanguage.AR
-    val selectedScopeName = remember(scopeFileId, pdfFiles, strings.allFilesUnified) {
-        if (scopeFileId == null) {
-            if (isAr) "كل الملفات" else "All Files"
-        } else {
-            pdfFiles.firstOrNull { it.id == scopeFileId }?.displayName ?: strings.allFilesUnified
+    val subjectIdForScope = remember(pdfFiles, activePdfFile) {
+        activePdfFile?.subjectId ?: pdfFiles.firstOrNull()?.subjectId.orEmpty()
+    }
+    val effectiveScopeFileId = remember(scopeFileId, activePdfFile?.id, isExplicitAllFilesScope, pdfFiles) {
+        SmartTeacherEngine.resolveEffectiveScopeFileId(
+            scopeFileId = scopeFileId,
+            selectedPdfFileId = activePdfFile?.id,
+            isExplicitAllFilesScope = isExplicitAllFilesScope,
+            subjectFileIds = pdfFiles.map { it.id }.toSet()
+        )
+    }
+    val effectiveScopeFile = remember(effectiveScopeFileId, pdfFiles) {
+        effectiveScopeFileId?.let { id -> pdfFiles.firstOrNull { it.id == id } }
+    }
+    val selectedScopeName = remember(effectiveScopeFile, isExplicitAllFilesScope, isAr) {
+        when {
+            isExplicitAllFilesScope -> if (isAr) "كل ملفات المادة" else "All files"
+            effectiveScopeFile != null -> effectiveScopeFile.displayName
+            else -> if (isAr) "لا يوجد ملف" else "No file"
         }
+    }
+    val indexCoverage = remember(pdfFiles, pdfPages, effectiveScopeFileId, subjectIdForScope) {
+        if (subjectIdForScope.isBlank()) null
+        else SmartTeacherEngine.assessDocumentIndexCoverage(
+            files = pdfFiles,
+            pages = pdfPages,
+            effectiveScopeFileId = effectiveScopeFileId,
+            subjectId = subjectIdForScope
+        )
+    }
+    val unmasteredCardsCount = remember(flashcards) { flashcards.count { !it.mastered } }
+    val lastTutorIntent = remember(messages, structuredResponsesByMsgKey) {
+        val lastTutor = messages.lastOrNull { it.senderRole == "TUTOR" }
+        lastTutor?.let { msg ->
+            structuredResponsesByMsgKey[msg.content.trim().take(120)]?.intent
+                ?: CentralAssistantOrchestrator.classifyIntent(msg.content)
+        }
+    }
+    val contextualFollowUps = remember(
+        language,
+        lastTutorIntent,
+        effectiveScopeFile?.displayName,
+        currentPdfPageNumber,
+        indexCoverage?.isPartial,
+        unmasteredCardsCount,
+        weakTopicsCount
+    ) {
+        SmartTeacherEngine.buildContextualFollowUps(
+            language = language,
+            lastIntent = lastTutorIntent,
+            activeFileName = effectiveScopeFile?.displayName,
+            currentPageNumber = currentPdfPageNumber,
+            isPartialCoverage = indexCoverage?.isPartial == true,
+            dueFlashcardsCount = unmasteredCardsCount,
+            weakTopicsCount = weakTopicsCount
+        )
     }
 
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
@@ -358,32 +426,6 @@ fun AiTutorPane(
                         },
                         modifier = Modifier.testTag("tutor_style_dropdown_button")
                     )
-                    if (onOpenAiMemoryClick != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isAr) {
-                                        if (hasActiveAiMemory) "ذاكرة وتعليمات AI (مفعّلة ●)" else "ذاكرة وتعليمات AI"
-                                    } else {
-                                        if (hasActiveAiMemory) "AI Memory (Active ●)" else "AI Memory"
-                                    }
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.Psychology,
-                                    contentDescription = null,
-                                    tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            onClick = {
-                                showAiOptionsMenu = false
-                                onOpenAiMemoryClick()
-                            },
-                            modifier = Modifier.testTag("tutor_open_ai_memory_button")
-                        )
-                    }
                     if (messages.isNotEmpty() && onClearChat != null) {
                         HorizontalDivider()
                         DropdownMenuItem(
@@ -411,48 +453,7 @@ fun AiTutorPane(
                     }
                 }
 
-                // Sub-menus for Scope & Teaching Style anchored cleanly to the same button
-                DropdownMenu(
-                    expanded = showScopeMenu,
-                    onDismissRequest = { showScopeMenu = false }
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = strings.allFilesUnified,
-                                fontWeight = if (scopeFileId == null) FontWeight.Bold else FontWeight.Normal
-                            )
-                        },
-                        trailingIcon = if (scopeFileId == null) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                        onClick = {
-                            onSelectScopeFile(null)
-                            showScopeMenu = false
-                        }
-                    )
-                    pdfFiles.forEach { file ->
-                        val isSelected = scopeFileId == file.id
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = file.displayName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            trailingIcon = if (isSelected) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                onSelectScopeFile(file.id)
-                                showScopeMenu = false
-                            }
-                        )
-                    }
-                }
-
+                // Style sub-menu anchored to AI Options button
                 DropdownMenu(
                     expanded = showStyleMenu,
                     onDismissRequest = { showStyleMenu = false }
@@ -515,6 +516,191 @@ fun AiTutorPane(
         }
 
         ScholarHairlineDivider()
+
+        // Explicit File Scope + Flashcards Review bar (single glanceable context strip)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.sm),
+                    color = if (isExplicitAllFilesScope) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = studioHairlineBorder(0.6f),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(ScholarRadius.sm))
+                        .clickable { showScopeMenu = true }
+                        .testTag("tutor_scope_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = if (isAr) "نطاق الملفات" else "File Scope",
+                            tint = if (isExplicitAllFilesScope) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selectedScopeName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isExplicitAllFilesScope) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = showScopeMenu,
+                    onDismissRequest = { showScopeMenu = false }
+                ) {
+                    pdfFiles.forEach { file ->
+                        val isSelected = !isExplicitAllFilesScope && effectiveScopeFileId == file.id
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = file.displayName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectScopeFile(file.id)
+                                showScopeMenu = false
+                            },
+                            modifier = Modifier.testTag("tutor_scope_file_${file.id}")
+                        )
+                    }
+                    if (pdfFiles.isNotEmpty()) {
+                        HorizontalDivider()
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (isAr) "كل ملفات هذه المادة" else "All files in this subject",
+                                fontWeight = if (isExplicitAllFilesScope) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = if (isExplicitAllFilesScope) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                        onClick = {
+                            onSelectScopeFile(null)
+                            showScopeMenu = false
+                        },
+                        modifier = Modifier.testTag("tutor_scope_all_files_item")
+                    )
+                }
+            }
+
+            // In-place SM-2 Flashcard Review trigger
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = studioHairlineBorder(0.6f),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(ScholarRadius.sm))
+                    .clickable { showFlashcardReviewDialog = true }
+                    .testTag("tutor_flashcard_review_chip")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Style,
+                        contentDescription = if (isAr) "مراجعة البطاقات" else "Review flashcards",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (unmasteredCardsCount > 0) {
+                            if (isAr) "البطاقات ($unmasteredCardsCount)" else "Cards ($unmasteredCardsCount)"
+                        } else {
+                            if (isAr) "البطاقات" else "Cards"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Honest Extraction/Indexing Coverage Notice (shown only when partial or empty)
+        if (indexCoverage != null && (indexCoverage.isEmpty || indexCoverage.isPartial)) {
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                color = MaterialTheme.scholarColors.warningContainer,
+                border = BorderStroke(0.6.dp, MaterialTheme.scholarColors.warning.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+                    .testTag("tutor_coverage_warning_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.scholarColors.warning,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = indexCoverage.notice(isAr),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.scholarColors.warning,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
         // Unobstructed Chat Reading Stream (windowed so long page-by-page chats stay ultra-fast!)
         LazyColumn(
@@ -626,7 +812,8 @@ fun AiTutorPane(
                             )
                         },
                         onSaveQaAsFlashcard = onSaveQaAsFlashcard,
-                        onSmartAction = onSmartAction
+                        onSmartAction = onSmartAction,
+                        onSaveAllFlashcards = onSaveAllFlashcards
                     )
                 } else {
                     TutorMessageBubble(
@@ -724,29 +911,84 @@ fun AiTutorPane(
             }
         }
 
-        // Collapsible Quick Prompts (shown automatically only when chat is empty, or toggled via ✨ icon)
+        // Collapsible Contextual Learning Tools (replaces separate Study Methods tab)
+        // Auto-visible when conversation is empty, toggled via ✨ button once chatting.
         AnimatedVisibility(visible = messages.isEmpty() || showQuickPrompts) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Coherent integrated Study Methods actions (compact horizontal strip, never a wall of buttons)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmartTeacherAction.entries.forEach { action ->
+                        AssistChip(
+                            onClick = {
+                                if (!isResponding) {
+                                    showQuickPrompts = false
+                                    if (action == SmartTeacherAction.EXPLAIN_PAGE && activePdfFile != null) {
+                                        onAskAboutVisiblePdfPage()
+                                    } else {
+                                        val prompt = SmartTeacherEngine.buildActionPrompt(
+                                            action = action,
+                                            language = language,
+                                            activeFileName = effectiveScopeFile?.displayName,
+                                            currentPageNumber = currentPdfPageNumber,
+                                            isExplicitAllFiles = isExplicitAllFilesScope
+                                        )
+                                        onSendSmartTeacherPrompt(prompt, action.intent, action.preferredStyle)
+                                    }
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = action.label(isAr),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("smart_teacher_action_${action.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Material-aware Follow-up Suggestions (compact, non-generic, only when chatting)
+        if (messages.isNotEmpty() && !isResponding && contextualFollowUps.isNotEmpty() && !showQuickPrompts) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .testTag("tutor_followup_row"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(
-                    strings.quickPromptSimplify,
-                    strings.quickPromptExample,
-                    strings.quickPromptCompare,
-                    strings.quickPromptKeyPoints
-                ).forEach { prompt ->
+                contextualFollowUps.forEach { fu ->
                     AssistChip(
                         onClick = {
                             if (!isResponding) {
-                                showQuickPrompts = false
-                                onSendQuestion(prompt)
+                                onSendSmartTeacherPrompt(fu.prompt, fu.intent, fu.styleOverride)
                             }
                         },
-                        label = { Text(prompt, style = MaterialTheme.typography.labelSmall) }
+                        label = {
+                            Text(
+                                text = fu.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("tutor_followup_${fu.id}")
                     )
                 }
             }
@@ -902,6 +1144,15 @@ fun AiTutorPane(
             onRename = onRenameConversation,
             onTogglePin = onTogglePinConversation,
             onDelete = onDeleteConversation
+        )
+    }
+
+    if (showFlashcardReviewDialog) {
+        SmartTeacherFlashcardReviewDialog(
+            flashcards = flashcards,
+            isArabic = isAr,
+            onRateCard = onRateFlashcardSm2,
+            onDismiss = { showFlashcardReviewDialog = false }
         )
     }
 }

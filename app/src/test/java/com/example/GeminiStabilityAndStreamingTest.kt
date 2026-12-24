@@ -9,7 +9,6 @@ import com.example.data.ai.AiProvider
 import com.example.data.ai.AiRetryPolicy
 import com.example.data.ai.AiStreamingInterruptedException
 import com.example.data.ai.AutonomousTutorAiClient
-import com.example.data.ai.ExternalAiProvidersClient
 import com.example.data.ai.GeminiApiHttpException
 import com.example.data.ai.GeminiDirectRestClient
 import com.example.data.ai.GeminiModelOption
@@ -58,7 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * - 12 Streaming tests (ordered SSE, fragmented JSON, split Arabic UTF-8, embedded 200 error, EOF per finishReason,
  *   truncated/unexpected EOF, idle timeout, total duration budget, overlap-free continuation, max 2 continuation cap,
  *   partial preservation on disconnect, prompt cancellation)
- * - 5 Non-Regression tests (Gemini isolation from external providers, external provider still works,
+ * - 4 Non-Regression tests (Gemini-only auth failure isolation,
  *   OCR/PDF/Study/Tutor helpers & 18MB guard, SAFETY blocked stream never continues, zero secret leakage + parser recovery)
  */
 @RunWith(RobolectricTestRunner::class)
@@ -72,21 +71,12 @@ class GeminiStabilityAndStreamingTest {
     private lateinit var geminiServer: HttpServer
     private lateinit var geminiBaseUrl: String
 
-    private lateinit var externalServer: HttpServer
-    private lateinit var externalBaseUrl: String
-
     @Volatile
     private var geminiHandler: (HttpExchange, String) -> Unit = { ex, _ ->
         sendJson(ex, 404, """{"error":{"message":"unhandled gemini mock path"}}""")
     }
 
-    @Volatile
-    private var externalHandler: (HttpExchange, String) -> Unit = { ex, _ ->
-        sendJson(ex, 200, openAiUnaryResponse("llama-3.3-70b-versatile", "External OK"))
-    }
-
     private val geminiCalls = CopyOnWriteArrayList<CapturedCall>()
-    private val externalCalls = CopyOnWriteArrayList<CapturedCall>()
 
     private data class CapturedCall(
         val path: String,
@@ -99,11 +89,9 @@ class GeminiStabilityAndStreamingTest {
         AiFallbackPolicy.clearExhaustedModels()
         GeminiThinkingConfigResolver.clearRejectedThinkingCache()
         GeminiDirectRestClient.clearTestingOverrides()
-        ExternalAiProvidersClient.clearTestingOverrides()
         AiDiagnosticTraceLog.clear()
         AiRetryPolicy.backoffScaleForTesting = 0.02
         geminiCalls.clear()
-        externalCalls.clear()
 
         geminiServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         geminiServer.executor = Executors.newCachedThreadPool { r ->
@@ -123,38 +111,13 @@ class GeminiStabilityAndStreamingTest {
         geminiServer.start()
         geminiBaseUrl = "http://127.0.0.1:${geminiServer.address.port}"
 
-        externalServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        externalServer.executor = Executors.newCachedThreadPool { r ->
-            Thread(r, "MockExternalServer").apply { isDaemon = true }
-        }
-        externalServer.createContext("/") { exchange ->
-            val body = runCatching {
-                exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            }.getOrDefault("")
-            externalCalls.add(CapturedCall(exchange.requestURI.path, exchange.requestURI.query, body))
-            try {
-                externalHandler(exchange, body)
-            } catch (_: Throwable) {
-                runCatching { exchange.close() }
-            }
-        }
-        externalServer.start()
-        externalBaseUrl = "http://127.0.0.1:${externalServer.address.port}"
-
         GeminiDirectRestClient.baseUrlOverrideForTesting = geminiBaseUrl
-        ExternalAiProvidersClient.baseUrlOverridesForTesting[AiProvider.GROQ] = externalBaseUrl
-        ExternalAiProvidersClient.baseUrlOverridesForTesting[AiProvider.OPENROUTER] = externalBaseUrl
-        ExternalAiProvidersClient.baseUrlOverridesForTesting[AiProvider.OPENAI] = externalBaseUrl
-        ExternalAiProvidersClient.baseUrlOverridesForTesting[AiProvider.DEEPSEEK] = externalBaseUrl
-        ExternalAiProvidersClient.baseUrlOverridesForTesting[AiProvider.ANTHROPIC] = externalBaseUrl
     }
 
     @After
     fun tearDown() {
         runCatching { geminiServer.stop(0) }
-        runCatching { externalServer.stop(0) }
         GeminiDirectRestClient.clearTestingOverrides()
-        ExternalAiProvidersClient.clearTestingOverrides()
         AiFallbackPolicy.clearExhaustedModels()
         GeminiThinkingConfigResolver.clearRejectedThinkingCache()
         AiDiagnosticTraceLog.clear()
@@ -203,18 +166,6 @@ class GeminiStabilityAndStreamingTest {
         return root.toString()
     }
 
-    private fun openAiUnaryResponse(model: String, content: String): String =
-        JSONObject()
-            .put("model", model)
-            .put(
-                "choices",
-                JSONArray().put(
-                    JSONObject()
-                        .put("finish_reason", "stop")
-                        .put("message", JSONObject().put("role", "assistant").put("content", content))
-                )
-            )
-            .toString()
 
     private fun extractRequestedModelFromPath(path: String): String {
         val afterModels = path.substringAfter("/models/", "")
@@ -491,14 +442,11 @@ class GeminiStabilityAndStreamingTest {
     }
 
     @Test
-    fun rest10_offlineAndDnsFailure_stopImmediatelyWithZeroCascadeOrExternalCalls() = runBlocking {
+    fun rest10_offlineAndDnsFailure_stopImmediatelyWithZeroCascade() = runBlocking {
         // 10a) Offline check inside StudyAiService
         val offlineService = StudyAiService(
             providerApiKeysProvider = {
-                ProviderApiKeys(
-                    geminiKey = "AIzaRest10OfflineKey123",
-                    groqKey = "gsk_should_never_be_called_12345"
-                )
+                ProviderApiKeys(geminiKey = "AIzaRest10OfflineKey123")
             },
             isOnlineProvider = { false }
         )
@@ -519,7 +467,6 @@ class GeminiStabilityAndStreamingTest {
         }
         assertNotNull(offlineError)
         assertEquals("Offline must make zero Gemini HTTP calls", 0, geminiCalls.size)
-        assertEquals("Offline must make zero external provider calls", 0, externalCalls.size)
 
         // 10b) DNS failure inside GeminiDirectRestClient -> immediate stop, no model cascade
         val attemptedModels = CopyOnWriteArrayList<String>()
@@ -540,7 +487,6 @@ class GeminiStabilityAndStreamingTest {
         }
         assertNotNull(dnsError)
         assertEquals("DNS error must stop immediately after 1st model without cascading", 1, attemptedModels.size)
-        assertEquals(0, externalCalls.size)
     }
 
     @Test
@@ -1108,31 +1054,27 @@ class GeminiStabilityAndStreamingTest {
     }
 
     // ══════════════════════════════════════════════════════════════════════════════
-    // PART C: 5 NON-REGRESSION TESTS
+    // PART C: 4 NON-REGRESSION TESTS (GEMINI-ONLY)
     // ══════════════════════════════════════════════════════════════════════════════
 
     @Test
-    fun nonRegression01_selectedGeminiNeverSilentlyFailsOverToExternalProviders() = runBlocking {
-        // Gemini always returns HTTP 401 (fails fast), while Groq + OpenAI keys ARE configured!
+    fun nonRegression01_geminiOnlyAuthFailureFailsFastWithoutExtraRetries() = runBlocking {
+        // Gemini returns HTTP 401 -> must fail cleanly across StudyAiService (unary/stream) and Tutor with zero retries
         geminiHandler = { ex, _ ->
             sendJson(ex, 401, """{"error":{"code":401,"message":"Invalid Gemini key"}}""")
         }
 
-        val keysWithExternal = ProviderApiKeys(
-            geminiKey = "AIzaIsolatedGeminiKey123",
-            groqKey = "gsk_configured_groq_key_12345",
-            openAiKey = "sk-proj-configured_openai_12345"
-            // allowExternalFallbackFromGemini defaults to false!
-        )
-        assertFalse(keysWithExternal.allowExternalFallbackFromGemini)
+        val geminiOnlyKeys = ProviderApiKeys(geminiKey = "AIzaIsolatedGeminiKey123")
+        assertEquals(listOf(AiProvider.GEMINI), AiProvider.entries)
 
-        val studyService = StudyAiService(providerApiKeysProvider = { keysWithExternal })
+        val studyService = StudyAiService(providerApiKeysProvider = { geminiOnlyKeys })
         val tutorClient = AutonomousTutorAiClient(
-            customApiKeyProvider = { keysWithExternal.geminiKey },
-            providerApiKeysProvider = { keysWithExternal }
+            customApiKeyProvider = { geminiOnlyKeys.geminiKey },
+            providerApiKeysProvider = { geminiOnlyKeys }
         )
 
-        // 1) Unary StudyAiService must NOT touch external provider
+        // 1) Unary StudyAiService fails cleanly without retry loop
+        geminiCalls.clear()
         var unaryFailed = false
         try {
             studyService.generateWithResilientFallback(
@@ -1148,9 +1090,10 @@ class GeminiStabilityAndStreamingTest {
             unaryFailed = true
         }
         assertTrue(unaryFailed)
-        assertEquals("Unary Gemini failure must NEVER call external providers", 0, externalCalls.size)
+        assertEquals("Unary HTTP 401 must fail fast with 1 call", 1, geminiCalls.size)
 
-        // 2) Streaming StudyAiService must NOT touch external provider
+        // 2) Streaming StudyAiService fails cleanly without retry loop
+        geminiCalls.clear()
         var streamFailed = false
         try {
             studyService.streamWithResilientFallback(
@@ -1164,9 +1107,10 @@ class GeminiStabilityAndStreamingTest {
             streamFailed = true
         }
         assertTrue(streamFailed)
-        assertEquals("Streaming Gemini failure must NEVER call external providers", 0, externalCalls.size)
+        assertEquals("Streaming HTTP 401 must fail fast with 1 call", 1, geminiCalls.size)
 
-        // 3) AutonomousTutorAiClient must NOT touch external provider
+        // 3) AutonomousTutorAiClient fails cleanly without retry loop
+        geminiCalls.clear()
         var tutorFailed = false
         try {
             tutorClient.executeJsonTextModelWithRetry(
@@ -1179,38 +1123,7 @@ class GeminiStabilityAndStreamingTest {
             tutorFailed = true
         }
         assertTrue(tutorFailed)
-        assertEquals("Tutor Gemini failure must NEVER call external providers", 0, externalCalls.size)
-    }
-
-    @Test
-    fun nonRegression02_selectedExternalProviderGroqStillWorksNormally() = runBlocking {
-        externalHandler = { ex, body ->
-            val model = JSONObject(body).getString("model")
-            sendJson(ex, 200, openAiUnaryResponse(model, """{"answer":"Groq works"}"""))
-        }
-
-        val studyService = StudyAiService(
-            providerApiKeysProvider = {
-                ProviderApiKeys(
-                    geminiKey = "AIzaUnusedGeminiKey12345",
-                    groqKey = "gsk_valid_groq_key_123456"
-                )
-            }
-        )
-
-        val result = studyService.generateWithResilientFallback(
-            selectedModel = GeminiModelOption.GROQ_LLAMA_3_3_70B,
-            schemaKey = "quiz",
-            schema = Schema.obj(mapOf("answer" to Schema.string())),
-            pdfSources = emptyList(),
-            pageSnapshots = emptyList(),
-            textPrompt = "Answer in JSON",
-            taskLabel = "ExternalGroqNonRegression"
-        )
-
-        assertTrue(result.contains("Groq works"))
-        assertEquals("Selected Groq must call external provider", 1, externalCalls.size)
-        assertEquals("Selected Groq must not call Gemini", 0, geminiCalls.size)
+        assertEquals("Tutor HTTP 401 must fail fast with 1 call", 1, geminiCalls.size)
     }
 
     @Test

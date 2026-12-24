@@ -66,8 +66,14 @@ import com.example.data.local.KnowledgeTopicEntity
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.domain.background.DocumentPipelineSnapshot
+import com.example.domain.intelligence.KnowledgeBaseViewModels
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
+import com.example.ui.components.knowledge.KnowledgeBaseScopeBar
+import com.example.ui.components.knowledge.KnowledgeCoverageSection
+import com.example.ui.components.knowledge.KnowledgeRelatedSection
+import com.example.ui.components.knowledge.KnowledgeSummaryTreeSection
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
 
@@ -276,12 +282,40 @@ fun KnowledgeBasePane(
         immediate: Boolean
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onFlushReadingPositions: () -> Unit = {},
+    pipelineSnapshots: List<DocumentPipelineSnapshot> = emptyList(),
+    isExplicitAllFilesScope: Boolean = false,
+    onSelectScopeFile: ((String?) -> Unit)? = null,
+    onOpenSmartTeacher: (() -> Unit)? = null,
+    onOpenExams: (() -> Unit)? = null,
+    onAskSmartTeacherForTopic: ((topicTitle: String, pageNumber: Int?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var activeSubTab by rememberSaveable { mutableStateOf(KnowledgeSubTab.MAP) }
-    val resolvedKbScopeKey = remember(subjectId, selectedPdfFileId) {
-        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, selectedPdfFileId)
+    var activeSubTab by rememberSaveable { mutableStateOf(KnowledgeSubTab.CONNECTED_IDEAS) }
+    var localScopeFileId by rememberSaveable(subjectId, selectedPdfFileId) { mutableStateOf(selectedPdfFileId) }
+    var localExplicitAllFiles by rememberSaveable(subjectId, isExplicitAllFilesScope) { mutableStateOf(isExplicitAllFilesScope) }
+    val effectiveScopeFileId = if (onSelectScopeFile != null) {
+        if (isExplicitAllFilesScope) null else selectedPdfFileId
+    } else {
+        if (localExplicitAllFiles) null else localScopeFileId
+    }
+    val effectiveIsAllFiles = if (onSelectScopeFile != null) isExplicitAllFilesScope else localExplicitAllFiles
+    val handleSelectScopeFile: (String?) -> Unit = { nextFileId ->
+        if (onSelectScopeFile != null) {
+            onSelectScopeFile(nextFileId)
+        } else {
+            if (nextFileId == null) {
+                localExplicitAllFiles = true
+                localScopeFileId = null
+            } else {
+                localExplicitAllFiles = false
+                localScopeFileId = nextFileId
+                onSelectPdfFile?.invoke(nextFileId)
+            }
+        }
+    }
+    val resolvedKbScopeKey = remember(subjectId, effectiveScopeFileId) {
+        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, effectiveScopeFileId)
     }
     val fallbackSubjectScopeKey = remember(subjectId) {
         com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, null)
@@ -554,31 +588,103 @@ fun KnowledgeBasePane(
         return
     }
 
-    val hasCoverageGaps = documentIntelligenceState.coverages.any { !it.isTrulyComplete }
-    val aiCrossFileRelations = knowledgeBase?.crossFileRelations.orEmpty()
-    val autoCrossFileLinks = remember(documentIntelligenceState.knowledgeTopics, pdfFiles) {
-        buildAutomaticCrossFileIdeaLinks(documentIntelligenceState.knowledgeTopics, pdfFiles)
+    val subjectScopedFiles = remember(subjectId, pdfFiles) {
+        if (subjectId.isBlank()) pdfFiles else pdfFiles.filter { it.subjectId == subjectId }
     }
-    val totalConnectedIdeasCount = aiCrossFileRelations.size + autoCrossFileLinks.size
+    val relationGraph = remember(
+        subjectId,
+        pdfFiles,
+        documentIntelligenceState.knowledgeTopics,
+        knowledgeBase,
+        effectiveScopeFileId,
+        effectiveIsAllFiles
+    ) {
+        KnowledgeBaseViewModels.buildRelationGraph(
+            subjectId = subjectId,
+            pdfFiles = pdfFiles,
+            topics = documentIntelligenceState.knowledgeTopics,
+            knowledgeBase = knowledgeBase,
+            scopeFileId = effectiveScopeFileId,
+            isExplicitAllFiles = effectiveIsAllFiles
+        )
+    }
+    val summaryConceptTree = remember(
+        subjectId,
+        knowledgeBase,
+        documentIntelligenceState.knowledgeTopics,
+        pdfFiles,
+        effectiveScopeFileId,
+        effectiveIsAllFiles
+    ) {
+        KnowledgeBaseViewModels.buildSummaryConceptTree(
+            subjectId = subjectId,
+            knowledgeBase = knowledgeBase,
+            topics = documentIntelligenceState.knowledgeTopics,
+            pdfFiles = pdfFiles,
+            scopeFileId = effectiveScopeFileId,
+            isExplicitAllFiles = effectiveIsAllFiles
+        )
+    }
+    val coverageSummaries = remember(
+        subjectId,
+        pdfFiles,
+        documentIntelligenceState.coverages,
+        pipelineSnapshots,
+        effectiveScopeFileId,
+        effectiveIsAllFiles
+    ) {
+        KnowledgeBaseViewModels.buildCoverageSummaries(
+            subjectId = subjectId,
+            pdfFiles = pdfFiles,
+            coverages = documentIntelligenceState.coverages,
+            pipelineSnapshots = pipelineSnapshots,
+            scopeFileId = effectiveScopeFileId,
+            isExplicitAllFiles = effectiveIsAllFiles
+        )
+    }
+    val hasCoverageGaps = remember(coverageSummaries) {
+        coverageSummaries.any {
+            it.status != com.example.domain.intelligence.CoverageFileStatus.COMPLETED
+        }
+    }
+    val relatedEdgesCount = relationGraph.edges.size
+    val askTeacherHandler: (String, Int?) -> Unit = remember(onAskSmartTeacherForTopic, onTeachTopicDeeply, effectiveScopeFileId) {
+        { topicTitle, pageNumber ->
+            if (onAskSmartTeacherForTopic != null) {
+                onAskSmartTeacherForTopic(topicTitle, pageNumber)
+            } else {
+                onTeachTopicDeeply(topicTitle, null, effectiveScopeFileId, false)
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
+        // Canonical 4-area Knowledge Base navigation: Related, Summary, Knowledge Map, Coverage
         val subTabs = listOf(
-            Triple(KnowledgeSubTab.MAP, if (isAr) "خريطة المعرفة" else "Map", "knowledge_subtab_map" to Icons.Rounded.AccountTree),
             Triple(
                 KnowledgeSubTab.CONNECTED_IDEAS,
-                if (totalConnectedIdeasCount > 0) {
-                    if (isAr) "مترابطة ($totalConnectedIdeasCount)" else "Links ($totalConnectedIdeasCount)"
+                if (relatedEdgesCount > 0) {
+                    if (isAr) "مترابطة ($relatedEdgesCount)" else "Related ($relatedEdgesCount)"
                 } else {
-                    if (isAr) "الأفكار المترابطة" else "Connected"
+                    if (isAr) "مترابطة" else "Related"
                 },
                 "knowledge_subtab_connected_ideas" to Icons.Rounded.Hub
+            ),
+            Triple(
+                KnowledgeSubTab.SUMMARY,
+                if (isAr) "الملخص" else "Summary",
+                "knowledge_subtab_summary" to Icons.AutoMirrored.Rounded.MenuBook
+            ),
+            Triple(
+                KnowledgeSubTab.MAP,
+                if (isAr) "خريطة المعرفة" else "Knowledge Map",
+                "knowledge_subtab_map" to Icons.Rounded.AccountTree
             ),
             Triple(
                 KnowledgeSubTab.COVERAGE,
                 if (isAr) "التغطية" else "Coverage",
                 "knowledge_subtab_coverage" to if (hasCoverageGaps) Icons.Rounded.WarningAmber else Icons.Rounded.Verified
-            ),
-            Triple(KnowledgeSubTab.SUMMARY, if (isAr) "الملخص" else "Glossary", "knowledge_subtab_summary" to Icons.AutoMirrored.Rounded.MenuBook)
+            )
         )
         Row(
             modifier = Modifier
@@ -631,6 +737,18 @@ fun KnowledgeBasePane(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
+        // Shared scope filter + cross-destination links visible across all 4 Knowledge Base areas
+        KnowledgeBaseScopeBar(
+            isArabic = isAr,
+            subjectFiles = subjectScopedFiles,
+            selectedScopeFileId = effectiveScopeFileId,
+            isExplicitAllFiles = effectiveIsAllFiles,
+            onSelectScopeFile = handleSelectScopeFile,
+            onOpenSmartTeacher = onOpenSmartTeacher,
+            onOpenExams = onOpenExams
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
         when (activeSubTab) {
             KnowledgeSubTab.MAP -> InteractiveKnowledgeMapSection(
                 state = documentIntelligenceState,
@@ -680,482 +798,46 @@ fun KnowledgeBasePane(
                 modifier = Modifier.weight(1f)
             )
 
-            // EXCLUSIVE HOME FOR ALL CROSS-FILE INTERCONNECTED IDEAS ("وفقط في هذا المكان")
-            KnowledgeSubTab.CONNECTED_IDEAS -> CrossFileConnectedIdeasSection(
-                language = language,
-                pdfFiles = pdfFiles,
-                pdfPages = pdfPages,
-                pdfChunks = pdfChunks,
-                aiCrossFileRelations = aiCrossFileRelations,
-                autoCrossFileLinks = autoCrossFileLinks,
-                hasExistingKnowledgeBase = knowledgeBase != null,
+            // Area 1: RELATED — Interactive relationship graph + list fallback
+            KnowledgeSubTab.CONNECTED_IDEAS -> KnowledgeRelatedSection(
+                isArabic = isAr,
+                graph = relationGraph,
                 isBuilding = isBuilding,
-                errorMessage = errorMessage,
-                onAnalyzeCrossFileIdeas = { onBuildClick(knowledgeBase != null) },
-                onNavigateToSourceAnchor = effectiveNavigateToAnchor,
-                onTeachSharedTopic = { title -> onTeachTopicDeeply(title, null, null, false) },
-                onOpenAiEngineClick = onOpenAiEngineClick,
+                hasMultipleFiles = subjectScopedFiles.size >= 2,
+                onAnalyzeRelations = { onBuildClick(knowledgeBase != null) },
+                onOpenSource = { fileName, page -> onJumpToCitation(fileName, page) },
+                onAskSmartTeacher = askTeacherHandler,
                 modifier = Modifier.weight(1f)
             )
 
-            KnowledgeSubTab.COVERAGE -> DocumentCoverageDashboardSection(
-                coverages = documentIntelligenceState.coverages,
-                language = language,
-                isIndexing = documentIntelligenceState.isIndexing || documentIntelligenceState.isAddingPagesIncrementally,
+            // Area 2: SUMMARY — Hierarchical expandable concept tree
+            KnowledgeSubTab.SUMMARY -> KnowledgeSummaryTreeSection(
+                isArabic = isAr,
+                treeNodes = summaryConceptTree,
+                isBuilding = isBuilding,
+                hasFiles = subjectScopedFiles.isNotEmpty(),
+                onBuildOrRebuild = { onBuildClick(knowledgeBase != null) },
+                onOpenSource = { fileName, page -> onJumpToCitation(fileName, page) },
+                onAskSmartTeacher = askTeacherHandler,
+                modifier = Modifier.weight(1f)
+            )
+
+            // Area 4: COVERAGE — Truthful per-file indexing transparency
+            KnowledgeSubTab.COVERAGE -> KnowledgeCoverageSection(
+                isArabic = isAr,
+                summaries = coverageSummaries,
                 isRunningOcr = isRunningOcr,
-                onRunRemainingOcr = onRunRemainingOcr,
                 onResumeIndexing = { docId ->
                     activeSubTab = KnowledgeSubTab.MAP
                     onBuildOrResumeKnowledgeMap(docId, false)
                 },
-                missingPagesByDocumentId = documentIntelligenceState.missingPagesByDocumentId,
-                onAddMissingPagesIncrementally = onAddMissingPagesIncrementally,
+                onReprocessFile = { docId ->
+                    activeSubTab = KnowledgeSubTab.MAP
+                    onBuildOrResumeKnowledgeMap(docId, true)
+                },
+                onRunRemainingOcr = onRunRemainingOcr,
                 modifier = Modifier.weight(1f)
             )
-
-            KnowledgeSubTab.SUMMARY -> {
-                var selectedSummaryFilter by remember { mutableStateOf("ALL") }
-                LazyColumn(
-                    contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                ) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = strings.knowledgeBase,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Button(
-                                    onClick = { onBuildClick(knowledgeBase != null) },
-                                    enabled = !isBuilding && hasFiles,
-                                    shape = RoundedCornerShape(16.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .height(36.dp)
-                                        .testTag("build_knowledge_base_button")
-                                ) {
-                                    if (isBuilding) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (knowledgeBase == null) strings.buildKnowledgeBase
-                                        else strings.rebuildKnowledgeBase,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
-                            // 1-Tap Category Filter Strip for Organized Idea Presentation
-                            if (knowledgeBase != null) {
-                                val filterItems = buildList {
-                                    add("ALL" to (if (isAr) "الكل" else "All"))
-                                    if (knowledgeBase.overview.isNotBlank()) {
-                                        add("OVERVIEW" to (if (isAr) "نظرة عامة" else "Overview"))
-                                    }
-                                    if (knowledgeBase.units.isNotEmpty()) {
-                                        add("UNITS" to "${strings.unitsAndChapters} (${knowledgeBase.units.size})")
-                                    }
-                                    if (knowledgeBase.concepts.isNotEmpty()) {
-                                        add("CONCEPTS" to "${strings.keyConcepts} (${knowledgeBase.concepts.size})")
-                                    }
-                                    if (knowledgeBase.glossary.isNotEmpty()) {
-                                        add("GLOSSARY" to "${strings.scientificGlossary} (${knowledgeBase.glossary.size})")
-                                    }
-                                    if (knowledgeBase.conflictsAndDuplicates.isNotEmpty()) {
-                                        add("CONFLICTS" to "${strings.duplicatesAndConflicts} (${knowledgeBase.conflictsAndDuplicates.size})")
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    filterItems.forEach { (key, label) ->
-                                        val isSelected = selectedSummaryFilter == key
-                                        Surface(
-                                            onClick = { selectedSummaryFilter = key },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!errorMessage.isNullOrBlank()) {
-                        item {
-                            AiActionableErrorCard(
-                                message = errorMessage,
-                                language = language,
-                                onOpenAiEngineClick = onOpenAiEngineClick,
-                                onRetry = if (hasFiles && !isBuilding) { { onBuildClick(false) } } else null
-                            )
-                        }
-                    }
-
-                    if (isBuilding) {
-                        item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(18.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                                    Text(
-                                        text = strings.generatingWithAi,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (knowledgeBase == null && !isBuilding) {
-                        item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = RoundedCornerShape(18.dp),
-                                border = studioHairlineBorder(),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.AccountTree,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(44.dp)
-                                    )
-                                    Text(
-                                        text = strings.knowledgeBaseEmptyHint,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    } else if (knowledgeBase != null) {
-                        // Overview
-                        if (knowledgeBase.overview.isNotBlank() &&
-                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "OVERVIEW")
-                        ) {
-                            item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = strings.savedOfflineBadge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        BilingualEducationalText(
-                                            rawText = knowledgeBase.overview,
-                                            language = language,
-                                            bodyStyle = MaterialTheme.typography.bodyLarge,
-                                            pdfFiles = pdfFiles,
-                                            pdfPages = pdfPages,
-                                            pdfChunks = pdfChunks,
-                                            onNavigateToSourceAnchor = effectiveNavigateToAnchor
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Units & Chapters
-                        if (knowledgeBase.units.isNotEmpty() &&
-                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "UNITS")
-                        ) {
-                            item { SectionHeader(Icons.AutoMirrored.Rounded.MenuBook, "${strings.unitsAndChapters} (${knowledgeBase.units.size})") }
-                            itemsIndexed(
-                                items = knowledgeBase.units,
-                                key = { idx, unit -> "kb_unit_${idx}_${unit.fileName}_${unit.pageNumber}_${unit.unitTitle.hashCode()}" }
-                            ) { _, unit ->
-                                val anchor = remember(unit, pdfFiles) {
-                                    if (unit.fileName.isBlank()) null
-                                    else PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                                        anchor = PdfSourceAnchor(
-                                            documentName = unit.fileName,
-                                            pageNumber = unit.pageNumber,
-                                            exactQuote = unit.unitTitle,
-                                            extractedText = unit.summary
-                                        ),
-                                        files = pdfFiles,
-                                        pages = emptyList(),
-                                        chunks = emptyList()
-                                    )
-                                }
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = studioHairlineBorder(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            BilingualInlineText(
-                                                rawText = unit.unitTitle,
-                                                language = language,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (anchor != null) {
-                                                AiSourceDot(
-                                                    anchor = anchor,
-                                                    onNavigateToSource = effectiveNavigateToAnchor
-                                                )
-                                            }
-                                        }
-                                        BilingualInlineText(
-                                            rawText = unit.summary,
-                                            language = language,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            unit.topics.forEach { topic ->
-                                                Surface(
-                                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                                    shape = RoundedCornerShape(8.dp)
-                                                ) {
-                                                    BilingualInlineText(
-                                                        rawText = topic,
-                                                        language = language,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Key Concepts & Definitions
-                        if (knowledgeBase.concepts.isNotEmpty() &&
-                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "CONCEPTS")
-                        ) {
-                            item { SectionHeader(Icons.Rounded.Bookmark, "${strings.keyConcepts} (${knowledgeBase.concepts.size})") }
-                            itemsIndexed(
-                                items = knowledgeBase.concepts,
-                                key = { idx, concept -> "kb_concept_${idx}_${concept.fileName}_${concept.pageNumber}_${concept.term.hashCode()}" }
-                            ) { _, concept ->
-                                val anchor = remember(concept, pdfFiles) {
-                                    if (concept.fileName.isBlank()) null
-                                    else PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                                        anchor = PdfSourceAnchor(
-                                            documentName = concept.fileName,
-                                            pageNumber = concept.pageNumber,
-                                            exactQuote = concept.term,
-                                            extractedText = concept.definition
-                                        ),
-                                        files = pdfFiles,
-                                        pages = emptyList(),
-                                        chunks = emptyList()
-                                    )
-                                }
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = studioHairlineBorder(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            BilingualInlineText(
-                                                rawText = concept.term,
-                                                language = language,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (anchor != null) {
-                                                AiSourceDot(
-                                                    anchor = anchor,
-                                                    onNavigateToSource = effectiveNavigateToAnchor
-                                                )
-                                            }
-                                        }
-                                        BilingualInlineText(
-                                            rawText = concept.definition,
-                                            language = language,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Duplicates & Conflicts
-                        if (knowledgeBase.conflictsAndDuplicates.isNotEmpty() &&
-                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "CONFLICTS")
-                        ) {
-                            item { SectionHeader(Icons.Rounded.WarningAmber, "${strings.duplicatesAndConflicts} (${knowledgeBase.conflictsAndDuplicates.size})") }
-                            itemsIndexed(
-                                items = knowledgeBase.conflictsAndDuplicates,
-                                key = { idx, item -> "kb_conflict_${idx}_${item.kind}_${item.topic.hashCode()}" }
-                            ) { _, item ->
-                                val isConflict = item.kind.equals("CONFLICT", ignoreCase = true)
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isConflict) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        BilingualInlineText(
-                                            rawText = "${item.kind} • ${item.topic}",
-                                            language = language,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        BilingualInlineText(
-                                            rawText = item.details,
-                                            language = language,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Scientific Glossary
-                        if (knowledgeBase.glossary.isNotEmpty() &&
-                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "GLOSSARY")
-                        ) {
-                            item { SectionHeader(Icons.Rounded.Translate, "${strings.scientificGlossary} (${knowledgeBase.glossary.size})") }
-                            itemsIndexed(
-                                items = knowledgeBase.glossary,
-                                key = { idx, term -> "kb_gloss_${idx}_${term.fileName}_${term.pageNumber}_${term.termEnglish.hashCode()}" }
-                            ) { _, term ->
-                                val anchor = remember(term, pdfFiles) {
-                                    if (term.fileName.isBlank()) null
-                                    else PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                                        anchor = PdfSourceAnchor(
-                                            documentName = term.fileName,
-                                            pageNumber = term.pageNumber,
-                                            exactQuote = term.termEnglish.ifBlank { term.termArabic },
-                                            extractedText = term.meaning
-                                        ),
-                                        files = pdfFiles,
-                                        pages = emptyList(),
-                                        chunks = emptyList()
-                                    )
-                                }
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = studioHairlineBorder(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                BilingualInlineText(
-                                                    rawText = term.termArabic,
-                                                    language = language,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                if (anchor != null) {
-                                                    AiSourceDot(
-                                                        anchor = anchor,
-                                                        onNavigateToSource = effectiveNavigateToAnchor
-                                                    )
-                                                }
-                                            }
-                                            BilingualInlineText(
-                                                rawText = term.termEnglish,
-                                                language = language,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        BilingualInlineText(
-                                            rawText = term.meaning,
-                                            language = language,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

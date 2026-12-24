@@ -7,8 +7,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.core.AppLanguage
 import com.example.core.StudyErrorFormatter
+import com.example.data.ai.ExamDifficulty
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.PdfPageSnapshot
+import com.example.data.ai.QuizQuestionType
 import com.example.data.local.AiAnalysisCacheEntity
 import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.BackgroundTaskStatus
@@ -16,6 +18,13 @@ import com.example.data.local.BackgroundTaskType
 import com.example.data.local.PdfFileEntity
 import com.example.domain.ai.AiCallAuditContext
 import com.example.domain.ai.ContentHashUtil
+import com.example.domain.exam.BatchedInteractiveExamEngine
+import com.example.domain.exam.ExamDifficultyPreset
+import com.example.domain.exam.ExamGenerationStatus
+import com.example.domain.exam.ExamQuestionDifficulty
+import com.example.domain.exam.ExamQuestionSelectionType
+import com.example.domain.exam.ExamSourceValidationResult
+import com.example.domain.exam.InteractiveExamQuestion
 import com.example.domain.intelligence.DocumentProcessingCoordinator
 import com.example.domain.intelligence.DocumentStructureExtractor
 import com.example.domain.intelligence.DocumentStudyCoverageLedger
@@ -250,6 +259,16 @@ class ScholarAiLongTaskWorker(
                             selectedModel = selectedModel,
                             onProgress = { stage, frac, done, total, preview ->
                                 postProgress(stage, frac, done, total, preview)
+                            }
+                        )
+                        BackgroundTaskType.EXAM_BATCH_GENERATION -> executeExamBatchGeneration(
+                            runtime = runtime,
+                            task = task,
+                            payload = payload,
+                            language = lang,
+                            selectedModel = selectedModel,
+                            onProgress = { stage, frac, done, total, preview ->
+                                postProgress(stage, frac, done, total, preview, force = true)
                             }
                         )
                         else -> throw IllegalArgumentException("Unsupported background task type: ${task.taskType}")
@@ -1586,5 +1605,281 @@ class ScholarAiLongTaskWorker(
                 if (s.isNotBlank()) add(s)
             }
         }
+    }
+
+    private suspend fun executeExamBatchGeneration(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: (String, Float, Int, Int, String) -> Unit
+    ): TaskCompletion {
+        val isAr = language == AppLanguage.AR
+        val examId = payload.optString("examId").trim().ifBlank { task.resultReferenceId.trim() }
+        val weakTopics = parseStringArray(payload.optJSONArray("weakTopicsFocus"))
+        val singleBatchOnly = payload.optBoolean("singleBatchOnly", false)
+        val baseDir = applicationContext.filesDir
+        val sessionFile = File(File(baseDir, "interactive_exams"), "$examId.json")
+
+        var session = BatchedInteractiveExamEngine.loadSessionFromFile(sessionFile)
+            ?: throw IllegalStateException(
+                if (isAr) "ملف جلسة الامتحان غير موجود." else "Exam session file not found."
+            )
+
+        // Strict cross-subject safeguard
+        if (session.blueprint.subjectId != task.subjectId) {
+            throw IllegalStateException("Cross-subject exam mismatch blocked.")
+        }
+
+        val subject = runtime.localDb.workspaceLocalDao().getAllSubjectsSnapshot()
+            .firstOrNull { it.id == task.subjectId }
+        val subjectTitle = subject?.title ?: payload.optString("subjectTitle", "Study Material")
+        val subjectFiles = runtime.localDao.getPdfFiles(task.subjectId)
+        val bp = session.blueprint
+
+        val validation = BatchedInteractiveExamEngine.validateSourceScope(
+            subjectId = task.subjectId,
+            scopeFileId = bp.scopeFileId,
+            isExplicitAllFiles = bp.isExplicitAllFilesScope || bp.scopeFileId.isNullOrBlank(),
+            subjectFiles = subjectFiles
+        )
+        if (validation !is ExamSourceValidationResult.Valid) {
+            val missingMsg = when (validation) {
+                is ExamSourceValidationResult.MissingSourceFile ->
+                    if (isAr) "تم حذف ملف المصدر الأصلي أو لم يعد متاحاً." else "The original source file was deleted or is unavailable."
+                is ExamSourceValidationResult.CrossSubjectMismatch ->
+                    if (isAr) "تم حظر تعارض بين المواد لحماية دقة الامتحان." else "Cross-subject mismatch blocked to protect exam accuracy."
+                else ->
+                    if (isAr) "لا توجد ملفات مصدر متاحة في هذه المادة." else "No source files available in this subject."
+            }
+            session = session.copy(
+                blueprint = bp.copy(
+                    generationStatus = ExamGenerationStatus.SOURCE_MISSING.storageKey,
+                    lastGenerationError = missingMsg
+                ),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session)
+            return TaskCompletion(
+                summaryStage = missingMsg,
+                completedItems = session.questions.size,
+                totalItems = bp.totalTargetQuestions,
+                resultReferenceId = examId,
+                hasWarnings = true,
+                warningMessage = missingMsg,
+                canResumeAfterCompletion = false
+            )
+        }
+
+        val allChunks = runtime.localDao.getActiveChunksForSubject(task.subjectId)
+            .filter { validation.resolvedScopeFileId == null || it.pdfFileId == validation.resolvedScopeFileId }
+        if (allChunks.isEmpty()) {
+            val msg = if (isAr) "لا توجد مقاطع مفهرسة كافية في المصدر المحدد." else "No indexed text chunks available for the selected source."
+            session = session.copy(
+                blueprint = bp.copy(
+                    generationStatus = ExamGenerationStatus.PARTIAL_WARNING.storageKey,
+                    lastGenerationError = msg
+                ),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session)
+            return TaskCompletion(
+                summaryStage = msg,
+                completedItems = session.questions.size,
+                totalItems = bp.totalTargetQuestions,
+                resultReferenceId = examId,
+                hasWarnings = true,
+                warningMessage = msg,
+                canResumeAfterCompletion = true
+            )
+        }
+
+        session = session.copy(
+            blueprint = bp.copy(
+                generationStatus = ExamGenerationStatus.GENERATING.storageKey,
+                lastGenerationError = ""
+            ),
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session)
+
+        val targetTotal = session.blueprint.totalTargetQuestions
+        val startCount = session.questions.size
+        val allowedTypes = session.blueprint.allowedQuestionTypes.toSet()
+        var subBatchCounter = startCount / BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE
+        var consecutiveEmpty = 0
+        var warningMsg = ""
+
+        try {
+            while (session.questions.size < targetTotal) {
+                currentCoroutineContext().ensureActive()
+                val remaining = targetTotal - session.questions.size
+                val callTarget = remaining.coerceAtMost(BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE)
+                val safeApiCount = callTarget.coerceIn(4, 15)
+
+                val windowSize = 18.coerceAtMost(allChunks.size)
+                val startOffset = (subBatchCounter * windowSize) % allChunks.size
+                val rotatedChunks = (0 until windowSize).map { i -> allChunks[(startOffset + i) % allChunks.size] }
+                val suppliedSources = rotatedChunks.map { it.fileName to it.pageNumber }.distinct()
+
+                val difficulty = when (session.blueprint.parsedDifficultyPreset) {
+                    ExamDifficultyPreset.EASY -> ExamDifficulty.EASY
+                    ExamDifficultyPreset.MEDIUM -> ExamDifficulty.MEDIUM
+                    ExamDifficultyPreset.HARD -> ExamDifficulty.HARD
+                    ExamDifficultyPreset.MIXED -> when (subBatchCounter % 3) {
+                        0 -> ExamDifficulty.MEDIUM
+                        1 -> ExamDifficulty.EASY
+                        else -> ExamDifficulty.HARD
+                    }
+                }
+
+                onProgress(
+                    if (isAr) "جارٍ توليد الأسئلة ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} من $targetTotal"
+                    else "Generating questions ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} of $targetTotal",
+                    (session.questions.size.toFloat() / targetTotal.toFloat()).coerceIn(0.05f, 0.95f),
+                    session.questions.size,
+                    targetTotal,
+                    ""
+                )
+
+                val generated = runtime.aiService.generateQuiz(
+                    subjectTitle = subjectTitle,
+                    pdfSources = emptyList(),
+                    pageSnapshots = emptyList(),
+                    chunks = rotatedChunks,
+                    questionCount = safeApiCount,
+                    language = language,
+                    selectedModel = selectedModel,
+                    difficulty = difficulty,
+                    weakTopicsFocus = weakTopics
+                )
+
+                val mapped = generated.questions.mapIndexedNotNull { idx, q ->
+                    val qTypeKey = q.type.name
+                    if (allowedTypes.isNotEmpty() && qTypeKey !in allowedTypes) return@mapIndexedNotNull null
+                    val options = when (q.type) {
+                        QuizQuestionType.TRUE_FALSE -> q.options.ifEmpty {
+                            if (isAr) listOf("صحيح", "خطأ") else listOf("True", "False")
+                        }
+                        QuizQuestionType.MCQ -> q.options
+                        else -> return@mapIndexedNotNull null
+                    }
+                    if (options.size < 2 || q.question.isBlank()) return@mapIndexedNotNull null
+                    val correctIdx = options.indexOfFirst { it.trim().equals(q.correctAnswer.trim(), ignoreCase = true) }
+                        .takeIf { it >= 0 } ?: 0
+                    val (safeFile, safePage) = BatchedInteractiveExamEngine.sanitizeQuestionSource(
+                        reportedFileName = q.fileName,
+                        reportedPageNumber = q.pageNumber,
+                        suppliedSources = suppliedSources
+                    )
+                    InteractiveExamQuestion(
+                        id = "bq_${examId}_${session.questions.size + idx + 1}_${java.util.UUID.randomUUID().toString().take(6)}",
+                        index = session.questions.size + idx + 1,
+                        topicTitle = q.topicTag.ifBlank { subjectTitle },
+                        questionText = q.question.trim(),
+                        options = options,
+                        correctOptionIndices = setOf(correctIdx),
+                        explanation = q.explanation.trim(),
+                        sourceFileName = safeFile,
+                        sourcePageNumber = safePage,
+                        selectionType = ExamQuestionSelectionType.SINGLE_CHOICE,
+                        difficulty = when (difficulty) {
+                            ExamDifficulty.EASY -> ExamQuestionDifficulty.EASY
+                            ExamDifficulty.MEDIUM -> ExamQuestionDifficulty.MEDIUM
+                            ExamDifficulty.HARD -> ExamQuestionDifficulty.HARD
+                        },
+                        questionType = qTypeKey
+                    )
+                }
+
+                // Reload latest file before appending so concurrent user answers/flags are NEVER overwritten!
+                val latestOnDisk = BatchedInteractiveExamEngine.loadSessionFromFile(sessionFile) ?: session
+                val beforeSize = latestOnDisk.questions.size
+                val updated = BatchedInteractiveExamEngine.appendBatch(latestOnDisk, mapped)
+                session = updated
+                BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session)
+
+                val added = session.questions.size - beforeSize
+                subBatchCounter += 1
+                if (added == 0) {
+                    consecutiveEmpty += 1
+                    if (consecutiveEmpty >= 2) {
+                        warningMsg = if (isAr) {
+                            "تم حفظ ${session.questions.size} من $targetTotal سؤال. لم تتوفر أسئلة جديدة غير مكررة من المصدر."
+                        } else {
+                            "Saved ${session.questions.size} of $targetTotal questions. No additional unique questions could be generated from the source."
+                        }
+                        break
+                    }
+                } else {
+                    consecutiveEmpty = 0
+                }
+
+                if (singleBatchOnly && (session.questions.size - startCount) >= session.blueprint.batchSize) {
+                    break
+                }
+            }
+        } catch (e: CancellationException) {
+            val latest = BatchedInteractiveExamEngine.loadSessionFromFile(sessionFile) ?: session
+            BatchedInteractiveExamEngine.saveSessionToFile(
+                baseDir,
+                latest.copy(
+                    blueprint = latest.blueprint.copy(
+                        generationStatus = ExamGenerationStatus.PAUSED_RETRYABLE.storageKey
+                    ),
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            throw e
+        } catch (e: Exception) {
+            val latest = BatchedInteractiveExamEngine.loadSessionFromFile(sessionFile) ?: session
+            val msg = StudyErrorFormatter.formatDetailedError(
+                error = e,
+                isArabic = isAr,
+                hasCustomApiKey = false,
+                fallbackAr = "تعذّر توليد دفعة الأسئلة التالية. تم حفظ تقدمك ويمكنك الاستئناف.",
+                fallbackEn = "Could not generate the next question batch. Your progress is saved."
+            )
+            BatchedInteractiveExamEngine.saveSessionToFile(
+                baseDir,
+                latest.copy(
+                    blueprint = latest.blueprint.copy(
+                        generationStatus = ExamGenerationStatus.PAUSED_RETRYABLE.storageKey,
+                        lastGenerationError = msg
+                    ),
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            throw e
+        }
+
+        val finalDone = session.questions.size
+        val isComplete = finalDone >= targetTotal
+        val finalStatus = if (isComplete) ExamGenerationStatus.COMPLETED else ExamGenerationStatus.PARTIAL_WARNING
+        session = session.copy(
+            blueprint = session.blueprint.copy(
+                generationStatus = finalStatus.storageKey,
+                lastGenerationError = warningMsg
+            ),
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session)
+
+        return TaskCompletion(
+            summaryStage = if (isComplete) {
+                if (isAr) "اكتمل توليد الامتحان ($finalDone/$targetTotal سؤال)" else "Exam ready ($finalDone/$targetTotal questions)"
+            } else {
+                warningMsg.ifBlank {
+                    if (isAr) "تم توليد $finalDone من $targetTotal سؤال" else "Generated $finalDone of $targetTotal questions"
+                }
+            },
+            completedItems = finalDone,
+            totalItems = targetTotal,
+            resultReferenceId = examId,
+            hasWarnings = !isComplete,
+            warningMessage = warningMsg,
+            canResumeAfterCompletion = !isComplete
+        )
     }
 }

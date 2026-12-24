@@ -185,9 +185,9 @@ fun AppUpdateDialog(
                             )
                             Text(
                                 text = if (isAr) {
-                                    "هذا التحديث مطلوب لضمان استمرار توافق ميزات الذكاء الاصطناعي والمزامنة بأمان. يمكنك حفظ عملك الحالي ثم التحديث الآن."
+                                    "تحديث مطلوب لاستمرار التوافق والأمان."
                                 } else {
-                                    "This update is required to maintain compatibility and security. You may save your current work and update now."
+                                    "Required update for compatibility and security."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
@@ -382,12 +382,12 @@ fun AppUpdateDialog(
                                 )
                                 Column {
                                     Text(
-                                        text = if (isAr) "جارٍ التحقق من البصمة الرقمية SHA-256 وتوقيع التطبيق..." else "Verifying SHA-256 hash & APK signing certificate...",
+                                        text = if (isAr) "جارٍ التحقق من الحزمة..." else "Verifying update package...",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (isAr) "حماية ضد الملفات التالفة أو غير الموقّعة" else "Ensuring package integrity before installation",
+                                        text = if (isAr) "التحقق من SHA-256 والتوقيع" else "Checking SHA-256 & signature",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -420,14 +420,14 @@ fun AppUpdateDialog(
                                 )
                                 Column {
                                     Text(
-                                        text = if (isAr) "تم التحقق من SHA-256 والتوقيع بنجاح — جاهز للتثبيت" else "SHA-256 & Signing Certificate Verified — Ready to Install",
+                                        text = if (isAr) "تم التحقق — جاهز للتثبيت" else "Verified — ready to install",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = semantic.onSuccessContainer
                                     )
                                     if (updateState.stage == UpdateProcessStage.INSTALL_CANCELLED) {
                                         Text(
-                                            text = if (isAr) "تم إلغاء التثبيت سابقاً. الملف الموثّق جاهز للتثبيت في أي وقت دون إعادة تنزيل." else "Installation was cancelled earlier. The verified APK is ready to install without re-downloading.",
+                                            text = if (isAr) "أُلغي التثبيت. الملف جاهز لإعادة المحاولة." else "Install cancelled. File is ready to install.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = semantic.onSuccessContainer
                                         )
@@ -459,9 +459,9 @@ fun AppUpdateDialog(
                                 )
                                 Text(
                                     text = if (isAr) {
-                                        "يتطلب نظام Android السماح بتثبيت التحديثات من هذا التطبيق. اضغط على «منح الإذن» لتفعيل الخيار ثم عد لإكمال التثبيت."
+                                        "اسمح بتثبيت التحديثات من KNOWRA ثم عد للإكمال."
                                     } else {
-                                        "Android requires permission to install app updates from KNOWRA. Tap 'Grant Permission' to enable it, then return to install."
+                                        "Allow installs from KNOWRA, then return to continue."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
@@ -676,9 +676,9 @@ fun ConfigureUpdateEndpointDialog(
 
                 Text(
                     text = if (isAr) {
-                        "الصق رابط مشاركة ملف update.json من Google Drive (مثل drive.google.com/file/d/.../view) أو معرّف الملف (File ID) أو رابط Cloudflare Worker. سيتم تحويل رابط Drive تلقائياً للتنزيل المباشر — تأكد من مشاركة الملف كـ «أي شخص لديه الرابط ← عارض» وليس رابط المجلد."
+                        "أدخل رابط ملف update.json أو معرّف Google Drive (تأكد من مشاركة الملف للعرض)."
                     } else {
-                        "Paste the Google Drive share link of the update.json file (e.g. drive.google.com/file/d/.../view), its Drive File ID, or your Cloudflare Worker /v1/update/manifest URL. Drive file links are auto-converted for raw download — ensure the file (not a folder) is shared as 'Anyone with the link (Viewer)'."
+                        "Enter the update.json URL or Google Drive File ID (shared as Viewer)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

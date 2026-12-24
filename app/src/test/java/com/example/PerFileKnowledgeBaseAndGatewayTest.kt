@@ -534,27 +534,19 @@ class PerFileKnowledgeBaseAndGatewayTest {
     }
 
     @Test
-    fun scholarAiGateway_enforcesNoSilentSwitchAndSupportsHybridRemoteUnaryAndSseStream() = runBlocking {
-        // 1. Verify NO silent provider switching when allowExternalFallbackFromGemini == false
+    fun scholarAiGateway_enforcesGeminiOnlyAndSupportsHybridRemoteUnaryAndSseStream() = runBlocking {
+        // 1. Verify Gemini is the only provider in the resolved execution plan
         val gatewayDirect = ScholarAiGateway()
-        val reqNoFallback = GatewayGenerationRequest(
+        val reqGemini = GatewayGenerationRequest(
             selectedModel = GeminiModelOption.GEMINI_3_8_FLASH,
             providerKeys = ProviderApiKeys(
-                geminiKey = "AIzaTestKey1234567890",
-                groqKey = "gsk_test1234567890",
-                allowExternalFallbackFromGemini = false
+                geminiKey = "AIzaTestKey1234567890"
             ),
             prompt = "اشرح الانقسام الخلوي"
         )
-        val planStrict = gatewayDirect.resolveExecutionPlan(reqNoFallback)
+        val planStrict = gatewayDirect.resolveExecutionPlan(reqGemini)
         assertEquals(listOf(AiProvider.GEMINI), planStrict.map { it.first })
-
-        val planWithFallback = gatewayDirect.resolveExecutionPlan(
-            reqNoFallback.copy(
-                providerKeys = reqNoFallback.providerKeys.copy(allowExternalFallbackFromGemini = true)
-            )
-        )
-        assertEquals(listOf(AiProvider.GEMINI, AiProvider.GROQ), planWithFallback.map { it.first })
+        assertEquals(listOf(GeminiModelOption.GEMINI_3_8_FLASH.modelId), planStrict.map { it.second })
 
         // 2. Verify Hybrid Remote Gateway (Unary + SSE Streaming + Bearer Auth + Provider Headers)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -591,7 +583,7 @@ class PerFileKnowledgeBaseAndGatewayTest {
                 )
             }
 
-            val unary = remoteGateway.generate(reqNoFallback)
+            val unary = remoteGateway.generate(reqGemini)
             assertEquals("Bearer firebase_id_token_sample", capturedAuthHeader)
             assertEquals("GEMINI", capturedProviderHeader)
             assertEquals(GatewayExecutionMode.REMOTE_HYBRID_GATEWAY, unary.executionMode)
@@ -600,7 +592,7 @@ class PerFileKnowledgeBaseAndGatewayTest {
             assertEquals(36, unary.usage.totalTokens)
 
             var streamMetaModel = ""
-            val chunks = remoteGateway.stream(reqNoFallback) { completion ->
+            val chunks = remoteGateway.stream(reqGemini) { completion ->
                 streamMetaModel = completion.modelUsed
             }.toList()
             assertEquals("مرحباً بكم في ScholarAI.", chunks.joinToString(""))

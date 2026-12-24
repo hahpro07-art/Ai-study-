@@ -326,20 +326,6 @@ fun PdfViewerTopBar(
                 }
             }
 
-            if (onOpenBatchedExam != null) {
-                PdfTooltipIconButton(
-                    tooltip = if (isAr) "امتحان تفاعلي بالدفعات" else "Batched Interactive Exam",
-                    onClick = onOpenBatchedExam,
-                    testTag = "workspace_menu_batched_exam_button"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.School,
-                        contentDescription = if (isAr) "امتحان تفاعلي بالدفعات" else "Batched Interactive Exam",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
         }
     }
 
@@ -737,7 +723,7 @@ fun PdfViewerTopBar(
         }
 
         // Compact scrollable icon-only quick bar when pane is narrow (< 560.dp)
-        if (!showInlineQuickIcons && (hasDocument || onToggleKeepScreenOn != null || onOpenBatchedExam != null)) {
+        if (!showInlineQuickIcons && (hasDocument || onToggleKeepScreenOn != null)) {
             HorizontalDivider(
                 thickness = 0.5.dp,
                 color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.6f)

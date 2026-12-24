@@ -341,14 +341,10 @@ object AiFallbackPolicy {
         nowMs: Long = System.currentTimeMillis()
     ): List<String> {
         val fullBaseOrder = buildFullStaticOrder(selectedModel)
-        val filteredDiscovered = if (selectedModel.provider == com.example.data.ai.AiProvider.GEMINI) {
-            extraDiscoveredModels
-                .map { it.trim() }
-                .filter { isSupportedActiveTextModel(it) }
-                .sortedBy { capabilityRank(it) }
-        } else {
-            emptyList()
-        }
+        val filteredDiscovered = extraDiscoveredModels
+            .map { it.trim() }
+            .filter { isSupportedActiveTextModel(it) }
+            .sortedBy { capabilityRank(it) }
 
         val combined = (fullBaseOrder + filteredDiscovered)
             .distinctBy { it.lowercase() }
@@ -407,13 +403,8 @@ object AiFallbackPolicy {
     }
 
     private fun buildFullStaticOrder(selectedModel: GeminiModelOption): List<String> {
-        // Non-Gemini providers cascade strictly within their own provider family
-        if (selectedModel.provider != com.example.data.ai.AiProvider.GEMINI) {
-            val siblings = GeminiModelOption.forProvider(selectedModel.provider).map { it.modelId }
-            return (listOf(selectedModel.modelId) + siblings).distinct()
-        }
-        // Start with the user's chosen free Gemini version, cascade through every remaining
-        // supported free Gemini version (preserving 3.5-flash-lite as final fallback).
+        // Start with the preferred Gemini version, cascade through every remaining
+        // supported Gemini version (preserving 3.5-flash-lite as final fallback).
         return when (selectedModel) {
             GeminiModelOption.GEMINI_4_HYDROGEN -> listOf(
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
@@ -450,7 +441,6 @@ object AiFallbackPolicy {
                 GeminiModelOption.GEMINI_3_5_FLASH.modelId,
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId
             )
-            else -> FULL_CASCADE_ORDER
         }
     }
 

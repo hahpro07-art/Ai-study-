@@ -18,12 +18,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -50,17 +50,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
-import com.example.data.ai.AiUsageStats
-import com.example.data.ai.GeminiModelOption
 import com.example.data.backup.BackupFrequency
 import com.example.data.backup.BackupSnapshotEntry
 import com.example.data.backup.CloudBackupUiState
 import com.example.data.backup.ConflictResolutionStrategy
+import com.example.core.ThemePreference
 import com.example.data.update.UpdateProcessStage
 import com.example.data.update.UpdateUiState
-import com.example.domain.pdf.HandwritingToolSettings
 import com.example.ui.components.CloudBackupSection
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarGroupedContainer
@@ -77,24 +77,17 @@ enum class SettingsCategory {
     ACCOUNT,
     APPEARANCE,
     ECOSYSTEM_AND_READER,
-    AI_AND_TOOLS,
+    AI_MEMORY,
+    PEN_SETTINGS,
     DATA_AND_BACKUP,
     UPDATES_AND_ABOUT
 }
 
 @Composable
 private fun SettingsGroupTitle(
-    title: String,
-    subtitle: String
+    title: String
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        ScholarSectionHeader(title = title)
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    ScholarSectionHeader(title = title)
 }
 
 @Composable
@@ -199,12 +192,7 @@ fun SettingsAccountDetailContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
         SettingsGroupTitle(
-            title = if (isAr) "الحساب والهوية السحابية" else "Account & Cloud Identity",
-            subtitle = if (isAr) {
-                "إدارة حساب Google المرتبط بمساحتك الدراسية والنسخ الاحتياطي"
-            } else {
-                "Manage the Google account linked to your workspace and cloud backups"
-            }
+            title = if (isAr) "الحساب" else "Account"
         )
 
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_account_detail_card")) {
@@ -375,43 +363,59 @@ fun SettingsAppearanceAndLanguageCard(
     language: AppLanguage,
     isDarkTheme: Boolean,
     keepScreenOn: Boolean,
-    onToggleTheme: () -> Unit,
-    onToggleLanguage: () -> Unit,
+    onSelectTheme: (ThemePreference) -> Unit,
+    onOpenLanguageSheet: () -> Unit,
     onToggleKeepScreenOn: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
 
-    Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
+    Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         SettingsGroupTitle(
-            title = if (isAr) "المظهر واللغة والعرض" else "Appearance, Language & Display",
-            subtitle = if (isAr) "خصص السمة واللغة وبقاء الشاشة مضاءة أثناء المذاكرة" else "Customize theme, language direction, and reading wake lock"
+            title = if (isAr) "المظهر واللغة" else "Appearance & Language"
         )
 
         ScholarGroupedContainer {
-            SettingsActionRow(
-                icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                title = if (isAr) "المظهر" else "Theme Mode",
-                subtitle = if (isDarkTheme) {
-                    if (isAr) "الوضع الداكن" else "Dark Mode"
-                } else {
-                    if (isAr) "الوضع الفاتح" else "Light Mode"
-                },
-                badgeText = if (isDarkTheme) {
-                    if (isAr) "داكن" else "Dark"
-                } else {
-                    if (isAr) "فاتح" else "Light"
-                },
-                onClick = onToggleTheme,
-                testTag = "settings_toggle_theme"
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(ScholarSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
+            ) {
+                Text(
+                    text = if (isAr) "المظهر" else "Appearance",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                ) {
+                    ThemeChoiceChip(
+                        icon = Icons.Rounded.LightMode,
+                        label = if (isAr) "فاتح" else "Light",
+                        selected = !isDarkTheme,
+                        onClick = { onSelectTheme(ThemePreference.LIGHT) },
+                        testTag = "settings_theme_light_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeChoiceChip(
+                        icon = Icons.Rounded.DarkMode,
+                        label = if (isAr) "داكن" else "Dark",
+                        selected = isDarkTheme,
+                        onClick = { onSelectTheme(ThemePreference.DARK) },
+                        testTag = "settings_theme_dark_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "لغة التطبيق والاتجاه" else "Language & Layout",
-                subtitle = if (isAr) "العربية (من اليمين لليسار RTL)" else "English (Left-to-Right LTR)",
-                badgeText = if (isAr) "العربية" else "English",
-                onClick = onToggleLanguage,
-                testTag = "settings_toggle_language"
+                title = if (isAr) "اللغة" else "Language",
+                subtitle = if (isAr) "العربية" else "English",
+                onClick = onOpenLanguageSheet,
+                testTag = "settings_language_row"
             )
             ScholarHairlineDivider()
             Row(
@@ -434,7 +438,7 @@ fun SettingsAppearanceAndLanguageCard(
                         imageVector = Icons.Rounded.PhoneAndroid,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(ScholarSizes.iconMd)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -444,7 +448,7 @@ fun SettingsAppearanceAndLanguageCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = if (isAr) "تمنع انطفاء الشاشة أثناء القراءة أو المذاكرة" else "Prevent screen timeout during study sessions",
+                        text = if (isAr) "أثناء القراءة والمذاكرة" else "During study sessions",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -460,77 +464,86 @@ fun SettingsAppearanceAndLanguageCard(
 }
 
 @Composable
-fun SettingsAiAndStudyToolsContent(
-    strings: StudyStrings,
+private fun ThemeChoiceChip(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(ScholarRadius.sm),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else studioHairlineBorder(0.65f),
+        modifier = modifier
+            .heightIn(min = ScholarSizes.minTouchTarget)
+            .semantics { this.selected = selected }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ScholarSpacing.sm, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Rounded.Check else icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(ScholarSizes.iconMd)
+            )
+            Spacer(modifier = Modifier.width(ScholarSpacing.xs))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsAiMemoryContent(
     language: AppLanguage,
-    selectedModel: GeminiModelOption,
-    hasCustomApiKey: Boolean,
-    aiUsageStats: AiUsageStats,
-    handwritingSettings: HandwritingToolSettings,
-    onOpenAiEngineClick: () -> Unit,
-    onOpenHandwritingClick: () -> Unit,
-    showInlineHandwritingSettings: Boolean = false,
-    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {}
+    hasActiveGlobalMemory: Boolean,
+    globalInstructionsPreview: String,
+    onOpenAiMemoryClick: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
 
-    Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
+    Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         SettingsGroupTitle(
-            title = if (isAr) "الذكاء الاصطناعي وأدوات الدراسة" else "AI Engine & Study Tools",
-            subtitle = if (isAr) "إدارة النماذج والمفاتيح وإعدادات القلم والسبورة" else "Manage AI models, provider keys, usage telemetry, and stylus input"
+            title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory"
         )
 
         ScholarGroupedContainer {
             SettingsActionRow(
-                icon = Icons.Rounded.AutoAwesome,
-                title = strings.aiEngineTitle,
-                subtitle = buildString {
-                    append(selectedModel.displayName)
-                    if (hasCustomApiKey) append(if (isAr) " • مفتاح مخصص" else " • Custom Key")
-                    if (aiUsageStats.totalRequests > 0L) {
-                        append(" • ${aiUsageStats.totalRequests} ").append(if (isAr) "طلب" else "req")
-                    }
+                icon = Icons.Rounded.Psychology,
+                title = if (isAr) "الذاكرة والتعليمات" else "Memory & Instructions",
+                subtitle = when {
+                    !hasActiveGlobalMemory -> if (isAr) "متوقفة" else "Paused"
+                    globalInstructionsPreview.isNotBlank() -> globalInstructionsPreview.take(90)
+                    else -> if (isAr) "إدارة أسلوب الشرح والملاحظات" else "Manage study preferences & notes"
                 },
-                badgeText = selectedModel.provider.shortBadge,
-                badgeTone = if (hasCustomApiKey) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.PRIMARY,
-                onClick = onOpenAiEngineClick,
-                testTag = "settings_manage_gemini_button"
+                badgeText = if (hasActiveGlobalMemory) {
+                    if (isAr) "مفعّلة" else "Active"
+                } else {
+                    if (isAr) "متوقفة" else "Off"
+                },
+                badgeTone = if (hasActiveGlobalMemory) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
+                onClick = onOpenAiMemoryClick,
+                testTag = "settings_open_ai_memory_button"
             )
-            if (!showInlineHandwritingSettings) {
-                ScholarHairlineDivider()
-                SettingsActionRow(
-                    icon = Icons.Rounded.Draw,
-                    title = if (isAr) "إعدادات القلم والكتابة اليدوية" else "Handwriting & Stylus",
-                    subtitle = buildString {
-                        append(
-                            if (handwritingSettings.palmRejectionStylusOnly) {
-                                if (isAr) "الكتابة بالقلم فقط مفعّلة" else "Stylus-only palm rejection on"
-                            } else {
-                                if (isAr) "الكتابة باللمس والقلم" else "Touch + stylus drawing"
-                            }
-                        )
-                        if (handwritingSettings.enableCanvasStylusDoubleTap) {
-                            append(if (isAr) " • نقر مزدوج" else " • Double-tap")
-                        }
-                    },
-                    badgeText = if (isAr) "معايرة" else "Configure",
-                    onClick = onOpenHandwritingClick,
-                    testTag = "settings_open_handwriting_stylus_button"
-                )
-            }
-        }
-
-        if (showInlineHandwritingSettings) {
-            ScholarGroupedContainer(
-                modifier = Modifier.testTag("settings_inline_handwriting_card")
-            ) {
-                com.example.ui.components.HandwritingToolSettingsContent(
-                    settings = handwritingSettings,
-                    language = language,
-                    onUpdateSettings = onUpdateHandwritingSettings,
-                    embedded = true
-                )
-            }
         }
     }
 }
@@ -564,8 +577,7 @@ fun SettingsDataAndBackupContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
         SettingsGroupTitle(
-            title = if (isAr) "البيانات والتخزين والنسخ الاحتياطي" else "Data, Storage & Cloud Backup",
-            subtitle = if (isAr) "استعراض المساحة المحلية وإدارة النسخ الاحتياطي عبر Google Drive" else "Inspect real local storage usage and manage Google Drive backup & restore"
+            title = if (isAr) "التخزين والنسخ الاحتياطي" else "Storage & Backup"
         )
 
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_local_storage_card")) {
@@ -646,8 +658,7 @@ fun SettingsUpdatesAndAboutContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
         SettingsGroupTitle(
-            title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
-            subtitle = if (isAr) "الإصدار المثبت والتحقق من التحديثات ومعلومات التطبيق" else "Installed build details, verified APK updates, and app info"
+            title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
         )
 
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_app_updates_card")) {

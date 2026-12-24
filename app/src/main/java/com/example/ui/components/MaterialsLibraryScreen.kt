@@ -547,23 +547,6 @@ fun MaterialsLibraryScreen(
                             )
                         }
 
-                        if (onOpenTaskCenter != null && backgroundTasks.isNotEmpty()) {
-                            ActiveBackgroundTasksPill(
-                                tasks = backgroundTasks,
-                                language = language,
-                                onClick = onOpenTaskCenter,
-                                compact = true
-                            )
-                        }
-
-                        if (onOpenAiEngine != null && isWideTablet) {
-                            GeminiModelUsageChip(
-                                selectedModel = selectedModel,
-                                usageStats = aiUsageStats,
-                                onClick = onOpenAiEngine
-                            )
-                        }
-
                         if (onOpenAccount != null) {
                             IconButton(
                                 onClick = onOpenAccount,

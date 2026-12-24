@@ -361,7 +361,7 @@ fun StudyModesPane(
                                 onLoadSourcePageBitmap = onLoadSourcePageBitmap,
                                 onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
                                 onJumpToCitation = onJumpToCitation,
-                                onOpen3DLab = { onSelectMode(StudyMode.EXPLAIN_3D) },
+                                onOpen3DLab = {},
                                 onOpenAiEngineClick = onOpenAiEngineClick,
                                 classroomActions = classroomActions
                             )

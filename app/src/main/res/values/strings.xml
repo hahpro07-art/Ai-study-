@@ -27,4 +27,19 @@
     <!-- Phase 8 Quick Settings Tiles -->
     <string name="tile_study_session_label">Study Session</string>
     <string name="tile_quick_solver_label">AI Solver</string>
+
+    <!-- Subject Workspace (Phase 4) -->
+    <string name="workspace_nav_document">Document</string>
+    <string name="workspace_nav_tutor">AI Tutor</string>
+    <string name="workspace_nav_exams">Exams</string>
+    <string name="workspace_nav_knowledge">Knowledge</string>
+    <string name="workspace_exams_title">Exams</string>
+    <string name="workspace_exams_subtitle">Practice and track your subject exams from this workspace.</string>
+    <string name="workspace_exams_start_cta">Start Exam</string>
+    <string name="workspace_exams_saved_section">Saved Exams</string>
+    <string name="workspace_exams_resume">Resume</string>
+    <string name="workspace_exams_history_section">Recent Results</string>
+    <string name="workspace_exams_empty_history">No completed exam results yet.</string>
+    <string name="workspace_exams_change_file">Change file</string>
+    <string name="workspace_exams_no_file">No file selected</string>
 </resources>

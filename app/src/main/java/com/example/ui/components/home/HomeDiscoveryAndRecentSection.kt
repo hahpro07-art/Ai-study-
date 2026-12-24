@@ -241,14 +241,6 @@ fun HomeQuickDiscoveryStrip(
                         modifier = Modifier.weight(1f)
                     )
                     DiscoveryShortcutTile(
-                        icon = Icons.Rounded.Draw,
-                        label = if (isAr) "السبورة" else "Board",
-                        accent = MaterialTheme.colorScheme.secondary,
-                        onClick = onQuickSmartboard,
-                        testTag = "home_quick_smartboard_button",
-                        modifier = Modifier.weight(1f)
-                    )
-                    DiscoveryShortcutTile(
                         icon = Icons.Rounded.Quiz,
                         label = strings.navTools,
                         accent = MaterialTheme.colorScheme.tertiary,
@@ -267,52 +259,13 @@ fun HomeQuickDiscoveryStrip(
                 }
             }
         } else {
-            // On tablets, NavigationRail already keeps Solver, Tools & Materials permanently reachable.
-            // Show only a clean single-row launchpad for Smartboard & Interactive Practice without duplication.
+            // On tablets, NavigationRail keeps Solver, Tools & Materials permanently reachable.
+            // Keep a single clean shortcut for Exam & Flashcard Lab (Smartboard Professor hidden).
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    onClick = onQuickSmartboard,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = studioHairlineBorder(0.65f),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .testTag("home_quick_smartboard_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(ScholarRadius.xs))
-                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Draw,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Text(
-                            text = if (isAr) "السبورة الذكية السريعة" else "Quick Smartboard",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
                 Surface(
                     onClick = onQuickExamLab,
                     shape = RoundedCornerShape(ScholarRadius.md),

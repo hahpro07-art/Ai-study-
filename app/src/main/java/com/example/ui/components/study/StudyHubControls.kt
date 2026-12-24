@@ -339,18 +339,6 @@ fun StudySessionDock(
                                     )
                                 }
                             }
-                        } else {
-                            Text(
-                                text = selectedModel.shortLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(ScholarRadius.xs))
-                                    .clickable(onClick = onOpenAiEngineClick)
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
                         }
                     }
                 }
@@ -483,24 +471,6 @@ fun StudySessionDock(
                                 )
                             }
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isAr) "المحرك الذكي: ${selectedModel.shortLabel}" else "AI Model: ${selectedModel.shortLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(ScholarRadius.xs))
-                                .clickable(onClick = onOpenAiEngineClick)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
                     }
                 }
             }

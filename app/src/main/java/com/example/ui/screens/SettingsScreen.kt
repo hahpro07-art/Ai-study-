@@ -25,12 +25,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -53,22 +54,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
-import com.example.data.ai.AiUsageStats
-import com.example.data.ai.GeminiModelOption
 import com.example.data.backup.BackupFrequency
 import com.example.data.backup.BackupSnapshotEntry
 import com.example.data.backup.CloudBackupUiState
 import com.example.data.backup.ConflictResolutionStrategy
+import com.example.data.local.PdfFileEntity
+import com.example.core.ThemePreference
 import com.example.data.update.UpdateUiState
+import com.example.domain.ai.DocumentAiMemory
+import com.example.domain.ai.GlobalAiMemoryConfig
 import com.example.domain.pdf.HandwritingToolSettings
+import com.example.ui.components.AiMemorySheetDialog
 import com.example.ui.components.ConfigureUpdateEndpointDialog
-import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarSectionHeader
 import com.example.ui.components.materials.formatLibraryStorageBytes
 import com.example.ui.components.resolveBackupExecutiveStatus
+import com.example.ui.components.settings.LanguageSelectionBottomSheet
 import com.example.ui.components.settings.SettingsAccountDetailContent
-import com.example.ui.components.settings.SettingsAiAndStudyToolsContent
+import com.example.ui.components.settings.SettingsAiMemoryContent
 import com.example.ui.components.settings.SettingsAppearanceAndLanguageCard
 import com.example.ui.components.settings.SettingsCategory
 import com.example.ui.components.settings.SettingsCategoryRailRow
@@ -89,16 +93,23 @@ fun SettingsScreen(
     handwritingSettings: HandwritingToolSettings,
     isSignedIn: Boolean,
     userEmail: String?,
-    selectedModel: GeminiModelOption,
-    hasCustomApiKey: Boolean,
-    aiUsageStats: AiUsageStats,
+    globalAiMemory: GlobalAiMemoryConfig = GlobalAiMemoryConfig(),
+    availableDocuments: List<PdfFileEntity> = emptyList(),
+    selectedMemoryPdfId: String? = null,
+    selectedDocumentAiMemory: DocumentAiMemory? = null,
+    onSelectMemoryPdfId: (String?) -> Unit = {},
+    onUpdateGlobalAiMemory: (GlobalAiMemoryConfig) -> Unit = {},
+    onUpdateDocumentAiMemory: (pdfFileId: String, subjectId: String, instructions: String, isEnabled: Boolean) -> Unit = { _, _, _, _ -> },
+    onAddDocumentMemoryNote: (pdfFileId: String, subjectId: String, title: String, content: String, pageHint: Int?) -> Unit = { _, _, _, _, _ -> },
+    onDeleteDocumentMemoryNote: (pdfFileId: String, subjectId: String, noteId: String) -> Unit = { _, _, _ -> },
     subjectCount: Int,
     dueFlashcardsCount: Int,
     solvedHomeworkCount: Int,
     onOpenAccountClick: () -> Unit,
-    onOpenAiEngineClick: () -> Unit,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
+    onSelectTheme: (ThemePreference) -> Unit = { onToggleTheme() },
+    onSetLanguage: (AppLanguage) -> Unit = { onToggleLanguage() },
     onToggleKeepScreenOn: () -> Unit,
     onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit,
     backupUiState: CloudBackupUiState = CloudBackupUiState(),
@@ -130,10 +141,17 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var showHandwritingSettingsDialog by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
+    var showAiMemoryDialog by remember { mutableStateOf(false) }
     var showUpdateEndpointDialog by remember { mutableStateOf(false) }
     var selectedTabletCategory by rememberSaveable { mutableStateOf(SettingsCategory.ACCOUNT) }
     var activePhoneSubpage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+
+    val hasActiveGlobalMemory = remember(globalAiMemory) {
+        globalAiMemory.globalMemoryEnabled ||
+            globalAiMemory.documentMemoryEnabled ||
+            globalAiMemory.customNotesEnabled
+    }
 
     val execBackupStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
     val storageFormatted = remember(totalStorageBytes, isAr) {
@@ -171,18 +189,12 @@ fun SettingsScreen(
                             .padding(ScholarSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                            Text(
-                                text = strings.settingsTitle,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (isAr) "الإعدادات والتخصيص والنسخ السحابي" else "Preferences, tools & cloud backup",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = strings.settingsTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
 
                         SettingsCategoryRailRow(
                             icon = Icons.Rounded.AccountCircle,
@@ -214,14 +226,29 @@ fun SettingsScreen(
                         )
 
                         SettingsCategoryRailRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = if (isAr) "الذكاء والقلم" else "AI Engine & Stylus",
-                            valueSummary = selectedModel.shortLabel,
-                            selected = selectedTabletCategory == SettingsCategory.AI_AND_TOOLS,
-                            badgeLabel = selectedModel.provider.shortBadge,
-                            badgeTone = ScholarBadgeTone.PRIMARY,
-                            onClick = { selectedTabletCategory = SettingsCategory.AI_AND_TOOLS },
-                            testTag = "settings_nav_ai_tools"
+                            icon = Icons.Rounded.Psychology,
+                            title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory",
+                            valueSummary = if (hasActiveGlobalMemory) {
+                                if (isAr) "مفعّلة" else "Active"
+                            } else {
+                                if (isAr) "متوقفة" else "Off"
+                            },
+                            selected = selectedTabletCategory == SettingsCategory.AI_MEMORY,
+                            onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
+                            testTag = "settings_nav_ai_memory"
+                        )
+
+                        SettingsCategoryRailRow(
+                            icon = Icons.Rounded.Draw,
+                            title = if (isAr) "إعدادات القلم" else "Pen Settings",
+                            valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
+                                if (isAr) "رفض راحة اليد مفعّل" else "Palm rejection on"
+                            } else {
+                                if (isAr) "اللمس والقلم" else "Touch & stylus"
+                            },
+                            selected = selectedTabletCategory == SettingsCategory.PEN_SETTINGS,
+                            onClick = { selectedTabletCategory = SettingsCategory.PEN_SETTINGS },
+                            testTag = "settings_nav_pen_settings"
                         )
 
                         SettingsCategoryRailRow(
@@ -282,8 +309,8 @@ fun SettingsScreen(
                                 language = language,
                                 isDarkTheme = isDarkTheme,
                                 keepScreenOn = keepScreenOn,
-                                onToggleTheme = onToggleTheme,
-                                onToggleLanguage = onToggleLanguage,
+                                onSelectTheme = onSelectTheme,
+                                onOpenLanguageSheet = { showLanguageSheet = true },
                                 onToggleKeepScreenOn = onToggleKeepScreenOn
                             )
                             SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
@@ -294,17 +321,17 @@ fun SettingsScreen(
                                 onUpdateReaderPrefs = onUpdateReaderPrefs,
                                 onRequestNotificationPermission = onRequestNotificationPermission
                             )
-                            SettingsCategory.AI_AND_TOOLS -> SettingsAiAndStudyToolsContent(
-                                strings = strings,
+                            SettingsCategory.AI_MEMORY -> SettingsAiMemoryContent(
                                 language = language,
-                                selectedModel = selectedModel,
-                                hasCustomApiKey = hasCustomApiKey,
-                                aiUsageStats = aiUsageStats,
-                                handwritingSettings = handwritingSettings,
-                                onOpenAiEngineClick = onOpenAiEngineClick,
-                                onOpenHandwritingClick = { showHandwritingSettingsDialog = true },
-                                showInlineHandwritingSettings = true,
-                                onUpdateHandwritingSettings = onUpdateHandwritingSettings
+                                hasActiveGlobalMemory = hasActiveGlobalMemory,
+                                globalInstructionsPreview = globalAiMemory.globalInstructions,
+                                onOpenAiMemoryClick = { showAiMemoryDialog = true }
+                            )
+                            SettingsCategory.PEN_SETTINGS -> PenSettingsScreen(
+                                language = language,
+                                settings = handwritingSettings,
+                                onUpdateSettings = onUpdateHandwritingSettings,
+                                onBack = null
                             )
                             SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
                                 strings = strings,
@@ -339,11 +366,19 @@ fun SettingsScreen(
                     }
                 }
             }
+        } else if (activePhoneSubpage == SettingsCategory.PEN_SETTINGS) {
+            PenSettingsScreen(
+                language = language,
+                settings = handwritingSettings,
+                onUpdateSettings = onUpdateHandwritingSettings,
+                onBack = { activePhoneSubpage = null }
+            )
         } else if (activePhoneSubpage != null) {
             val currentPage = activePhoneSubpage!!
             val subpageTitle = when (currentPage) {
                 SettingsCategory.ECOSYSTEM_AND_READER -> if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader"
-                SettingsCategory.AI_AND_TOOLS -> if (isAr) "الذكاء الاصطناعي والقلم" else "AI Engine & Stylus"
+                SettingsCategory.AI_MEMORY -> if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory"
+                SettingsCategory.PEN_SETTINGS -> if (isAr) "إعدادات القلم" else "Pen Settings"
                 SettingsCategory.DATA_AND_BACKUP -> if (isAr) "البيانات والنسخ الاحتياطي" else "Data & Cloud Backup"
                 SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
                 SettingsCategory.ACCOUNT -> if (isAr) "الحساب" else "Account"
@@ -408,15 +443,11 @@ fun SettingsScreen(
                             onUpdateReaderPrefs = onUpdateReaderPrefs,
                             onRequestNotificationPermission = onRequestNotificationPermission
                         )
-                        SettingsCategory.AI_AND_TOOLS -> SettingsAiAndStudyToolsContent(
-                            strings = strings,
+                        SettingsCategory.AI_MEMORY -> SettingsAiMemoryContent(
                             language = language,
-                            selectedModel = selectedModel,
-                            hasCustomApiKey = hasCustomApiKey,
-                            aiUsageStats = aiUsageStats,
-                            handwritingSettings = handwritingSettings,
-                            onOpenAiEngineClick = onOpenAiEngineClick,
-                            onOpenHandwritingClick = { showHandwritingSettingsDialog = true }
+                            hasActiveGlobalMemory = hasActiveGlobalMemory,
+                            globalInstructionsPreview = globalAiMemory.globalInstructions,
+                            onOpenAiMemoryClick = { showAiMemoryDialog = true }
                         )
                         SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
                             strings = strings,
@@ -461,22 +492,11 @@ fun SettingsScreen(
                     .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (isAr) {
-                            "الحساب والمظهر وإعدادات الذكاء الاصطناعي والنسخ الاحتياطي"
-                        } else {
-                            "Account, appearance, AI tools, local storage & cloud backup"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = strings.settingsTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
 
                 if (backupUiState.lastBackupError.isNotBlank() || updateUiState.availableManifest != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -582,42 +602,50 @@ fun SettingsScreen(
                     language = language,
                     isDarkTheme = isDarkTheme,
                     keepScreenOn = keepScreenOn,
-                    onToggleTheme = onToggleTheme,
-                    onToggleLanguage = onToggleLanguage,
+                    onSelectTheme = onSelectTheme,
+                    onOpenLanguageSheet = { showLanguageSheet = true },
                     onToggleKeepScreenOn = onToggleKeepScreenOn
                 )
 
                 // 3. Organized Category Drilldowns
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ScholarSectionHeader(
-                        title = if (isAr) "الأدوات والبيانات والتحديثات" else "Tools, Data & System"
+                        title = if (isAr) "المزيد" else "More"
                     )
 
                     SettingsCategoryRailRow(
                         icon = Icons.Rounded.NotificationsActive,
-                        title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications, Reader & Widgets",
-                        valueSummary = if (isAr) {
-                            "التنبيهات وساعات الهدوء وإعدادات PDF/Word والودجات"
-                        } else {
-                            "Reminders, quiet hours, PDF/Word defaults & widgets"
-                        },
+                        title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader",
+                        valueSummary = if (isAr) "التنبيهات وإعدادات القراءة والودجات" else "Alerts, reader defaults & widgets",
                         selected = false,
                         onClick = { activePhoneSubpage = SettingsCategory.ECOSYSTEM_AND_READER },
                         testTag = "settings_category_ecosystem_reader"
                     )
 
                     SettingsCategoryRailRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = if (isAr) "الذكاء الاصطناعي والقلم" else "AI Engine & Study Tools",
-                        valueSummary = buildString {
-                            append(selectedModel.displayName)
-                            if (hasCustomApiKey) append(if (isAr) " • مفتاح مخصص" else " • Custom key")
+                        icon = Icons.Rounded.Psychology,
+                        title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory",
+                        valueSummary = if (hasActiveGlobalMemory) {
+                            if (isAr) "تعليمات مخصصة وملاحظات" else "Instructions & notes"
+                        } else {
+                            if (isAr) "متوقفة" else "Paused"
                         },
                         selected = false,
-                        badgeLabel = selectedModel.provider.shortBadge,
-                        badgeTone = ScholarBadgeTone.PRIMARY,
-                        onClick = { activePhoneSubpage = SettingsCategory.AI_AND_TOOLS },
-                        testTag = "settings_category_ai_tools"
+                        onClick = { activePhoneSubpage = SettingsCategory.AI_MEMORY },
+                        testTag = "settings_category_ai_memory"
+                    )
+
+                    SettingsCategoryRailRow(
+                        icon = Icons.Rounded.Draw,
+                        title = if (isAr) "إعدادات القلم" else "Pen Settings",
+                        valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
+                            if (isAr) "الحساسية ورفض راحة اليد" else "Sensitivity & palm rejection"
+                        } else {
+                            if (isAr) "الحساسية والاختصارات" else "Sensitivity & shortcuts"
+                        },
+                        selected = false,
+                        onClick = { activePhoneSubpage = SettingsCategory.PEN_SETTINGS },
+                        testTag = "settings_category_pen_settings"
                     )
 
                     SettingsCategoryRailRow(
@@ -664,12 +692,48 @@ fun SettingsScreen(
         }
     }
 
-    if (showHandwritingSettingsDialog) {
-        HandwritingToolSettingsDialog(
+    if (showLanguageSheet) {
+        LanguageSelectionBottomSheet(
+            currentLanguage = language,
+            onSaveLanguage = onSetLanguage,
+            onDismiss = { showLanguageSheet = false }
+        )
+    }
+
+    if (showAiMemoryDialog) {
+        val activeMemDoc = remember(selectedMemoryPdfId, availableDocuments) {
+            availableDocuments.firstOrNull { it.id == selectedMemoryPdfId }
+                ?: availableDocuments.firstOrNull()
+        }
+        androidx.compose.runtime.LaunchedEffect(activeMemDoc?.id, selectedMemoryPdfId) {
+            if (activeMemDoc != null && activeMemDoc.id != selectedMemoryPdfId) {
+                onSelectMemoryPdfId(activeMemDoc.id)
+            }
+        }
+        AiMemorySheetDialog(
             language = language,
-            settings = handwritingSettings,
-            onUpdateSettings = onUpdateHandwritingSettings,
-            onDismiss = { showHandwritingSettingsDialog = false }
+            globalMemory = globalAiMemory,
+            activePdfFileId = activeMemDoc?.id,
+            activePdfFileName = activeMemDoc?.displayName,
+            currentPdfPageNumber = activeMemDoc?.lastReadPage?.coerceAtLeast(1) ?: 1,
+            documentMemory = selectedDocumentAiMemory,
+            onUpdateGlobalMemory = onUpdateGlobalAiMemory,
+            onUpdateDocumentMemory = { instructions, isEnabled ->
+                activeMemDoc?.let { doc ->
+                    onUpdateDocumentAiMemory(doc.id, doc.subjectId, instructions, isEnabled)
+                }
+            },
+            onAddDocumentNote = { title, content, pageHint ->
+                activeMemDoc?.let { doc ->
+                    onAddDocumentMemoryNote(doc.id, doc.subjectId, title, content, pageHint)
+                }
+            },
+            onDeleteDocumentNote = { noteId ->
+                activeMemDoc?.let { doc ->
+                    onDeleteDocumentMemoryNote(doc.id, doc.subjectId, noteId)
+                }
+            },
+            onDismiss = { showAiMemoryDialog = false }
         )
     }
 

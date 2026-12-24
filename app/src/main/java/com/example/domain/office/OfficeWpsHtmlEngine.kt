@@ -788,6 +788,24 @@ function wpsScrollToSlide(slideNum) {
                 svgContent.append("""<path d="M50,50 L$x1,$y1 A40,40 0 $largeArc,1 $x2,$y2 Z" fill="$col"/>""")
                 startDeg = endDeg
             }
+        } else if (chart.chartKind == "LINE" && chart.values.isNotEmpty()) {
+            val pts = chart.values.take(16)
+            val count = pts.size
+            val denom = (count - 1).coerceAtLeast(1)
+            val lineColor = palette[0]
+            val coords = pts.mapIndexed { i, v ->
+                val x = 8f + (i.toFloat() / denom.toFloat()) * 84f
+                val y = 88f - ((v / maxVal) * 74f).coerceIn(0f, 74f)
+                x to y
+            }
+            val pointsAttr = coords.joinToString(" ") { (x, y) ->
+                "${String.format(Locale.US, "%.1f", x)},${String.format(Locale.US, "%.1f", y)}"
+            }
+            svgContent.append("""<line x1="6" y1="88" x2="94" y2="88" stroke="#CBD5E1" stroke-width="1"/>""")
+            svgContent.append("""<polyline fill="none" stroke="$lineColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="$pointsAttr"/>""")
+            coords.forEach { (x, y) ->
+                svgContent.append("""<circle cx="${String.format(Locale.US, "%.1f", x)}" cy="${String.format(Locale.US, "%.1f", y)}" r="2.8" fill="$lineColor"/>""")
+            }
         } else {
             val count = chart.values.size.coerceAtLeast(1).coerceAtMost(10)
             val slotW = 100f / count

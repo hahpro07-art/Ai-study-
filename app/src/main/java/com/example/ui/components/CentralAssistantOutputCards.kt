@@ -53,10 +53,12 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.assistant.AssistantSmartActionKind
 import com.example.domain.assistant.CentralAssistantResponse
 import com.example.domain.assistant.CentralAssistantSourceCitation
+import com.example.domain.assistant.SmartTeacherEngine
 import com.example.domain.assistant.StructuredComparisonTable
 import com.example.domain.assistant.StructuredEquationItem
 import com.example.domain.assistant.StructuredQaItem
 import com.example.domain.core.AnswerSourceProvenance
+import com.example.ui.components.tutor.InteractivePracticeMcqCard
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSpacing
@@ -136,8 +138,12 @@ fun CentralAssistantDynamicOutputCard(
     onJumpToCitation: (CentralAssistantSourceCitation) -> Unit,
     onSaveQaAsFlashcard: (StructuredQaItem) -> Unit,
     onSmartAction: (AssistantSmartActionKind, CentralAssistantResponse) -> Unit,
+    onSaveAllFlashcards: ((List<StructuredQaItem>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val interactiveMcqs = remember(response.id, response.bodyMarkdown, response.citations) {
+        SmartTeacherEngine.parseInteractiveMcqFromMarkdown(response.bodyMarkdown, response.citations)
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -192,15 +198,27 @@ fun CentralAssistantDynamicOutputCard(
                 EquationsListBlock(equations = response.equations, isArabic = isArabic)
             }
 
-            if (response.qaItems.isNotEmpty()) {
+            if (interactiveMcqs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    interactiveMcqs.forEachIndexed { idx, mcq ->
+                        InteractivePracticeMcqCard(
+                            question = mcq,
+                            questionNumber = idx + 1,
+                            isArabic = isArabic,
+                            onSaveAsFlashcard = onSaveQaAsFlashcard
+                        )
+                    }
+                }
+            } else if (response.qaItems.isNotEmpty()) {
                 QaListBlock(
                     items = response.qaItems,
                     isArabic = isArabic,
-                    onSaveAsFlashcard = onSaveQaAsFlashcard
+                    onSaveAsFlashcard = onSaveQaAsFlashcard,
+                    onSaveAll = onSaveAllFlashcards
                 )
             }
 
-            if (response.bodyMarkdown.isNotBlank()) {
+            if (response.bodyMarkdown.isNotBlank() && interactiveMcqs.isEmpty()) {
                 Text(
                     text = response.bodyMarkdown.trim(),
                     style = MaterialTheme.typography.bodyMedium,
@@ -246,13 +264,20 @@ fun CentralAssistantDynamicOutputCard(
                 }
             }
 
-            if (response.smartActions.isNotEmpty()) {
+            val visibleSmartActions = remember(response.smartActions) {
+                response.smartActions.filterNot {
+                    it == AssistantSmartActionKind.OPEN_WHITEBOARD ||
+                        it == AssistantSmartActionKind.OPEN_3D_SCENE ||
+                        it == AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR
+                }
+            }
+            if (visibleSmartActions.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    response.smartActions.forEach { action ->
+                    visibleSmartActions.forEach { action ->
                         val icon = when (action) {
                             AssistantSmartActionKind.OPEN_WHITEBOARD -> Icons.Rounded.Draw
                             AssistantSmartActionKind.OPEN_3D_SCENE -> Icons.Rounded.ViewInAr
@@ -420,9 +445,29 @@ private fun EquationsListBlock(equations: List<StructuredEquationItem>, isArabic
 private fun QaListBlock(
     items: List<StructuredQaItem>,
     isArabic: Boolean,
-    onSaveAsFlashcard: (StructuredQaItem) -> Unit
+    onSaveAsFlashcard: (StructuredQaItem) -> Unit,
+    onSaveAll: ((List<StructuredQaItem>) -> Unit)? = null
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (items.size > 1 && onSaveAll != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = { onSaveAll(items) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("smart_action_save_all_flashcards")
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isArabic) "حفظ الكل كبطاقات (${items.size})" else "Save all as flashcards (${items.size})"
+                    )
+                }
+            }
+        }
         items.forEachIndexed { idx, item ->
             var expanded by remember(idx) { mutableStateOf(idx == 0) }
             Surface(

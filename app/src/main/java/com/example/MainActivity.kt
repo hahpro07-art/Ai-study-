@@ -122,8 +122,6 @@ import com.example.domain.pdf.PdfIngestionEngine
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.study.Sm2Scheduler
 import com.example.ui.components.AccountSignInDialog
-import com.example.ui.components.AiModelAndUsageDialog
-import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.PickSubjectForPdfDialog
 import com.example.ui.components.SubjectEditorDialog
 import com.example.ui.screens.HomeworkSolverScreen
@@ -183,7 +181,11 @@ class MainActivity : ComponentActivity() {
     private var lastMotionTelemetrySampleMs: Long = 0L
     private var lastObservedStylusToolType: Int = -1
 
+    @Volatile
+    internal var activePageRenderer: PdfPageRenderer? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.example.core.PerformanceMonitor.markAppProcessCreate()
         super.onCreate(savedInstanceState)
 
         // STEP 1: Mandatory App Check configuration with launch Intent before UI/ViewModels
@@ -232,10 +234,7 @@ class MainActivity : ComponentActivity() {
 
     private fun captureTaskNavigationIntentIfPresent(intent: Intent?) {
         if (intent == null) return
-        val hasTaskExtras = intent.getBooleanExtra(
-            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_CENTER,
-            false
-        ) || !intent.getStringExtra(
+        val hasTaskExtras = !intent.getStringExtra(
             com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_SUBJECT_ID
         ).isNullOrBlank()
         if (hasTaskExtras) {
@@ -319,7 +318,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        val aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        val shouldTrim = aggressive ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE
+        if (shouldTrim) {
+            com.example.domain.office.OfficeDocumentCache.trimMemory(aggressive = aggressive)
+            val renderer = activePageRenderer
+            if (renderer != null) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { renderer.trimMemory(aggressive = aggressive) }
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
+        activePageRenderer = null
         unregisterOemStylusBroadcastReceiver()
         stylusButtonController.reset()
         stylusUiHandler.removeCallbacksAndMessages(null)
@@ -727,6 +748,12 @@ private fun StudyCompanionRoot() {
     val layoutDirection = if (prefs.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     val auth = remember { Firebase.auth }
+    val rootNetworkMonitor = remember(context) { NetworkMonitor(context) }
+    val geminiAccessManager = remember(context, rootNetworkMonitor) {
+        com.example.data.ai.GeminiAccessManager.getInstance(context) {
+            rootNetworkMonitor.isCurrentlyOnline()
+        }
+    }
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     val rootCredentialManager = remember(activity, context) {
         CredentialManager.create(activity ?: context)
@@ -737,12 +764,21 @@ private fun StudyCompanionRoot() {
     var showAccountDialog by rememberSaveable { mutableStateOf(false) }
     var interactiveAuthState by remember { mutableStateOf(InteractiveAuthUiState()) }
 
-    DisposableEffect(auth) {
+    DisposableEffect(auth, geminiAccessManager) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             val nextUser = firebaseAuth.currentUser
             currentUser = nextUser
             if (nextUser != null && nextUser.uid.isNotBlank()) {
                 logAuthStage9Propagated(nextUser)
+                val creationMs = nextUser.metadata?.creationTimestamp ?: 0L
+                val lastSignInMs = nextUser.metadata?.lastSignInTimestamp ?: 0L
+                val isNewUser = creationMs > 0L && lastSignInMs > 0L && kotlin.math.abs(lastSignInMs - creationMs) <= 10_000L
+                authExecutionScope.launch {
+                    geminiAccessManager.ensureInitializedForUser(
+                        uid = nextUser.uid,
+                        isNewUser = isNewUser
+                    )
+                }
             }
         }
         auth.addAuthStateListener(listener)
@@ -769,6 +805,14 @@ private fun StudyCompanionRoot() {
                     val confirmed = restoredUser ?: auth.currentUser
                     currentUser = confirmed
                     logAuthStage9Propagated(confirmed)
+                    if (confirmed != null && confirmed.uid.isNotBlank()) {
+                        authExecutionScope.launch {
+                            geminiAccessManager.ensureInitializedForUser(
+                                uid = confirmed.uid,
+                                isNewUser = false
+                            )
+                        }
+                    }
                 },
                 onUnauthenticated = {},
                 scope = authExecutionScope
@@ -786,6 +830,18 @@ private fun StudyCompanionRoot() {
                     val confirmed = signedInUser ?: auth.currentUser
                     currentUser = confirmed
                     logAuthStage9Propagated(confirmed)
+                    if (confirmed != null && confirmed.uid.isNotBlank()) {
+                        val creationMs = confirmed.metadata?.creationTimestamp ?: 0L
+                        val lastSignInMs = confirmed.metadata?.lastSignInTimestamp ?: 0L
+                        val isNewUser = creationMs > 0L && lastSignInMs > 0L && kotlin.math.abs(lastSignInMs - creationMs) <= 10_000L
+                        authExecutionScope.launch {
+                            geminiAccessManager.ensureInitializedForUser(
+                                uid = confirmed.uid,
+                                isNewUser = isNewUser,
+                                forceRefresh = true
+                            )
+                        }
+                    }
                     interactiveAuthState = InteractiveAuthUiState(isLoading = false)
                     showAccountDialog = false
                 },
@@ -839,6 +895,7 @@ private fun StudyCompanionRoot() {
                         )
                     },
                     onSignedOut = {
+                        geminiAccessManager.onUserSignedOut()
                         currentUser = null
                         interactiveAuthState = InteractiveAuthUiState()
                     }
@@ -994,6 +1051,20 @@ private fun StudyAppShell(
         }
     )
 
+    // Register live renderer for onTrimMemory eviction and record first usable frame timing
+    val hostActivity = context as? MainActivity
+    DisposableEffect(hostActivity, viewModel.pageRenderer) {
+        hostActivity?.activePageRenderer = viewModel.pageRenderer
+        onDispose {
+            if (hostActivity?.activePageRenderer === viewModel.pageRenderer) {
+                hostActivity.activePageRenderer = null
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.example.core.PerformanceMonitor.markFirstUsableFrame()
+    }
+
     // Bind authenticated Google UID to local study ownership & enforce cross-account safety guard
     LaunchedEffect(currentUser?.uid) {
         backupManager.onAuthUserChanged(
@@ -1029,8 +1100,6 @@ private fun StudyAppShell(
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
     var showPickSubjectForPdf by remember { mutableStateOf(false) }
-    var showAiEngineDialog by remember { mutableStateOf(false) }
-    var showTaskCenterDialog by remember { mutableStateOf(false) }
     var subjectToolsTarget by remember { mutableStateOf<StudySubject?>(null) }
     var toolsBatchedExamSubjectId by remember { mutableStateOf<String?>(null) }
     var hasPromptedNotifications by rememberSaveable { mutableStateOf(false) }
@@ -1078,8 +1147,26 @@ private fun StudyAppShell(
 
     // Automatic update checks: immediately on app launch + every 30 minutes while app stays open
     // (foreground return after leaving the app is handled in MainActivity.onStop/onResume)
+    val shellNetworkMonitor = remember(context) { NetworkMonitor(context) }
+    val shellGeminiAccessManager = remember(context, shellNetworkMonitor) {
+        com.example.data.ai.GeminiAccessManager.getInstance(context) {
+            shellNetworkMonitor.isCurrentlyOnline()
+        }
+    }
+
+    // Automatic keyless Gemini initialization & update checks on connectivity/session changes
     LaunchedEffect(sessionKey, isOnline) {
         if (!isOnline) return@LaunchedEffect
+        val activeUser = currentUser
+        if (activeUser != null && activeUser.uid.isNotBlank()) {
+            val creationMs = activeUser.metadata?.creationTimestamp ?: 0L
+            val lastSignInMs = activeUser.metadata?.lastSignInTimestamp ?: 0L
+            val isNewUser = creationMs > 0L && lastSignInMs > 0L && kotlin.math.abs(lastSignInMs - creationMs) <= 10_000L
+            shellGeminiAccessManager.ensureInitializedForUser(
+                uid = activeUser.uid,
+                isNewUser = isNewUser
+            )
+        }
         appUpdateManager.checkForUpdates(isManual = false, bypassThrottle = true)
         while (true) {
             kotlinx.coroutines.delay(com.example.data.update.AppUpdateManager.DEFAULT_AUTO_CHECK_INTERVAL_MS)
@@ -1138,13 +1225,6 @@ private fun StudyAppShell(
                 documentId = did,
                 pageNumber = page
             )
-        }
-        if (intent.getBooleanExtra(
-                com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_CENTER,
-                false
-            )
-        ) {
-            showTaskCenterDialog = true
         }
         mainActivity?.pendingTaskNavigationIntent?.value = null
     }
@@ -1446,8 +1526,6 @@ private fun StudyAppShell(
             backgroundTasks = backgroundTasks,
             memoizedDeepTeachingReaderActions = memoizedDeepTeachingReaderActions,
             memoizedClassroomActions = memoizedClassroomActions,
-            onOpenAiEngineClick = { showAiEngineDialog = true },
-            onOpenTaskCenterClick = { showTaskCenterDialog = true },
             onUploadPdfs = {
                 pendingUploadSubjectId = currentActiveSubject.id
                 multiPdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
@@ -1542,23 +1620,6 @@ private fun StudyAppShell(
                                         )
                                     },
                                     actions = {
-                                        if (backgroundTasks.isNotEmpty()) {
-                                            com.example.ui.components.ActiveBackgroundTasksPill(
-                                                tasks = backgroundTasks,
-                                                language = prefs.language,
-                                                onClick = { showTaskCenterDialog = true },
-                                                compact = true,
-                                                modifier = Modifier.padding(end = 4.dp)
-                                            )
-                                        }
-                                        if (activeNavTab != AppNavTab.SETTINGS) {
-                                            GeminiModelUsageChip(
-                                                selectedModel = prefs.selectedModel,
-                                                usageStats = aiUsageStats,
-                                                onClick = { showAiEngineDialog = true },
-                                                modifier = Modifier.padding(end = 4.dp)
-                                            )
-                                        }
                                         IconButton(
                                             onClick = { onSetShowAccountDialog(true) },
                                             modifier = Modifier
@@ -1752,12 +1813,7 @@ private fun StudyAppShell(
                                     },
                                     onOpenSolver = { activeNavTab = AppNavTab.SOLVER },
                                     onOpenSettings = { activeNavTab = AppNavTab.SETTINGS },
-                                    backgroundTasks = backgroundTasks,
-                                    selectedModel = prefs.selectedModel,
-                                    aiUsageStats = aiUsageStats,
                                     isSignedIn = currentUser != null,
-                                    onOpenTaskCenter = { showTaskCenterDialog = true },
-                                    onOpenAiEngine = { showAiEngineDialog = true },
                                     onOpenAccount = { onSetShowAccountDialog(true) },
                                     globalSearchResults = globalSearchResults,
                                     isGlobalSearching = isGlobalSearching,
@@ -1790,13 +1846,19 @@ private fun StudyAppShell(
                                     onLoadHistoryItem = { viewModel.loadHomeworkFromHistory(it) },
                                     onDeleteHistoryItem = { viewModel.deleteHomeworkSolution(it) },
                                     onClearSolution = { viewModel.clearActiveHomework() },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true }
+                                    onOpenAiEngineClick = null
                                 )
                             }
 
                             AppNavTab.SETTINGS -> {
                                 val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
                                 val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
+                                var selectedMemoryPdfId by rememberSaveable { mutableStateOf<String?>(null) }
+                                val selectedDocumentAiMemory by remember(selectedMemoryPdfId) {
+                                    val fid = selectedMemoryPdfId
+                                    if (fid.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(null)
+                                    else viewModel.observeDocumentAiMemory(fid)
+                                }.collectAsStateWithLifecycle(initialValue = null)
                                 val dueFlashcardsCount = remember(allLocalFlashcards) {
                                     allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
                                 }
@@ -1812,9 +1874,36 @@ private fun StudyAppShell(
                                     handwritingSettings = prefs.handwritingSettings,
                                     isSignedIn = currentUser != null,
                                     userEmail = currentUser?.email ?: currentUser?.displayName,
-                                    selectedModel = prefs.selectedModel,
-                                    hasCustomApiKey = prefs.providerApiKeys.hasAnyKey(),
-                                    aiUsageStats = aiUsageStats,
+                                    globalAiMemory = prefs.globalAiMemory,
+                                    availableDocuments = allActivePdfFiles,
+                                    selectedMemoryPdfId = selectedMemoryPdfId,
+                                    selectedDocumentAiMemory = selectedDocumentAiMemory,
+                                    onSelectMemoryPdfId = { selectedMemoryPdfId = it },
+                                    onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
+                                    onUpdateDocumentAiMemory = { docId, subjectId, instructions, enabled ->
+                                        viewModel.updateDocumentAiMemory(
+                                            instructions = instructions,
+                                            isEnabled = enabled,
+                                            pdfFileId = docId,
+                                            subjectIdOverride = subjectId
+                                        )
+                                    },
+                                    onAddDocumentMemoryNote = { docId, subjectId, title, content, pageHint ->
+                                        viewModel.addDocumentMemoryNote(
+                                            title = title,
+                                            content = content,
+                                            pageHint = pageHint,
+                                            pdfFileId = docId,
+                                            subjectIdOverride = subjectId
+                                        )
+                                    },
+                                    onDeleteDocumentMemoryNote = { docId, subjectId, noteId ->
+                                        viewModel.deleteDocumentMemoryNote(
+                                            noteId = noteId,
+                                            pdfFileId = docId,
+                                            subjectIdOverride = subjectId
+                                        )
+                                    },
                                     subjectCount = subjects.size,
                                     dueFlashcardsCount = dueFlashcardsCount,
                                     solvedHomeworkCount = homeworkHistory.size,
@@ -1822,9 +1911,10 @@ private fun StudyAppShell(
                                     trashedDocsCount = trashedPdfFiles.size,
                                     totalStorageBytes = totalLocalStorageBytes,
                                     onOpenAccountClick = { onSetShowAccountDialog(true) },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true },
                                     onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
                                     onToggleLanguage = { viewModel.toggleLanguage() },
+                                    onSelectTheme = { viewModel.setTheme(it) },
+                                    onSetLanguage = { viewModel.setLanguage(it) },
                                     onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
                                     onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
                                     backupUiState = backupUiState,
@@ -2033,7 +2123,7 @@ private fun StudyAppShell(
         val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
         val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
         val isArTools = prefs.language == com.example.core.AppLanguage.AR
-        LaunchedEffect(targetSubject.id) { viewModel.refreshSavedBatchedExams() }
+        LaunchedEffect(targetSubject.id) { viewModel.refreshSavedBatchedExams(targetSubject.id) }
 
         Dialog(
             onDismissRequest = { subjectToolsTarget = null },
@@ -2103,7 +2193,7 @@ private fun StudyAppShell(
                             subjectToolsTarget = null
                             viewModel.openSubject(it.id)
                         },
-                        onOpenAiEngineClick = { showAiEngineDialog = true },
+                        onOpenAiEngineClick = null,
                         onOpenBatchedExam = { subjectId ->
                             toolsBatchedExamSubjectId = subjectId
                             viewModel.openBatchedExamSheet()
@@ -2132,26 +2222,6 @@ private fun StudyAppShell(
                 )
             },
             onDismiss = { onSetShowAccountDialog(false) }
-        )
-    }
-
-    if (showAiEngineDialog) {
-        val aiUsageLogs by viewModel.aiUsageLogs.collectAsStateWithLifecycle()
-        AiModelAndUsageDialog(
-            strings = strings,
-            language = prefs.language,
-            selectedModel = prefs.selectedModel,
-            usageStats = aiUsageStats,
-            usageLogs = aiUsageLogs,
-            customApiKey = prefs.customGeminiApiKey,
-            providerApiKeys = prefs.providerApiKeys,
-            onSaveApiKey = { viewModel.saveCustomGeminiApiKey(it) },
-            onTestApiKey = { viewModel.testCustomGeminiApiKey(it) },
-            onSaveProviderApiKey = { provider, key -> viewModel.saveProviderApiKey(provider, key) },
-            onTestProviderApiKey = { provider, key -> viewModel.testProviderApiKey(provider, key) },
-            onSelectModel = { viewModel.selectGeminiModel(it) },
-            onResetUsage = { viewModel.resetAiUsageStats() },
-            onDismiss = { showAiEngineDialog = false }
         )
     }
 
@@ -2209,9 +2279,6 @@ private fun StudyAppShell(
         context = context,
         scope = scope,
         language = prefs.language,
-        backgroundTasks = backgroundTasks,
-        showTaskCenterDialog = showTaskCenterDialog,
-        onDismissTaskCenter = { showTaskCenterDialog = false },
         activeSubject = activeSubject,
         subjects = subjects,
         workspace = workspace,
@@ -2228,31 +2295,12 @@ private fun StudyAppGlobalDialogsHost(
     context: android.content.Context,
     scope: kotlinx.coroutines.CoroutineScope,
     language: com.example.core.AppLanguage,
-    backgroundTasks: List<com.example.data.local.BackgroundTaskEntity>,
-    showTaskCenterDialog: Boolean,
-    onDismissTaskCenter: () -> Unit,
     activeSubject: StudySubject?,
     subjects: List<StudySubject>,
     workspace: com.example.ui.viewmodel.WorkspaceUiState,
     toolsBatchedExamSubjectId: String?,
     onClearToolsExamSubject: () -> Unit
 ) {
-    if (showTaskCenterDialog) {
-        com.example.ui.components.BackgroundTaskCenterDialog(
-            tasks = backgroundTasks,
-            language = language,
-            onDismissDialog = onDismissTaskCenter,
-            onOpenTask = { task ->
-                onDismissTaskCenter()
-                viewModel.openBackgroundTaskTarget(task)
-            },
-            onCancelTask = { taskId -> viewModel.cancelBackgroundTask(taskId) },
-            onRetryOrResumeTask = { taskId -> viewModel.retryOrResumeBackgroundTask(taskId) },
-            onDismissTaskCard = { taskId -> viewModel.dismissBackgroundTask(taskId) },
-            onRefreshReconciliation = { viewModel.reconcileBackgroundTasks() }
-        )
-    }
-
     if (updateUiState.isDialogVisible && updateUiState.availableManifest != null) {
         com.example.ui.components.AppUpdateDialog(
             updateState = updateUiState,
@@ -2302,18 +2350,25 @@ private fun ToolsBatchedExamHost(
     isArabic: Boolean,
     onClearToolsExamSubject: () -> Unit
 ) {
+    val scopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
+        workspace.savedBatchedExams,
+        examSubject.id
+    )
+    val scopedActive = workspace.activeBatchedExam?.takeIf { it.blueprint.subjectId == examSubject.id }
+    val scopedFiles = workspace.selectedPdfFileId?.let { emptyList<com.example.data.local.PdfFileEntity>() }.orEmpty()
     com.example.ui.components.BatchedInteractiveExamDialog(
         isArabic = isArabic,
         subjectTitle = examSubject.title,
-        activeSession = workspace.activeBatchedExam,
-        savedSessions = workspace.savedBatchedExams,
+        activeSession = scopedActive,
+        savedSessions = scopedSaved,
         isGeneratingBatch = workspace.isGeneratingExamBatch,
         batchError = workspace.examBatchError,
         onStartExam = { count ->
             viewModel.startBatchedInteractiveExam(
                 subjectId = examSubject.id,
                 requestedCount = count,
-                scopeFileId = null
+                scopeFileId = null,
+                isExplicitAllFilesScope = true
             )
         },
         onGenerateNextBatch = { viewModel.generateNextExamBatch() },
@@ -2323,6 +2378,9 @@ private fun ToolsBatchedExamHost(
         onSubmitExam = { viewModel.submitBatchedExam() },
         onRetestWeakTopics = { viewModel.retestWeakBatchedExamTopics() },
         onResumeSavedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) },
+        onDeleteSavedExam = { examId -> viewModel.deleteSavedBatchedExam(examId) },
+        onRegenerateSavedExam = { examId -> viewModel.regenerateBatchedExam(examId) },
+        subjectFiles = scopedFiles,
         onJumpToSource = { fileName, pageNumber ->
             viewModel.closeBatchedExamSheet()
             onClearToolsExamSubject()
@@ -2365,8 +2423,6 @@ private fun ActiveSubjectWorkspaceHost(
     backgroundTasks: List<com.example.data.local.BackgroundTaskEntity>,
     memoizedDeepTeachingReaderActions: com.example.ui.components.DeepTeachingReaderActions,
     memoizedClassroomActions: com.example.ui.components.ClassroomActions,
-    onOpenAiEngineClick: () -> Unit,
-    onOpenTaskCenterClick: () -> Unit,
     onUploadPdfs: () -> Unit,
     onImportImages: () -> Unit,
     onImportPdfOnly: () -> Unit,
@@ -2548,6 +2604,9 @@ private fun ActiveSubjectWorkspaceHost(
     val tutorActions = com.example.ui.screens.workspace.WorkspaceTutorActions(
         onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
         onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
+        onSendSmartTeacherPrompt = { prompt, intent, styleOverride ->
+            viewModel.sendSmartTeacherPrompt(prompt = prompt, intent = intent, styleOverride = styleOverride)
+        },
         onRetryTutorQuestion = { viewModel.retryLastTutorQuestion() },
         onClearTutorChat = { viewModel.clearSubjectChat() },
         onSelectConversation = { viewModel.selectConversation(it) },
@@ -2561,11 +2620,16 @@ private fun ActiveSubjectWorkspaceHost(
             viewModel.compareSelectedPdfSnippet(selectedText, fileName, pageNumber)
         },
         onSaveQaAsFlashcard = { qa ->
-            val cite = if (qa.sourceFileName.isNotBlank() && qa.sourcePage != null) {
-                "${qa.sourceFileName} (p.${qa.sourcePage})"
-            } else ""
+            val cite = com.example.domain.assistant.SmartTeacherEngine.formatFlashcardSourceLabel(
+                citationFileName = qa.sourceFileName.takeIf { it.isNotBlank() },
+                citationPage = qa.sourcePage,
+                activeScopeFileName = null,
+                isExplicitAllFiles = false
+            )
             viewModel.saveQaAsFlashcard(qa.question, qa.answer, cite)
-        }
+        },
+        onSaveFlashcardsBatch = { items -> viewModel.saveFlashcardsBatch(items) },
+        onRateFlashcardSm2 = { cardId, quality -> viewModel.rateFlashcardSm2(cardId, quality) }
     )
 
     val knowledgeActions = com.example.ui.screens.workspace.WorkspaceKnowledgeActions(
@@ -2619,9 +2683,7 @@ private fun ActiveSubjectWorkspaceHost(
     val chromeActions = com.example.ui.screens.workspace.WorkspaceChromeActions(
         onBack = { viewModel.closeSubject() },
         onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
-        onOpenAiEngineClick = onOpenAiEngineClick,
         onDismissBanner = { viewModel.dismissBanner() },
-        onOpenTaskCenterClick = onOpenTaskCenterClick,
         onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
         onUpdateDocumentAiMemory = { instructions, enabled ->
             viewModel.updateDocumentAiMemory(instructions, enabled)
@@ -2638,10 +2700,13 @@ private fun ActiveSubjectWorkspaceHost(
         onOpenBatchedExamSheet = { viewModel.openBatchedExamSheet() },
         onCloseBatchedExamSheet = { viewModel.closeBatchedExamSheet() },
         onStartBatchedExam = { count ->
+            val defaultFile = if (workspace.isExplicitAllFilesScope) null
+            else workspace.scopeFileId ?: workspace.selectedPdfFileId
             viewModel.startBatchedInteractiveExam(
                 subjectId = activeSubject.id,
                 requestedCount = count,
-                scopeFileId = workspace.scopeFileId
+                scopeFileId = defaultFile,
+                isExplicitAllFilesScope = workspace.isExplicitAllFilesScope
             )
         },
         onGenerateNextExamBatch = { viewModel.generateNextExamBatch() },
@@ -2650,7 +2715,20 @@ private fun ActiveSubjectWorkspaceHost(
         onNavigateBatchedExamIndex = { idx -> viewModel.navigateBatchedExamIndex(idx) },
         onSubmitBatchedExam = { viewModel.submitBatchedExam() },
         onRetestWeakBatchedExamTopics = { viewModel.retestWeakBatchedExamTopics() },
-        onResumeSavedBatchedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) }
+        onResumeSavedBatchedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) },
+        onConfigureAndStartBatchedExam = { req ->
+            viewModel.startBatchedInteractiveExam(
+                subjectId = activeSubject.id,
+                requestedCount = req.requestedCount,
+                scopeFileId = req.scopeFileId,
+                isExplicitAllFilesScope = req.isExplicitAllFiles,
+                allowedQuestionTypes = req.allowedQuestionTypes,
+                difficultyPreset = req.difficultyPreset
+            )
+        },
+        onDeleteSavedBatchedExam = { examId -> viewModel.deleteSavedBatchedExam(examId) },
+        onRegenerateSavedBatchedExam = { examId -> viewModel.regenerateBatchedExam(examId) },
+        canRegenerateBatchedExam = { session -> viewModel.canRegenerateBatchedExam(session, data.pdfFiles) }
     )
 
     SubjectWorkspaceScreen(

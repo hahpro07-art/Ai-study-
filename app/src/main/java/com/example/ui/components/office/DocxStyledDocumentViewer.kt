@@ -111,6 +111,7 @@ internal fun DocxStyledDocumentViewer(
     onOpenExternally: (() -> Unit)? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
+    docKey: String = "",
     modifier: Modifier = Modifier
 ) {
     if (document.blocks.isEmpty()) {
@@ -431,30 +432,58 @@ internal fun DocxStyledDocumentViewer(
             }
 
             if (useWpsWebView) {
-                val docxHtml = remember(document, paperTheme, isSystemDark, isAr, textScale) {
-                    OfficeWpsHtmlEngine.buildDocxHtml(
-                        document = document,
-                        paperTheme = paperTheme,
-                        isSystemDark = isSystemDark,
-                        isAr = isAr,
-                        fontScale = textScale
-                    )
+                val stableId = docKey.ifBlank { document.hashCode().toString() }
+                val htmlKey = "docx_${stableId}_${paperTheme.name}_${isSystemDark}_${isAr}_${(textScale * 100).toInt()}"
+                val cachedHtml = remember(htmlKey) {
+                    com.example.domain.office.OfficeDocumentCache.getHtml(htmlKey)
                 }
-                val htmlKey = "docx_${document.hashCode()}_${paperTheme.name}_${isSystemDark}_${isAr}_${(textScale * 100).toInt()}"
-                OfficeWpsWebView(
-                    htmlContent = docxHtml,
-                    htmlKey = htmlKey,
-                    jsCommand = jsCommand,
-                    jsCommandNonce = jsCommandNonce,
-                    onSearchResults = { total, cur ->
-                        webSearchTotal = total
-                        webSearchCursor = cur
-                    },
-                    testTagName = "docx_wps_webview",
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
+                val docxHtml by androidx.compose.runtime.produceState<String?>(
+                    initialValue = cachedHtml,
+                    htmlKey,
+                    document
+                ) {
+                    if (cachedHtml != null) {
+                        value = cachedHtml
+                        return@produceState
+                    }
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        OfficeWpsHtmlEngine.buildDocxHtml(
+                            document = document,
+                            paperTheme = paperTheme,
+                            isSystemDark = isSystemDark,
+                            isAr = isAr,
+                            fontScale = textScale
+                        ).also {
+                            com.example.domain.office.OfficeDocumentCache.putHtml(htmlKey, it)
+                        }
+                    }
+                }
+                val readyHtml = docxHtml
+                if (readyHtml != null) {
+                    OfficeWpsWebView(
+                        htmlContent = readyHtml,
+                        htmlKey = htmlKey,
+                        jsCommand = jsCommand,
+                        jsCommandNonce = jsCommandNonce,
+                        onSearchResults = { total, cur ->
+                            webSearchTotal = total
+                            webSearchCursor = cur
+                        },
+                        testTagName = "docx_wps_webview",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(strokeWidth = 2.dp)
+                    }
+                }
             } else SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     state = listState,

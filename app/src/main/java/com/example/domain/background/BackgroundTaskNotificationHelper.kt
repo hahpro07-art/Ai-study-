@@ -37,7 +37,6 @@ object BackgroundTaskNotificationHelper {
     const val EXTRA_OPEN_TASK_SUBJECT_ID = "com.example.extra.OPEN_TASK_SUBJECT_ID"
     const val EXTRA_OPEN_TASK_DOC_ID = "com.example.extra.OPEN_TASK_DOC_ID"
     const val EXTRA_OPEN_TASK_PAGE = "com.example.extra.OPEN_TASK_PAGE"
-    const val EXTRA_OPEN_TASK_CENTER = "com.example.extra.OPEN_TASK_CENTER"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -186,12 +185,12 @@ object BackgroundTaskNotificationHelper {
                 if (language == AppLanguage.AR) "الأجزاء الجاهزة متاحة للبحث؛ بعض الصفحات تحتاج مراجعة أو استئناف." else "Ready pages are searchable; some pages need review or resume."
             }
             isCancelled -> if (language == AppLanguage.AR) {
-                "تم حفظ الصفحات والدفعات المكتملة. يمكنك الاستئناف من مركز المهام."
+                "تم حفظ الصفحات والدفعات المكتملة. افتح المستند للمتابعة."
             } else {
-                "Completed pages and checkpoints are saved. Resume anytime from Task Center."
+                "Completed pages and checkpoints are saved. Open the document to continue."
             }
             else -> task.errorMessage.ifBlank {
-                if (language == AppLanguage.AR) "يمكنك الاستئناف أو إعادة المحاولة من مركز المهام." else "Tap to resume or retry from Task Center."
+                if (language == AppLanguage.AR) "افتح المستند للمتابعة أو إعادة المحاولة." else "Open the document to continue or try again."
             }
         }.take(180)
 
@@ -249,7 +248,6 @@ object BackgroundTaskNotificationHelper {
             if (pageNumber != null && pageNumber > 0) {
                 putExtra(EXTRA_OPEN_TASK_PAGE, pageNumber)
             }
-            putExtra(EXTRA_OPEN_TASK_CENTER, true)
         }
         return PendingIntent.getActivity(
             context,

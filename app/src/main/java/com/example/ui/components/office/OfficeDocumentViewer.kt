@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.domain.office.DocxDocument
 import com.example.domain.office.DocxVisualParser
+import com.example.domain.office.OfficeDocumentCache
 import com.example.domain.office.OfficeExternalOpener
 import com.example.domain.office.PptxPresentation
 import com.example.domain.office.PptxVisualParser
@@ -76,13 +77,35 @@ fun OfficeDocumentViewer(
 ) {
     val context = LocalContext.current
     val upperFormat = docFormat.uppercase()
-    val fileKey = "${file?.absolutePath}_${file?.lastModified()}_$upperFormat"
+    val fileExists = file != null && file.exists()
+    val fileMod = if (fileExists) file!!.lastModified() else 0L
+    val fileLen = if (fileExists) file!!.length() else 0L
+    val fileKey = "${file?.absolutePath}_${fileMod}_${fileLen}_$upperFormat"
 
-    val state = produceState<OfficeLoadState>(initialValue = OfficeLoadState.Loading, fileKey) {
-        if (file == null || !file.exists()) {
+    // Synchronous cache peek avoids flashing a loading spinner when returning to a cached document
+    val cachedInitialState = androidx.compose.runtime.remember(fileKey) {
+        if (file == null || !fileExists) return@remember OfficeLoadState.Loading
+        when (upperFormat) {
+            "PPTX" -> OfficeDocumentCache.peekPptx(file)?.let { OfficeLoadState.PptxReady(it) }
+            "DOCX" -> OfficeDocumentCache.peekDocx(file)?.let { OfficeLoadState.DocxReady(it) }
+            "XLSX" -> OfficeDocumentCache.peekXlsx(file)?.let { OfficeLoadState.XlsxReady(it) }
+            "TXT" -> OfficeDocumentCache.peekTxt(file)?.let {
+                OfficeLoadState.TxtReady(it, it.count { ch -> ch == '\n' } + 1)
+            }
+            "IMAGE", "IMG" -> OfficeLoadState.ImageReady(file)
+            else -> null
+        } ?: OfficeLoadState.Loading
+    }
+
+    val state = produceState<OfficeLoadState>(initialValue = cachedInitialState, fileKey) {
+        if (file == null || !fileExists) {
             value = OfficeLoadState.Failed(
                 if (isAr) "الملف غير متوفر محلياً على الجهاز." else "File is not available locally on device."
             )
+            return@produceState
+        }
+        if (cachedInitialState !is OfficeLoadState.Loading) {
+            value = cachedInitialState
             return@produceState
         }
         value = when (upperFormat) {
@@ -111,8 +134,15 @@ fun OfficeDocumentViewer(
                 }
             }
             "TXT" -> {
-                val content = withContext(Dispatchers.IO) {
-                    MultiFormatDocumentExtractor.readTextPreservingEncoding(file)
+                val cached = OfficeDocumentCache.getTxt(file)
+                val content = if (cached != null) {
+                    cached
+                } else {
+                    withContext(Dispatchers.IO) {
+                        MultiFormatDocumentExtractor.readTextPreservingEncoding(file).also {
+                            OfficeDocumentCache.putTxt(file, it)
+                        }
+                    }
                 }
                 OfficeLoadState.TxtReady(content, content.count { it == '\n' } + 1)
             }
@@ -207,28 +237,50 @@ fun OfficeDocumentViewer(
             }
 
             is OfficeLoadState.PptxReady -> {
-                PptxSlideDeckViewer(
-                    presentation = state.presentation,
-                    currentPageNumber = currentPageNumber,
-                    isAr = isAr,
-                    onSelectPage = onSelectPage,
-                    onOpenExternally = openExternallyAction,
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = onToggleFullscreen,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Column(modifier = Modifier.fillMaxSize()) {
+                    state.presentation.warningMessage?.takeIf { it.isNotBlank() }?.let { note ->
+                        PartialPreviewNoticeBanner(
+                            message = note,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    PptxSlideDeckViewer(
+                        presentation = state.presentation,
+                        currentPageNumber = currentPageNumber,
+                        isAr = isAr,
+                        onSelectPage = onSelectPage,
+                        onOpenExternally = openExternallyAction,
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = onToggleFullscreen,
+                        docKey = fileKey,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
             }
 
             is OfficeLoadState.DocxReady -> {
-                DocxStyledDocumentViewer(
-                    document = state.document,
-                    isAr = isAr,
-                    initialPaperTheme = initialDocxPaperTheme,
-                    onOpenExternally = openExternallyAction,
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = onToggleFullscreen,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Column(modifier = Modifier.fillMaxSize()) {
+                    state.document.warningMessage?.takeIf { it.isNotBlank() }?.let { note ->
+                        PartialPreviewNoticeBanner(
+                            message = note,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    DocxStyledDocumentViewer(
+                        document = state.document,
+                        isAr = isAr,
+                        initialPaperTheme = initialDocxPaperTheme,
+                        onOpenExternally = openExternallyAction,
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = onToggleFullscreen,
+                        docKey = fileKey,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
             }
 
             is OfficeLoadState.XlsxReady -> {
@@ -268,5 +320,23 @@ fun OfficeDocumentViewer(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PartialPreviewNoticeBanner(
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+        modifier = modifier.testTag("office_partial_preview_banner")
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
     }
 }

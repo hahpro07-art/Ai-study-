@@ -1269,88 +1269,8 @@ class AutonomousTutorAiClient(
             } else keys
         }
         val customKey = providerKeys.geminiKey.trim()
-        val effectiveGeminiModel = if (selectedModel.provider == AiProvider.GEMINI) {
-            selectedModel
-        } else {
-            GeminiModelOption.GEMINI_3_8_FLASH
-        }
+        val effectiveGeminiModel = selectedModel
         var customKeyError: Throwable? = null
-
-        suspend fun tryExternalJson(
-            provider: AiProvider,
-            preferred: GeminiModelOption?,
-            isRescue: Boolean
-        ): Pair<String?, Throwable?> {
-            val apiKey = providerKeys.keyFor(provider)
-            if (apiKey.isEmpty()) return null to null
-            val candidates = ExternalAiProvidersClient.candidateModelsForProvider(provider, preferred)
-            val perModelReadMs = boundedTimeoutMs.toInt().coerceIn(16_000, 28_000)
-            val cascadeBudgetMs = (boundedTimeoutMs * 2L).coerceIn(45_000L, 65_000L)
-            return try {
-                val res = withTimeout(cascadeBudgetMs) {
-                    ExternalAiProvidersClient.generateContent(
-                        provider = provider,
-                        rawApiKey = apiKey,
-                        modelCandidates = candidates,
-                        inlineParts = emptyList(),
-                        textPrompt = prompt,
-                        expectJson = true,
-                        responseSchemaKey = null,
-                        readTimeoutMs = perModelReadMs
-                    )
-                }
-                val extracted = extractJsonObject(res.text)
-                if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
-                    return null to IllegalStateException("Invalid JSON returned by ${provider.displayNameEn}")
-                }
-                onUsageRecorded(
-                    AiUsageEvent(
-                        modelId = res.modelUsed,
-                        taskLabel = taskLabel,
-                        promptTokens = res.usage.promptTokens,
-                        outputTokens = res.usage.outputTokens,
-                        totalTokens = res.usage.totalTokens,
-                        usageMetadataAvailable = res.usage.usageMetadataAvailable,
-                        apiRequestCount = 1,
-                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                        retried = isRescue || retried,
-                        retryReason = if (isRescue) "CrossProviderRescue:${provider.shortBadge}" else retryReason,
-                        transport = provider.transportTag
-                    )
-                )
-                extracted to null
-            } catch (e: CancellationException) {
-                if (e !is TimeoutCancellationException) throw e
-                null to e
-            } catch (e: Exception) {
-                val cat = AiRequestRetryPolicy.classifyError(e)
-                if (cat == AiErrorCategory.NETWORK_ERROR || !isOnlineProvider()) throw e
-                null to e
-            }
-        }
-
-        if (selectedModel.provider != AiProvider.GEMINI) {
-            if (!providerKeys.hasKeyFor(selectedModel.provider)) {
-                throw GeminiApiHttpException(
-                    401,
-                    "مفتاح ${selectedModel.provider.displayNameAr} غير مضاف. أضفه من إعدادات محرك الذكاء الاصطناعي أو اختر Gemini المجاني. (${selectedModel.provider.displayNameEn} API key is not configured.)"
-                )
-            }
-            val (extJson, extErr) = tryExternalJson(selectedModel.provider, selectedModel, isRescue = false)
-            if (extJson != null) return extJson
-            val httpErr = extErr as? GeminiApiHttpException
-            if (httpErr != null && (httpErr.statusCode == 401 || httpErr.statusCode == 403)) throw extErr
-            customKeyError = extErr
-            retried = true
-            retryReason = httpErr?.let { "HTTP ${it.statusCode}" } ?: "ExternalFallback"
-            for (altProvider in providerKeys.configuredExternalProviders(excluding = selectedModel.provider)) {
-                val (altJson, _) = tryExternalJson(altProvider, null, isRescue = true)
-                if (altJson != null) return altJson
-            }
-            if (customKey.isEmpty() && !com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                throw extErr ?: IllegalStateException("$taskLabel failed on ${selectedModel.provider.displayNameEn}.")
-            }
-        }
 
         if (customKey.isNotEmpty()) {
             // Single HTTP retry owner: GeminiDirectRestClient handles bounded retries & cascade (max 3 models)
@@ -1427,12 +1347,6 @@ class AutonomousTutorAiClient(
                 Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message})", e)
             }
             if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
-                    for (altProvider in providerKeys.configuredExternalProviders()) {
-                        val (altJson, _) = tryExternalJson(altProvider, null, isRescue = true)
-                        if (altJson != null) return altJson
-                    }
-                }
                 throw customKeyError ?: IllegalStateException("$taskLabel failed across all Gemini REST models.")
             }
         }
@@ -1514,13 +1428,6 @@ class AutonomousTutorAiClient(
                         isDailyOrUnavailable = isUnavailable
                     )
                 }
-            }
-        }
-
-        if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
-            for (altProvider in providerKeys.configuredExternalProviders()) {
-                val (altJson, _) = tryExternalJson(altProvider, null, isRescue = true)
-                if (altJson != null) return altJson
             }
         }
 

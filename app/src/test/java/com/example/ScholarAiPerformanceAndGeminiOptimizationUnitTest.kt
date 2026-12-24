@@ -371,242 +371,45 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
     }
 
     @Test
-    fun externalAiProvidersClient_normalizesFinishReasonsRoutesModelsAndTracksProviderKeys() {
-        // Finish reason normalization across OpenAI, DeepSeek, and Anthropic
-        assertEquals("STOP", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("stop"))
-        assertEquals("STOP", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("end_turn"))
-        assertEquals("MAX_TOKENS", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("length"))
-        assertEquals("MAX_TOKENS", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("max_tokens"))
-        assertEquals("SAFETY", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("content_filter"))
-
-        // Intra-provider candidate ordering
-        com.example.core.AiFallbackPolicy.clearExhaustedModels()
-        assertEquals(
-            listOf("gpt-4o-mini", "gpt-4o"),
-            com.example.data.ai.ExternalAiProvidersClient.candidateModelsForProvider(
-                com.example.data.ai.AiProvider.OPENAI,
-                com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O_MINI
-            )
-        )
-        assertEquals(
-            listOf("deepseek-reasoner", "deepseek-chat"),
-            com.example.data.ai.ExternalAiProvidersClient.candidateModelsForProvider(
-                com.example.data.ai.AiProvider.DEEPSEEK,
-                com.example.data.ai.GeminiModelOption.DEEPSEEK_REASONER
-            )
-        )
-        assertEquals(
-            listOf("claude-3-5-haiku-20241022", "claude-sonnet-4-20250514"),
-            com.example.data.ai.ExternalAiProvidersClient.candidateModelsForProvider(
-                com.example.data.ai.AiProvider.ANTHROPIC,
-                com.example.data.ai.GeminiModelOption.CLAUDE_3_5_HAIKU
-            )
-        )
-
-        // DocumentIntelligenceModelConfig routes batch indexing to each provider's fast model
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O_MINI,
-            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O)
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.DEEPSEEK_CHAT,
-            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(com.example.data.ai.GeminiModelOption.DEEPSEEK_REASONER)
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.CLAUDE_3_5_HAIKU,
-            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(com.example.data.ai.GeminiModelOption.CLAUDE_SONNET_4)
-        )
-
-        // ProviderApiKeys exclusion & presence checks
-        val keys = com.example.data.ai.ProviderApiKeys(
-            geminiKey = "AIzaSy-test",
-            openAiKey = "sk-proj-test",
-            deepSeekKey = "",
-            anthropicKey = "sk-ant-test"
-        )
-        assertTrue(keys.hasAnyKey())
-        assertEquals(3, keys.configuredCount())
-        assertTrue(keys.hasKeyFor(com.example.data.ai.AiProvider.OPENAI))
-        assertFalse(keys.hasKeyFor(com.example.data.ai.AiProvider.DEEPSEEK))
-        assertEquals(
-            listOf(com.example.data.ai.AiProvider.ANTHROPIC),
-            keys.configuredExternalProviders(excluding = com.example.data.ai.AiProvider.OPENAI)
-        )
-    }
-
-    @Test
-    fun multiProviderCascadeAndBackupSecurity_isolateProvidersAndNeverExportAnyProviderApiKey() {
+    fun geminiOnlyCatalogAndBackupSecurity_restrictsToGeminiAndNeverExportsApiKey() {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
 
-        // Each external provider cascades strictly within its own provider models
-        val openAiCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O
+        // Gemini is the sole supported provider and every catalog model belongs to Gemini
+        assertEquals(listOf(com.example.data.ai.AiProvider.GEMINI), com.example.data.ai.AiProvider.entries)
+        assertTrue(com.example.data.ai.GeminiModelOption.entries.isNotEmpty())
+        assertTrue(
+            com.example.data.ai.GeminiModelOption.entries.all {
+                it.provider == com.example.data.ai.AiProvider.GEMINI
+            }
         )
-        assertEquals(listOf("gpt-4o", "gpt-4o-mini"), openAiCascade)
 
-        val deepSeekCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.DEEPSEEK_CHAT
+        // Batch indexing and OCR routing stay on Gemini
+        val indexingModel = com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(
+            com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH
         )
-        assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), deepSeekCascade)
-
-        val claudeCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.CLAUDE_SONNET_4
-        )
-        assertEquals(listOf("claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"), claudeCascade)
-
-        // DeepSeek OCR routes automatically to Gemini Vision (since DeepSeek is text-only)
-        val deepSeekOcr = com.example.domain.ai.GeminiThinkingConfigResolver.routeOcrModel(
-            userSelected = com.example.data.ai.GeminiModelOption.DEEPSEEK_CHAT,
+        assertEquals(com.example.data.ai.AiProvider.GEMINI, indexingModel.provider)
+        val ocrModel = com.example.domain.ai.GeminiThinkingConfigResolver.routeOcrModel(
+            userSelected = com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH,
             isEscalationPass = false
         )
-        assertEquals(com.example.data.ai.AiProvider.GEMINI, deepSeekOcr.provider)
+        assertEquals(com.example.data.ai.AiProvider.GEMINI, ocrModel.provider)
 
-        // Backup export MUST exclude all 6 provider API keys, and restore MUST preserve local keys untouched
+        // Backup export MUST exclude Gemini API key, and restore MUST preserve local key & fall back on removed legacy model IDs
         val localPrefs = com.example.core.AppPreferences(
-            selectedModel = com.example.data.ai.GeminiModelOption.CLAUDE_SONNET_4,
-            customGeminiApiKey = "AIzaSy_SECRET_GEMINI",
-            groqApiKey = "gsk_SECRET_GROQ",
-            openRouterApiKey = "sk-or-v1-SECRET_OPENROUTER",
-            openAiApiKey = "sk-proj-SECRET_OPENAI",
-            deepSeekApiKey = "sk-SECRET_DEEPSEEK",
-            anthropicApiKey = "sk-ant-SECRET_CLAUDE"
+            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH,
+            customGeminiApiKey = "AIzaSy_SECRET_GEMINI"
         )
-        assertEquals(6, localPrefs.providerApiKeys.configuredCount())
+        assertTrue(localPrefs.providerApiKeys.hasAnyKey())
+        assertEquals(1, localPrefs.providerApiKeys.configuredCount())
         val exported = com.example.core.SafePreferencesBackupCodec.toSafeExportMap(localPrefs)
         val serializedExport = exported.entries.joinToString("\n") { "${it.key}=${it.value}" }
         assertFalse(serializedExport.contains("SECRET_GEMINI"))
-        assertFalse(serializedExport.contains("SECRET_GROQ"))
-        assertFalse(serializedExport.contains("SECRET_OPENROUTER"))
-        assertFalse(serializedExport.contains("SECRET_OPENAI"))
-        assertFalse(serializedExport.contains("SECRET_DEEPSEEK"))
-        assertFalse(serializedExport.contains("SECRET_CLAUDE"))
 
         val restored = com.example.core.SafePreferencesBackupCodec.applySafeExportMap(
             current = localPrefs,
             rawMap = exported + mapOf("selected_model" to "llama-3.3-70b-versatile")
         )
-        assertEquals(com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_3_70B, restored.selectedModel)
+        assertEquals(com.example.data.ai.AiProvider.GEMINI, restored.selectedModel.provider)
         assertEquals("AIzaSy_SECRET_GEMINI", restored.customGeminiApiKey)
-        assertEquals("gsk_SECRET_GROQ", restored.groqApiKey)
-        assertEquals("sk-or-v1-SECRET_OPENROUTER", restored.openRouterApiKey)
-        assertEquals("sk-proj-SECRET_OPENAI", restored.openAiApiKey)
-        assertEquals("sk-SECRET_DEEPSEEK", restored.deepSeekApiKey)
-        assertEquals("sk-ant-SECRET_CLAUDE", restored.anthropicApiKey)
-    }
-
-    @Test
-    fun groqAndOpenRouterFreeModels_catalogOcrIndexingCascadeAndRescuePriority() {
-        com.example.core.AiFallbackPolicy.clearExhaustedModels()
-
-        // All Groq & OpenRouter models MUST be free-tier
-        val groqModels = com.example.data.ai.GeminiModelOption.forProvider(com.example.data.ai.AiProvider.GROQ)
-        assertEquals(3, groqModels.size)
-        assertTrue(groqModels.all { it.billingTier == com.example.data.ai.GeminiBillingTier.FREE_TIER })
-
-        val openRouterModels = com.example.data.ai.GeminiModelOption.forProvider(com.example.data.ai.AiProvider.OPENROUTER)
-        assertEquals(4, openRouterModels.size)
-        assertTrue(openRouterModels.all { it.billingTier == com.example.data.ai.GeminiBillingTier.FREE_TIER })
-
-        // Defaults & fast models
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_3_70B,
-            com.example.data.ai.GeminiModelOption.defaultForProvider(com.example.data.ai.AiProvider.GROQ)
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_1_8B,
-            com.example.data.ai.GeminiModelOption.fastForProvider(com.example.data.ai.AiProvider.GROQ)
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.OPENROUTER_FREE_AUTO,
-            com.example.data.ai.GeminiModelOption.defaultForProvider(com.example.data.ai.AiProvider.OPENROUTER)
-        )
-
-        // Strict provider-isolated fallback cascades
-        val groqCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_3_70B
-        )
-        assertEquals(
-            listOf(
-                "llama-3.3-70b-versatile",
-                "meta-llama/llama-4-scout-17b-16e-instruct",
-                "llama-3.1-8b-instant"
-            ),
-            groqCascade
-        )
-        val openRouterCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.OPENROUTER_FREE_AUTO
-        )
-        assertEquals(
-            listOf(
-                "openrouter/free",
-                "google/gemma-4-31b-it:free",
-                "qwen/qwen3.8-27b:free",
-                "nvidia/nemotron-3.5-super-vl:free"
-            ),
-            openRouterCascade
-        )
-
-        // Vision OCR routing: Groq -> Llama 4 Scout Vision; OpenRouter -> Auto Free / Gemma 4 Vision on escalation
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.GROQ_LLAMA_4_SCOUT,
-            com.example.domain.ai.GeminiThinkingConfigResolver.routeOcrModel(
-                userSelected = com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_3_70B,
-                isEscalationPass = false
-            )
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.OPENROUTER_FREE_AUTO,
-            com.example.domain.ai.GeminiThinkingConfigResolver.routeOcrModel(
-                userSelected = com.example.data.ai.GeminiModelOption.OPENROUTER_QWEN_3_8_27B_FREE,
-                isEscalationPass = false
-            )
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.OPENROUTER_GEMMA_4_31B_FREE,
-            com.example.domain.ai.GeminiThinkingConfigResolver.routeOcrModel(
-                userSelected = com.example.data.ai.GeminiModelOption.OPENROUTER_FREE_AUTO,
-                isEscalationPass = true
-            )
-        )
-
-        // Batch indexing routing
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_1_8B,
-            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(
-                com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_3_70B,
-                denseBatch = false
-            )
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_3_70B,
-            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(
-                com.example.data.ai.GeminiModelOption.GROQ_LLAMA_3_1_8B,
-                denseBatch = true
-            )
-        )
-        assertEquals(
-            com.example.data.ai.GeminiModelOption.OPENROUTER_FREE_AUTO,
-            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(
-                com.example.data.ai.GeminiModelOption.OPENROUTER_GEMMA_4_31B_FREE
-            )
-        )
-
-        // Cross-provider rescue prioritizes free Groq and OpenRouter ahead of paid external providers
-        val rescueKeys = com.example.data.ai.ProviderApiKeys(
-            geminiKey = "AIzaSy-test",
-            groqKey = "gsk_test",
-            openRouterKey = "sk-or-v1-test",
-            openAiKey = "sk-proj-test",
-            anthropicKey = "sk-ant-test"
-        )
-        assertEquals(
-            listOf(
-                com.example.data.ai.AiProvider.GROQ,
-                com.example.data.ai.AiProvider.OPENROUTER,
-                com.example.data.ai.AiProvider.OPENAI,
-                com.example.data.ai.AiProvider.ANTHROPIC
-            ),
-            rescueKeys.configuredExternalProviders()
-        )
     }
 }

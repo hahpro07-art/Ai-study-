@@ -124,6 +124,7 @@ internal fun PptxSlideDeckViewer(
     onOpenExternally: (() -> Unit)? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
+    docKey: String = "",
     modifier: Modifier = Modifier
 ) {
     val slides = presentation.slides
@@ -309,23 +310,52 @@ internal fun PptxSlideDeckViewer(
             }
 
             if (useWpsWebView) {
-                val pptxHtml = remember(presentation, isSystemDark, isAr) {
-                    OfficeWpsHtmlEngine.buildPptxHtml(
-                        presentation = presentation,
-                        isSystemDark = isSystemDark,
-                        isAr = isAr
-                    )
+                val stableId = docKey.ifBlank { presentation.hashCode().toString() }
+                val htmlKey = "pptx_${stableId}_${isSystemDark}_$isAr"
+                val cachedHtml = remember(htmlKey) {
+                    com.example.domain.office.OfficeDocumentCache.getHtml(htmlKey)
                 }
-                OfficeWpsWebView(
-                    htmlContent = pptxHtml,
-                    htmlKey = "pptx_${presentation.hashCode()}_${isSystemDark}_$isAr",
-                    jsCommand = jsCommand,
-                    jsCommandNonce = jsCommandNonce,
-                    testTagName = "pptx_wps_webview",
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
+                val pptxHtml by androidx.compose.runtime.produceState<String?>(
+                    initialValue = cachedHtml,
+                    htmlKey,
+                    presentation
+                ) {
+                    if (cachedHtml != null) {
+                        value = cachedHtml
+                        return@produceState
+                    }
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        OfficeWpsHtmlEngine.buildPptxHtml(
+                            presentation = presentation,
+                            isSystemDark = isSystemDark,
+                            isAr = isAr
+                        ).also {
+                            com.example.domain.office.OfficeDocumentCache.putHtml(htmlKey, it)
+                        }
+                    }
+                }
+                val readyHtml = pptxHtml
+                if (readyHtml != null) {
+                    OfficeWpsWebView(
+                        htmlContent = readyHtml,
+                        htmlKey = htmlKey,
+                        jsCommand = jsCommand,
+                        jsCommandNonce = jsCommandNonce,
+                        testTagName = "pptx_wps_webview",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(strokeWidth = 2.dp)
+                    }
+                }
             } else LazyColumn(
                 state = listState,
                 userScrollEnabled = zoomScale <= 1.05f,

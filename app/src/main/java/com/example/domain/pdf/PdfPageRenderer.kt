@@ -52,6 +52,7 @@ class PdfPageRenderer(
     private class OpenPdfSession(
         val fileKey: String,
         val lastModified: Long,
+        val fileLength: Long,
         val pfd: ParcelFileDescriptor,
         val renderer: PdfRenderer,
         val pageMutex: Mutex = Mutex(),
@@ -90,29 +91,98 @@ class PdfPageRenderer(
     }
 
     private val poolMutex = Mutex()
-    private val maxOpenSessions = 2
-    private val sessionPool = LinkedHashMap<String, OpenPdfSession>(4, 0.75f, true)
+    private val maxOpenSessions = 3
+    private val sessionPool = LinkedHashMap<String, OpenPdfSession>(6, 0.75f, true)
     private val inFlightRenders = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val activeForegroundRenders = AtomicInteger(0)
     private val thumbnailSemaphore = Semaphore(permits = 2)
 
+    // Bounded 6 MB LRU cache strictly for lightweight library page-1 thumbnails
+    private val thumbnailLock = Any()
+    private val thumbnailBudgetBytes: Long = 6L * 1024L * 1024L
+    private var thumbnailUsageBytes: Long = 0L
+    private data class ThumbnailEntry(val key: String, val bitmap: Bitmap, val sizeBytes: Long)
+    private val thumbnailLru = LinkedHashMap<String, ThumbnailEntry>(32, 0.75f, true)
+
     private fun fileSessionKey(file: File): String =
         runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+
+    internal fun fileVersionKey(file: File): String {
+        val path = fileSessionKey(file)
+        val mod = runCatching { file.lastModified() }.getOrDefault(0L)
+        val len = runCatching { file.length() }.getOrDefault(0L)
+        return "$path@${mod}_$len"
+    }
+
+    private fun getCachedThumbnail(key: String): Bitmap? {
+        synchronized(thumbnailLock) {
+            val entry = thumbnailLru[key] ?: run {
+                PerformanceMonitor.recordThumbnailCacheMiss()
+                return null
+            }
+            if (runCatching { entry.bitmap.isRecycled }.getOrDefault(false)) {
+                thumbnailLru.remove(key)
+                thumbnailUsageBytes = (thumbnailUsageBytes - entry.sizeBytes).coerceAtLeast(0L)
+                PerformanceMonitor.recordThumbnailCacheMiss()
+                return null
+            }
+            PerformanceMonitor.recordThumbnailCacheHit()
+            return entry.bitmap
+        }
+    }
+
+    private fun putCachedThumbnail(key: String, bitmap: Bitmap) {
+        if (runCatching { bitmap.isRecycled }.getOrDefault(false)) return
+        val size = runCatching { bitmap.allocationByteCount.toLong() }
+            .getOrDefault(0L)
+            .takeIf { it > 0L }
+            ?: (bitmap.width.toLong() * bitmap.height.toLong() * 2L).coerceAtLeast(1024L)
+        synchronized(thumbnailLock) {
+            thumbnailLru.remove(key)?.let { thumbnailUsageBytes = (thumbnailUsageBytes - it.sizeBytes).coerceAtLeast(0L) }
+            thumbnailLru[key] = ThumbnailEntry(key, bitmap, size)
+            thumbnailUsageBytes += size
+            val iter = thumbnailLru.entries.iterator()
+            while (thumbnailUsageBytes > thumbnailBudgetBytes && thumbnailLru.size > 4 && iter.hasNext()) {
+                val eldest = iter.next().value
+                iter.remove()
+                thumbnailUsageBytes = (thumbnailUsageBytes - eldest.sizeBytes).coerceAtLeast(0L)
+            }
+        }
+    }
+
+    private fun invalidateThumbnailsForPath(pathKey: String) {
+        val prefix = "$pathKey@"
+        synchronized(thumbnailLock) {
+            val iter = thumbnailLru.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next().value
+                if (entry.key.startsWith(prefix)) {
+                    iter.remove()
+                    thumbnailUsageBytes = (thumbnailUsageBytes - entry.sizeBytes).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
+
+    fun thumbnailCacheUsageBytes(): Long = synchronized(thumbnailLock) { thumbnailUsageBytes }
+    fun thumbnailCacheEntryCount(): Int = synchronized(thumbnailLock) { thumbnailLru.size }
 
     private suspend fun acquireSession(file: File): OpenPdfSession? {
         if (!file.exists() || file.length() < 16L) return null
         val key = fileSessionKey(file)
         val mod = file.lastModified()
+        val len = file.length()
         val sessionsToClose = ArrayList<OpenPdfSession>(2)
         val acquired = poolMutex.withLock {
             val existing = sessionPool[key]
-            if (existing != null && !existing.isClosed.get() && existing.lastModified == mod) {
+            if (existing != null && !existing.isClosed.get() && existing.lastModified == mod && existing.fileLength == len) {
                 return@withLock existing
             }
             if (existing != null) {
                 sessionPool.remove(key)
                 sessionsToClose.add(existing)
                 renderCache.invalidateFile(key)
+                invalidateThumbnailsForPath(key)
             }
             while (sessionPool.size >= maxOpenSessions) {
                 val eldestKey = sessionPool.keys.firstOrNull() ?: break
@@ -126,6 +196,7 @@ class PdfPageRenderer(
                 val session = OpenPdfSession(
                     fileKey = key,
                     lastModified = mod,
+                    fileLength = len,
                     pfd = pfd,
                     renderer = renderer
                 )
@@ -151,6 +222,7 @@ class PdfPageRenderer(
         }
         removed?.closeSafely()
         renderCache.invalidateFile(key)
+        invalidateThumbnailsForPath(key)
     }
 
     suspend fun releaseScratchBuffers() {
@@ -161,12 +233,26 @@ class PdfPageRenderer(
     }
 
     suspend fun trimMemory(aggressive: Boolean) {
+        PerformanceMonitor.recordTrimMemoryEvent()
         releaseScratchBuffers()
         if (aggressive) {
             renderCache.clear()
+            synchronized(thumbnailLock) {
+                thumbnailLru.clear()
+                thumbnailUsageBytes = 0L
+            }
             closeAllSessions()
         } else {
             renderCache.trimToFraction(0.5f)
+            synchronized(thumbnailLock) {
+                val target = thumbnailBudgetBytes / 2L
+                val iter = thumbnailLru.entries.iterator()
+                while (thumbnailUsageBytes > target && iter.hasNext()) {
+                    val eldest = iter.next().value
+                    iter.remove()
+                    thumbnailUsageBytes = (thumbnailUsageBytes - eldest.sizeBytes).coerceAtLeast(0L)
+                }
+            }
         }
     }
 
@@ -200,15 +286,27 @@ class PdfPageRenderer(
             renderer = PdfRenderer(pfd)
             val count = renderer.pageCount
             if (count <= 0) {
+                val pathKey = fileSessionKey(file)
+                renderCache.invalidateFile(pathKey)
+                invalidateThumbnailsForPath(pathKey)
                 PdfValidationResult.Corrupted("PDF contains zero pages.")
             } else {
                 PdfValidationResult.Valid(count)
             }
         } catch (_: SecurityException) {
+            val pathKey = fileSessionKey(file)
+            renderCache.invalidateFile(pathKey)
+            invalidateThumbnailsForPath(pathKey)
             PdfValidationResult.PasswordProtected
         } catch (e: IOException) {
+            val pathKey = fileSessionKey(file)
+            renderCache.invalidateFile(pathKey)
+            invalidateThumbnailsForPath(pathKey)
             PdfValidationResult.Corrupted(e.localizedMessage ?: "Invalid or corrupted PDF format.")
         } catch (e: Exception) {
+            val pathKey = fileSessionKey(file)
+            renderCache.invalidateFile(pathKey)
+            invalidateThumbnailsForPath(pathKey)
             PdfValidationResult.Corrupted(e.localizedMessage ?: "Failed to inspect PDF.")
         } finally {
             runCatching { renderer?.close() }
@@ -245,6 +343,22 @@ class PdfPageRenderer(
     }
 
     /**
+     * Returns an EXACT full-resolution cached bitmap for the 1-based [pageNumber], or null
+     * if only a lower/different resolution bucket (or nothing) is cached.
+     */
+    fun getExactCachedPageBitmap(
+        file: File,
+        pageNumber: Int,
+        targetWidthPx: Int = 1080,
+        zoomScale: Float = 1f
+    ): Bitmap? {
+        val key = fileVersionKey(file)
+        val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(targetWidthPx, zoomScale)
+        val idxZero = (pageNumber - 1).coerceAtLeast(0)
+        return renderCache.getExact(key, idxZero, bucketWidth, recordStats = true)
+    }
+
+    /**
      * Returns a cached bitmap strictly for the 1-based [pageNumber] (0-based index `pageNumber - 1`).
      * Never falls back to `pageNumber` as a 0-based index (which would erroneously return the next page!).
      */
@@ -254,11 +368,10 @@ class PdfPageRenderer(
         targetWidthPx: Int = 1080,
         zoomScale: Float = 1f
     ): Bitmap? {
-        val key = fileSessionKey(file)
+        val key = fileVersionKey(file)
         val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(targetWidthPx, zoomScale)
         val idxZero = (pageNumber - 1).coerceAtLeast(0)
-        return renderCache.get(key, idxZero, bucketWidth)
-            ?: renderCache.getBestAvailable(key, idxZero, bucketWidth)
+        return renderCache.getBestAvailable(key, idxZero, bucketWidth)
     }
 
     suspend fun renderPageToBitmap(
@@ -285,11 +398,13 @@ class PdfPageRenderer(
     ): Bitmap? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         if (!file.exists()) return@withContext null
-        val key = fileSessionKey(file)
+        val key = fileVersionKey(file)
         val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(targetWidthPx, zoomScale)
 
         if (useCache) {
-            renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withContext it }
+            renderCache.getExact(key, pageIndexZeroBased, bucketWidth, recordStats = true)?.let {
+                return@withContext it
+            }
         }
 
         // Deduplicate concurrent renders for the exact same (file, page, resolution bucket)
@@ -321,6 +436,7 @@ class PdfPageRenderer(
         if (!isPrefetch) activeForegroundRenders.incrementAndGet()
         val renderStartNs = System.nanoTime()
         var rendered: Bitmap? = null
+        var wasDegradedForOom = false
         try {
             val session = acquireSession(file) ?: return@withContext null
             currentCoroutineContext().ensureActive()
@@ -329,7 +445,9 @@ class PdfPageRenderer(
                 currentCoroutineContext().ensureActive()
                 if (session.isClosed.get()) return@withLock null
                 if (useCache) {
-                    renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withLock it }
+                    renderCache.getExact(key, pageIndexZeroBased, bucketWidth, recordStats = false)?.let {
+                        return@withLock it
+                    }
                 }
                 if (pageIndexZeroBased !in 0 until session.renderer.pageCount) return@withLock null
 
@@ -351,6 +469,7 @@ class PdfPageRenderer(
                         val rawBitmap = try {
                             session.obtainScratchBitmap(width, height)
                         } catch (_: OutOfMemoryError) {
+                            wasDegradedForOom = true
                             renderCache.clear()
                             val halfW = (width / 2).coerceAtLeast(360)
                             val halfH = (height / 2).coerceAtLeast(240)
@@ -364,6 +483,7 @@ class PdfPageRenderer(
                         try {
                             rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
                         } catch (_: OutOfMemoryError) {
+                            wasDegradedForOom = true
                             renderCache.trimToFraction(0.25f)
                             runCatching {
                                 rawBitmap.copy(Bitmap.Config.RGB_565, false)
@@ -375,7 +495,8 @@ class PdfPageRenderer(
                 }
             }
 
-            if (rendered != null && useCache) {
+            // Never poison a high-resolution cache bucket with an OOM-degraded half-res / RGB_565 bitmap
+            if (rendered != null && useCache && !wasDegradedForOom) {
                 renderCache.put(key, pageIndexZeroBased, bucketWidth, rendered)
             }
             PerformanceMonitor.recordPdfRenderMs((System.nanoTime() - renderStartNs) / 1_000_000L)
@@ -400,36 +521,72 @@ class PdfPageRenderer(
     ): Bitmap? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         if (!file.exists() || file.length() < 16L) return@withContext null
+        val clampedWidth = maxWidthPx.coerceIn(120, 400)
+        val thumbKey = "${fileVersionKey(file)}#$clampedWidth"
+        getCachedThumbnail(thumbKey)?.let { return@withContext it }
+
         thumbnailSemaphore.withPermit {
             currentCoroutineContext().ensureActive()
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
-            var scratch: Bitmap? = null
-            try {
-                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(pfd)
-                if (renderer.pageCount <= 0) return@withPermit null
-                renderer.openPage(0).use { page ->
-                    val rawW = page.width.coerceAtLeast(1)
-                    val rawH = page.height.coerceAtLeast(1)
-                    val aspect = rawH.toFloat() / rawW.toFloat()
-                    val width = maxWidthPx.coerceIn(120, 400)
-                    val height = (width * aspect).toInt().coerceIn(120, 560)
-                    scratch = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(scratch!!)
-                    canvas.drawColor(Color.WHITE)
-                    page.render(scratch!!, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    runCatching {
-                        scratch!!.copy(Bitmap.Config.RGB_565, false)
-                    }.getOrNull() ?: scratch!!.copy(Bitmap.Config.ARGB_8888, false)
-                }
-            } catch (_: Exception) {
-                null
-            } finally {
-                scratch?.let { if (!it.isRecycled) runCatching { it.recycle() } }
-                runCatching { renderer?.close() }
-                runCatching { pfd?.close() }
+            // Re-check after waiting on semaphore
+            getCachedThumbnail(thumbKey)?.let { return@withPermit it }
+
+            // Reuse an already-open session to avoid reopening ParcelFileDescriptor + PdfRenderer
+            val pathKey = fileSessionKey(file)
+            val mod = file.lastModified()
+            val len = file.length()
+            val pooledSession = poolMutex.withLock {
+                sessionPool[pathKey]?.takeIf { !it.isClosed.get() && it.lastModified == mod && it.fileLength == len }
             }
+            val result = if (pooledSession != null) {
+                pooledSession.pageMutex.withLock {
+                    if (pooledSession.isClosed.get() || pooledSession.renderer.pageCount <= 0) {
+                        null
+                    } else {
+                        renderPageZeroThumbnail(pooledSession.renderer, clampedWidth)
+                    }
+                }
+            } else {
+                var pfd: ParcelFileDescriptor? = null
+                var renderer: PdfRenderer? = null
+                try {
+                    pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    renderer = PdfRenderer(pfd)
+                    if (renderer.pageCount <= 0) null
+                    else renderPageZeroThumbnail(renderer, clampedWidth)
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    runCatching { renderer?.close() }
+                    runCatching { pfd?.close() }
+                }
+            }
+            if (result != null) {
+                putCachedThumbnail(thumbKey, result)
+            }
+            result
+        }
+    }
+
+    private fun renderPageZeroThumbnail(renderer: PdfRenderer, clampedWidth: Int): Bitmap? {
+        var scratch: Bitmap? = null
+        return try {
+            renderer.openPage(0).use { page ->
+                val rawW = page.width.coerceAtLeast(1)
+                val rawH = page.height.coerceAtLeast(1)
+                val aspect = rawH.toFloat() / rawW.toFloat()
+                val height = (clampedWidth * aspect).toInt().coerceIn(120, 560)
+                scratch = Bitmap.createBitmap(clampedWidth, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(scratch!!)
+                canvas.drawColor(Color.WHITE)
+                page.render(scratch!!, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                runCatching {
+                    scratch!!.copy(Bitmap.Config.RGB_565, false)
+                }.getOrNull() ?: scratch!!.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            scratch?.let { if (!it.isRecycled) runCatching { it.recycle() } }
         }
     }
 
@@ -444,13 +601,13 @@ class PdfPageRenderer(
         baseWidthPx: Int = 1080
     ) = withContext(Dispatchers.IO) {
         if (!file.exists() || totalPages <= 1) return@withContext
-        val key = fileSessionKey(file)
+        val key = fileVersionKey(file)
         val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(baseWidthPx, 1f)
         val neighbors = listOf(centerPageZeroBased + 1, centerPageZeroBased - 1)
             .filter { it in 0 until totalPages }
         for (neighborIdx in neighbors) {
             currentCoroutineContext().ensureActive()
-            if (renderCache.get(key, neighborIdx, bucketWidth) == null) {
+            if (renderCache.getExact(key, neighborIdx, bucketWidth, recordStats = false) == null) {
                 if (activeForegroundRenders.get() > 0) continue
                 renderPageBitmap(
                     file = file,

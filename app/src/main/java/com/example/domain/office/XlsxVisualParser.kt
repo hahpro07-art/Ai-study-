@@ -2,6 +2,7 @@ package com.example.domain.office
 
 import android.graphics.Color as AndroidColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -59,23 +60,42 @@ object XlsxVisualParser {
         val customNumFmts: Map<Int, String> = emptyMap()
     )
 
-    suspend fun parse(file: File): XlsxWorkbook = withContext(Dispatchers.IO) {
+    suspend fun parse(file: File, useCache: Boolean = true): XlsxWorkbook = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (!file.exists() || file.length() < 20L) {
+            OfficeDocumentCache.invalidateFile(file)
             return@withContext XlsxWorkbook(warningMessage = "Excel file is missing or empty.")
         }
+        if (useCache) {
+            OfficeDocumentCache.getXlsx(file)?.let { return@withContext it }
+        }
+        val startNs = System.nanoTime()
         try {
-            ZipFile(file).use { zip ->
+            val result = ZipFile(file).use { zip ->
                 val themePalette = parseThemePalette(zip)
                 val sharedStrings = parseSharedStrings(zip)
                 val styles = parseStyles(zip, themePalette)
                 val sheetEntries = resolveSheets(zip).take(MAX_SHEETS)
 
                 val sheets = sheetEntries.map { (sheetName, sheetPath) ->
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     parseSheet(zip, sheetName, sheetPath, sharedStrings, styles)
                 }
                 XlsxWorkbook(sheets = sheets)
             }
+            if (useCache && result.sheets.isNotEmpty()) {
+                OfficeDocumentCache.putXlsx(file, result)
+            }
+            com.example.core.PerformanceMonitor.recordCategoryMs(
+                "office_parse_xlsx",
+                (System.nanoTime() - startNs) / 1_000_000L,
+                slowThresholdMs = 450L
+            )
+            result
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
+            OfficeDocumentCache.invalidateFile(file)
             XlsxWorkbook(warningMessage = e.message ?: "Unable to parse XLSX file.")
         }
     }

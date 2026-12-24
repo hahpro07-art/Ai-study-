@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
@@ -83,6 +84,7 @@ fun PdfPenSettingsPopover(
     onClearCurrentPageAnnotations: () -> Unit,
     onOpenStylusSettings: () -> Unit,
     onDismiss: () -> Unit,
+    language: AppLanguage = AppLanguage.AR,
     modifier: Modifier = Modifier
 ) {
     val fullColorPalette = remember {
@@ -626,7 +628,8 @@ fun PdfPenSettingsPopover(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-            // Footer: Palm rejection quick status + Stylus Settings link
+            // Footer: Palm rejection quick status + Pen Settings link
+            val isAr = language == AppLanguage.AR
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -634,9 +637,13 @@ fun PdfPenSettingsPopover(
             ) {
                 Text(
                     text = if (handwritingSettings.palmRejectionStylusOnly) {
-                        "راحة اليد مفعّلة: الإصبع للتمرير والقلم للكتابة"
+                        if (isAr) "رفض راحة اليد مفعّل" else "Palm rejection on"
                     } else {
-                        "اختصار القلم: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
+                        if (isAr) {
+                            "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
+                        } else {
+                            "Double-tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
+                        }
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -651,7 +658,10 @@ fun PdfPenSettingsPopover(
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("إعدادات M-Pencil والستيلس", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        if (isAr) "إعدادات القلم" else "Pen Settings",
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
         }

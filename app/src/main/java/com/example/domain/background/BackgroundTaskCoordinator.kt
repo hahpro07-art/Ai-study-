@@ -14,6 +14,8 @@ import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.BackgroundTaskStatus
 import com.example.data.local.StudyLocalDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -58,6 +60,7 @@ object BackgroundTaskCoordinator {
 
     private const val STALE_PENDING_GRACE_MS = 10_000L
     private const val TERMINAL_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L
+    private val enqueueMutex = Mutex()
 
     fun buildUniqueWorkKey(
         ownerUserId: String,
@@ -176,6 +179,7 @@ object BackgroundTaskCoordinator {
         request: BackgroundTaskRequest,
         language: AppLanguage = AppLanguage.AR
     ): EnqueueTaskResult = withContext(Dispatchers.IO) {
+        enqueueMutex.withLock {
         val appContext = context.applicationContext
         val dao = StudyLocalDatabase.getInstance(appContext).backgroundTaskDao()
         val workManager = WorkManager.getInstance(appContext)
@@ -270,6 +274,7 @@ object BackgroundTaskCoordinator {
             uniqueWorkKey = uniqueKey,
             attachedToExisting = false
         )
+        }
     }
 
     /**
