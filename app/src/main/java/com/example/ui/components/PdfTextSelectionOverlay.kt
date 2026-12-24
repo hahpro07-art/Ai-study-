@@ -817,7 +817,7 @@ fun PdfSelectionAiResultCard(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Text(
-                                text = if (isAr) "جارٍ التحليل الفوري بالذكاء الاصطناعي..." else "Analyzing with ScholarAI...",
+                                text = if (isAr) "جارٍ التحليل الفوري بالذكاء الاصطناعي..." else "Analyzing with KNOWRA...",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

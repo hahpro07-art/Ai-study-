@@ -274,7 +274,7 @@ fun AutonomousTutorStudioPane(
             val lessonTitle = state.activeTopic?.topicTitle.orEmpty()
                 .ifBlank { if (isAr) "درس الأستاذ الذكي" else "AI Professor Lesson" }
             val sessionTitle = state.activeTopic?.chapterTitle.orEmpty()
-                .ifBlank { if (isAr) "AI Study Companion" else "AI Study Companion" }
+                .ifBlank { "KNOWRA" }
             com.example.domain.voice.ProfessorPlaybackStateBus.updateState(
                 com.example.domain.voice.ProfessorMediaPlaybackSnapshot(
                     isSessionActive = true,

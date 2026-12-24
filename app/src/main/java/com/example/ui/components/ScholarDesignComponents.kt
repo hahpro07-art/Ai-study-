@@ -72,8 +72,8 @@ enum class ScholarBadgeTone {
 }
 
 /**
- * Brand Monogram Emblem — renders the bespoke ScholarAI Atelier golden-nib codex mark
- * framed inside a crisp architectural rounded square with a subtle burnished brass hairline.
+ * KNOWRA Brand Emblem — renders the official Midnight Navy pen-and-paper mark
+ * framed inside a crisp rounded square with a subtle hairline border.
  */
 @Composable
 fun ScholarAtelierMonogram(
@@ -83,15 +83,63 @@ fun ScholarAtelierMonogram(
     Surface(
         shape = RoundedCornerShape(ScholarRadius.sm),
         color = MaterialTheme.colorScheme.primary,
-        border = studioHairlineBorder(0.6f),
+        border = studioHairlineBorder(0.55f),
         modifier = modifier.size(size)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_scholar_atelier_monogram),
-            contentDescription = "ScholarAI",
+            painter = painterResource(id = R.drawable.img_knowra_monogram),
+            contentDescription = "KNOWRA",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+    }
+}
+
+/**
+ * Reusable KNOWRA surface backdrop card featuring the official deep Midnight Navy
+ * curved ribbon texture with a high-contrast scrim ensuring WCAG AAA text readability.
+ */
+@Composable
+fun KnowraHeroSurfaceCard(
+    modifier: Modifier = Modifier,
+    contentPadding: Dp = ScholarSpacing.lg,
+    cornerRadius: Dp = ScholarRadius.lg,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val semantic = MaterialTheme.scholarColors
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = semantic.obsidianSurface,
+        border = BorderStroke(0.75.dp, semantic.obsidianBorder.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(id = R.drawable.img_knowra_surface_bg),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                semantic.obsidianSurface.copy(alpha = 0.80f),
+                                semantic.obsidianSurface.copy(alpha = 0.56f),
+                                semantic.obsidianSurface.copy(alpha = 0.42f)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+        }
     }
 }
 
@@ -223,10 +271,12 @@ fun ScholarFolioRingProgress(
     progress: Float,
     accentColor: Color,
     size: Dp = 50.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    trackColorOverride: Color? = null
 ) {
     val clamped = progress.coerceIn(0f, 1f)
-    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val trackColor = trackColorOverride ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -254,7 +304,7 @@ fun ScholarFolioRingProgress(
             text = "${(clamped * 100).toInt()}%",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
+            color = valueColor
         )
     }
 }

@@ -403,7 +403,11 @@ class FullIntegrationAndWiringTest {
         val vmText = File(root, "ui/viewmodel/StudyAppViewModel.kt").readText()
         val mainText = File(root, "MainActivity.kt").readText()
 
-        assertTrue(colorText.contains("0xFFFAF9F5") && colorText.contains("0xFF0066C4"))
+        assertTrue(
+            colorText.contains("0xFF0B1730") &&
+                colorText.contains("0xFF2788E8") &&
+                colorText.contains("0xFF65D5F5")
+        )
         assertTrue(materialsText.contains("library_health_sort_bar"))
         assertTrue(materialsText.contains("allocationByteCount / 1024"))
         assertTrue(materialsText.contains("DocumentHealthStatusBadge("))

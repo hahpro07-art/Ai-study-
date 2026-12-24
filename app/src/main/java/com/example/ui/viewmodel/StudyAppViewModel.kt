@@ -3652,7 +3652,7 @@ class StudyAppViewModel(
                                 it.copy(
                                     statusBannerMessage = if (lang == AppLanguage.AR)
                                         "بدأ التوليد في الخلفية عبر مركز المهام — سيستمر العمل حتى لو غادرت التطبيق."
-                                    else "Generation started in Background Task Center — continues even if you leave ScholarAI."
+                                    else "Generation started in Background Task Center — continues even if you leave KNOWRA."
                                 )
                             }
                             return@launch

@@ -139,7 +139,7 @@ fun AppUpdateDialog(
                         }
                         Column {
                             Text(
-                                text = if (isAr) "تحديث جديد متاح لـ ScholarAI" else "ScholarAI Update Available",
+                                text = if (isAr) "تحديث جديد متاح لـ KNOWRA" else "KNOWRA Update Available",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -461,7 +461,7 @@ fun AppUpdateDialog(
                                     text = if (isAr) {
                                         "يتطلب نظام Android السماح بتثبيت التحديثات من هذا التطبيق. اضغط على «منح الإذن» لتفعيل الخيار ثم عد لإكمال التثبيت."
                                     } else {
-                                        "Android requires permission to install app updates from ScholarAI. Tap 'Grant Permission' to enable it, then return to install."
+                                        "Android requires permission to install app updates from KNOWRA. Tap 'Grant Permission' to enable it, then return to install."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,

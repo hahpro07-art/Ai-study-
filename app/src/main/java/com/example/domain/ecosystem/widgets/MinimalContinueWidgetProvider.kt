@@ -59,7 +59,7 @@ class MinimalContinueWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setTextViewText(
                     R.id.widget_minimal_title,
-                    if (isAr) "AI Study Companion" else "AI Study Companion"
+                    "KNOWRA"
                 )
                 views.setTextViewText(
                     R.id.widget_minimal_position,

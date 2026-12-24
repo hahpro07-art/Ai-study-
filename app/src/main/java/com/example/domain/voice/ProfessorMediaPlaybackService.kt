@@ -106,7 +106,7 @@ class ProfessorMediaPlaybackService : Service() {
                 .build()
         )
         val title = snap.lessonTitle.ifBlank { "AI Professor Lesson" }
-        val artist = snap.sessionTitle.ifBlank { "AI Study Companion" }
+        val artist = snap.sessionTitle.ifBlank { "KNOWRA" }
         session.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)

@@ -267,7 +267,7 @@ fun BackgroundTaskCenterDialog(
                                 text = if (isArabic) {
                                     "تستمر المعالجة حتى بعد الخروج من التطبيق أو قفل الشاشة"
                                 } else {
-                                    "Tasks keep running when you leave ScholarAI or lock the screen"
+                                    "Tasks keep running when you leave KNOWRA or lock the screen"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

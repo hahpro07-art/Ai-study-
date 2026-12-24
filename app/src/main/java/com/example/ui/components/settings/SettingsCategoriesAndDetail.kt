@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -62,12 +63,15 @@ import com.example.data.update.UpdateProcessStage
 import com.example.data.update.UpdateUiState
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.ui.components.CloudBackupSection
+import com.example.ui.components.KnowraHeroSurfaceCard
+import com.example.ui.components.ScholarAtelierMonogram
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarGroupedContainer
 import com.example.ui.components.ScholarHairlineDivider
 import com.example.ui.components.ScholarSectionHeader
 import com.example.ui.components.ScholarStatusBadge
 import com.example.ui.components.materials.formatLibraryStorageBytes
+import com.example.ui.theme.KnowraIceCyan
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
@@ -681,7 +685,7 @@ fun SettingsUpdatesAndAboutContent(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "تحديثات ScholarAI" else "ScholarAI App Updates",
+                        text = if (isAr) "تحديثات KNOWRA" else "KNOWRA App Updates",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -794,42 +798,37 @@ fun SettingsUpdatesAndAboutContent(
             }
         }
 
-        ScholarGroupedContainer {
+        KnowraHeroSurfaceCard(contentPadding = ScholarSpacing.md) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(ScholarSpacing.md),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(ScholarRadius.sm))
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center
+                ScholarAtelierMonogram(size = 48.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = strings.appTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "v${updateUiState.installedVersionName} • ${if (isAr) "منصة المعرفة الذكية" else "Smart Knowledge Platform"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KnowraIceCyan
                     )
                     Text(
                         text = if (isAr) {
-                            "${strings.appSubtitle} • ملفاتك الدراسية محفوظة محلياً مع دعم النسخ السحابي الموثّق."
+                            "ملفاتك الدراسية محفوظة محلياً بجودتها الأصلية مع دعم النسخ السحابي الموثّق."
                         } else {
-                            "${strings.appSubtitle} • Study files stay local with verified cloud backup."
+                            "Study files stay local at native quality with verified cloud backup."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color.White.copy(alpha = 0.85f)
                     )
                 }
             }

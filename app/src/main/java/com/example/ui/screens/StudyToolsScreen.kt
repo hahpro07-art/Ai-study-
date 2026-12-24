@@ -317,6 +317,106 @@ private fun TimedExamLabPane(
                         modifier = Modifier.padding(ScholarSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val isArTools = language == AppLanguage.AR
+                        // 0. Clear 3-Path Exam Launcher (Single / Comprehensive / Weak Topics)
+                        Text(
+                            text = if (isArTools) "اختر مسار الاختبار" else "Choose Exam Path",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    questionCount = 6
+                                    timerMinutes = 10
+                                },
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = studioHairlineBorder(0.75f),
+                                modifier = Modifier
+                                    .heightIn(min = ScholarSizes.minTouchTarget)
+                                    .testTag("exam_path_single_subject")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = if (isArTools) "اختبار مادة" else "Single Subject",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (onOpenBatchedExam != null && selectedSubjectId.isNotBlank()) {
+                                Surface(
+                                    onClick = { onOpenBatchedExam(selectedSubjectId) },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    border = studioHairlineBorder(0.75f),
+                                    modifier = Modifier
+                                        .heightIn(min = ScholarSizes.minTouchTarget)
+                                        .testTag("exam_path_comprehensive")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                                        Text(
+                                            text = if (isArTools) {
+                                                if (savedBatchedExamsCount > 0) "اختبار شامل ($savedBatchedExamsCount)" else "اختبار شامل"
+                                            } else {
+                                                if (savedBatchedExamsCount > 0) "Multi-Batch ($savedBatchedExamsCount)" else "Comprehensive"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                            if (weakCountForSubject > 0 && selectedSubjectId.isNotBlank()) {
+                                Surface(
+                                    onClick = {
+                                        onStartTimedExam(selectedSubjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = semantic.warning.copy(alpha = 0.14f),
+                                    border = studioHairlineBorder(0.75f),
+                                    modifier = Modifier
+                                        .heightIn(min = ScholarSizes.minTouchTarget)
+                                        .testTag("exam_path_weak_topics")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp), tint = semantic.warning)
+                                        Text(
+                                            text = if (isArTools) "نقاط الضعف ($weakCountForSubject)" else "Weak Topics ($weakCountForSubject)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = semantic.warning
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        ScholarHairlineDivider()
+
                         // 1. Subject Selector Row
                         Text(
                             text = strings.examSelectSubject,

@@ -29,6 +29,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AI Study Companion"
+rootProject.name = "KNOWRA"
 
 include(":app")

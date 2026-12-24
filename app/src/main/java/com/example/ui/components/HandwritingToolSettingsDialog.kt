@@ -809,7 +809,7 @@ fun HandwritingToolSettingsContent(
                                         } else {
                                             "Best setup for Huawei MatePad + M-Pencil:\n" +
                                                 "1) Enable Double-tap in Tablet Settings → Accessibility → Stylus → Double-tap.\n" +
-                                                "2) ScholarAI now listens to Huawei's M-Pencil double-tap broadcast (BUTTON_DOUBLE_PRESSED), automatic TOOL_TYPE_ERASER switching, and custom stylus keycodes."
+                                                "2) KNOWRA now listens to Huawei's M-Pencil double-tap broadcast (BUTTON_DOUBLE_PRESSED), automatic TOOL_TYPE_ERASER switching, and custom stylus keycodes."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,

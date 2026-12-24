@@ -396,9 +396,9 @@ class ScholarAiLongTaskWorker(
         language: AppLanguage
     ) {
         val title = if (language == AppLanguage.AR) {
-            task.titleAr.ifBlank { task.titleEn.ifBlank { "ScholarAI" } }
+            task.titleAr.ifBlank { task.titleEn.ifBlank { "KNOWRA" } }
         } else {
-            task.titleEn.ifBlank { task.titleAr.ifBlank { "ScholarAI" } }
+            task.titleEn.ifBlank { task.titleAr.ifBlank { "KNOWRA" } }
         }
         runCatching {
             val fgInfo = BackgroundTaskNotificationHelper.createForegroundInfo(

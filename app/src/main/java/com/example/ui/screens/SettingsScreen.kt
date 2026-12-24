@@ -64,6 +64,7 @@ import com.example.domain.pdf.HandwritingToolSettings
 import com.example.ui.components.ConfigureUpdateEndpointDialog
 import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.components.ScholarBadgeTone
+import com.example.ui.components.ScholarSearchBar
 import com.example.ui.components.ScholarSectionHeader
 import com.example.ui.components.materials.formatLibraryStorageBytes
 import com.example.ui.components.resolveBackupExecutiveStatus
@@ -134,6 +135,11 @@ fun SettingsScreen(
     var showUpdateEndpointDialog by remember { mutableStateOf(false) }
     var selectedTabletCategory by rememberSaveable { mutableStateOf(SettingsCategory.ACCOUNT) }
     var activePhoneSubpage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+    fun matchesSearch(vararg terms: String): Boolean {
+        val q = settingsSearchQuery.trim()
+        return q.isEmpty() || terms.any { it.contains(q, ignoreCase = true) }
+    }
 
     val execBackupStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
     val storageFormatted = remember(totalStorageBytes, isAr) {
@@ -184,67 +190,102 @@ fun SettingsScreen(
                             )
                         }
 
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.AccountCircle,
-                            title = if (isAr) "الحساب والهوية" else "Account",
-                            valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
-                            selected = selectedTabletCategory == SettingsCategory.ACCOUNT,
-                            badgeLabel = if (isSignedIn) (if (isAr) "متصل" else "Signed In") else null,
-                            badgeTone = ScholarBadgeTone.SUCCESS,
-                            onClick = { selectedTabletCategory = SettingsCategory.ACCOUNT },
-                            testTag = "settings_nav_account"
+                        ScholarSearchBar(
+                            value = settingsSearchQuery,
+                            onValueChange = { settingsSearchQuery = it },
+                            placeholder = if (isAr) "ابحث في الإعدادات..." else "Search settings...",
+                            testTag = "settings_search_input"
                         )
 
-                        SettingsCategoryRailRow(
-                            icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            title = if (isAr) "المظهر واللغة" else "Appearance & Language",
-                            valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
-                            selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
-                            onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
-                            testTag = "settings_nav_appearance"
+                        Text(
+                            text = if (isAr) "الإعدادات الأساسية" else "BASIC",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                         )
 
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.NotificationsActive,
-                            title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader",
-                            valueSummary = if (isAr) "التنبيهات، PDF، الودجات والبلاطات" else "Alerts, PDF/Office, Widgets",
-                            selected = selectedTabletCategory == SettingsCategory.ECOSYSTEM_AND_READER,
-                            onClick = { selectedTabletCategory = SettingsCategory.ECOSYSTEM_AND_READER },
-                            testTag = "settings_nav_ecosystem_reader"
+                        if (matchesSearch("account", "google", "sign", "profile", "الحساب", "تسجيل", "الملف")) {
+                            SettingsCategoryRailRow(
+                                icon = Icons.Rounded.AccountCircle,
+                                title = if (isAr) "الحساب والهوية" else "Account",
+                                valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
+                                selected = selectedTabletCategory == SettingsCategory.ACCOUNT,
+                                badgeLabel = if (isSignedIn) (if (isAr) "متصل" else "Signed In") else null,
+                                badgeTone = ScholarBadgeTone.SUCCESS,
+                                onClick = { selectedTabletCategory = SettingsCategory.ACCOUNT },
+                                testTag = "settings_nav_account"
+                            )
+                        }
+
+                        if (matchesSearch("theme", "dark", "light", "language", "arabic", "english", "display", "المظهر", "داكن", "فاتح", "اللغة")) {
+                            SettingsCategoryRailRow(
+                                icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                title = if (isAr) "المظهر واللغة" else "Appearance & Language",
+                                valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
+                                selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
+                                onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
+                                testTag = "settings_nav_appearance"
+                            )
+                        }
+
+                        if (matchesSearch("notification", "reader", "pdf", "office", "widget", "reminders", "الإشعارات", "القارئ", "التنبيهات", "الودجات")) {
+                            SettingsCategoryRailRow(
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader",
+                                valueSummary = if (isAr) "التنبيهات، PDF، الودجات والبلاطات" else "Alerts, PDF/Office, Widgets",
+                                selected = selectedTabletCategory == SettingsCategory.ECOSYSTEM_AND_READER,
+                                onClick = { selectedTabletCategory = SettingsCategory.ECOSYSTEM_AND_READER },
+                                testTag = "settings_nav_ecosystem_reader"
+                            )
+                        }
+
+                        if (matchesSearch("storage", "backup", "drive", "onedrive", "cloud", "التخزين", "النسخ", "سحابي")) {
+                            SettingsCategoryRailRow(
+                                icon = Icons.Rounded.Backup,
+                                title = if (isAr) "التخزين والنسخ الاحتياطي" else "Data & Cloud Backup",
+                                valueSummary = "$storageFormatted • ${if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn}",
+                                selected = selectedTabletCategory == SettingsCategory.DATA_AND_BACKUP,
+                                badgeLabel = if (execBackupStatus.isPositive) (if (isAr) "سليم" else "Safe") else null,
+                                badgeTone = ScholarBadgeTone.SUCCESS,
+                                onClick = { selectedTabletCategory = SettingsCategory.DATA_AND_BACKUP },
+                                testTag = "settings_nav_data_backup"
+                            )
+                        }
+
+                        Text(
+                            text = if (isAr) "متقدم والتشخيص" else "ADVANCED & ABOUT",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(top = 8.dp, start = 4.dp)
                         )
 
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = if (isAr) "الذكاء والقلم" else "AI Engine & Stylus",
-                            valueSummary = selectedModel.shortLabel,
-                            selected = selectedTabletCategory == SettingsCategory.AI_AND_TOOLS,
-                            badgeLabel = selectedModel.provider.shortBadge,
-                            badgeTone = ScholarBadgeTone.PRIMARY,
-                            onClick = { selectedTabletCategory = SettingsCategory.AI_AND_TOOLS },
-                            testTag = "settings_nav_ai_tools"
-                        )
+                        if (matchesSearch("ai", "gemini", "model", "key", "stylus", "pen", "huawei", "الذكاء", "القلم", "نموذج")) {
+                            SettingsCategoryRailRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = if (isAr) "الذكاء والقلم" else "AI Engine & Stylus",
+                                valueSummary = selectedModel.shortLabel,
+                                selected = selectedTabletCategory == SettingsCategory.AI_AND_TOOLS,
+                                badgeLabel = selectedModel.provider.shortBadge,
+                                badgeTone = ScholarBadgeTone.PRIMARY,
+                                onClick = { selectedTabletCategory = SettingsCategory.AI_AND_TOOLS },
+                                testTag = "settings_nav_ai_tools"
+                            )
+                        }
 
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.Backup,
-                            title = if (isAr) "التخزين والنسخ الاحتياطي" else "Data & Cloud Backup",
-                            valueSummary = "$storageFormatted • ${if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn}",
-                            selected = selectedTabletCategory == SettingsCategory.DATA_AND_BACKUP,
-                            badgeLabel = if (execBackupStatus.isPositive) (if (isAr) "سليم" else "Safe") else null,
-                            badgeTone = ScholarBadgeTone.SUCCESS,
-                            onClick = { selectedTabletCategory = SettingsCategory.DATA_AND_BACKUP },
-                            testTag = "settings_nav_data_backup"
-                        )
-
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.SystemUpdate,
-                            title = if (isAr) "التحديثات وحول" else "Updates & About",
-                            valueSummary = "v${updateUiState.installedVersionName}",
-                            selected = selectedTabletCategory == SettingsCategory.UPDATES_AND_ABOUT,
-                            badgeLabel = if (updateUiState.availableManifest != null) (if (isAr) "تحديث" else "Update") else null,
-                            badgeTone = ScholarBadgeTone.PRIMARY,
-                            onClick = { selectedTabletCategory = SettingsCategory.UPDATES_AND_ABOUT },
-                            testTag = "settings_nav_updates"
-                        )
+                        if (matchesSearch("update", "version", "about", "knowra", "التحديثات", "الإصدار", "حول")) {
+                            SettingsCategoryRailRow(
+                                icon = Icons.Rounded.SystemUpdate,
+                                title = if (isAr) "التحديثات وحول KNOWRA" else "Updates & About",
+                                valueSummary = "v${updateUiState.installedVersionName}",
+                                selected = selectedTabletCategory == SettingsCategory.UPDATES_AND_ABOUT,
+                                badgeLabel = if (updateUiState.availableManifest != null) (if (isAr) "تحديث" else "Update") else null,
+                                badgeTone = ScholarBadgeTone.PRIMARY,
+                                onClick = { selectedTabletCategory = SettingsCategory.UPDATES_AND_ABOUT },
+                                testTag = "settings_nav_updates"
+                            )
+                        }
                     }
                 }
 
@@ -475,6 +516,13 @@ fun SettingsScreen(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    ScholarSearchBar(
+                        value = settingsSearchQuery,
+                        onValueChange = { settingsSearchQuery = it },
+                        placeholder = if (isAr) "ابحث في إعدادات KNOWRA..." else "Search KNOWRA settings...",
+                        testTag = "settings_phone_search_input"
                     )
                 }
 

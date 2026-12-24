@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_scholar_atelier_icon_1796856356581"
+        android:drawable="@drawable/img_knowra_logo_mark_1798103266562"
         android:gravity="center" />
 </layer-list>

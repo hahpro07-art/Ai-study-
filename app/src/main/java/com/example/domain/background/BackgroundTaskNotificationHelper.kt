@@ -46,7 +46,7 @@ object BackgroundTaskNotificationHelper {
 
         val progressChannel = NotificationChannel(
             CHANNEL_PROGRESS_ID,
-            "ScholarAI Background Tasks",
+            "KNOWRA Background Tasks",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Live progress for Knowledge Base indexing, OCR, and AI explanations."
@@ -54,10 +54,10 @@ object BackgroundTaskNotificationHelper {
         }
         val terminalChannel = NotificationChannel(
             CHANNEL_TERMINAL_ID,
-            "ScholarAI Task Results",
+            "KNOWRA Task Results",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Completion and status alerts for ScholarAI background tasks."
+            description = "Completion and status alerts for KNOWRA background tasks."
         }
         manager.createNotificationChannel(progressChannel)
         manager.createNotificationChannel(terminalChannel)
@@ -138,7 +138,7 @@ object BackgroundTaskNotificationHelper {
         )
 
         val clampedPct = progressPercent.coerceIn(0, 100)
-        val safeTitle = title.trim().ifBlank { "ScholarAI" }.take(80)
+        val safeTitle = title.trim().ifBlank { "KNOWRA" }.take(80)
         val safeStage = stageText.trim().ifBlank {
             if (language == AppLanguage.AR) "جارٍ المعالجة في الخلفية..." else "Processing in background..."
         }.take(140)
@@ -180,7 +180,7 @@ object BackgroundTaskNotificationHelper {
 
         val body = when {
             isCompleted -> task.currentStage.ifBlank {
-                if (language == AppLanguage.AR) "اضغط لفتح النتيجة مباشرة داخل ScholarAI." else "Tap to open the saved result in ScholarAI."
+                if (language == AppLanguage.AR) "اضغط لفتح النتيجة مباشرة داخل KNOWRA." else "Tap to open the saved result in KNOWRA."
             }
             isCompletedWithWarnings -> task.currentStage.ifBlank {
                 if (language == AppLanguage.AR) "الأجزاء الجاهزة متاحة للبحث؛ بعض الصفحات تحتاج مراجعة أو استئناف." else "Ready pages are searchable; some pages need review or resume."
