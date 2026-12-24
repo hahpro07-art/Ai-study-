@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.LayoutDirection
@@ -185,5 +186,138 @@ class RtlDragAndPenDockTest {
         composeTestRule.onNodeWithTag("pdf_shape_kind_hexagon").assertExists()
         composeTestRule.onNodeWithTag("pdf_shape_kind_double_arrow").assertExists()
         composeTestRule.onNodeWithTag("pdf_shape_kind_rounded_rect").assertExists()
+    }
+
+    @Test
+    fun floatingToolbarClampsAllFourEdgesAndAnchorsRightEdgeOnRtlResize() {
+        val clampedNeg = com.example.ui.components.FloatingToolbarViewportMath.clampOffset(
+            offsetX = -150f,
+            offsetY = -90f,
+            viewportWidthPx = 800f,
+            viewportHeightPx = 1000f,
+            toolbarWidthPx = 320f,
+            toolbarHeightPx = 72f,
+            edgeMarginPx = 12f
+        )
+        assertEquals(12f, clampedNeg.x, 0.01f)
+        assertEquals(12f, clampedNeg.y, 0.01f)
+
+        val clampedMax = com.example.ui.components.FloatingToolbarViewportMath.clampOffset(
+            offsetX = 950f,
+            offsetY = 1200f,
+            viewportWidthPx = 800f,
+            viewportHeightPx = 1000f,
+            toolbarWidthPx = 320f,
+            toolbarHeightPx = 72f,
+            edgeMarginPx = 12f
+        )
+        assertEquals(800f - 320f - 12f, clampedMax.x, 0.01f)
+        assertEquals(1000f - 72f - 12f, clampedMax.y, 0.01f)
+
+        // In RTL, dragging the left-side resize handle further LEFT (negative X) should WIDEN the dock
+        // while keeping its right edge anchored inside the PDF viewport.
+        val rtlWiden = com.example.ui.components.FloatingToolbarViewportMath.computeResizeState(
+            startFraction = 0.60f,
+            startScale = 1.0f,
+            startOffsetX = 320f,
+            startToolbarWidthPx = 460f,
+            dragDeltaX = -120f,
+            dragDeltaY = 72f,
+            viewportWidthPx = 800f,
+            edgeMarginPx = 12f,
+            isRtl = true
+        )
+        assertTrue("RTL leftward drag must increase widthFraction", rtlWiden.widthFraction > 0.60f)
+        assertTrue("Downward drag must increase dockScale up to 1.25f", rtlWiden.dockScale in 1.05f..1.25f)
+        assertTrue("Clamped X must stay >= edgeMarginPx", rtlWiden.offsetX >= 12f)
+    }
+
+    @Test
+    fun workspaceNavigationAndExamsPaneRenderArabicEvenUnderEnglishOsLocale() {
+        val originalLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.US)
+            composeTestRule.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    StudyCompanionTheme(darkTheme = false) {
+                        androidx.compose.foundation.layout.Column {
+                            com.example.ui.screens.workspace.WorkspaceAssistantTabs(
+                                activeDestination = com.example.ui.screens.workspace.WorkspaceDestination.TUTOR,
+                                onSelectDestination = {},
+                                language = AppLanguage.AR
+                            )
+                            com.example.ui.screens.workspace.WorkspaceBottomNavBar(
+                                activeDestination = com.example.ui.screens.workspace.WorkspaceDestination.DOCUMENT,
+                                language = AppLanguage.AR,
+                                onSelectDestination = {}
+                            )
+                            com.example.ui.screens.workspace.WorkspaceExamsPane(
+                                isArabic = true,
+                                subjectTitle = "الكيمياء الحيوية",
+                                selectedPdf = null,
+                                savedSessions = emptyList(),
+                                quizResults = emptyList(),
+                                onStartExamClick = {},
+                                onResumeSavedExam = {},
+                                onChangeFileClick = {}
+                            )
+                        }
+                    }
+                }
+            }
+
+            composeTestRule.onNodeWithTag("workspace_nav_document").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("workspace_exams_start_button").assertIsDisplayed()
+            // Verify Arabic strings appear without relying on OS res/values-ar locale
+            composeTestRule.onNodeWithText("المستند").assertExists()
+            composeTestRule.onNodeWithText("بدء اختبار").assertExists()
+            composeTestRule.onNodeWithText("لا يوجد ملف محدد").assertExists()
+        } finally {
+            java.util.Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun scholarAiUniversalEngineAndArabicFlashcardLabelsWork() {
+        val arPrompt = com.example.domain.ai.ScholarAiPersonaConfig.buildEducationalSystemPrompt(
+            language = AppLanguage.AR,
+            documentTitle = "Pathology_L2.pdf",
+            includeExternalContext = true,
+            forStructuredJson = false
+        )
+        assertTrue(arPrompt.contains("ScholarAI"))
+        assertTrue(arPrompt.contains("Pathology_L2.pdf"))
+        assertTrue(arPrompt.contains(com.example.domain.ai.ScholarAiPersonaConfig.EXTERNAL_CONTEXT_TAG_AR))
+        assertTrue(arPrompt.contains("السبب"))
+
+        val jsonPrompt = com.example.domain.ai.ScholarAiPersonaConfig.buildEducationalSystemPrompt(
+            language = AppLanguage.EN,
+            documentTitle = "Physics.pdf",
+            includeExternalContext = false,
+            forStructuredJson = true
+        )
+        assertTrue(jsonPrompt.contains("JSON"))
+        assertTrue(jsonPrompt.contains("Physics.pdf"))
+
+        assertEquals(
+            "Notes.pdf (ص 7)",
+            com.example.domain.assistant.SmartTeacherEngine.formatFlashcardSourceLabel(
+                citationFileName = "Notes.pdf",
+                citationPage = 7,
+                activeScopeFileName = null,
+                isExplicitAllFiles = false,
+                language = AppLanguage.AR
+            )
+        )
+        assertEquals(
+            "كل الملفات",
+            com.example.domain.assistant.SmartTeacherEngine.formatFlashcardSourceLabel(
+                citationFileName = null,
+                citationPage = null,
+                activeScopeFileName = null,
+                isExplicitAllFiles = true,
+                language = AppLanguage.AR
+            )
+        )
     }
 }

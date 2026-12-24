@@ -212,12 +212,14 @@ fun SettingsEcosystemAndReaderContent(
                     HourStepper(
                         label = if (isAr) "البداية" else "Start",
                         hour = notificationPrefs.quietHoursStartHour,
+                        isAr = isAr,
                         onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(quietHoursStartHour = it)) },
                         modifier = Modifier.weight(1f)
                     )
                     HourStepper(
                         label = if (isAr) "النهاية" else "End",
                         hour = notificationPrefs.quietHoursEndHour,
+                        isAr = isAr,
                         onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(quietHoursEndHour = it)) },
                         modifier = Modifier.weight(1f)
                     )
@@ -245,12 +247,14 @@ fun SettingsEcosystemAndReaderContent(
                     HourStepper(
                         label = if (isAr) "وقت المذاكرة" else "Study Hour",
                         hour = notificationPrefs.studyReminderHour,
+                        isAr = isAr,
                         onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(studyReminderHour = it)) },
                         modifier = Modifier.weight(1f)
                     )
                     HourStepper(
                         label = if (isAr) "وقت الملخص" else "Summary Hour",
                         hour = notificationPrefs.dailySummaryHour,
+                        isAr = isAr,
                         onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(dailySummaryHour = it)) },
                         modifier = Modifier.weight(1f)
                     )
@@ -580,7 +584,8 @@ private fun HourStepper(
     label: String,
     hour: Int,
     onChange: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAr: Boolean = true
 ) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -588,7 +593,7 @@ private fun HourStepper(
             IconButton(
                 onClick = { onChange((hour + 23) % 24) },
                 modifier = Modifier.size(ScholarSizes.minTouchTarget)
-            ) { Icon(Icons.Rounded.Remove, contentDescription = "Decrease hour") }
+            ) { Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "إنقاص الساعة" else "Decrease hour") }
             Text(
                 text = String.format(Locale.US, "%02d:00", hour),
                 style = MaterialTheme.typography.labelLarge,
@@ -597,7 +602,7 @@ private fun HourStepper(
             IconButton(
                 onClick = { onChange((hour + 1) % 24) },
                 modifier = Modifier.size(ScholarSizes.minTouchTarget)
-            ) { Icon(Icons.Rounded.Add, contentDescription = "Increase hour") }
+            ) { Icon(Icons.Rounded.Add, contentDescription = if (isAr) "زيادة الساعة" else "Increase hour") }
         }
     }
 }

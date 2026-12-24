@@ -495,6 +495,9 @@ fun MaterialsLibraryScreen(
                             hoveredDropTargetId = dragDropState.hoveredTargetId,
                             onRegisterDropZone = { zoneKey, bounds ->
                                 dragDropState.registerDropZone(zoneKey, bounds)
+                            },
+                            onUnregisterDropZonesPrefix = { prefix ->
+                                dragDropState.unregisterDropZonesWithPrefix(prefix)
                             }
                         )
                     }
@@ -713,6 +716,9 @@ fun MaterialsLibraryScreen(
                             hoveredDropTargetId = dragDropState.hoveredTargetId,
                             onRegisterDropZone = { zoneKey, bounds ->
                                 dragDropState.registerDropZone(zoneKey, bounds)
+                            },
+                            onUnregisterDropZonesPrefix = { prefix ->
+                                dragDropState.unregisterDropZonesWithPrefix(prefix)
                             }
                         )
                     }
@@ -1086,8 +1092,8 @@ fun MaterialsLibraryScreen(
                                     onDragStart = { startedDoc, rootOffset ->
                                         dragDropState.startDrag(startedDoc, rootOffset)
                                     },
-                                    onDragMove = { delta ->
-                                        dragDropState.updateDragBy(delta)
+                                    onDragMovePosition = { rootPos ->
+                                        dragDropState.updateDragPosition(rootPos)
                                     },
                                     onDragEnd = {
                                         dragDropState.endDrag()?.let { (droppedDoc, dropTargetSid) ->
@@ -1152,8 +1158,8 @@ fun MaterialsLibraryScreen(
                                     onDragStart = { startedDoc, rootOffset ->
                                         dragDropState.startDrag(startedDoc, rootOffset)
                                     },
-                                    onDragMove = { delta ->
-                                        dragDropState.updateDragBy(delta)
+                                    onDragMovePosition = { rootPos ->
+                                        dragDropState.updateDragPosition(rootPos)
                                     },
                                     onDragEnd = {
                                         dragDropState.endDrag()?.let { (droppedDoc, dropTargetSid) ->

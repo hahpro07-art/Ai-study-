@@ -45,11 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.QuizResult
 import com.example.domain.exam.ExamGenerationStatus
@@ -112,7 +110,7 @@ fun WorkspaceExamsPane(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = selectedPdf?.displayName ?: stringResource(R.string.workspace_exams_no_file),
+                            text = selectedPdf?.displayName ?: if (isArabic) "لا يوجد ملف محدد" else "No file selected",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -137,7 +135,7 @@ fun WorkspaceExamsPane(
                             .testTag("workspace_exams_file_context_button")
                     ) {
                         Text(
-                            text = stringResource(R.string.workspace_exams_change_file),
+                            text = if (isArabic) "تغيير الملف" else "Change file",
                             maxLines = 1
                         )
                     }
@@ -179,13 +177,13 @@ fun WorkspaceExamsPane(
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = stringResource(R.string.workspace_exams_title),
+                                text = if (isArabic) "الاختبارات" else "Exams",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = stringResource(R.string.workspace_exams_subtitle),
+                                text = if (isArabic) "تدرّب وتابع اختبارات هذه المادة مباشرة من مساحة العمل." else "Practice and track timed exams for this subject directly in the workspace.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -205,7 +203,7 @@ fun WorkspaceExamsPane(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = stringResource(R.string.workspace_exams_start_cta),
+                            text = if (isArabic) "بدء اختبار" else "Start Exam",
                             modifier = Modifier.padding(start = 6.dp),
                             fontWeight = FontWeight.SemiBold
                         )
@@ -218,7 +216,7 @@ fun WorkspaceExamsPane(
         if (savedSessions.isNotEmpty()) {
             item(key = "exams_saved_header") {
                 Text(
-                    text = stringResource(R.string.workspace_exams_saved_section),
+                    text = if (isArabic) "الاختبارات المحفوظة" else "Saved Exams",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -295,7 +293,7 @@ fun WorkspaceExamsPane(
                                     text = if (session.isSubmitted) {
                                         if (isArabic) "مراجعة" else "Review"
                                     } else {
-                                        stringResource(R.string.workspace_exams_resume)
+                                        if (isArabic) "استئناف" else "Resume"
                                     },
                                     maxLines = 1
                                 )
@@ -393,7 +391,7 @@ fun WorkspaceExamsPane(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = stringResource(R.string.workspace_exams_history_section),
+                    text = if (isArabic) "النتائج الأخيرة" else "Recent Results",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -410,7 +408,7 @@ fun WorkspaceExamsPane(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = stringResource(R.string.workspace_exams_empty_history),
+                        text = if (isArabic) "لا توجد نتائج اختبارات مكتملة بعد." else "No completed exam results yet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(ScholarSpacing.md)

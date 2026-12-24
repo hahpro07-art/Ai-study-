@@ -2,8 +2,8 @@ package com.example.ui.screens.workspace
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,14 +54,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlin.math.hypot
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.KnowledgeBaseData
@@ -198,59 +202,13 @@ private fun WorkspaceFilesListContent(
     var draggingFileId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var dragStartOrderIds by remember { mutableStateOf<List<String>>(emptyList()) }
-    val rowHeightsPx = remember { mutableStateMapOf<String, Float>() }
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val rowCoordsMap = remember { mutableStateMapOf<String, LayoutCoordinates>() }
+    val handleCoordsMap = remember { mutableStateMapOf<String, LayoutCoordinates>() }
 
     LaunchedEffect(pdfFiles, draggingFileId) {
         if (draggingFileId == null) {
             orderedFiles = pdfFiles
-        }
-    }
-
-    val startDrag: (String) -> Unit = { fileId ->
-        if (orderedFiles.size > 1) {
-            draggingFileId = fileId
-            dragOffsetY = 0f
-            dragStartOrderIds = orderedFiles.map { it.id }
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-    }
-
-    val onDragDelta: (Float) -> Unit = { deltaY ->
-        val activeId = draggingFileId
-        if (activeId != null) {
-            dragOffsetY += deltaY
-            val currentIdx = orderedFiles.indexOfFirst { it.id == activeId }
-            if (currentIdx >= 0) {
-                val activeHeight = rowHeightsPx[activeId] ?: 112f
-                // Moving downward across next row midpoint
-                if (currentIdx < orderedFiles.lastIndex) {
-                    val nextItem = orderedFiles[currentIdx + 1]
-                    val nextHeight = rowHeightsPx[nextItem.id] ?: activeHeight
-                    val threshold = nextHeight * 0.55f + 12f
-                    if (dragOffsetY > threshold) {
-                        val updated = orderedFiles.toMutableList()
-                        val moved = updated.removeAt(currentIdx)
-                        updated.add(currentIdx + 1, moved)
-                        orderedFiles = updated
-                        dragOffsetY -= nextHeight
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                }
-                // Moving upward across previous row midpoint
-                if (currentIdx > 0) {
-                    val prevItem = orderedFiles[currentIdx - 1]
-                    val prevHeight = rowHeightsPx[prevItem.id] ?: activeHeight
-                    val threshold = prevHeight * 0.55f + 12f
-                    if (dragOffsetY < -threshold) {
-                        val updated = orderedFiles.toMutableList()
-                        val moved = updated.removeAt(currentIdx)
-                        updated.add(currentIdx - 1, moved)
-                        orderedFiles = updated
-                        dragOffsetY += prevHeight
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                }
-            }
         }
     }
 
@@ -274,12 +232,142 @@ private fun WorkspaceFilesListContent(
         dragStartOrderIds = emptyList()
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        userScrollEnabled = draggingFileId == null,
+    val latestOrderedFiles by rememberUpdatedState(orderedFiles)
+    val latestFinishDrag by rememberUpdatedState(finishDrag)
+
+    Box(
         modifier = modifier
+            .onGloballyPositioned { containerCoords = it }
+            .pointerInput(Unit) {
+                val touchSlopPx = viewConfiguration.touchSlop.coerceAtLeast(10f)
+                val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    if (latestOrderedFiles.size <= 1) return@awaitEachGesture
+                    val cCoords = containerCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
+
+                    val handleHitId = latestOrderedFiles.firstOrNull { f ->
+                        val hCoords = handleCoordsMap[f.id]?.takeIf { it.isAttached } ?: return@firstOrNull false
+                        cCoords.localBoundingBoxOf(hCoords, clipBounds = false).inflate(8f).contains(down.position)
+                    }?.id
+
+                    val rowHitId = handleHitId ?: latestOrderedFiles.firstOrNull { f ->
+                        val rCoords = rowCoordsMap[f.id]?.takeIf { it.isAttached } ?: return@firstOrNull false
+                        cCoords.localBoundingBoxOf(rCoords, clipBounds = false).contains(down.position)
+                    }?.id ?: return@awaitEachGesture
+
+                    var activeId: String? = null
+                    var lastPointerY = down.position.y
+
+                    if (handleHitId != null) {
+                        // Immediate drag on the dedicated drag handle once finger moves past slop
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val tracked = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            if (!tracked.pressed) return@awaitEachGesture
+                            val dist = hypot(tracked.position.x - down.position.x, tracked.position.y - down.position.y)
+                            if (dist > touchSlopPx * 0.5f) {
+                                tracked.consume()
+                                activeId = handleHitId
+                                lastPointerY = tracked.position.y
+                                break
+                            }
+                        }
+                    } else {
+                        // Long-press drag anywhere else on the row
+                        var movedTooFar = false
+                        val completedWait = withTimeoutOrNull(longPressTimeoutMs) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val tracked = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                                if (!tracked.pressed) return@withTimeoutOrNull false
+                                val dist = hypot(tracked.position.x - down.position.x, tracked.position.y - down.position.y)
+                                if (dist > touchSlopPx) {
+                                    movedTooFar = true
+                                    return@withTimeoutOrNull false
+                                }
+                            }
+                        }
+                        if (completedWait != null || movedTooFar) {
+                            return@awaitEachGesture
+                        }
+                        activeId = rowHitId
+                        lastPointerY = down.position.y
+                    }
+
+                    val confirmedId = activeId ?: return@awaitEachGesture
+                    val startRowCoords = rowCoordsMap[confirmedId]?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val startRowCenterY = cCoords.localBoundingBoxOf(startRowCoords, clipBounds = false).center.y
+                    val grabOffsetFromCenterY = lastPointerY - startRowCenterY
+
+                    draggingFileId = confirmedId
+                    dragStartOrderIds = latestOrderedFiles.map { it.id }
+                    dragOffsetY = 0f
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val tracked = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!tracked.pressed) {
+                                tracked.consume()
+                                break
+                            }
+                            tracked.consume()
+                            val pointerY = tracked.position.y
+                            val currentList = latestOrderedFiles
+                            val currentIdx = currentList.indexOfFirst { it.id == confirmedId }
+                            if (currentIdx >= 0) {
+                                if (currentIdx < currentList.lastIndex) {
+                                    val nextId = currentList[currentIdx + 1].id
+                                    val nextCoords = rowCoordsMap[nextId]?.takeIf { it.isAttached }
+                                    val nextCenterY = nextCoords?.let {
+                                        cCoords.localBoundingBoxOf(it, clipBounds = false).center.y
+                                    }
+                                    if (nextCenterY != null && pointerY - grabOffsetFromCenterY > nextCenterY - 8f) {
+                                        val updated = currentList.toMutableList()
+                                        val moved = updated.removeAt(currentIdx)
+                                        updated.add(currentIdx + 1, moved)
+                                        orderedFiles = updated
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                                if (currentIdx > 0) {
+                                    val prevId = currentList[currentIdx - 1].id
+                                    val prevCoords = rowCoordsMap[prevId]?.takeIf { it.isAttached }
+                                    val prevCenterY = prevCoords?.let {
+                                        cCoords.localBoundingBoxOf(it, clipBounds = false).center.y
+                                    }
+                                    if (prevCenterY != null && pointerY - grabOffsetFromCenterY < prevCenterY + 8f) {
+                                        val updated = currentList.toMutableList()
+                                        val moved = updated.removeAt(currentIdx)
+                                        updated.add(currentIdx - 1, moved)
+                                        orderedFiles = updated
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                                val activeRowCoords = rowCoordsMap[confirmedId]?.takeIf { it.isAttached }
+                                val activeRowCenterY = activeRowCoords?.let {
+                                    cCoords.localBoundingBoxOf(it, clipBounds = false).center.y
+                                } ?: startRowCenterY
+                                dragOffsetY = pointerY - (activeRowCenterY + grabOffsetFromCenterY)
+                            }
+                        }
+                    } finally {
+                        latestFinishDrag()
+                    }
+                }
+            }
     ) {
+        LazyColumn(
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            userScrollEnabled = draggingFileId == null,
+            modifier = Modifier.fillMaxWidth()
+        ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -344,12 +432,8 @@ private fun WorkspaceFilesListContent(
                     canMoveDown = idx < orderedFiles.lastIndex,
                     strings = strings,
                     isArabic = isAr,
-                    onSizeChanged = { heightPx ->
-                        rowHeightsPx[file.id] = heightPx.coerceAtLeast(48f)
-                    },
-                    onStartDrag = { startDrag(file.id) },
-                    onDragDelta = onDragDelta,
-                    onEndDrag = finishDrag,
+                    onRowPositioned = { coords -> rowCoordsMap[file.id] = coords },
+                    onHandlePositioned = { coords -> handleCoordsMap[file.id] = coords },
                     onClick = { onSelectPdf(file) },
                     onRename = { onRenamePdf(file) },
                     onReplace = { onReplacePdf(file) },
@@ -420,6 +504,7 @@ private fun WorkspaceFilesListContent(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -433,10 +518,8 @@ private fun WorkspaceFileRowItem(
     canMoveDown: Boolean,
     strings: StudyStrings,
     isArabic: Boolean,
-    onSizeChanged: (Float) -> Unit,
-    onStartDrag: () -> Unit,
-    onDragDelta: (Float) -> Unit,
-    onEndDrag: () -> Unit,
+    onRowPositioned: (LayoutCoordinates) -> Unit,
+    onHandlePositioned: (LayoutCoordinates) -> Unit,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onReplace: () -> Unit,
@@ -445,77 +528,56 @@ private fun WorkspaceFileRowItem(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val currentOnStartDrag by rememberUpdatedState(onStartDrag)
-    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
-    val currentOnEndDrag by rememberUpdatedState(onEndDrag)
 
-    Surface(
-        shape = RoundedCornerShape(ScholarRadius.md),
-        color = when {
-            isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
-            isSelected -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = if (isDragging) BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary) else null,
+    // Stationary outer Box measures slot geometry untouched by visual translationY.
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .zIndex(if (isDragging) 2f else 0f)
-            .graphicsLayer {
-                translationY = if (isDragging) dragOffsetY else 0f
-                shadowElevation = if (isDragging) 16f else 0f
-                scaleX = if (isDragging) 1.02f else 1f
-                scaleY = if (isDragging) 1.02f else 1f
-            }
-            .onSizeChanged { onSizeChanged(it.height.toFloat()) }
-            .pointerInput(file.id, showDragHandle) {
-                if (showDragHandle) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { currentOnStartDrag() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            currentOnDragDelta(dragAmount.y)
-                        },
-                        onDragEnd = { currentOnEndDrag() },
-                        onDragCancel = { currentOnEndDrag() }
-                    )
-                }
-            }
-            .clickable(enabled = !isDragging, onClick = onClick)
-            .testTag("workspace_file_row_${file.id}")
+            .onGloballyPositioned { coords -> onRowPositioned(coords) }
     ) {
-        Row(
-            modifier = Modifier.padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showDragHandle) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .pointerInput(file.id) {
-                            detectVerticalDragGestures(
-                                onDragStart = { currentOnStartDrag() },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    currentOnDragDelta(dragAmount)
-                                },
-                                onDragEnd = { currentOnEndDrag() },
-                                onDragCancel = { currentOnEndDrag() }
-                            )
-                        }
-                        .testTag("workspace_file_drag_handle_${file.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragHandle,
-                        contentDescription = if (isArabic) "اسحب لإعادة الترتيب" else "Drag to reorder",
-                        tint = if (isDragging) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+        Surface(
+            shape = RoundedCornerShape(ScholarRadius.md),
+            color = when {
+                isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
+                isSelected -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
+            },
+            border = if (isDragging) BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary) else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = if (isDragging) dragOffsetY else 0f
+                    shadowElevation = if (isDragging) 16f else 0f
+                    scaleX = if (isDragging) 1.02f else 1f
+                    scaleY = if (isDragging) 1.02f else 1f
                 }
-            } else {
-                Spacer(Modifier.width(8.dp))
-            }
+                .clickable(enabled = !isDragging, onClick = onClick)
+                .testTag("workspace_file_row_${file.id}")
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showDragHandle) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .onGloballyPositioned { coords -> onHandlePositioned(coords) }
+                            .testTag("workspace_file_drag_handle_${file.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragHandle,
+                            contentDescription = if (isArabic) "اسحب لإعادة الترتيب" else "Drag to reorder",
+                            tint = if (isDragging) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(8.dp))
+                }
 
             Icon(
                 imageVector = Icons.Rounded.PictureAsPdf,
@@ -584,6 +646,7 @@ private fun WorkspaceFileRowItem(
                     )
                 }
             }
+        }
         }
     }
 }

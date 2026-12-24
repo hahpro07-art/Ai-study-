@@ -2624,7 +2624,8 @@ private fun ActiveSubjectWorkspaceHost(
                 citationFileName = qa.sourceFileName.takeIf { it.isNotBlank() },
                 citationPage = qa.sourcePage,
                 activeScopeFileName = null,
-                isExplicitAllFiles = false
+                isExplicitAllFiles = false,
+                language = prefs.language
             )
             viewModel.saveQaAsFlashcard(qa.question, qa.answer, cite)
         },

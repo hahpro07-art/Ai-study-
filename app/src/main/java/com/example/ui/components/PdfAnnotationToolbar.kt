@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppLanguage
@@ -137,6 +139,8 @@ fun PdfAnnotationToolbar(
     resizeHandleModifier: Modifier = Modifier,
     dockScale: Float = 1f,
     onCycleDockSize: (() -> Unit)? = null,
+    preferExpandUpward: Boolean = false,
+    maxPopoverHeightDp: Dp = 320.dp,
     modifier: Modifier = Modifier
 ) {
     if (interactionMode == PdfInteractionMode.READ) return
@@ -159,15 +163,143 @@ fun PdfAnnotationToolbar(
         }
     }
 
+    val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
+    val anyPopoverOpen = isSettingsExpanded || isBeautifyExpanded
+
+    val contextualPanels: @Composable () -> Unit = {
+        // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
+        AnimatedVisibility(visible = hasActiveLassoSelection || (activeTool == PdfAnnotationTool.LASSO && hasLassoClipboard)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(ScholarRadius.sm))
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (hasActiveLassoSelection) {
+                        if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else "Drag to move or pull corner to resize"
+                    } else {
+                        if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else "Ready to paste copy on current page"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (hasActiveLassoSelection) {
+                        TextButton(
+                            onClick = onCopyLassoSelection,
+                            modifier = Modifier.testTag("pdf_lasso_copy_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = if (isAr) "نسخ" else "Copy",
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(if (isAr) "نسخ" else "Copy", fontSize = 11.sp)
+                        }
+                    }
+                    if (hasLassoClipboard) {
+                        TextButton(
+                            onClick = onPasteLassoSelection,
+                            modifier = Modifier.testTag("pdf_lasso_paste_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentPaste,
+                                contentDescription = if (isAr) "لصق" else "Paste",
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(if (isAr) "لصق" else "Paste", fontSize = 11.sp)
+                        }
+                    }
+                    if (hasActiveLassoSelection) {
+                        TextButton(
+                            onClick = onDeleteLassoSelection,
+                            modifier = Modifier.testTag("pdf_lasso_delete_button")
+                        ) {
+                            Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                        }
+                        TextButton(
+                            onClick = onClearLassoSelection,
+                            modifier = Modifier.testTag("pdf_lasso_clear_button")
+                        ) {
+                            Text(if (isAr) "إلغاء" else "Cancel", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expandable Auto-Closing Contextual Pen Settings Popover
+        AnimatedVisibility(visible = isSettingsExpanded) {
+            PdfPenSettingsPopover(
+                interactionMode = interactionMode,
+                activeTool = activeTool,
+                activeToolSettings = activeToolSettings,
+                activeShapeKind = activeShapeKind,
+                handwritingSettings = handwritingSettings,
+                eraserBehaviorMode = eraserBehaviorMode,
+                customPenPresets = customPenPresets,
+                favoritePenColors = favoritePenColors,
+                onSelectShapeKind = onSelectShapeKind,
+                onUpdateToolSettings = onUpdateToolSettings,
+                onUpdateHandwritingSettings = onUpdateHandwritingSettings,
+                onSelectEraserBehavior = onSelectEraserBehavior,
+                onApplyCustomPenPreset = { preset ->
+                    onApplyCustomPenPreset(preset)
+                    setSettingsExpanded(false)
+                },
+                onSaveCustomPenPreset = onSaveCustomPenPreset,
+                onDeleteCustomPenPreset = onDeleteCustomPenPreset,
+                onToggleFavoriteColor = onToggleFavoriteColor,
+                onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
+                onOpenStylusSettings = {
+                    setSettingsExpanded(false)
+                    onOpenStylusSettings()
+                },
+                onDismiss = { setSettingsExpanded(false) },
+                language = language,
+                maxHeightDp = maxPopoverHeightDp
+            )
+        }
+
+        // Expandable Real-time Handwriting Beautification Popover
+        AnimatedVisibility(visible = isBeautifyExpanded) {
+            HandwritingBeautificationPopover(
+                settings = handwritingSettings.beautification,
+                language = language,
+                onUpdateSettings = { updatedBeautify ->
+                    onUpdateHandwritingSettings(
+                        handwritingSettings.copy(beautification = updatedBeautify)
+                    )
+                },
+                onDismiss = { setBeautifyExpanded(false) },
+                modifier = Modifier.heightIn(max = maxPopoverHeightDp)
+            )
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(capsuleRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.97f),
         border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            width = if (anyPopoverOpen) 1.25.dp else 1.dp,
+            color = if (anyPopoverOpen) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            }
         ),
         tonalElevation = 6.dp,
         shadowElevation = 14.dp
@@ -175,10 +307,14 @@ fun PdfAnnotationToolbar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = (6f * dockScale).coerceIn(5f, 9f).dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Subtle modern single-row capsule dock (Goodnotes / Apple Pencil Pro aesthetic)
+            if (preferExpandUpward) {
+                contextualPanels()
+            }
+
+            // Sleek modern studio capsule dock
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -187,10 +323,10 @@ fun PdfAnnotationToolbar(
                 // Draggable grip handle (stationary root-coordinate drag in PdfViewerPane)
                 Box(
                     modifier = dragHandleModifier
-                        .height(42.dp)
-                        .width(28.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                        .height((44f * dockScale).coerceIn(38f, 52f).dp)
+                        .width(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                         .testTag("pdf_toolbar_drag_handle"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -198,7 +334,7 @@ fun PdfAnnotationToolbar(
                         imageVector = Icons.Rounded.DragIndicator,
                         contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else "Drag to move pen dock",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size((18f * dockScale).coerceIn(16f, 22f).dp)
                     )
                 }
 
@@ -373,6 +509,38 @@ fun PdfAnnotationToolbar(
                         }
                     }
 
+                    // Compact live ink & stroke width pill for drawing tools
+                    if (activeTool.isDrawingTool) {
+                        val activeColor = Color(activeToolSettings.colorArgb)
+                        val strokePt = String.format(java.util.Locale.US, "%.1f", activeToolSettings.strokeWidthDp)
+                        Surface(
+                            onClick = { setSettingsExpanded(!isSettingsExpanded) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, activeColor.copy(alpha = 0.5f)),
+                            modifier = Modifier.testTag("pdf_active_ink_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size((11f * dockScale).coerceIn(9f, 14f).dp)
+                                        .clip(CircleShape)
+                                        .background(activeColor)
+                                )
+                                Text(
+                                    text = "${strokePt}pt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
                     // Compact quick favorite preset dots (top 3)
                     if (customPenPresets.isNotEmpty()) {
                         Box(
@@ -520,19 +688,37 @@ fun PdfAnnotationToolbar(
                 }
                 }
 
-                // Quick Size Cycle Button (Compact / Regular / Large)
+                // Quick Size Cycle Button (Compact / Regular / Large) with live size tier badge
                 if (onCycleDockSize != null) {
+                    val sizeBadge = when {
+                        dockScale > 1.1f -> if (isAr) "ك" else "L"
+                        dockScale < 0.95f -> if (isAr) "ص" else "S"
+                        else -> if (isAr) "م" else "M"
+                    }
                     IconButton(
                         onClick = onCycleDockSize,
                         modifier = Modifier.testTag("pdf_toolbar_size_cycle_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.UnfoldMore,
-                            contentDescription = if (isAr) "تكبير أو تصغير حجم حاملة الأقلام" else "Cycle pen dock size",
-                            tint = if (dockScale > 1.05f) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UnfoldMore,
+                                contentDescription = if (isAr) "تكبير أو تصغير حجم حاملة الأقلام ($sizeBadge)" else "Cycle pen dock size ($sizeBadge)",
+                                tint = if (dockScale > 1.05f) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = sizeBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (dockScale > 1.05f) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -555,141 +741,27 @@ fun PdfAnnotationToolbar(
                     }
                 }
 
-                // Interactive Resize Grip Handle (stationary root-coordinate width drag)
+                // Interactive Resize Grip Handle (stationary root-coordinate width & scale drag)
                 Box(
                     modifier = resizeHandleModifier
-                        .height(42.dp)
-                        .width(28.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
+                        .height((44f * dockScale).coerceIn(38f, 52f).dp)
+                        .width(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f))
                         .testTag("pdf_toolbar_resize_handle"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = if (isAr) "اسحب لتغيير عرض وحجم حاملة الأقلام" else "Drag to resize pen dock",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size((16f * dockScale).coerceIn(14f, 20f).dp)
                     )
                 }
             }
 
-            // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
-            AnimatedVisibility(visible = hasActiveLassoSelection || (activeTool == PdfAnnotationTool.LASSO && hasLassoClipboard)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(com.example.ui.theme.ScholarRadius.sm))
-                        .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val isAr = language == AppLanguage.AR
-                    Text(
-                        text = if (hasActiveLassoSelection) {
-                            if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else "Drag to move or pull corner to resize"
-                        } else {
-                            if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else "Ready to paste copy on current page"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (hasActiveLassoSelection) {
-                            TextButton(
-                                onClick = onCopyLassoSelection,
-                                modifier = Modifier.testTag("pdf_lasso_copy_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = if (isAr) "نسخ" else "Copy",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(if (isAr) "نسخ" else "Copy", fontSize = 11.sp)
-                            }
-                        }
-                        if (hasLassoClipboard) {
-                            TextButton(
-                                onClick = onPasteLassoSelection,
-                                modifier = Modifier.testTag("pdf_lasso_paste_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentPaste,
-                                    contentDescription = if (isAr) "لصق" else "Paste",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(if (isAr) "لصق" else "Paste", fontSize = 11.sp)
-                            }
-                        }
-                        if (hasActiveLassoSelection) {
-                            TextButton(
-                                onClick = onDeleteLassoSelection,
-                                modifier = Modifier.testTag("pdf_lasso_delete_button")
-                            ) {
-                                Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
-                            }
-                            TextButton(
-                                onClick = onClearLassoSelection,
-                                modifier = Modifier.testTag("pdf_lasso_clear_button")
-                            ) {
-                                Text(if (isAr) "إلغاء" else "Cancel", fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Expandable Auto-Closing Contextual Pen Settings Popover
-            AnimatedVisibility(visible = isSettingsExpanded) {
-                PdfPenSettingsPopover(
-                    interactionMode = interactionMode,
-                    activeTool = activeTool,
-                    activeToolSettings = activeToolSettings,
-                    activeShapeKind = activeShapeKind,
-                    handwritingSettings = handwritingSettings,
-                    eraserBehaviorMode = eraserBehaviorMode,
-                    customPenPresets = customPenPresets,
-                    favoritePenColors = favoritePenColors,
-                    onSelectShapeKind = onSelectShapeKind,
-                    onUpdateToolSettings = onUpdateToolSettings,
-                    onUpdateHandwritingSettings = onUpdateHandwritingSettings,
-                    onSelectEraserBehavior = onSelectEraserBehavior,
-                    onApplyCustomPenPreset = { preset ->
-                        onApplyCustomPenPreset(preset)
-                        setSettingsExpanded(false)
-                    },
-                    onSaveCustomPenPreset = onSaveCustomPenPreset,
-                    onDeleteCustomPenPreset = onDeleteCustomPenPreset,
-                    onToggleFavoriteColor = onToggleFavoriteColor,
-                    onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
-                    onOpenStylusSettings = {
-                        setSettingsExpanded(false)
-                        onOpenStylusSettings()
-                    },
-                    onDismiss = { setSettingsExpanded(false) },
-                    language = language
-                )
-            }
-
-            // Expandable Real-time Handwriting Beautification Popover (Screenshot 2)
-            AnimatedVisibility(visible = isBeautifyExpanded) {
-                HandwritingBeautificationPopover(
-                    settings = handwritingSettings.beautification,
-                    language = language,
-                    onUpdateSettings = { updatedBeautify ->
-                        onUpdateHandwritingSettings(
-                            handwritingSettings.copy(beautification = updatedBeautify)
-                        )
-                    },
-                    onDismiss = { setBeautifyExpanded(false) }
-                )
+            if (!preferExpandUpward) {
+                contextualPanels()
             }
         }
     }

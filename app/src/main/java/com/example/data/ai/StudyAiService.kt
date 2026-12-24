@@ -19,6 +19,7 @@ import com.example.domain.ai.GeminiEmptyResponseException
 import com.example.domain.ai.GeminiResponseInspection
 import com.example.domain.ai.GeminiThinkingConfigResolver
 import com.example.domain.ai.ResolvedThinkingConfig
+import com.example.domain.ai.ScholarAiPersonaConfig
 import com.example.domain.ai.StreamingUsageAccumulator
 import com.example.domain.ai.TokenEstimator
 import com.example.domain.intelligence.DocumentSummaryPromptBuilder
@@ -2832,7 +2833,7 @@ class StudyAiService(
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
     ): KnowledgeBaseData {
         val sources = formatOptionalSources(chunks, pdfSources)
-        val langInstruction = languagePrompt(language)
+        val langInstruction = languagePrompt(language, forStructuredJson = true)
         val prompt = """
             You are a senior academic curriculum architect powered by Google Gemini analyzing the subject "$subjectTitle".
             $langInstruction
@@ -2879,7 +2880,7 @@ class StudyAiService(
 
         val prompt = """
             You are a senior scientific 3D visualization architect and university professor teaching "$subjectTitle".
-            ${languagePrompt(language)}
+            ${languagePrompt(language, forStructuredJson = true)}
             $focusClause
 
             ADAPTIVE 3D PEDAGOGICAL RULES (MANDATORY):
@@ -2930,7 +2931,10 @@ class StudyAiService(
         customMemoryPromptBlock: String = ""
     ): Flow<String> {
         val sources = formatOptionalSources(chunks, pdfSources)
-        val langInstruction = languagePrompt(language)
+        val langInstruction = languagePrompt(
+            language = language,
+            documentTitle = scopeLabel.takeIf { it.isNotBlank() }
+        )
         val citationFormat = if (language == AppLanguage.AR) {
             "[اسم الملف - صفحة X | \"اقتباس حرفي قصير من الصفحة\"]"
         } else {
@@ -3036,7 +3040,7 @@ class StudyAiService(
         val sources = formatOptionalSources(chunks, pdfSources)
         val prompt = """
             Subject: $subjectTitle
-            ${languagePrompt(language)}
+            ${languagePrompt(language, forStructuredJson = true)}
             Read the provided PDF material and generate 10 to 14 comprehensive Questions & Answers covering the full breadth of the material.
             Each item MUST cite the exact fileName and 1-based pageNumber.
 
@@ -3070,7 +3074,7 @@ class StudyAiService(
         }
         val prompt = """
             Subject: $subjectTitle
-            ${languagePrompt(language)}
+            ${languagePrompt(language, forStructuredJson = true)}
             $difficultyDirective
             $weakTopicsDirective
             Read the provided study material and generate an interactive exam quiz with EXACTLY $safeCount questions mixing ALL 5 question formats appropriately:
@@ -3129,7 +3133,7 @@ class StudyAiService(
         val sources = formatOptionalSources(chunks, pdfSources)
         val prompt = """
             Subject: $subjectTitle
-            ${languagePrompt(language)}
+            ${languagePrompt(language, forStructuredJson = true)}
             Read the provided PDF material and generate ${count.coerceIn(6, 18)} high-retention study flashcards for key terms, definitions, laws, and facts that require memorization.
             Keep 'front' crisp (term/question) and 'back' accurate and memorable.
             Include exact fileName and 1-based pageNumber.
@@ -3168,7 +3172,7 @@ class StudyAiService(
         }
         val prompt = """
             Subject: $subjectTitle
-            ${languagePrompt(language)}
+            ${languagePrompt(language, forStructuredJson = true)}
             $focusClause
             Read the provided PDF material and create a structured comparison table with 3 to 4 clear columns and 5 to 8 informative rows.
             Provide a concise 'takeaway' and 'citations' formatted as "fileName|pageNumber".
@@ -3198,7 +3202,7 @@ class StudyAiService(
 
         val prompt = """
             You are an inspiring, master university professor teaching "$subjectTitle" ($scopeLabel) live in front of an interactive smart chalkboard.
-            ${languagePrompt(language)}
+            ${languagePrompt(language, documentTitle = scopeLabel.takeIf { it.isNotBlank() }, forStructuredJson = true)}
             $focusClause
 
             PROFESSOR SMARTBOARD DESIGN RULES:
@@ -3325,7 +3329,7 @@ class StudyAiService(
 
         val prompt = """
             You are the live university professor at the interactive chalkboard teaching "$subjectTitle".
-            ${languagePrompt(language)}
+            ${languagePrompt(language, documentTitle = slide.fileName.takeIf { it.isNotBlank() }, forStructuredJson = true)}
 
             ACTIVE CHALKBOARD SLIDE #${slide.slideNumber}: ${slide.title}
             BOARD CONTENT:
@@ -3395,7 +3399,7 @@ class StudyAiService(
 
         val prompt = """
             You are an elite, Solvely-caliber AI Academic Homework Solver and STEM Tutor specializing in ${subjectTag.enLabel} (Math, Physics, Chemistry, Biology, Engineering, and General Academic subjects).
-            ${languagePrompt(language)}
+            ${languagePrompt(language, forStructuredJson = true)}
 
             $typedBlock
 
@@ -3555,7 +3559,7 @@ class StudyAiService(
         }
 
         val prompt = """
-            University tutor for "$subjectTitle". ${languagePrompt(language)}
+            University tutor for "$subjectTitle". ${languagePrompt(language, documentTitle = scopeFileName, includeExternalContext = true)}
             $scopeNote Style: ${teachingStyle.promptDirective}
             EVIDENCE-FIRST RULES (MANDATORY):
             1. Treat the retrieved SOURCE excerpts as the primary authority for claims about this course. Do not assume a fact is in the uploaded files merely because it is scientifically familiar.
@@ -3682,11 +3686,13 @@ class StudyAiService(
         } else {
             "This is the first batch of the document."
         }
-        val langHint = if (language == AppLanguage.AR) {
-            "Write summaries and Arabic headings clearly while preserving exact original English/Latin scientific terminology (e.g., Glycolysis, Aldoses, Epimers) alongside Arabic when applicable."
-        } else {
-            "Write all titles, summaries, and terminology clearly in academic English while preserving original scientific terms."
-        }
+        val langHint = languagePrompt(
+            language = language,
+            sourceSample = batchContent.take(800),
+            documentTitle = documentName,
+            includeExternalContext = false,
+            forStructuredJson = true
+        )
 
         val prompt = """
             You are a Senior Academic Knowledge Architect indexing batch ${batchIndex + 1} of $totalBatches from "$documentName".
@@ -3732,7 +3738,7 @@ class StudyAiService(
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "KNOWLEDGE_MAP_SYNTHESIS")
     ): String {
         val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
-        val langHint = languagePrompt(language)
+        val langHint = languagePrompt(language, documentTitle = documentName, forStructuredJson = true)
         val prompt = """
             You are a Senior Academic Curriculum Architect finalizing the Knowledge Map for "$documentName".
             $langHint
@@ -3805,7 +3811,7 @@ class StudyAiService(
 
         val prompt = """
             You are an elite, charismatic University Professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
-            ${languagePrompt(language, assembledEvidence.take(1200))}
+            ${languagePrompt(language, assembledEvidence.take(1200), documentTitle = documentName, includeExternalContext = includeExternalKnowledge)}
             $sectionDirective
 
             STRICT TOPIC SCOPE & PAGE-ORDER CONTRACT (NON-NEGOTIABLE):
@@ -4001,7 +4007,7 @@ class StudyAiService(
 
         val prompt = buildString {
             appendLine("Subject: $subjectTitle | Scope: $scopeLabel")
-            appendLine(languagePrompt(language, unit.sourceText.take(1000)))
+            appendLine(languagePrompt(language, unit.sourceText.take(1000), documentTitle = unit.documentName))
             appendLine()
             appendLine(modeDirective)
             appendLine()
@@ -4069,7 +4075,7 @@ class StudyAiService(
         val prompt = if (language == AppLanguage.AR) {
             """
             المادة: $subjectTitle | المستند: ${unit.documentName} | الوحدة: ${unit.title}
-            ${languagePrompt(language, missingSourceText.take(1000))}
+            ${languagePrompt(language, missingSourceText.take(1000), documentTitle = unit.documentName)}
 
             الصفحات التالية لم تُغطَّ بالكامل في المرور الأول: [${sortedPages.joinToString(", ")}].
             اشرح **هذه الصفحات فقط** بالترتيب التصاعدي الدقيق دون تكرار أي صفحة أخرى:
@@ -4086,7 +4092,7 @@ class StudyAiService(
         } else {
             """
             Subject: $subjectTitle | Document: ${unit.documentName} | Unit: ${unit.title}
-            ${languagePrompt(language, missingSourceText.take(1000))}
+            ${languagePrompt(language, missingSourceText.take(1000), documentTitle = unit.documentName)}
 
             The following pages were missed in the initial pass: [${sortedPages.joinToString(", ")}].
             Explain ONLY these missing pages in strict ascending order without repeating other pages:
@@ -4187,7 +4193,7 @@ class StudyAiService(
         val pageHeadingSample = if (language == AppLanguage.AR) "### 📄 صفحة X — [عنوان الفكرة]" else "### 📄 Page X — [Concept Title]"
         val prompt = """
             You are an elite University Professor completing missing pages/details of a deep academic lecture on "$topicTitle" from "$documentName".
-            ${languagePrompt(language, uncoveredEvidence.take(1000))}
+            ${languagePrompt(language, uncoveredEvidence.take(1000), documentTitle = documentName)}
             The following source blocks were not yet covered in the main pass.
             RULES:
             - Explain ONLY these missing source blocks in strict ascending page order (do NOT repeat earlier sections).
@@ -4237,7 +4243,7 @@ class StudyAiService(
         }
         val prompt = """
             You are an elite University Professor delivering a COMPLETE, comprehension-first explanation of Page $pageNumber of "$documentName".
-            ${languagePrompt(language, pageBlocksContent.take(1000))}
+            ${languagePrompt(language, pageBlocksContent.take(1000), documentTitle = documentName, includeExternalContext = true)}
 
             WORKFLOW A — COMPLETE PAGE DEEP COMPREHENSION RULES:
             1. **NO LITERAL TRANSLATION!** Never merely translate English bullets into Arabic. Explain **what every single idea on Page $pageNumber is actually trying to say**, **WHY it happens**, and **HOW it works step-by-step**.
@@ -4307,9 +4313,23 @@ class StudyAiService(
         return sb.toString().trim()
     }
 
-    private fun languagePrompt(language: AppLanguage, sourceSample: String = ""): String {
+    private fun languagePrompt(
+        language: AppLanguage,
+        sourceSample: String = "",
+        documentTitle: String? = null,
+        includeExternalContext: Boolean = true,
+        forStructuredJson: Boolean = false
+    ): String {
+        val scholarPersona = ScholarAiPersonaConfig.buildEducationalSystemPrompt(
+            language = language,
+            documentTitle = documentTitle,
+            includeExternalContext = includeExternalContext,
+            forStructuredJson = forStructuredJson
+        )
         val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
         return """
+            $scholarPersona
+
             $coreStandards
             FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
         """.trimIndent()
@@ -4338,7 +4358,7 @@ class StudyAiService(
             pageRangeLabel = pageRangeLabel,
             windowContent = windowContent,
             language = language,
-            languagePromptHeader = languagePrompt(language, windowContent.take(1000))
+            languagePromptHeader = languagePrompt(language, windowContent.take(1000), documentTitle = documentName, includeExternalContext = false)
         )
 
         var accumulated = ""
@@ -4390,7 +4410,7 @@ class StudyAiService(
             knowledgeMapBlueprint = knowledgeMapBlueprint,
             documentSourceMaterial = documentSourceMaterial,
             language = language,
-            languagePromptHeader = languagePrompt(language, documentSourceMaterial.take(1200)),
+            languagePromptHeader = languagePrompt(language, documentSourceMaterial.take(1200), documentTitle = documentName, includeExternalContext = true),
             regenerationReason = regenerationReason
         )
 
@@ -4433,7 +4453,7 @@ class StudyAiService(
         val affectedCsv = affectedPages.joinToString(", ")
         val prompt = """
             You are updating an existing, already-verified "Document Summary / ملخص الملف" for "$documentName" after specific pages were added or reprocessed in the Knowledge Base.
-            ${languagePrompt(language, affectedPagesContent.take(1000))}
+            ${languagePrompt(language, affectedPagesContent.take(1000), documentTitle = documentName, includeExternalContext = true)}
 
             AFFECTED / NEWLY UPDATED PAGES: $affectedCsv
 
@@ -4530,7 +4550,7 @@ class StudyAiService(
         val contextExcerpt = surroundingPageContext.trim().take(1800)
         val prompt = """
             You are KNOWRA's fast in-reader academic assistant helping a student reading "$documentName" (Page $pageNumber).
-            ${languagePrompt(language, cleanSelection)}
+            ${languagePrompt(language, cleanSelection, documentTitle = documentName, includeExternalContext = true)}
 
             ACTION REQUESTED: ${action.name}
             $taskInstruction

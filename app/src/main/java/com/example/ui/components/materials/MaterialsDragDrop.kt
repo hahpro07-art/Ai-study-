@@ -34,6 +34,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -48,6 +50,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -132,6 +135,12 @@ class MaterialsDragDropState {
         }
     }
 
+    fun updateDragPosition(pointerInRoot: Offset) {
+        if (draggingDoc != null) {
+            this.pointerInRoot = pointerInRoot
+        }
+    }
+
     fun endDrag(): Pair<PdfFileEntity, String>? {
         val doc = draggingDoc
         val target = hoveredTargetId
@@ -148,6 +157,15 @@ class MaterialsDragDropState {
     fun registerDropZone(zoneKey: String, boundsInRoot: Rect) {
         dropZones[zoneKey] = boundsInRoot
     }
+
+    fun unregisterDropZone(zoneKey: String) {
+        dropZones.remove(zoneKey)
+    }
+
+    fun unregisterDropZonesWithPrefix(prefix: String) {
+        val matchingKeys = dropZones.keys.filter { it.startsWith(prefix) }
+        matchingKeys.forEach { dropZones.remove(it) }
+    }
 }
 
 @Composable
@@ -161,6 +179,15 @@ fun DragDropFloatingSubjectDock(
     val draggingDoc = dragState.draggingDoc
     val hoveredTarget = dragState.hoveredTargetId
     val sourceSubjectId = draggingDoc?.subjectId?.ifBlank { UNFILED_SUBJECT_ID }
+
+    LaunchedEffect(draggingDoc == null) {
+        if (draggingDoc == null) {
+            dragState.unregisterDropZonesWithPrefix("dock:")
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { dragState.unregisterDropZonesWithPrefix("dock:") }
+    }
 
     AnimatedVisibility(
         visible = draggingDoc != null,
@@ -223,7 +250,9 @@ fun DragDropFloatingSubjectDock(
                         ),
                         modifier = Modifier
                             .onGloballyPositioned { coords ->
-                                dragState.registerDropZone("dock:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                                if (coords.isAttached) {
+                                    dragState.registerDropZone("dock:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                                }
                             }
                             .testTag("drop_zone_dock_unfiled")
                     ) {
@@ -268,7 +297,9 @@ fun DragDropFloatingSubjectDock(
                             ),
                             modifier = Modifier
                                 .onGloballyPositioned { coords ->
-                                    dragState.registerDropZone("dock:${subject.id}", coords.boundsInRoot())
+                                    if (coords.isAttached) {
+                                        dragState.registerDropZone("dock:${subject.id}", coords.boundsInRoot())
+                                    }
                                 }
                                 .testTag("drop_zone_dock_${subject.id}")
                         ) {
@@ -317,13 +348,20 @@ fun DragDropFloatingGhostCard(
         UNFILED_SUBJECT_ID -> if (isAr) "غير موزع" else "Unfiled"
         else -> subjectsById[hoveredId]?.title
     }
-    val localOffset = dragState.pointerInRoot - dragState.rootOriginInRoot
+    var overlayOriginInRoot by remember { mutableStateOf<Offset?>(null) }
+    val localOffset = dragState.pointerInRoot - (overlayOriginInRoot ?: dragState.rootOriginInRoot)
     val kindMeta = rememberDocumentKindMeta(doc)
     var ghostSize by remember { mutableStateOf(IntSize.Zero) }
 
     // Physical LTR overlay so pointerInRoot/dragAmount map 1:1 to screen coordinates in both Arabic RTL & English LTR
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) overlayOriginInRoot = coords.positionInRoot()
+                }
+        ) {
             val density = LocalDensity.current
             val containerW = with(density) { maxWidth.toPx() }
             val containerH = with(density) { maxHeight.toPx() }

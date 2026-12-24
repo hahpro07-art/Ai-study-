@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -194,6 +195,7 @@ fun LibraryDocumentGridCard(
     isBeingDragged: Boolean = false,
     onDragStart: ((PdfFileEntity, Offset) -> Unit)? = null,
     onDragMove: ((Offset) -> Unit)? = null,
+    onDragMovePosition: ((Offset) -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
     onDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -202,6 +204,7 @@ fun LibraryDocumentGridCard(
     val semantic = MaterialTheme.scholarColors
     val kindMeta = rememberDocumentKindMeta(doc)
     val haptic = LocalHapticFeedback.current
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var cardOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var showOverflow by remember { mutableStateOf(false) }
 
@@ -220,18 +223,37 @@ fun LibraryDocumentGridCard(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (isBeingDragged) 0.42f else 1f }
-            .onGloballyPositioned { coords -> cardOriginInRoot = coords.positionInRoot() }
+            .onGloballyPositioned { coords ->
+                cardCoords = coords
+                if (coords.isAttached) cardOriginInRoot = coords.positionInRoot()
+            }
             .then(
                 if (!isTrashMode && onDragStart != null) {
                     Modifier.pointerInput(doc.id) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDragStart.invoke(doc, cardOriginInRoot + startOffset)
+                                val active = cardCoords
+                                val startRoot = if (active != null && active.isAttached) {
+                                    active.localToRoot(startOffset)
+                                } else {
+                                    cardOriginInRoot + startOffset
+                                }
+                                onDragStart.invoke(doc, startRoot)
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                onDragMove?.invoke(dragAmount)
+                                val active = cardCoords
+                                val rootPos = if (active != null && active.isAttached) {
+                                    active.localToRoot(change.position)
+                                } else {
+                                    null
+                                }
+                                if (onDragMovePosition != null && rootPos != null) {
+                                    onDragMovePosition.invoke(rootPos)
+                                } else {
+                                    onDragMove?.invoke(dragAmount)
+                                }
                             },
                             onDragEnd = { onDragEnd?.invoke() },
                             onDragCancel = { onDragCancel?.invoke() }
@@ -485,6 +507,7 @@ fun LibraryDocumentListRow(
     isBeingDragged: Boolean = false,
     onDragStart: ((PdfFileEntity, Offset) -> Unit)? = null,
     onDragMove: ((Offset) -> Unit)? = null,
+    onDragMovePosition: ((Offset) -> Unit)? = null,
     onDragEnd: (() -> Unit)? = null,
     onDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -494,6 +517,7 @@ fun LibraryDocumentListRow(
     val sizeLabel = formatLibraryStorageBytes(doc.fileSizeBytes, isAr)
     val dateLabel = formatShortDocDate(doc.addedAtMillis)
     val haptic = LocalHapticFeedback.current
+    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var rowOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var showOverflow by remember { mutableStateOf(false) }
 
@@ -504,18 +528,37 @@ fun LibraryDocumentListRow(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (isBeingDragged) 0.42f else 1f }
-            .onGloballyPositioned { coords -> rowOriginInRoot = coords.positionInRoot() }
+            .onGloballyPositioned { coords ->
+                rowCoords = coords
+                if (coords.isAttached) rowOriginInRoot = coords.positionInRoot()
+            }
             .then(
                 if (!isTrashMode && onDragStart != null) {
                     Modifier.pointerInput(doc.id) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDragStart.invoke(doc, rowOriginInRoot + startOffset)
+                                val active = rowCoords
+                                val startRoot = if (active != null && active.isAttached) {
+                                    active.localToRoot(startOffset)
+                                } else {
+                                    rowOriginInRoot + startOffset
+                                }
+                                onDragStart.invoke(doc, startRoot)
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                onDragMove?.invoke(dragAmount)
+                                val active = rowCoords
+                                val rootPos = if (active != null && active.isAttached) {
+                                    active.localToRoot(change.position)
+                                } else {
+                                    null
+                                }
+                                if (onDragMovePosition != null && rootPos != null) {
+                                    onDragMovePosition.invoke(rootPos)
+                                } else {
+                                    onDragMove?.invoke(dragAmount)
+                                }
                             },
                             onDragEnd = { onDragEnd?.invoke() },
                             onDragCancel = { onDragCancel?.invoke() }

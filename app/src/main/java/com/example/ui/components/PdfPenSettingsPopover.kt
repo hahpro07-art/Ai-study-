@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.domain.pdf.CustomPenPreset
@@ -85,6 +88,7 @@ fun PdfPenSettingsPopover(
     onOpenStylusSettings: () -> Unit,
     onDismiss: () -> Unit,
     language: AppLanguage = AppLanguage.AR,
+    maxHeightDp: Dp = 320.dp,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -130,6 +134,8 @@ fun PdfPenSettingsPopover(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxHeightDp)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -460,6 +466,8 @@ fun PdfPenSettingsPopover(
                     orderedColors.forEach { argb ->
                         val isSelectedColor = activeToolSettings.colorArgb == argb
                         val isFav = favoritePenColors.contains(argb)
+                        val hexCode = (argb and 0xFFFFFFL).toString(16).uppercase().padStart(6, '0')
+                        val swatchDesc = if (isAr) "لون #$hexCode" else "Color #$hexCode"
                         Box(
                             modifier = Modifier
                                 .size(if (isSelectedColor) 27.dp else 22.dp)
@@ -479,7 +487,7 @@ fun PdfPenSettingsPopover(
                                 .clickable {
                                     onUpdateToolSettings(activeToolSettings.copy(colorArgb = argb))
                                 }
-                                .semantics { contentDescription = "Color swatch $argb" }
+                                .semantics { contentDescription = swatchDesc }
                         )
                     }
                 }

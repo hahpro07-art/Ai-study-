@@ -292,7 +292,7 @@ fun SolverProblemComposerCard(
                         if (previewImageBitmap != null) {
                             Image(
                                 bitmap = previewImageBitmap,
-                                contentDescription = "Homework problem image",
+                                contentDescription = if (isAr) "صورة المسألة" else "Homework problem image",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )

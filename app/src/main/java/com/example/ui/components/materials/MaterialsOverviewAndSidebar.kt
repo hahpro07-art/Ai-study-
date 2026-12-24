@@ -56,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -264,9 +265,14 @@ fun MaterialsFolderSidebar(
     onOpenSettings: (() -> Unit)? = null,
     hoveredDropTargetId: String? = null,
     onRegisterDropZone: ((String, Rect) -> Unit)? = null,
+    onUnregisterDropZonesPrefix: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+
+    DisposableEffect(onUnregisterDropZonesPrefix) {
+        onDispose { onUnregisterDropZonesPrefix?.invoke("sidebar:") }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -327,7 +333,9 @@ fun MaterialsFolderSidebar(
                 testTag = "sidebar_unfiled",
                 modifier = if (onRegisterDropZone != null) {
                     Modifier.onGloballyPositioned { coords ->
-                        onRegisterDropZone("sidebar:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                        if (coords.isAttached) {
+                            onRegisterDropZone("sidebar:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                        }
                     }
                 } else Modifier
             )
@@ -398,7 +406,9 @@ fun MaterialsFolderSidebar(
                             .fillMaxWidth()
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .onGloballyPositioned { coords ->
-                                onRegisterDropZone?.invoke("sidebar:${subject.id}", coords.boundsInRoot())
+                                if (coords.isAttached) {
+                                    onRegisterDropZone?.invoke("sidebar:${subject.id}", coords.boundsInRoot())
+                                }
                             }
                             .clip(RoundedCornerShape(ScholarRadius.md))
                             .clickable { onSelectFolder(subject.id) }
@@ -677,9 +687,16 @@ fun MaterialsPhoneScopeAndFoldersBar(
     onCreateFolder: () -> Unit,
     hoveredDropTargetId: String? = null,
     onRegisterDropZone: ((String, Rect) -> Unit)? = null,
+    onUnregisterDropZonesPrefix: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+
+    DisposableEffect(onUnregisterDropZonesPrefix) {
+        onDispose {
+            onUnregisterDropZonesPrefix?.invoke("phone:")
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -697,7 +714,9 @@ fun MaterialsPhoneScopeAndFoldersBar(
                 modifier = Modifier
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .onGloballyPositioned { coords ->
-                        onRegisterDropZone?.invoke("phone:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                        if (coords.isAttached) {
+                            onRegisterDropZone?.invoke("phone:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                        }
                     }
             ) {
                 Text(
@@ -760,7 +779,9 @@ fun MaterialsPhoneScopeAndFoldersBar(
                         modifier = Modifier
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .onGloballyPositioned { coords ->
-                                onRegisterDropZone?.invoke("phone:${subject.id}", coords.boundsInRoot())
+                                if (coords.isAttached) {
+                                    onRegisterDropZone?.invoke("phone:${subject.id}", coords.boundsInRoot())
+                                }
                             }
                     )
                 }

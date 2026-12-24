@@ -39,13 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.ui.components.CreationPlusDropdownMenu
@@ -61,8 +59,10 @@ import com.example.ui.theme.scholarColors
 fun WorkspaceBottomNavBar(
     activeDestination: WorkspaceDestination,
     strings: StudyStrings? = null,
+    language: AppLanguage = AppLanguage.AR,
     onSelectDestination: (WorkspaceDestination) -> Unit
 ) {
+    val isAr = language == AppLanguage.AR
     HorizontalDivider(
         color = MaterialTheme.scholarColors.hairlineBorder,
         thickness = 0.75.dp
@@ -81,10 +81,10 @@ fun WorkspaceBottomNavBar(
             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
         val destinations = listOf(
-            Triple(WorkspaceDestination.DOCUMENT, stringResource(R.string.workspace_nav_document), Icons.Rounded.PictureAsPdf),
-            Triple(WorkspaceDestination.TUTOR, stringResource(R.string.workspace_nav_tutor), Icons.Rounded.AutoAwesome),
-            Triple(WorkspaceDestination.EXAMS, stringResource(R.string.workspace_nav_exams), Icons.Rounded.Quiz),
-            Triple(WorkspaceDestination.KNOWLEDGE, stringResource(R.string.workspace_nav_knowledge), Icons.Rounded.AccountTree)
+            Triple(WorkspaceDestination.DOCUMENT, if (isAr) "المستند" else "Document", Icons.Rounded.PictureAsPdf),
+            Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", Icons.Rounded.AutoAwesome),
+            Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", Icons.Rounded.Quiz),
+            Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المعرفة" else "Knowledge", Icons.Rounded.AccountTree)
         )
         destinations.forEach { (destination, label, icon) ->
             NavigationBarItem(
@@ -138,9 +138,9 @@ fun WorkspaceAssistantTabs(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCreateMenu by remember { mutableStateOf(false) }
     val tabs = listOf(
-        Triple(WorkspaceDestination.TUTOR, stringResource(R.string.workspace_nav_tutor), "tablet_tab_tutor"),
-        Triple(WorkspaceDestination.EXAMS, stringResource(R.string.workspace_nav_exams), "tablet_tab_exams"),
-        Triple(WorkspaceDestination.KNOWLEDGE, stringResource(R.string.workspace_nav_knowledge), "tablet_tab_kb")
+        Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", "tablet_tab_tutor"),
+        Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", "tablet_tab_exams"),
+        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المعرفة" else "Knowledge", "tablet_tab_kb")
     )
 
     Row(

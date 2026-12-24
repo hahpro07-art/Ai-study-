@@ -700,7 +700,8 @@ fun KnowledgeSummaryTreeSection(
                                             onClick = { onOpenSource(root.fileName, root.pageNumber) },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
-                                            Text("${root.fileName.removeSuffix(".pdf").take(16)} • p.${root.pageNumber}")
+                                            val pageTag = if (isArabic) "ص ${root.pageNumber}" else "p.${root.pageNumber}"
+                                            Text("${root.fileName.removeSuffix(".pdf").take(16)} • $pageTag")
                                         }
                                     }
                                     TextButton(

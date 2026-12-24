@@ -161,7 +161,7 @@ fun HomeSubjectCard(
                         ) {
                             Icon(
                                 Icons.Rounded.MoreVert,
-                                contentDescription = "Options",
+                                contentDescription = if (strings.dashboard == "لوحة التحكم") "خيارات" else "Options",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

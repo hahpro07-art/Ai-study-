@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -213,6 +215,19 @@ class PdfGestureState(
     companion object {
         const val MIN_ZOOM = 1.0f
         const val MAX_ZOOM = 4.0f
+
+        val Saver = listSaver<PdfGestureState, Any>(
+            save = { state ->
+                listOf(state.interactionMode.name, state.zoomScale)
+            },
+            restore = { saved ->
+                val modeName = saved.getOrNull(0) as? String
+                val mode = PdfInteractionMode.entries.firstOrNull { it.name == modeName }
+                    ?: PdfInteractionMode.READ
+                val zoom = (saved.getOrNull(1) as? Float) ?: 1f
+                PdfGestureState(initialMode = mode, initialZoom = zoom)
+            }
+        )
     }
 }
 
@@ -220,7 +235,9 @@ class PdfGestureState(
 fun rememberPdfGestureState(
     initialMode: PdfInteractionMode = PdfInteractionMode.READ
 ): PdfGestureState {
-    return remember { PdfGestureState(initialMode = initialMode) }
+    return rememberSaveable(saver = PdfGestureState.Saver) {
+        PdfGestureState(initialMode = initialMode)
+    }
 }
 
 private class ReadDoubleTapTracker {

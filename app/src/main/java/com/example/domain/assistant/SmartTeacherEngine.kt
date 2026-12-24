@@ -493,13 +493,14 @@ object SmartTeacherEngine {
         citationFileName: String?,
         citationPage: Int?,
         activeScopeFileName: String?,
-        isExplicitAllFiles: Boolean
+        isExplicitAllFiles: Boolean,
+        language: AppLanguage = AppLanguage.EN
     ): String = when {
         !citationFileName.isNullOrBlank() && citationPage != null && citationPage > 0 ->
-            "$citationFileName (p.$citationPage)"
+            if (language == AppLanguage.AR) "$citationFileName (ص $citationPage)" else "$citationFileName (p.$citationPage)"
         !citationFileName.isNullOrBlank() -> citationFileName
         !isExplicitAllFiles && !activeScopeFileName.isNullOrBlank() -> activeScopeFileName
-        isExplicitAllFiles -> "All Files"
+        isExplicitAllFiles -> if (language == AppLanguage.AR) "كل الملفات" else "All Files"
         else -> ""
     }
 }

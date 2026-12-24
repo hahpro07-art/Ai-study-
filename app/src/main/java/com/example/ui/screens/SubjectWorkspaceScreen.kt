@@ -25,9 +25,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -331,6 +333,12 @@ fun SubjectWorkspaceScreen(
             modifier = panelModifier
         )
     }
+    val latestDocumentPanel by rememberUpdatedState(documentPanel)
+    val movableDocumentPanel = remember {
+        movableContentOf<Modifier> { panelMod ->
+            latestDocumentPanel(panelMod)
+        }
+    }
 
     val assistantContent: @Composable (WorkspaceDestination, Modifier) -> Unit = { target, contentModifier ->
         when (target) {
@@ -566,7 +574,7 @@ fun SubjectWorkspaceScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        documentPanel(Modifier.fillMaxSize())
+                        movableDocumentPanel(Modifier.fillMaxSize())
                     }
                 }
 
@@ -583,7 +591,7 @@ fun SubjectWorkspaceScreen(
                             onSplitDisplayModeChange = { updateSplitMode(it, null) },
                             onSplitRatioChange = { splitRatio = it.coerceIn(0.25f, 0.75f) },
                             onSplitRatioCommit = commitSplitRatio,
-                            pdfPanelContent = documentPanel,
+                            pdfPanelContent = movableDocumentPanel,
                             aiPanelContent = { aiModifier ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.background,
@@ -697,7 +705,7 @@ fun SubjectWorkspaceScreen(
                             )
                     ) {
                         if (phoneDestination == WorkspaceDestination.DOCUMENT) {
-                            documentPanel(Modifier.fillMaxSize())
+                            movableDocumentPanel(Modifier.fillMaxSize())
                         } else {
                             Surface(
                                 color = MaterialTheme.colorScheme.background,
@@ -735,6 +743,7 @@ fun SubjectWorkspaceScreen(
                     WorkspaceBottomNavBar(
                         activeDestination = phoneDestination,
                         strings = strings,
+                        language = language,
                         onSelectDestination = { dest ->
                             phoneDestination = dest
                             if (dest != WorkspaceDestination.DOCUMENT) {

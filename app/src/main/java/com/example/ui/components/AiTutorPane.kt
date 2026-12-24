@@ -499,7 +499,7 @@ fun AiTutorPane(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Visibility,
-                            contentDescription = "Visible PDF Page Context",
+                            contentDescription = if (isAr) "محتوى الصفحة الظاهرة" else "Visible PDF Page Context",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(13.dp)
                         )

@@ -1935,7 +1935,8 @@ class StudyAppViewModel(
                 citationFileName = null,
                 citationPage = null,
                 activeScopeFileName = activeFileName,
-                isExplicitAllFiles = _workspace.value.isExplicitAllFilesScope
+                isExplicitAllFiles = _workspace.value.isExplicitAllFilesScope,
+                language = preferences.value.language
             )
         }
         onLocalDataMutated()
@@ -1969,7 +1970,8 @@ class StudyAppViewModel(
                 citationFileName = qa.sourceFileName.takeIf { it.isNotBlank() },
                 citationPage = qa.sourcePage,
                 activeScopeFileName = activeFileName,
-                isExplicitAllFiles = isAllFiles
+                isExplicitAllFiles = isAllFiles,
+                language = preferences.value.language
             )
             Triple(qa.question.trim(), qa.answer.trim(), label)
         }

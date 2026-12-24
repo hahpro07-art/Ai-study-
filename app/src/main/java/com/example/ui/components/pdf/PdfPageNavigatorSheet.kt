@@ -376,6 +376,7 @@ fun PdfPageNavigatorSheet(
                                 pageNumber = pageNum,
                                 isCurrent = isCurrent,
                                 marksCount = marksCount,
+                                isAr = isAr,
                                 pdfLocalFile = pdfLocalFile,
                                 pdfPageRenderer = pdfPageRenderer,
                                 onClick = {
@@ -620,6 +621,7 @@ private fun PdfPageThumbnailTile(
     pageNumber: Int,
     isCurrent: Boolean,
     marksCount: Int,
+    isAr: Boolean = true,
     pdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
     onClick: () -> Unit
@@ -680,7 +682,7 @@ private fun PdfPageThumbnailTile(
                 if (bmp != null) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Page $pageNumber thumbnail",
+                        contentDescription = if (isAr) "معاينة صفحة $pageNumber" else "Page $pageNumber thumbnail",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )

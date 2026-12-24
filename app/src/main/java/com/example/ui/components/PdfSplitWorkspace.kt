@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -270,11 +272,13 @@ fun PdfSplitWorkspace(
                                 movablePdfPanel(Modifier.fillMaxSize())
                             }
 
-                            // SLEEK 18dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Live State — more width for PDF + AI!)
+                            // SLEEK 18dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Stationary Root Coords — zero jitter!)
+                            var hDividerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                             Box(
                                 modifier = Modifier
                                     .width(18.dp)
                                     .fillMaxHeight()
+                                    .onGloballyPositioned { coords -> hDividerCoords = coords }
                                     .pointerInput(Unit) {
                                         detectTapGestures(
                                             onDoubleTap = {
@@ -284,8 +288,21 @@ fun PdfSplitWorkspace(
                                         )
                                     }
                                     .pointerInput(totalWidthPx) {
+                                        var dragStartRatio = 0.5f
+                                        var dragStartRootX = 0f
+                                        var firstSampleOffset = androidx.compose.ui.geometry.Offset.Zero
+                                        var hasFirstSample = false
                                         detectHorizontalDragGestures(
-                                            onDragStart = {
+                                            onDragStart = { startOffset ->
+                                                dragStartRatio = currentSplitRatio
+                                                firstSampleOffset = startOffset
+                                                hasFirstSample = false
+                                                val coords = hDividerCoords
+                                                dragStartRootX = if (coords != null && coords.isAttached) {
+                                                    coords.localToRoot(startOffset).x
+                                                } else {
+                                                    startOffset.x
+                                                }
                                                 isDraggingDivider = true
                                                 currentOnResizingChanged(true)
                                             },
@@ -301,11 +318,23 @@ fun PdfSplitWorkspace(
                                             },
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
-                                                val deltaRatio = dragAmount / totalWidthPx
+                                                val coords = hDividerCoords
+                                                val currentRootX = if (coords != null && coords.isAttached) {
+                                                    if (!hasFirstSample) {
+                                                        hasFirstSample = true
+                                                        // Anchor baseline to root at drag-start position
+                                                    }
+                                                    coords.localToRoot(change.position).x
+                                                } else {
+                                                    dragStartRootX += dragAmount
+                                                    dragStartRootX
+                                                }
+                                                val dx = currentRootX - dragStartRootX
+                                                val deltaRatio = dx / totalWidthPx
                                                 // In RTL, PDF is on the right side of the Row so dragging left (negative) widens PDF.
                                                 // In LTR, PDF is on the left side of the Row so dragging right (positive) widens PDF.
                                                 val signedDelta = if (currentIsRtl) -deltaRatio else deltaRatio
-                                                val next = (currentSplitRatio + signedDelta).coerceIn(0.25f, 0.75f)
+                                                val next = (dragStartRatio + signedDelta).coerceIn(0.25f, 0.75f)
                                                 currentOnSplitRatioChange(next)
                                             }
                                         )
@@ -381,11 +410,13 @@ fun PdfSplitWorkspace(
                                 movablePdfPanel(Modifier.fillMaxSize())
                             }
 
-                            // Draggable horizontal divider for portrait split-screen
+                            // Draggable horizontal divider for portrait split-screen (Stationary Root Coords)
+                            var vDividerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(22.dp)
+                                    .onGloballyPositioned { coords -> vDividerCoords = coords }
                                     .pointerInput(Unit) {
                                         detectTapGestures(
                                             onDoubleTap = {
@@ -395,8 +426,17 @@ fun PdfSplitWorkspace(
                                         )
                                     }
                                     .pointerInput(totalHeightPx) {
+                                        var dragStartRatio = 0.5f
+                                        var dragStartRootY = 0f
                                         detectVerticalDragGestures(
-                                            onDragStart = {
+                                            onDragStart = { startOffset ->
+                                                dragStartRatio = currentSplitRatio
+                                                val coords = vDividerCoords
+                                                dragStartRootY = if (coords != null && coords.isAttached) {
+                                                    coords.localToRoot(startOffset).y
+                                                } else {
+                                                    startOffset.y
+                                                }
                                                 isDraggingDivider = true
                                                 currentOnResizingChanged(true)
                                             },
@@ -412,8 +452,16 @@ fun PdfSplitWorkspace(
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
-                                                val deltaRatio = dragAmount / totalHeightPx
-                                                val next = (currentSplitRatio + deltaRatio).coerceIn(0.28f, 0.72f)
+                                                val coords = vDividerCoords
+                                                val currentRootY = if (coords != null && coords.isAttached) {
+                                                    coords.localToRoot(change.position).y
+                                                } else {
+                                                    dragStartRootY += dragAmount
+                                                    dragStartRootY
+                                                }
+                                                val dy = currentRootY - dragStartRootY
+                                                val deltaRatio = dy / totalHeightPx
+                                                val next = (dragStartRatio + deltaRatio).coerceIn(0.28f, 0.72f)
                                                 currentOnSplitRatioChange(next)
                                             }
                                         )
