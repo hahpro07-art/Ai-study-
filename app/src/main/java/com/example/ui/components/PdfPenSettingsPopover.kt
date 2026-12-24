@@ -226,22 +226,194 @@ fun PdfPenSettingsPopover(
                     )
                 }
             } else if (activeTool.isDrawingTool || interactionMode == PdfInteractionMode.MARKUP) {
-                // Shape Selector Chips when Shape Tool is active
+                // Modern Vector-Preview Shape Selector when Shape Tool is active
                 if (activeTool == PdfAnnotationTool.SHAPE_TOOL && interactionMode == PdfInteractionMode.PEN) {
+                    val isArShape = language == AppLanguage.AR
+                    val shapeStrokeColor = Color(activeToolSettings.colorArgb)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ShapeToolKind.entries.forEach { kind ->
-                            FilterChip(
-                                selected = activeShapeKind == kind,
+                            val isSelectedShape = activeShapeKind == kind
+                            Surface(
                                 onClick = { onSelectShapeKind(kind) },
-                                label = { Text(kind.titleAr, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("pdf_shape_kind_${kind.name.lowercase()}")
-                            )
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelectedShape) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelectedShape) 1.5.dp else 0.75.dp,
+                                    color = if (isSelectedShape) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .testTag("pdf_shape_kind_${kind.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    androidx.compose.foundation.Canvas(
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        val w = size.width
+                                        val h = size.height
+                                        val pad = w * 0.14f
+                                        val col = if (isSelectedShape) shapeStrokeColor else shapeStrokeColor.copy(alpha = 0.85f)
+                                        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                                            width = if (isSelectedShape) 3.2f else 2.6f,
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                            join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                        )
+                                        when (kind) {
+                                            ShapeToolKind.AUTO -> {
+                                                val path = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(pad, h * 0.65f)
+                                                    quadraticTo(w * 0.35f, h * 0.18f, w * 0.52f, h * 0.52f)
+                                                    quadraticTo(w * 0.7f, h * 0.85f, w - pad, h * 0.28f)
+                                                }
+                                                drawPath(path, color = col, style = stroke)
+                                                drawCircle(color = col, radius = 2.4f, center = androidx.compose.ui.geometry.Offset(w - pad, h * 0.28f))
+                                            }
+                                            ShapeToolKind.LINE -> drawLine(
+                                                color = col,
+                                                start = androidx.compose.ui.geometry.Offset(pad, h - pad),
+                                                end = androidx.compose.ui.geometry.Offset(w - pad, pad),
+                                                strokeWidth = stroke.width,
+                                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                            )
+                                            ShapeToolKind.ARROW -> {
+                                                drawLine(
+                                                    color = col,
+                                                    start = androidx.compose.ui.geometry.Offset(pad, h - pad),
+                                                    end = androidx.compose.ui.geometry.Offset(w - pad, pad),
+                                                    strokeWidth = stroke.width,
+                                                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                                )
+                                                val head = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(w * 0.48f, pad)
+                                                    lineTo(w - pad, pad)
+                                                    lineTo(w - pad, h * 0.52f)
+                                                }
+                                                drawPath(head, color = col, style = stroke)
+                                            }
+                                            ShapeToolKind.DOUBLE_ARROW -> {
+                                                drawLine(
+                                                    color = col,
+                                                    start = androidx.compose.ui.geometry.Offset(pad, h * 0.5f),
+                                                    end = androidx.compose.ui.geometry.Offset(w - pad, h * 0.5f),
+                                                    strokeWidth = stroke.width,
+                                                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                                )
+                                                val leftH = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(w * 0.32f, h * 0.28f)
+                                                    lineTo(pad, h * 0.5f)
+                                                    lineTo(w * 0.32f, h * 0.72f)
+                                                }
+                                                val rightH = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(w * 0.68f, h * 0.28f)
+                                                    lineTo(w - pad, h * 0.5f)
+                                                    lineTo(w * 0.68f, h * 0.72f)
+                                                }
+                                                drawPath(leftH, color = col, style = stroke)
+                                                drawPath(rightH, color = col, style = stroke)
+                                            }
+                                            ShapeToolKind.RECTANGLE -> drawRect(
+                                                color = col,
+                                                topLeft = androidx.compose.ui.geometry.Offset(pad, pad * 1.4f),
+                                                size = androidx.compose.ui.geometry.Size(w - 2 * pad, h - 2.8f * pad),
+                                                style = stroke
+                                            )
+                                            ShapeToolKind.ROUNDED_RECT -> drawRoundRect(
+                                                color = col,
+                                                topLeft = androidx.compose.ui.geometry.Offset(pad, pad * 1.4f),
+                                                size = androidx.compose.ui.geometry.Size(w - 2 * pad, h - 2.8f * pad),
+                                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                                                style = stroke
+                                            )
+                                            ShapeToolKind.ELLIPSE -> drawOval(
+                                                color = col,
+                                                topLeft = androidx.compose.ui.geometry.Offset(pad, pad),
+                                                size = androidx.compose.ui.geometry.Size(w - 2 * pad, h - 2 * pad),
+                                                style = stroke
+                                            )
+                                            ShapeToolKind.TRIANGLE -> {
+                                                val p = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(w * 0.5f, pad)
+                                                    lineTo(w - pad, h - pad)
+                                                    lineTo(pad, h - pad)
+                                                    close()
+                                                }
+                                                drawPath(p, color = col, style = stroke)
+                                            }
+                                            ShapeToolKind.DIAMOND -> {
+                                                val p = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(w * 0.5f, pad)
+                                                    lineTo(w - pad, h * 0.5f)
+                                                    lineTo(w * 0.5f, h - pad)
+                                                    lineTo(pad, h * 0.5f)
+                                                    close()
+                                                }
+                                                drawPath(p, color = col, style = stroke)
+                                            }
+                                            ShapeToolKind.HEXAGON -> {
+                                                val cx = w * 0.5f
+                                                val cy = h * 0.5f
+                                                val r = (w * 0.5f) - pad
+                                                val p = androidx.compose.ui.graphics.Path().apply {
+                                                    for (i in 0 until 6) {
+                                                        val ang = (2.0 * kotlin.math.PI * i) / 6.0 - kotlin.math.PI / 2.0
+                                                        val px = cx + r * kotlin.math.cos(ang).toFloat()
+                                                        val py = cy + r * kotlin.math.sin(ang).toFloat()
+                                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                                                    }
+                                                    close()
+                                                }
+                                                drawPath(p, color = col, style = stroke)
+                                            }
+                                            ShapeToolKind.STAR -> {
+                                                val cx = w * 0.5f
+                                                val cy = h * 0.5f
+                                                val outerR = (w * 0.5f) - pad
+                                                val innerR = outerR * 0.46f
+                                                val p = androidx.compose.ui.graphics.Path().apply {
+                                                    for (i in 0 until 10) {
+                                                        val ang = (kotlin.math.PI * i) / 5.0 - kotlin.math.PI / 2.0
+                                                        val r = if (i % 2 == 0) outerR else innerR
+                                                        val px = cx + r * kotlin.math.cos(ang).toFloat()
+                                                        val py = cy + r * kotlin.math.sin(ang).toFloat()
+                                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                                                    }
+                                                    close()
+                                                }
+                                                drawPath(p, color = col, style = stroke)
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (isArShape) kind.titleAr else kind.titleEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelectedShape) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelectedShape) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -275,9 +275,23 @@ class PdfPageRenderer(
         }
     }
 
+    private fun hasPdfHeader(file: File): Boolean = runCatching {
+        val buf = ByteArray(1024)
+        val read = file.inputStream().use { it.read(buf) }
+        if (read < 5) return@runCatching false
+        val header = String(buf, 0, read, Charsets.ISO_8859_1)
+        header.contains("%PDF-")
+    }.getOrDefault(false)
+
     suspend fun validatePdf(file: File): PdfValidationResult = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() < 16L) {
             return@withContext PdfValidationResult.Corrupted("File does not exist or is empty.")
+        }
+        if (!hasPdfHeader(file)) {
+            val pathKey = fileSessionKey(file)
+            renderCache.invalidateFile(pathKey)
+            invalidateThumbnailsForPath(pathKey)
+            return@withContext PdfValidationResult.Corrupted("Invalid or corrupted PDF header.")
         }
         var pfd: ParcelFileDescriptor? = null
         var renderer: PdfRenderer? = null

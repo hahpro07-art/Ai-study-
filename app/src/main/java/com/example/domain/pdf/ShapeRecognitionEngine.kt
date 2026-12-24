@@ -16,9 +16,14 @@ enum class ShapeToolKind(val titleAr: String, val titleEn: String) {
     AUTO("تلقائي ذكي", "Auto Snap"),
     LINE("خط مستقيم", "Line"),
     ARROW("سهم", "Arrow"),
+    DOUBLE_ARROW("سهم مزدوج", "Double Arrow"),
     RECTANGLE("مستطيل", "Rectangle"),
+    ROUNDED_RECT("مستطيل ناعم", "Rounded Rect"),
     ELLIPSE("دائرة / بيضاوي", "Circle / Oval"),
-    TRIANGLE("مثلث", "Triangle");
+    TRIANGLE("مثلث", "Triangle"),
+    DIAMOND("معيّن", "Diamond"),
+    HEXAGON("سداسي", "Hexagon"),
+    STAR("نجمة", "Star");
 
     companion object {
         fun fromRaw(raw: String?): ShapeToolKind =
@@ -118,9 +123,15 @@ object ShapeRecognitionEngine {
             ShapeToolKind.AUTO,
             ShapeToolKind.LINE -> buildStraightLine(sx, sy, ex, ey)
             ShapeToolKind.ARROW -> buildArrow(sx, sy, ex, ey, pageAspectRatio)
+            ShapeToolKind.DOUBLE_ARROW -> buildDoubleArrow(sx, sy, ex, ey, pageAspectRatio)
             ShapeToolKind.RECTANGLE -> buildRectangle(
                 min(sx, ex), min(sy, ey),
                 max(sx, ex), max(sy, ey)
+            )
+            ShapeToolKind.ROUNDED_RECT -> buildRoundedRectangle(
+                min(sx, ex), min(sy, ey),
+                max(sx, ex), max(sy, ey),
+                pageAspectRatio
             )
             ShapeToolKind.ELLIPSE -> buildEllipse(
                 cx = (sx + ex) * 0.5f,
@@ -131,6 +142,22 @@ object ShapeRecognitionEngine {
             ShapeToolKind.TRIANGLE -> buildTriangle(
                 min(sx, ex), min(sy, ey),
                 max(sx, ex), max(sy, ey)
+            )
+            ShapeToolKind.DIAMOND -> buildDiamond(
+                min(sx, ex), min(sy, ey),
+                max(sx, ex), max(sy, ey)
+            )
+            ShapeToolKind.HEXAGON -> buildHexagon(
+                cx = (sx + ex) * 0.5f,
+                cy = (sy + ey) * 0.5f,
+                rx = abs(ex - sx) * 0.5f,
+                ry = abs(ey - sy) * 0.5f
+            )
+            ShapeToolKind.STAR -> buildStar(
+                cx = (sx + ex) * 0.5f,
+                cy = (sy + ey) * 0.5f,
+                rx = abs(ex - sx) * 0.5f,
+                ry = abs(ey - sy) * 0.5f
             )
         }
     }
@@ -317,6 +344,131 @@ object ShapeRecognitionEngine {
             NormalizedStrokePoint(midX, top, 1f)
         )
         return interpolatePolyline(corners, stepsPerEdge = 6)
+    }
+
+    private fun buildDoubleArrow(
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float,
+        aspectRatio: Float
+    ): List<NormalizedStrokePoint> {
+        val dx = (ex - sx) * aspectRatio
+        val dy = ey - sy
+        val len = hypot(dx, dy).coerceAtLeast(0.01f)
+        val angle = atan2(dy, dx)
+        val headLen = (len * 0.2f).coerceIn(0.016f, 0.05f)
+        val spread = 0.52
+
+        val startW1X = (sx + (headLen * cos(angle - spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val startW1Y = (sy + headLen * sin(angle - spread).toFloat()).coerceIn(0f, 1f)
+        val startW2X = (sx + (headLen * cos(angle + spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val startW2Y = (sy + headLen * sin(angle + spread).toFloat()).coerceIn(0f, 1f)
+
+        val endW1X = (ex - (headLen * cos(angle - spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val endW1Y = (ey - headLen * sin(angle - spread).toFloat()).coerceIn(0f, 1f)
+        val endW2X = (ex - (headLen * cos(angle + spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val endW2Y = (ey - headLen * sin(angle + spread).toFloat()).coerceIn(0f, 1f)
+
+        val out = ArrayList<NormalizedStrokePoint>(20)
+        out.add(NormalizedStrokePoint(startW1X, startW1Y, 1f))
+        out.add(NormalizedStrokePoint(sx, sy, 1f))
+        out.add(NormalizedStrokePoint(startW2X, startW2Y, 1f))
+        out.add(NormalizedStrokePoint(sx, sy, 1f))
+        out.addAll(buildStraightLine(sx, sy, ex, ey))
+        out.add(NormalizedStrokePoint(endW1X, endW1Y, 1f))
+        out.add(NormalizedStrokePoint(ex, ey, 1f))
+        out.add(NormalizedStrokePoint(endW2X, endW2Y, 1f))
+        return out
+    }
+
+    private fun buildRoundedRectangle(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        aspectRatio: Float
+    ): List<NormalizedStrokePoint> {
+        val w = (right - left).coerceAtLeast(0.01f)
+        val h = (bottom - top).coerceAtLeast(0.01f)
+        val physR = min(w * aspectRatio, h) * 0.22f
+        val rx = (physR / aspectRatio).coerceAtMost(w * 0.4f)
+        val ry = physR.coerceAtMost(h * 0.4f)
+        val arcSteps = 5
+        val out = ArrayList<NormalizedStrokePoint>(arcSteps * 4 + 8)
+
+        fun addArc(cx: Float, cy: Float, startAngle: Double, endAngle: Double) {
+            for (i in 0..arcSteps) {
+                val theta = startAngle + (endAngle - startAngle) * (i.toDouble() / arcSteps)
+                out.add(
+                    NormalizedStrokePoint(
+                        x = (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f),
+                        y = (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f),
+                        pressure = 1f
+                    )
+                )
+            }
+        }
+        addArc(right - rx, top + ry, -PI / 2.0, 0.0)
+        addArc(right - rx, bottom - ry, 0.0, PI / 2.0)
+        addArc(left + rx, bottom - ry, PI / 2.0, PI)
+        addArc(left + rx, top + ry, PI, 1.5 * PI)
+        out.add(out.first())
+        return out
+    }
+
+    private fun buildDiamond(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ): List<NormalizedStrokePoint> {
+        val midX = (left + right) * 0.5f
+        val midY = (top + bottom) * 0.5f
+        val corners = listOf(
+            NormalizedStrokePoint(midX, top, 1f),
+            NormalizedStrokePoint(right, midY, 1f),
+            NormalizedStrokePoint(midX, bottom, 1f),
+            NormalizedStrokePoint(left, midY, 1f),
+            NormalizedStrokePoint(midX, top, 1f)
+        )
+        return interpolatePolyline(corners, stepsPerEdge = 5)
+    }
+
+    private fun buildHexagon(
+        cx: Float,
+        cy: Float,
+        rx: Float,
+        ry: Float
+    ): List<NormalizedStrokePoint> {
+        val corners = (0..6).map { i ->
+            val theta = (2.0 * PI * i) / 6.0 - PI / 2.0
+            NormalizedStrokePoint(
+                x = (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f),
+                y = (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f),
+                pressure = 1f
+            )
+        }
+        return interpolatePolyline(corners, stepsPerEdge = 4)
+    }
+
+    private fun buildStar(
+        cx: Float,
+        cy: Float,
+        rx: Float,
+        ry: Float
+    ): List<NormalizedStrokePoint> {
+        val innerRatio = 0.44f
+        val corners = (0..10).map { i ->
+            val theta = (PI * i) / 5.0 - PI / 2.0
+            val scale = if (i % 2 == 0) 1f else innerRatio
+            NormalizedStrokePoint(
+                x = (cx + rx * scale * cos(theta).toFloat()).coerceIn(0f, 1f),
+                y = (cy + ry * scale * sin(theta).toFloat()).coerceIn(0f, 1f),
+                pressure = 1f
+            )
+        }
+        return interpolatePolyline(corners, stepsPerEdge = 3)
     }
 
     private fun buildEllipse(

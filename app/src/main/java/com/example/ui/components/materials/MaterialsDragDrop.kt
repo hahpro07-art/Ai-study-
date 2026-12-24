@@ -10,9 +10,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -31,10 +33,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +47,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.data.local.PdfFileEntity
@@ -301,6 +310,7 @@ fun DragDropFloatingGhostCard(
 ) {
     val doc = dragState.draggingDoc ?: return
     val isAr = language == AppLanguage.AR
+    val parentDirection = LocalLayoutDirection.current
     val hoveredId = dragState.hoveredTargetId
     val hoveredLabel = when (hoveredId) {
         null -> null
@@ -309,68 +319,86 @@ fun DragDropFloatingGhostCard(
     }
     val localOffset = dragState.pointerInRoot - dragState.rootOriginInRoot
     val kindMeta = rememberDocumentKindMeta(doc)
+    var ghostSize by remember { mutableStateOf(IntSize.Zero) }
 
-    Surface(
-        shape = RoundedCornerShape(ScholarRadius.md),
-        color = if (hoveredLabel != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.5.dp,
-            color = if (hoveredLabel != null) MaterialTheme.colorScheme.primary else kindMeta.accent
-        ),
-        shadowElevation = 12.dp,
-        modifier = Modifier
-            .offset {
-                IntOffset(
-                    x = (localOffset.x - 110f).roundToInt(),
-                    y = (localOffset.y - 115f).roundToInt()
-                )
-            }
-            .widthIn(min = 160.dp, max = 230.dp)
-            .testTag("drag_drop_ghost_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+    // Physical LTR overlay so pointerInRoot/dragAmount map 1:1 to screen coordinates in both Arabic RTL & English LTR
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val density = LocalDensity.current
+            val containerW = with(density) { maxWidth.toPx() }
+            val containerH = with(density) { maxHeight.toPx() }
+            val maxX = (containerW - ghostSize.width.toFloat()).coerceAtLeast(0f)
+            val maxY = (containerH - ghostSize.height.toFloat()).coerceAtLeast(0f)
+            val anchorX = (localOffset.x - ghostSize.width * 0.5f).coerceIn(0f, maxX)
+            val anchorY = (localOffset.y - ghostSize.height * 0.85f).coerceIn(0f, maxY)
+
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.md),
+                color = if (hoveredLabel != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.5.dp,
+                    color = if (hoveredLabel != null) MaterialTheme.colorScheme.primary else kindMeta.accent
+                ),
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset(
+                            x = anchorX.roundToInt(),
+                            y = anchorY.roundToInt()
+                        )
+                    }
+                    .onSizeChanged { ghostSize = it }
+                    .widthIn(min = 160.dp, max = 230.dp)
+                    .testTag("drag_drop_ghost_card")
             ) {
-                Icon(
-                    imageVector = kindMeta.icon,
-                    contentDescription = null,
-                    tint = kindMeta.accent,
-                    modifier = Modifier.size(17.dp)
-                )
-                Text(
-                    text = doc.displayName,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (hoveredLabel != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Text(
-                        text = if (isAr) "إفلات في: $hoveredLabel" else "Drop in: $hoveredLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = kindMeta.icon,
+                                contentDescription = null,
+                                tint = kindMeta.accent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = doc.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (hoveredLabel != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = if (isAr) "إفلات في: $hoveredLabel" else "Drop in: $hoveredLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

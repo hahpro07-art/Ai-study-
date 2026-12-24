@@ -80,10 +80,9 @@ class ScholarAiProductionUpgradeUnitTest {
         // Free Gen 4 Hydrogen preserved and marked for live validation; paid Blaze Gemini models removed
         assertTrue(GeminiModelOption.GEMINI_4_HYDROGEN.requiresLiveValidation)
         assertTrue(ids.none { it == "gemini-4-carbon" || it == "gemini-4-argon" || it == "gemini-4-neon" })
-        // External providers (ChatGPT, DeepSeek, Claude) included in catalog
-        assertTrue(ids.contains("gpt-4o"))
-        assertTrue(ids.contains("deepseek-chat"))
-        assertTrue(ids.contains("claude-sonnet-4-20250514"))
+        // Gemini-only catalog (external third-party providers removed in favor of Firebase AI Logic)
+        assertTrue(GeminiModelOption.entries.all { it.provider == com.example.data.ai.AiProvider.GEMINI })
+        assertTrue(ids.none { it == "gpt-4o" || it == "deepseek-chat" || it == "claude-sonnet-4-20250514" })
     }
 
     @Test

@@ -81,8 +81,8 @@ class Phase2SettingsAndUiVerificationTest {
 
         val arStrings = stringsFor(AppLanguage.AR)
         val enStrings = stringsFor(AppLanguage.EN)
-        assertEquals("الإعدادات", arStrings.settingsTitle)
-        assertEquals("Settings", enStrings.settingsTitle)
+        assertEquals("الإعدادات والملف الشخصي", arStrings.settingsTitle)
+        assertEquals("Settings & Profile", enStrings.settingsTitle)
         assertTrue(arStrings.settingsTitle.isNotBlank())
         assertTrue(enStrings.settingsTitle.isNotBlank())
         assertFalse(arStrings.settingsTitle == enStrings.settingsTitle)

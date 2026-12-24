@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -60,14 +61,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.data.backup.ScholarAIBackupManager
@@ -886,6 +892,9 @@ private class PdfViewerUiState(
     var textNoteDraft by mutableStateOf("")
     var floatingToolbarOffsetX by mutableFloatStateOf(0f)
     var floatingToolbarOffsetY by mutableFloatStateOf(0f)
+    var floatingToolbarInitialized by mutableStateOf(false)
+    var penDockScale by mutableFloatStateOf(1f)
+    var penDockWidthFraction by mutableFloatStateOf(0.92f)
     var localPenCorner by mutableStateOf(initialPenCorner)
     var localUndoRedoCorner by mutableStateOf(initialUndoRedoCorner)
     var stylusToastMessage by mutableStateOf<String?>(null)
@@ -1826,20 +1835,53 @@ private fun PdfViewerFloatingOverlays(
 
     with(scope) {
         if (isAnnotationToolbarVisible) {
-            val maxDragX = (viewportWidthPx * 0.25f).coerceAtLeast(16f)
-            val maxDragY = (viewportHeightPx - with(density) { 96.dp.toPx() }).coerceAtLeast(32f)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                    .widthIn(max = 680.dp)
-                    .offset {
-                        IntOffset(
-                            ui.floatingToolbarOffsetX.coerceIn(-maxDragX, maxDragX).roundToInt(),
-                            ui.floatingToolbarOffsetY.coerceIn(0f, maxDragY).roundToInt()
-                        )
+            val parentDirection = LocalLayoutDirection.current
+            val edgeMarginPx = with(density) { 8.dp.toPx() }
+            var toolbarSize by remember { mutableStateOf(IntSize.Zero) }
+            val maxAllowedWidthDp = with(density) {
+                (viewportWidthPx - edgeMarginPx * 2f).coerceAtLeast(with(density) { 260.dp.toPx() }).toDp()
+            }
+            val targetWidthDp = (maxAllowedWidthDp * ui.penDockWidthFraction.coerceIn(0.48f, 1f))
+                .coerceIn(260.dp.coerceAtMost(maxAllowedWidthDp), maxAllowedWidthDp.coerceAtMost(760.dp))
+            val actualW = toolbarSize.width.toFloat().coerceAtLeast(1f)
+            val actualH = toolbarSize.height.toFloat().coerceAtLeast(1f)
+            val maxX = (viewportWidthPx - actualW - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+            val maxY = (viewportHeightPx - actualH - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+
+            // Center at top inside physical viewport bounds on first measure; always re-clamp on resize/rotation
+            LaunchedEffect(viewportWidthPx, toolbarSize.width) {
+                if (viewportWidthPx > 0f && toolbarSize.width > 0) {
+                    if (!ui.floatingToolbarInitialized) {
+                        ui.floatingToolbarOffsetX = ((viewportWidthPx - actualW) * 0.5f).coerceIn(edgeMarginPx, maxX)
+                        ui.floatingToolbarOffsetY = edgeMarginPx
+                        ui.floatingToolbarInitialized = true
+                    } else {
+                        ui.floatingToolbarOffsetX = ui.floatingToolbarOffsetX.coerceIn(edgeMarginPx, maxX)
+                        ui.floatingToolbarOffsetY = ui.floatingToolbarOffsetY.coerceIn(edgeMarginPx, maxY)
                     }
-            ) {
+                }
+            }
+
+            val clampedX = if (ui.floatingToolbarInitialized) {
+                ui.floatingToolbarOffsetX.coerceIn(edgeMarginPx, maxX)
+            } else {
+                ((viewportWidthPx - actualW) * 0.5f).coerceIn(edgeMarginPx, maxX)
+            }
+            val clampedY = ui.floatingToolbarOffsetY.coerceIn(edgeMarginPx, maxY)
+
+            // Physical LTR positioning container so drag gestures match finger motion 1:1 in both Arabic RTL & English LTR
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .width(targetWidthDp)
+                            .offset {
+                                IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                            }
+                            .onSizeChanged { toolbarSize = it }
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
                     interactionMode = gestureState.interactionMode,
                     activeTool = ui.activeTool,
@@ -1947,18 +1989,45 @@ private fun PdfViewerFloatingOverlays(
                     },
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
                     onMinimizeToolbar = { ui.showPenStripExpanded = false },
-                    dragHandleModifier = Modifier.pointerInput(maxDragX, maxDragY) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                ui.floatingToolbarOffsetY = if (ui.floatingToolbarOffsetY > maxDragY * 0.5f) maxDragY else 0f
-                            }
-                        ) { change, dragAmount ->
+                    dockScale = ui.penDockScale,
+                    onCycleDockSize = {
+                        ui.penDockScale = when {
+                            ui.penDockScale < 0.95f -> 1f
+                            ui.penDockScale < 1.1f -> 1.18f
+                            else -> 0.88f
+                        }
+                        ui.penDockWidthFraction = when {
+                            ui.penDockScale > 1.1f -> 0.98f
+                            ui.penDockScale < 0.95f -> 0.72f
+                            else -> 0.90f
+                        }
+                    },
+                    dragHandleModifier = Modifier.pointerInput(viewportWidthPx, viewportHeightPx, toolbarSize) {
+                        detectDragGestures { change, dragAmount ->
                             change.consume()
-                            ui.floatingToolbarOffsetX = (ui.floatingToolbarOffsetX + dragAmount.x).coerceIn(-maxDragX, maxDragX)
-                            ui.floatingToolbarOffsetY = (ui.floatingToolbarOffsetY + dragAmount.y).coerceIn(0f, maxDragY)
+                            val currentMaxX = (viewportWidthPx - toolbarSize.width.toFloat() - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+                            val currentMaxY = (viewportHeightPx - toolbarSize.height.toFloat() - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+                            val startX = if (ui.floatingToolbarInitialized) ui.floatingToolbarOffsetX else clampedX
+                            ui.floatingToolbarInitialized = true
+                            ui.floatingToolbarOffsetX = (startX + dragAmount.x).coerceIn(edgeMarginPx, currentMaxX)
+                            ui.floatingToolbarOffsetY = (ui.floatingToolbarOffsetY + dragAmount.y).coerceIn(edgeMarginPx, currentMaxY)
+                        }
+                    },
+                    resizeHandleModifier = Modifier.pointerInput(viewportWidthPx, parentDirection) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            if (viewportWidthPx > 0f) {
+                                // In RTL, resize handle sits on the left end so pulling left widens the dock
+                                val signedDelta = if (parentDirection == LayoutDirection.Rtl) -dragAmount.x else dragAmount.x
+                                val deltaFraction = signedDelta / viewportWidthPx.coerceAtLeast(280f)
+                                ui.penDockWidthFraction = (ui.penDockWidthFraction + deltaFraction).coerceIn(0.48f, 1.0f)
+                            }
                         }
                     }
                 )
+                        }
+                    }
+                }
             }
         }
 

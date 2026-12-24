@@ -3,778 +3,778 @@ package com.example.core
 import androidx.compose.runtime.Immutable
 
 @Immutable
-data class StudyStrings(
-    val appTitle: String,
-    val appSubtitle: String,
-    val signInTitle: String,
-    val signInSubtitle: String,
-    val signInWithGoogle: String,
-    val signOut: String,
-    val offlineBanner: String,
-    val onlineRequiredForAi: String,
-    val dashboard: String,
-    val subjects: String,
-    val recentActivity: String,
-    val recentlyStudied: String,
-    val overallProgress: String,
-    val addSubject: String,
-    val addPdfsToSubject: String,
-    val uploadPdfs: String,
-    val searchSubjects: String,
-    val noSubjectsTitle: String,
-    val noSubjectsHint: String,
-    val noActivityYet: String,
-    val filesCount: (Int) -> String,
-    val pagesCount: (Int) -> String,
-    val progressLabel: (Int) -> String,
-    val lastReadLabel: (String, Int) -> String,
-    val createSubjectTitle: String,
-    val editSubjectTitle: String,
-    val subjectNameLabel: String,
-    val subjectDescLabel: String,
-    val chooseColor: String,
-    val chooseIcon: String,
-    val save: String,
-    val cancel: String,
-    val delete: String,
-    val rename: String,
-    val replaceFile: String,
-    val moveUp: String,
-    val moveDown: String,
-    val confirmDeleteSubject: String,
-    val selectTargetSubject: String,
+interface StudyStrings {
+    val appTitle: String
+    val appSubtitle: String
+    val signInTitle: String
+    val signInSubtitle: String
+    val signInWithGoogle: String
+    val signOut: String
+    val offlineBanner: String
+    val onlineRequiredForAi: String
+    val dashboard: String
+    val subjects: String
+    val recentActivity: String
+    val recentlyStudied: String
+    val overallProgress: String
+    val addSubject: String
+    val addPdfsToSubject: String
+    val uploadPdfs: String
+    val searchSubjects: String
+    val noSubjectsTitle: String
+    val noSubjectsHint: String
+    val noActivityYet: String
+    val filesCount: (Int) -> String
+    val pagesCount: (Int) -> String
+    val progressLabel: (Int) -> String
+    val lastReadLabel: (String, Int) -> String
+    val createSubjectTitle: String
+    val editSubjectTitle: String
+    val subjectNameLabel: String
+    val subjectDescLabel: String
+    val chooseColor: String
+    val chooseIcon: String
+    val save: String
+    val cancel: String
+    val delete: String
+    val rename: String
+    val replaceFile: String
+    val moveUp: String
+    val moveDown: String
+    val confirmDeleteSubject: String
+    val selectTargetSubject: String
     // Workspace Tabs / Panes
-    val pdfViewer: String,
-    val studyStudio: String,
-    val aiTutor: String,
-    val knowledgeBase: String,
-    val filesAndChapters: String,
-    val allFilesUnified: String,
-    val singleFileScope: String,
-    val showSplitView: String,
-    val hidePdfPane: String,
+    val pdfViewer: String
+    val studyStudio: String
+    val aiTutor: String
+    val knowledgeBase: String
+    val filesAndChapters: String
+    val allFilesUnified: String
+    val singleFileScope: String
+    val showSplitView: String
+    val hidePdfPane: String
     // PDF Viewer & Ingestion
-    val processingPdfs: String,
-    val noPdfsYet: String,
-    val noPdfsHint: String,
-    val pageIndicator: (Int, Int) -> String,
-    val diagramDetectedBadge: String,
-    val ocrAppliedBadge: String,
-    val runVisionOcr: String,
-    val extractedTextDrawer: String,
-    val askTutorAboutPage: String,
-    val askTutorAboutSelection: String,
-    val pasteOrSelectSnippetHint: String,
-    val explainSelection: String,
-    val corruptedPdfError: String,
-    val passwordProtectedPdfError: String,
-    val ingestStageCopying: String,
-    val ingestStageValidating: String,
-    val ingestStageExtracting: String,
-    val ingestStageOcr: String,
-    val ingestStageChunking: String,
-    val ingestStageComplete: String,
+    val processingPdfs: String
+    val noPdfsYet: String
+    val noPdfsHint: String
+    val pageIndicator: (Int, Int) -> String
+    val diagramDetectedBadge: String
+    val ocrAppliedBadge: String
+    val runVisionOcr: String
+    val extractedTextDrawer: String
+    val askTutorAboutPage: String
+    val askTutorAboutSelection: String
+    val pasteOrSelectSnippetHint: String
+    val explainSelection: String
+    val corruptedPdfError: String
+    val passwordProtectedPdfError: String
+    val ingestStageCopying: String
+    val ingestStageValidating: String
+    val ingestStageExtracting: String
+    val ingestStageOcr: String
+    val ingestStageChunking: String
+    val ingestStageComplete: String
     // Knowledge Base
-    val buildKnowledgeBase: String,
-    val rebuildKnowledgeBase: String,
-    val knowledgeBaseEmptyHint: String,
-    val unitsAndChapters: String,
-    val keyConcepts: String,
-    val crossFileRelations: String,
-    val duplicatesAndConflicts: String,
-    val scientificGlossary: String,
-    val jumpToPage: (String, Int) -> String,
+    val buildKnowledgeBase: String
+    val rebuildKnowledgeBase: String
+    val knowledgeBaseEmptyHint: String
+    val unitsAndChapters: String
+    val keyConcepts: String
+    val crossFileRelations: String
+    val duplicatesAndConflicts: String
+    val scientificGlossary: String
+    val jumpToPage: (String, Int) -> String
     // 11 Study Modes (including Interactive Professor Smartboard & 3D Explanation)
-    val modeExplain: String,
-    val modeWhiteboard: String,
-    val modeExplain3D: String,
-    val modeSummary: String,
-    val modeSimplified: String,
-    val modeDetailed: String,
-    val modeQa: String,
-    val modeQuiz: String,
-    val modeFlashcards: String,
-    val modeComparison: String,
-    val modeExamReview: String,
-    val whiteboardFocusHint: String,
-    val whiteboardStartLecture: String,
-    val whiteboardPlayVoice: String,
-    val whiteboardPauseVoice: String,
-    val whiteboardReplayBoard: String,
-    val whiteboardBoardStep: (Int, Int) -> String,
-    val whiteboardProfessorLecturing: String,
-    val whiteboardProfessorWaiting: String,
-    val whiteboardShowAllText: String,
-    val whiteboardLiveAdditionsTitle: String,
-    val whiteboardCheckpointTitle: String,
-    val whiteboardShowHint: String,
-    val whiteboardAnswerTab: String,
-    val whiteboardAskTab: String,
-    val whiteboardAnswerInputHint: String,
-    val whiteboardAskInputHint: String,
-    val whiteboardMicListening: String,
-    val whiteboardMicPermissionDenied: String,
-    val whiteboardProfessorThinking: String,
-    val whiteboardVerdictCorrect: String,
-    val whiteboardVerdictPartial: String,
-    val whiteboardVerdictCorrection: String,
-    val whiteboardVerdictAnswered: String,
-    val whiteboardContinueNextBoard: String,
-    val whiteboardFollowUpLabel: String,
-    val whiteboardLectureTakeaway: String,
-    val whiteboardDiagramTitle: String,
-    val generateNow: String,
-    val regenerate: String,
-    val savedOfflineBadge: String,
-    val generatingWithAi: String,
-    val geminiEngineBadge: String,
-    val comparisonFocusHint: String,
-    val explain3DFocusHint: String,
-    val explain3DDragHint: String,
-    val explain3DStepLabel: (Int, Int) -> String,
-    val explain3DComponentsLabel: String,
-    val explain3DAutoRotate: String,
-    val explain3DResetView: String,
-    val explain3DPrevStep: String,
-    val explain3DNextStep: String,
+    val modeExplain: String
+    val modeWhiteboard: String
+    val modeExplain3D: String
+    val modeSummary: String
+    val modeSimplified: String
+    val modeDetailed: String
+    val modeQa: String
+    val modeQuiz: String
+    val modeFlashcards: String
+    val modeComparison: String
+    val modeExamReview: String
+    val whiteboardFocusHint: String
+    val whiteboardStartLecture: String
+    val whiteboardPlayVoice: String
+    val whiteboardPauseVoice: String
+    val whiteboardReplayBoard: String
+    val whiteboardBoardStep: (Int, Int) -> String
+    val whiteboardProfessorLecturing: String
+    val whiteboardProfessorWaiting: String
+    val whiteboardShowAllText: String
+    val whiteboardLiveAdditionsTitle: String
+    val whiteboardCheckpointTitle: String
+    val whiteboardShowHint: String
+    val whiteboardAnswerTab: String
+    val whiteboardAskTab: String
+    val whiteboardAnswerInputHint: String
+    val whiteboardAskInputHint: String
+    val whiteboardMicListening: String
+    val whiteboardMicPermissionDenied: String
+    val whiteboardProfessorThinking: String
+    val whiteboardVerdictCorrect: String
+    val whiteboardVerdictPartial: String
+    val whiteboardVerdictCorrection: String
+    val whiteboardVerdictAnswered: String
+    val whiteboardContinueNextBoard: String
+    val whiteboardFollowUpLabel: String
+    val whiteboardLectureTakeaway: String
+    val whiteboardDiagramTitle: String
+    val generateNow: String
+    val regenerate: String
+    val savedOfflineBadge: String
+    val generatingWithAi: String
+    val geminiEngineBadge: String
+    val comparisonFocusHint: String
+    val explain3DFocusHint: String
+    val explain3DDragHint: String
+    val explain3DStepLabel: (Int, Int) -> String
+    val explain3DComponentsLabel: String
+    val explain3DAutoRotate: String
+    val explain3DResetView: String
+    val explain3DPrevStep: String
+    val explain3DNextStep: String
     // Quiz
-    val generateQuiz: String,
-    val quizQuestionCount: String,
-    val submitQuiz: String,
-    val quizScoreTitle: (Int, Int, Int) -> String,
-    val quizCorrect: String,
-    val quizIncorrect: String,
-    val quizShortAnswerHint: String,
-    val quizModelAnswer: String,
-    val quizHistory: String,
-    val retakeQuiz: String,
+    val generateQuiz: String
+    val quizQuestionCount: String
+    val submitQuiz: String
+    val quizScoreTitle: (Int, Int, Int) -> String
+    val quizCorrect: String
+    val quizIncorrect: String
+    val quizShortAnswerHint: String
+    val quizModelAnswer: String
+    val quizHistory: String
+    val retakeQuiz: String
     // Flashcards
-    val generateFlashcards: String,
-    val tapToFlip: String,
-    val markMastered: String,
-    val needsReview: String,
-    val masteredCount: (Int, Int) -> String,
-    val cardProgress: (Int, Int) -> String,
+    val generateFlashcards: String
+    val tapToFlip: String
+    val markMastered: String
+    val needsReview: String
+    val masteredCount: (Int, Int) -> String
+    val cardProgress: (Int, Int) -> String
     // AI Tutor
-    val tutorWelcome: String,
-    val tutorInputHint: String,
-    val send: String,
-    val clearSnippet: String,
-    val selectedSnippetLabel: String,
-    val quickPromptSimplify: String,
-    val quickPromptExample: String,
-    val quickPromptCompare: String,
-    val quickPromptKeyPoints: String,
-    val citationsLabel: String,
-    val toggleTheme: String,
-    val toggleLanguage: String,
-    val retry: String,
+    val tutorWelcome: String
+    val tutorInputHint: String
+    val send: String
+    val clearSnippet: String
+    val selectedSnippetLabel: String
+    val quickPromptSimplify: String
+    val quickPromptExample: String
+    val quickPromptCompare: String
+    val quickPromptKeyPoints: String
+    val citationsLabel: String
+    val toggleTheme: String
+    val toggleLanguage: String
+    val retry: String
     // Gemini Engine & Usage Monitor
-    val aiEngineTitle: String,
-    val aiUsageSummaryTitle: String,
-    val aiSwitchModelTitle: String,
-    val aiTotalTokensLabel: String,
-    val aiTotalRequestsLabel: String,
-    val aiInputTokensLabel: String,
-    val aiOutputTokensLabel: String,
-    val aiLastRequestLabel: String,
-    val aiNoUsageYet: String,
-    val aiFreeTierBadge: String,
-    val aiBlazeTierBadge: String,
-    val aiActiveBadge: String,
-    val aiResetUsage: String,
-    val aiUsageFooterNote: String,
-    val aiModelUsageLine: (Long, String) -> String,
-    val aiCacheHitsLabel: String,
-    val aiMetadataUnavailable: String,
-    val aiOperationLogsTitle: String,
-    val aiNoOperationLogsYet: String,
-    val aiCachedBadge: String,
-    val aiReusedBadge: String,
-    val aiRetriedBadge: String,
-    val done: String,
+    val aiEngineTitle: String
+    val aiUsageSummaryTitle: String
+    val aiSwitchModelTitle: String
+    val aiTotalTokensLabel: String
+    val aiTotalRequestsLabel: String
+    val aiInputTokensLabel: String
+    val aiOutputTokensLabel: String
+    val aiLastRequestLabel: String
+    val aiNoUsageYet: String
+    val aiFreeTierBadge: String
+    val aiBlazeTierBadge: String
+    val aiActiveBadge: String
+    val aiResetUsage: String
+    val aiUsageFooterNote: String
+    val aiModelUsageLine: (Long, String) -> String
+    val aiCacheHitsLabel: String
+    val aiMetadataUnavailable: String
+    val aiOperationLogsTitle: String
+    val aiNoOperationLogsYet: String
+    val aiCachedBadge: String
+    val aiReusedBadge: String
+    val aiRetriedBadge: String
+    val done: String
     // Solvely Platform 5-Tab Navigation
-    val navHome: String,
-    val navSolver: String,
-    val navMaterials: String,
-    val navTools: String,
-    val navSettings: String,
-    val uploadMaterials: String,
+    val navHome: String
+    val navSolver: String
+    val navMaterials: String
+    val navTools: String
+    val navSettings: String
+    val uploadMaterials: String
     // AI Homework Solver
-    val solverTitle: String,
-    val solverSubtitle: String,
-    val solverTakePhoto: String,
-    val solverPickGallery: String,
-    val solverProblemHint: String,
-    val solverSolveButton: String,
-    val solverSolving: String,
-    val solverRecognizedLabel: String,
-    val solverFormulaLabel: String,
-    val solverStepsLabel: String,
-    val solverFinalAnswerLabel: String,
-    val solverAltMethodLabel: String,
-    val solverFollowUpHint: String,
-    val solverHistoryTitle: String,
-    val solverNoHistory: String,
-    val solverCameraDenied: String,
-    val solverClearPhoto: String,
-    val solverNewProblem: String,
+    val solverTitle: String
+    val solverSubtitle: String
+    val solverTakePhoto: String
+    val solverPickGallery: String
+    val solverProblemHint: String
+    val solverSolveButton: String
+    val solverSolving: String
+    val solverRecognizedLabel: String
+    val solverFormulaLabel: String
+    val solverStepsLabel: String
+    val solverFinalAnswerLabel: String
+    val solverAltMethodLabel: String
+    val solverFollowUpHint: String
+    val solverHistoryTitle: String
+    val solverNoHistory: String
+    val solverCameraDenied: String
+    val solverClearPhoto: String
+    val solverNewProblem: String
     // Study Tools: Timed Exam Lab + SM-2 + Weak-Topic Analytics
-    val toolsTitle: String,
-    val toolsTabExam: String,
-    val toolsTabFlashcards: String,
-    val toolsTabAnalytics: String,
-    val examSelectSubject: String,
-    val examStartTimed: String,
-    val examDifficultyLabel: String,
-    val examTimerLabel: String,
-    val examUntimed: String,
-    val examMinutesLabel: (Int) -> String,
-    val examFeedbackLabel: String,
-    val examFeedbackImmediate: String,
-    val examFeedbackEnd: String,
-    val examTimeRemaining: String,
-    val examTimeUp: String,
-    val examWeakTopicsFound: String,
-    val examPracticeWeakTopics: String,
-    val examGenerateRevisionPlan: String,
-    val examRevisionPlanTitle: String,
-    val examMatchInstruction: String,
-    val examFillBlankHint: String,
-    val sm2DueToday: (Int) -> String,
-    val sm2AllCaughtUp: String,
-    val sm2Again: String,
-    val sm2Hard: String,
-    val sm2Good: String,
-    val sm2Easy: String,
-    val sm2NextReviewDays: (Int) -> String,
-    val analyticsNoData: String,
-    val analyticsWeakBadge: String,
-    val analyticsMasteredBadge: String,
-    val analyticsWeakPulseTitle: String,
+    val toolsTitle: String
+    val toolsTabExam: String
+    val toolsTabFlashcards: String
+    val toolsTabAnalytics: String
+    val examSelectSubject: String
+    val examStartTimed: String
+    val examDifficultyLabel: String
+    val examTimerLabel: String
+    val examUntimed: String
+    val examMinutesLabel: (Int) -> String
+    val examFeedbackLabel: String
+    val examFeedbackImmediate: String
+    val examFeedbackEnd: String
+    val examTimeRemaining: String
+    val examTimeUp: String
+    val examWeakTopicsFound: String
+    val examPracticeWeakTopics: String
+    val examGenerateRevisionPlan: String
+    val examRevisionPlanTitle: String
+    val examMatchInstruction: String
+    val examFillBlankHint: String
+    val sm2DueToday: (Int) -> String
+    val sm2AllCaughtUp: String
+    val sm2Again: String
+    val sm2Hard: String
+    val sm2Good: String
+    val sm2Easy: String
+    val sm2NextReviewDays: (Int) -> String
+    val analyticsNoData: String
+    val analyticsWeakBadge: String
+    val analyticsMasteredBadge: String
+    val analyticsWeakPulseTitle: String
     // AI Tutor Teaching Style & Settings
-    val tutorStyleLabel: String,
-    val settingsTitle: String,
-    val settingsAccountSection: String,
-    val settingsAiSection: String,
-    val settingsAppearanceSection: String,
-    val settingsGuestStatus: String,
-    val settingsSignedInStatus: (String) -> String,
-    val settingsManageAccount: String,
-    val settingsManageGemini: String,
-    val homeQuickSnapSolve: String,
-    val homeQuickSmartboard: String,
-    val homeQuickExamLab: String,
+    val tutorStyleLabel: String
+    val settingsTitle: String
+    val settingsAccountSection: String
+    val settingsAiSection: String
+    val settingsAppearanceSection: String
+    val settingsGuestStatus: String
+    val settingsSignedInStatus: (String) -> String
+    val settingsManageAccount: String
+    val settingsManageGemini: String
+    val homeQuickSnapSolve: String
+    val homeQuickSmartboard: String
+    val homeQuickExamLab: String
     val homeContinueLearning: String
-)
+}
 
 fun stringsFor(language: AppLanguage): StudyStrings = when (language) {
     AppLanguage.AR -> ArabicStrings
     AppLanguage.EN -> EnglishStrings
 }
 
-private val ArabicStrings = StudyStrings(
-    appTitle = "KNOWRA",
-    appSubtitle = "منصة الدراسة الذكية",
-    signInTitle = "مرحباً بك في KNOWRA",
-    signInSubtitle = "حوّل محاضراتك وملفات PDF إلى بيئة تعليمية متكاملة مع مدرّس ذكي وملخصات واختبارات وبطاقات محفوظة دائماً.",
-    signInWithGoogle = "تسجيل الدخول عبر Google",
-    signOut = "تسجيل الخروج",
-    offlineBanner = "وضع عدم الاتصال — يمكنك استعراض ملفاتك والملخصات المحفوظة؛ تتطلب وظائف الذكاء الاصطناعي اتصالاً بالإنترنت.",
-    onlineRequiredForAi = "تتطلب هذه الوظيفة اتصالاً بالإنترنت للتواصل مع الذكاء الاصطناعي.",
-    dashboard = "لوحة التحكم",
-    subjects = "المواد الدراسية",
-    recentActivity = "آخر نشاط دراسي",
-    recentlyStudied = "آخر المواد التي تمت دراستها",
-    overallProgress = "نسبة الإنجاز الكلية",
-    addSubject = "إضافة مادة جديدة",
-    addPdfsToSubject = "رفع ملفات PDF لمادة",
-    uploadPdfs = "رفع ملفات PDF",
-    searchSubjects = "ابحث في المواد الدراسية...",
-    noSubjectsTitle = "ابدأ رحلتك الدراسية الذكية",
-    noSubjectsHint = "أنشئ مادتك الأولى وارفع ملفات المحاضرات PDF لتحويلها إلى شرح وملخصات واختبارات تفاعلية.",
-    noActivityYet = "لا يوجد نشاط دراسي بعد. ارفع ملف PDF أو ابدأ جلسة دراسة.",
-    filesCount = { n -> "$n ملفات" },
-    pagesCount = { n -> "$n صفحة" },
-    progressLabel = { p -> "$p% إنجاز" },
-    lastReadLabel = { file, page -> "آخر قراءة: $file • ص $page" },
-    createSubjectTitle = "إنشاء مادة دراسية جديدة",
-    editSubjectTitle = "تعديل المادة الدراسية",
-    subjectNameLabel = "اسم المادة (مثال: الكيمياء الحيوية)",
-    subjectDescLabel = "وصف مختصر أو الفصل الدراسي (اختياري)",
-    chooseColor = "لون المادة",
-    chooseIcon = "أيقونة المادة",
-    save = "حفظ",
-    cancel = "إلغاء",
-    delete = "حذف",
-    rename = "إعادة تسمية",
-    replaceFile = "استبدال الملف",
-    moveUp = "تحريك لأعلى",
-    moveDown = "تحريك لأسفل",
-    confirmDeleteSubject = "هل تريد حذف هذه المادة وجميع ملفاتها المحلية وتحليلاتها؟",
-    selectTargetSubject = "اختر المادة لإضافة ملفات PDF إليها",
-    pdfViewer = "عارض PDF",
-    studyStudio = "طرق الدراسة",
-    aiTutor = "المدرّس الذكي",
-    knowledgeBase = "قاعدة المعرفة",
-    filesAndChapters = "الملفات والفصول",
-    allFilesUnified = "جميع الملفات (مصدر موحّد)",
-    singleFileScope = "الملف المحدد فقط",
-    showSplitView = "تقسيم الشاشة",
-    hidePdfPane = "إخفاء PDF",
-    processingPdfs = "جاري معالجة ملفات PDF...",
-    noPdfsYet = "لم يتم رفع ملفات PDF لهذه المادة بعد",
-    noPdfsHint = "ارفع ملفاً واحداً أو عدة ملفات PDF معاً لبناء قاعدة المعرفة والبدء بالدراسة الذكية.",
-    pageIndicator = { curr, total -> "صفحة $curr من $total" },
-    diagramDetectedBadge = "مخطط / صورة علمية",
-    ocrAppliedBadge = "تم التحليل البصري OCR",
-    runVisionOcr = "تحليل بصري OCR للصفحة",
-    extractedTextDrawer = "النص المستخرج وتحديد جزء للشرح",
-    askTutorAboutPage = "اشرح هذه الصفحة",
-    askTutorAboutSelection = "اسأل المدرّس عن المحدد",
-    pasteOrSelectSnippetHint = "حدد أو عدّل النص من هذه الصفحة لطلب شرحه مباشرة...",
-    explainSelection = "اشرح الجزء المحدد",
-    corruptedPdfError = "الملف تالف أو غير صالح كملف PDF.",
-    passwordProtectedPdfError = "الملف محمي بكلمة مرور ولا يمكن فتحه حالياً.",
-    ingestStageCopying = "نسخ الملف محلياً...",
-    ingestStageValidating = "التحقق من سلامة PDF...",
-    ingestStageExtracting = "استخراج النصوص والعناوين والمخططات...",
-    ingestStageOcr = "تشغيل OCR البصري للصفحات المصورة...",
-    ingestStageChunking = "تقسيم المحتوى وبناء فهرس RAG...",
-    ingestStageComplete = "اكتملت المعالجة بنجاح",
-    buildKnowledgeBase = "تحليل وبناء قاعدة المعرفة",
-    rebuildKnowledgeBase = "تحديث قاعدة المعرفة",
-    knowledgeBaseEmptyHint = "اضغط على «تحليل وبناء قاعدة المعرفة» لاستخراج الوحدات والمفاهيم والعلاقات بين الملفات والمتناقضات والمصطلحات العلمية.",
-    unitsAndChapters = "الوحدات والفصول المرتبة",
-    keyConcepts = "المفاهيم والتعريفات الرئيسية",
-    crossFileRelations = "العلاقات والروابط بين الملفات",
-    duplicatesAndConflicts = "المعلومات المتكررة والمتعارضة",
-    scientificGlossary = "المصطلحات العلمية المهمة",
-    jumpToPage = { file, page -> "$file • ص $page" },
-    modeExplain = "شرح المادة",
-    modeWhiteboard = "الأستاذ على اللوح",
-    modeExplain3D = "شرح ثلاثي الأبعاد 3D",
-    modeSummary = "الملخص الذكي",
-    modeSimplified = "شرح مبسط",
-    modeDetailed = "الدراسة التفصيلية",
-    modeQa = "الأسئلة والأجوبة",
-    modeQuiz = "الاختبارات",
-    modeFlashcards = "البطاقات التعليمية",
-    modeComparison = "المقارنة",
-    modeExamReview = "المراجعة قبل الامتحان",
-    whiteboardFocusHint = "اشرح المادة كاملة (اتركه فارغاً) أو اكتب جزئية محددة (مثال: جهد الفعل)",
-    whiteboardStartLecture = "ابدأ الشرح على اللوح",
-    whiteboardPlayVoice = "تشغيل صوت الأستاذ",
-    whiteboardPauseVoice = "إيقاف مؤقت",
-    whiteboardReplayBoard = "إعادة الشرح",
-    whiteboardBoardStep = { cur, tot -> "لوح $cur من $tot" },
-    whiteboardProfessorLecturing = "الأستاذ يشرح ويكتب على اللوح...",
-    whiteboardProfessorWaiting = "بانتظار تفاعلك مع الأستاذ",
-    whiteboardShowAllText = "إظهار اللوح كاملاً",
-    whiteboardLiveAdditionsTitle = "إضافات وتوضيحات الأستاذ المباشرة",
-    whiteboardCheckpointTitle = "سؤال الأستاذ لك",
-    whiteboardShowHint = "تلميح الأستاذ",
-    whiteboardAnswerTab = "أجب على الأستاذ",
-    whiteboardAskTab = "اسأل الأستاذ عن اللوح",
-    whiteboardAnswerInputHint = "اكتب إجابتك أو اضغط على الميكروفون للتحدث...",
-    whiteboardAskInputHint = "اسأل الأستاذ عن أي نقطة على اللوح...",
-    whiteboardMicListening = "الأستاذ يستمع إليك الآن... تحدث بوضوح",
-    whiteboardMicPermissionDenied = "تم رفض إذن الميكروفون — يمكنك الكتابة للأستاذ مباشرة.",
-    whiteboardProfessorThinking = "الأستاذ يراجع إجابتك ويكتب الرد على اللوح...",
-    whiteboardVerdictCorrect = "إجابة ممتازة",
-    whiteboardVerdictPartial = "قريب جداً — توضيح إضافي",
-    whiteboardVerdictCorrection = "لنصحّح الفكرة معاً",
-    whiteboardVerdictAnswered = "إجابة الأستاذ",
-    whiteboardContinueNextBoard = "متابعة للوح التالي",
-    whiteboardFollowUpLabel = "سؤال متابعة من الأستاذ:",
-    whiteboardLectureTakeaway = "الخلاصة النهائية من الأستاذ",
-    whiteboardDiagramTitle = "مخطط تفاعلي على اللوح",
-    generateNow = "توليد عبر Gemini AI",
-    regenerate = "إعادة الشرح عبر Gemini",
-    savedOfflineBadge = "محفوظ للعمل دون اتصال",
-    generatingWithAi = "جيميناي (Gemini AI) يقرأ ملفات PDF ويشرح المادة الآن...",
-    geminiEngineBadge = "مدعوم بـ Google Gemini AI",
-    comparisonFocusHint = "موضوع المقارنة (اختياري، مثال: الانقسام المتساوي والمنصف)",
-    explain3DFocusHint = "موضوع الشرح ثلاثي الأبعاد (اختياري، مثال: جهد الفعل أو الخلية العصبية)",
-    explain3DDragHint = "اسحب للتدوير 360° • اضغط على أي جزء لشرحه",
-    explain3DStepLabel = { cur, tot -> "الخطوة $cur من $tot" },
-    explain3DComponentsLabel = "مكوّنات النموذج ثلاثي الأبعاد",
-    explain3DAutoRotate = "دوران تلقائي",
-    explain3DResetView = "إعادة الضبط",
-    explain3DPrevStep = "السابق",
-    explain3DNextStep = "التالي",
-    generateQuiz = "إنشاء اختبار تفاعلي",
-    quizQuestionCount = "عدد الأسئلة",
-    submitQuiz = "تصحيح الاختبار",
-    quizScoreTitle = { score, total, pct -> "النتيجة: $score من $total ($pct%)" },
-    quizCorrect = "إجابة صحيحة",
-    quizIncorrect = "إجابة غير صحيحة",
-    quizShortAnswerHint = "اكتب إجابتك المختصرة هنا...",
-    quizModelAnswer = "الإجابة النموذجية والشرح:",
-    quizHistory = "سجل الاختبارات السابقة",
-    retakeQuiz = "اختبار جديد",
-    generateFlashcards = "توليد بطاقات تعليمية",
-    tapToFlip = "اضغط لقلب البطاقة",
-    markMastered = "أحفظها جيداً",
-    needsReview = "تحتاج مراجعة",
-    masteredCount = { m, t -> "تم إتقان $m من $t بطاقة" },
-    cardProgress = { idx, total -> "بطاقة $idx من $total" },
-    tutorWelcome = "أنا مدرّسك الذكي لهذه المادة. اسألني أي سؤال وسأجيبك اعتماداً على ملفاتك مع ذكر اسم الملف ورقم الصفحة بدقة.",
-    tutorInputHint = "اسأل المدرّس عن أي مفهوم أو ملف أو صفحة...",
-    send = "إرسال",
-    clearSnippet = "إزالة النص المحدد",
-    selectedSnippetLabel = "نص محدد من الصفحة:",
-    quickPromptSimplify = "اشرح بأسلوب مبسط",
-    quickPromptExample = "أعطني مثالاً عملياً",
-    quickPromptCompare = "قارن بين أهم مفهومين",
-    quickPromptKeyPoints = "أهم نقاط الامتحان",
-    citationsLabel = "المراجع (اضغط للانتقال للصفحة):",
-    toggleTheme = "تبديل المظهر",
-    toggleLanguage = "EN / عربي",
-    retry = "إعادة المحاولة",
-    aiEngineTitle = "محرك الذكاء الاصطناعي والمزودين",
-    aiUsageSummaryTitle = "إحصائيات الاستهلاك المباشرة",
-    aiSwitchModelTitle = "اختر المزود والنموذج للعمل عليه",
-    aiTotalTokensLabel = "إجمالي التوكنز",
-    aiTotalRequestsLabel = "عدد الطلبات",
-    aiInputTokensLabel = "المدخلات (Input)",
-    aiOutputTokensLabel = "المخرجات (Output)",
-    aiLastRequestLabel = "آخر عملية ناجحة",
-    aiNoUsageYet = "لم يتم تسجيل طلبات ذكاء اصطناعي بعد في هذه الجلسة.",
-    aiFreeTierBadge = "مجاني",
-    aiBlazeTierBadge = "مفتاح API",
-    aiActiveBadge = "نشط الآن",
-    aiResetUsage = "تصفير العداد",
-    aiUsageFooterNote = "تُحتسب بيانات الاستخدام تلقائياً من استجابات Gemini.",
-    aiModelUsageLine = { reqs, toks -> "$reqs طلب • $toks توكن" },
-    aiCacheHitsLabel = "من الكاش (0 طلب)",
-    aiMetadataUnavailable = "غير متاح (usageMetadata غائب)",
-    aiOperationLogsTitle = "سجل العمليات الفعلي (Per-Operation Logs)",
-    aiNoOperationLogsYet = "لا توجد عمليات مسجّلة بعد.",
-    aiCachedBadge = "من الكاش",
-    aiReusedBadge = "إعادة استخدام",
-    aiRetriedBadge = "إعادة محاولة",
-    done = "تم",
-    navHome = "الرئيسية",
-    navSolver = "حل المسائل",
-    navMaterials = "موادي",
-    navTools = "أدوات الدراسة",
-    navSettings = "الإعدادات",
-    uploadMaterials = "رفع ملفات (PDF, Word, PPT, صور)",
-    solverTitle = "حل المسائل بالذكاء الاصطناعي",
-    solverSubtitle = "صوّر مسألة بخط اليد أو مطبوعة، أو اكتبها لنشرح لك الحل خطوة بخطوة مع القوانين والرسم.",
-    solverTakePhoto = "تصوير بالكاميرا",
-    solverPickGallery = "اختيار صورة",
-    solverProblemHint = "اكتب أو الصق المسألة هنا (رياضيات، فيزياء، كيمياء، أحياء...)",
-    solverSolveButton = "حل المسألة خطوة بخطوة",
-    solverSolving = "جاري تحليل المسألة وشرح خطوات الحل...",
-    solverRecognizedLabel = "المسألة المستخرجة",
-    solverFormulaLabel = "القانون / المفهوم الأساسي",
-    solverStepsLabel = "خطوات الحل المفصّلة",
-    solverFinalAnswerLabel = "الإجابة النهائية",
-    solverAltMethodLabel = "طريقة بديلة / تحقق سريع",
-    solverFollowUpHint = "اسأل سؤال متابعة حول أي خطوة في الحل...",
-    solverHistoryTitle = "المسائل المحلولة سابقاً",
-    solverNoHistory = "لم تحل أي مسألة بعد. جرّب تصوير أو كتابة أول مسألة!",
-    solverCameraDenied = "تم رفض إذن الكاميرا — يمكنك اختيار صورة من المعرض أو كتابة المسألة مباشرة.",
-    solverClearPhoto = "إزالة الصورة",
-    solverNewProblem = "مسألة جديدة",
-    toolsTitle = "مختبر وأدوات الدراسة",
-    toolsTabExam = "الامتحان الموقوت",
-    toolsTabFlashcards = "التكرار المتباعد",
-    toolsTabAnalytics = "نقاط الضعف",
-    examSelectSubject = "اختر المادة للامتحان",
-    examStartTimed = "بدء الامتحان الآن",
-    examDifficultyLabel = "مستوى الصعوبة",
-    examTimerLabel = "مدة الامتحان",
-    examUntimed = "مفتوح",
-    examMinutesLabel = { m -> "$m د" },
-    examFeedbackLabel = "طريقة التصحيح",
-    examFeedbackImmediate = "تصحيح فوري",
-    examFeedbackEnd = "في النهاية",
-    examTimeRemaining = "الوقت المتبقي",
-    examTimeUp = "انتهى الوقت — تم تسليم الامتحان تلقائياً",
-    examWeakTopicsFound = "نقاط الضعف المكتشفة (أقل من 70%)",
-    examPracticeWeakTopics = "تدريب مركّز على نقاط الضعف",
-    examGenerateRevisionPlan = "إنشاء خطة مراجعة ذكية",
-    examRevisionPlanTitle = "خطة المراجعة الشخصية بالذكاء الاصطناعي",
-    examMatchInstruction = "اختر المقابل الصحيح لكل عنصر:",
-    examFillBlankHint = "اكتب الكلمة أو المصطلح الناقص...",
-    sm2DueToday = { n -> "$n بطاقة مستحقة اليوم" },
-    sm2AllCaughtUp = "رائع! أكملت جميع البطاقات المستحقة حالياً.",
-    sm2Again = "مرة أخرى",
-    sm2Hard = "صعب",
-    sm2Good = "جيد",
-    sm2Easy = "سهل",
-    sm2NextReviewDays = { d -> if (d <= 0) "اليوم" else if (d == 1) "غداً" else "بعد $d أيام" },
-    analyticsNoData = "أكمل أول اختبار موقوت ليتم تحليل نقاط قوتك وضعفك تلقائياً.",
-    analyticsWeakBadge = "تحتاج تقوية",
-    analyticsMasteredBadge = "متقَن",
-    analyticsWeakPulseTitle = "مواضيع تحتاج مراجعة سريعة",
-    tutorStyleLabel = "أسلوب الشرح",
-    settingsTitle = "الإعدادات والملف الشخصي",
-    settingsAccountSection = "الحساب والمزامنة السحابية (اختياري)",
-    settingsAiSection = "محرك الذكاء الاصطناعي ومفتاح Gemini",
-    settingsAppearanceSection = "المظهر واللغة",
-    settingsGuestStatus = "الوضع المحلي (يعمل بالكامل دون تسجيل دخول)",
-    settingsSignedInStatus = { email -> "متصل عبر Google: $email" },
-    settingsManageAccount = "إدارة حساب Google",
-    settingsManageGemini = "إعداد نموذج Gemini ومفتاح API",
-    homeQuickSnapSolve = "صوّر وحل مسألة",
-    homeQuickSmartboard = "الأستاذ على اللوح",
-    homeQuickExamLab = "امتحان موقوت",
-    homeContinueLearning = "متابعة الدراسة"
-)
+private val ArabicStrings: StudyStrings = object : StudyStrings {
+    override val appTitle = "KNOWRA"
+    override val appSubtitle = "منصة الدراسة الذكية"
+    override val signInTitle = "مرحباً بك في KNOWRA"
+    override val signInSubtitle = "حوّل محاضراتك وملفات PDF إلى بيئة تعليمية متكاملة مع مدرّس ذكي وملخصات واختبارات وبطاقات محفوظة دائماً."
+    override val signInWithGoogle = "تسجيل الدخول عبر Google"
+    override val signOut = "تسجيل الخروج"
+    override val offlineBanner = "وضع عدم الاتصال — يمكنك استعراض ملفاتك والملخصات المحفوظة؛ تتطلب وظائف الذكاء الاصطناعي اتصالاً بالإنترنت."
+    override val onlineRequiredForAi = "تتطلب هذه الوظيفة اتصالاً بالإنترنت للتواصل مع الذكاء الاصطناعي."
+    override val dashboard = "لوحة التحكم"
+    override val subjects = "المواد الدراسية"
+    override val recentActivity = "آخر نشاط دراسي"
+    override val recentlyStudied = "آخر المواد التي تمت دراستها"
+    override val overallProgress = "نسبة الإنجاز الكلية"
+    override val addSubject = "إضافة مادة جديدة"
+    override val addPdfsToSubject = "رفع ملفات PDF لمادة"
+    override val uploadPdfs = "رفع ملفات PDF"
+    override val searchSubjects = "ابحث في المواد الدراسية..."
+    override val noSubjectsTitle = "ابدأ رحلتك الدراسية الذكية"
+    override val noSubjectsHint = "أنشئ مادتك الأولى وارفع ملفات المحاضرات PDF لتحويلها إلى شرح وملخصات واختبارات تفاعلية."
+    override val noActivityYet = "لا يوجد نشاط دراسي بعد. ارفع ملف PDF أو ابدأ جلسة دراسة."
+    override val filesCount: (Int) -> String = { n -> "$n ملفات" }
+    override val pagesCount: (Int) -> String = { n -> "$n صفحة" }
+    override val progressLabel: (Int) -> String = { p -> "$p% إنجاز" }
+    override val lastReadLabel: (String, Int) -> String = { file, page -> "آخر قراءة: $file • ص $page" }
+    override val createSubjectTitle = "إنشاء مادة دراسية جديدة"
+    override val editSubjectTitle = "تعديل المادة الدراسية"
+    override val subjectNameLabel = "اسم المادة (مثال: الكيمياء الحيوية)"
+    override val subjectDescLabel = "وصف مختصر أو الفصل الدراسي (اختياري)"
+    override val chooseColor = "لون المادة"
+    override val chooseIcon = "أيقونة المادة"
+    override val save = "حفظ"
+    override val cancel = "إلغاء"
+    override val delete = "حذف"
+    override val rename = "إعادة تسمية"
+    override val replaceFile = "استبدال الملف"
+    override val moveUp = "تحريك لأعلى"
+    override val moveDown = "تحريك لأسفل"
+    override val confirmDeleteSubject = "هل تريد حذف هذه المادة وجميع ملفاتها المحلية وتحليلاتها؟"
+    override val selectTargetSubject = "اختر المادة لإضافة ملفات PDF إليها"
+    override val pdfViewer = "عارض PDF"
+    override val studyStudio = "طرق الدراسة"
+    override val aiTutor = "المدرّس الذكي"
+    override val knowledgeBase = "قاعدة المعرفة"
+    override val filesAndChapters = "الملفات والفصول"
+    override val allFilesUnified = "جميع الملفات (مصدر موحّد)"
+    override val singleFileScope = "الملف المحدد فقط"
+    override val showSplitView = "تقسيم الشاشة"
+    override val hidePdfPane = "إخفاء PDF"
+    override val processingPdfs = "جاري معالجة ملفات PDF..."
+    override val noPdfsYet = "لم يتم رفع ملفات PDF لهذه المادة بعد"
+    override val noPdfsHint = "ارفع ملفاً واحداً أو عدة ملفات PDF معاً لبناء قاعدة المعرفة والبدء بالدراسة الذكية."
+    override val pageIndicator: (Int, Int) -> String = { curr, total -> "صفحة $curr من $total" }
+    override val diagramDetectedBadge = "مخطط / صورة علمية"
+    override val ocrAppliedBadge = "تم التحليل البصري OCR"
+    override val runVisionOcr = "تحليل بصري OCR للصفحة"
+    override val extractedTextDrawer = "النص المستخرج وتحديد جزء للشرح"
+    override val askTutorAboutPage = "اشرح هذه الصفحة"
+    override val askTutorAboutSelection = "اسأل المدرّس عن المحدد"
+    override val pasteOrSelectSnippetHint = "حدد أو عدّل النص من هذه الصفحة لطلب شرحه مباشرة..."
+    override val explainSelection = "اشرح الجزء المحدد"
+    override val corruptedPdfError = "الملف تالف أو غير صالح كملف PDF."
+    override val passwordProtectedPdfError = "الملف محمي بكلمة مرور ولا يمكن فتحه حالياً."
+    override val ingestStageCopying = "نسخ الملف محلياً..."
+    override val ingestStageValidating = "التحقق من سلامة PDF..."
+    override val ingestStageExtracting = "استخراج النصوص والعناوين والمخططات..."
+    override val ingestStageOcr = "تشغيل OCR البصري للصفحات المصورة..."
+    override val ingestStageChunking = "تقسيم المحتوى وبناء فهرس RAG..."
+    override val ingestStageComplete = "اكتملت المعالجة بنجاح"
+    override val buildKnowledgeBase = "تحليل وبناء قاعدة المعرفة"
+    override val rebuildKnowledgeBase = "تحديث قاعدة المعرفة"
+    override val knowledgeBaseEmptyHint = "اضغط على «تحليل وبناء قاعدة المعرفة» لاستخراج الوحدات والمفاهيم والعلاقات بين الملفات والمتناقضات والمصطلحات العلمية."
+    override val unitsAndChapters = "الوحدات والفصول المرتبة"
+    override val keyConcepts = "المفاهيم والتعريفات الرئيسية"
+    override val crossFileRelations = "العلاقات والروابط بين الملفات"
+    override val duplicatesAndConflicts = "المعلومات المتكررة والمتعارضة"
+    override val scientificGlossary = "المصطلحات العلمية المهمة"
+    override val jumpToPage: (String, Int) -> String = { file, page -> "$file • ص $page" }
+    override val modeExplain = "شرح المادة"
+    override val modeWhiteboard = "الأستاذ على اللوح"
+    override val modeExplain3D = "شرح ثلاثي الأبعاد 3D"
+    override val modeSummary = "الملخص الذكي"
+    override val modeSimplified = "شرح مبسط"
+    override val modeDetailed = "الدراسة التفصيلية"
+    override val modeQa = "الأسئلة والأجوبة"
+    override val modeQuiz = "الاختبارات"
+    override val modeFlashcards = "البطاقات التعليمية"
+    override val modeComparison = "المقارنة"
+    override val modeExamReview = "المراجعة قبل الامتحان"
+    override val whiteboardFocusHint = "اشرح المادة كاملة (اتركه فارغاً) أو اكتب جزئية محددة (مثال: جهد الفعل)"
+    override val whiteboardStartLecture = "ابدأ الشرح على اللوح"
+    override val whiteboardPlayVoice = "تشغيل صوت الأستاذ"
+    override val whiteboardPauseVoice = "إيقاف مؤقت"
+    override val whiteboardReplayBoard = "إعادة الشرح"
+    override val whiteboardBoardStep: (Int, Int) -> String = { cur, tot -> "لوح $cur من $tot" }
+    override val whiteboardProfessorLecturing = "الأستاذ يشرح ويكتب على اللوح..."
+    override val whiteboardProfessorWaiting = "بانتظار تفاعلك مع الأستاذ"
+    override val whiteboardShowAllText = "إظهار اللوح كاملاً"
+    override val whiteboardLiveAdditionsTitle = "إضافات وتوضيحات الأستاذ المباشرة"
+    override val whiteboardCheckpointTitle = "سؤال الأستاذ لك"
+    override val whiteboardShowHint = "تلميح الأستاذ"
+    override val whiteboardAnswerTab = "أجب على الأستاذ"
+    override val whiteboardAskTab = "اسأل الأستاذ عن اللوح"
+    override val whiteboardAnswerInputHint = "اكتب إجابتك أو اضغط على الميكروفون للتحدث..."
+    override val whiteboardAskInputHint = "اسأل الأستاذ عن أي نقطة على اللوح..."
+    override val whiteboardMicListening = "الأستاذ يستمع إليك الآن... تحدث بوضوح"
+    override val whiteboardMicPermissionDenied = "تم رفض إذن الميكروفون — يمكنك الكتابة للأستاذ مباشرة."
+    override val whiteboardProfessorThinking = "الأستاذ يراجع إجابتك ويكتب الرد على اللوح..."
+    override val whiteboardVerdictCorrect = "إجابة ممتازة"
+    override val whiteboardVerdictPartial = "قريب جداً — توضيح إضافي"
+    override val whiteboardVerdictCorrection = "لنصحّح الفكرة معاً"
+    override val whiteboardVerdictAnswered = "إجابة الأستاذ"
+    override val whiteboardContinueNextBoard = "متابعة للوح التالي"
+    override val whiteboardFollowUpLabel = "سؤال متابعة من الأستاذ:"
+    override val whiteboardLectureTakeaway = "الخلاصة النهائية من الأستاذ"
+    override val whiteboardDiagramTitle = "مخطط تفاعلي على اللوح"
+    override val generateNow = "توليد عبر Gemini AI"
+    override val regenerate = "إعادة الشرح عبر Gemini"
+    override val savedOfflineBadge = "محفوظ للعمل دون اتصال"
+    override val generatingWithAi = "جيميناي (Gemini AI) يقرأ ملفات PDF ويشرح المادة الآن..."
+    override val geminiEngineBadge = "مدعوم بـ Google Gemini AI"
+    override val comparisonFocusHint = "موضوع المقارنة (اختياري، مثال: الانقسام المتساوي والمنصف)"
+    override val explain3DFocusHint = "موضوع الشرح ثلاثي الأبعاد (اختياري، مثال: جهد الفعل أو الخلية العصبية)"
+    override val explain3DDragHint = "اسحب للتدوير 360° • اضغط على أي جزء لشرحه"
+    override val explain3DStepLabel: (Int, Int) -> String = { cur, tot -> "الخطوة $cur من $tot" }
+    override val explain3DComponentsLabel = "مكوّنات النموذج ثلاثي الأبعاد"
+    override val explain3DAutoRotate = "دوران تلقائي"
+    override val explain3DResetView = "إعادة الضبط"
+    override val explain3DPrevStep = "السابق"
+    override val explain3DNextStep = "التالي"
+    override val generateQuiz = "إنشاء اختبار تفاعلي"
+    override val quizQuestionCount = "عدد الأسئلة"
+    override val submitQuiz = "تصحيح الاختبار"
+    override val quizScoreTitle: (Int, Int, Int) -> String = { score, total, pct -> "النتيجة: $score من $total ($pct%)" }
+    override val quizCorrect = "إجابة صحيحة"
+    override val quizIncorrect = "إجابة غير صحيحة"
+    override val quizShortAnswerHint = "اكتب إجابتك المختصرة هنا..."
+    override val quizModelAnswer = "الإجابة النموذجية والشرح:"
+    override val quizHistory = "سجل الاختبارات السابقة"
+    override val retakeQuiz = "اختبار جديد"
+    override val generateFlashcards = "توليد بطاقات تعليمية"
+    override val tapToFlip = "اضغط لقلب البطاقة"
+    override val markMastered = "أحفظها جيداً"
+    override val needsReview = "تحتاج مراجعة"
+    override val masteredCount: (Int, Int) -> String = { m, t -> "تم إتقان $m من $t بطاقة" }
+    override val cardProgress: (Int, Int) -> String = { idx, total -> "بطاقة $idx من $total" }
+    override val tutorWelcome = "أنا مدرّسك الذكي لهذه المادة. اسألني أي سؤال وسأجيبك اعتماداً على ملفاتك مع ذكر اسم الملف ورقم الصفحة بدقة."
+    override val tutorInputHint = "اسأل المدرّس عن أي مفهوم أو ملف أو صفحة..."
+    override val send = "إرسال"
+    override val clearSnippet = "إزالة النص المحدد"
+    override val selectedSnippetLabel = "نص محدد من الصفحة:"
+    override val quickPromptSimplify = "اشرح بأسلوب مبسط"
+    override val quickPromptExample = "أعطني مثالاً عملياً"
+    override val quickPromptCompare = "قارن بين أهم مفهومين"
+    override val quickPromptKeyPoints = "أهم نقاط الامتحان"
+    override val citationsLabel = "المراجع (اضغط للانتقال للصفحة):"
+    override val toggleTheme = "تبديل المظهر"
+    override val toggleLanguage = "EN / عربي"
+    override val retry = "إعادة المحاولة"
+    override val aiEngineTitle = "محرك الذكاء الاصطناعي والمزودين"
+    override val aiUsageSummaryTitle = "إحصائيات الاستهلاك المباشرة"
+    override val aiSwitchModelTitle = "اختر المزود والنموذج للعمل عليه"
+    override val aiTotalTokensLabel = "إجمالي التوكنز"
+    override val aiTotalRequestsLabel = "عدد الطلبات"
+    override val aiInputTokensLabel = "المدخلات (Input)"
+    override val aiOutputTokensLabel = "المخرجات (Output)"
+    override val aiLastRequestLabel = "آخر عملية ناجحة"
+    override val aiNoUsageYet = "لم يتم تسجيل طلبات ذكاء اصطناعي بعد في هذه الجلسة."
+    override val aiFreeTierBadge = "مجاني"
+    override val aiBlazeTierBadge = "مفتاح API"
+    override val aiActiveBadge = "نشط الآن"
+    override val aiResetUsage = "تصفير العداد"
+    override val aiUsageFooterNote = "تُحتسب بيانات الاستخدام تلقائياً من استجابات Gemini."
+    override val aiModelUsageLine: (Long, String) -> String = { reqs, toks -> "$reqs طلب • $toks توكن" }
+    override val aiCacheHitsLabel = "من الكاش (0 طلب)"
+    override val aiMetadataUnavailable = "غير متاح (usageMetadata غائب)"
+    override val aiOperationLogsTitle = "سجل العمليات الفعلي (Per-Operation Logs)"
+    override val aiNoOperationLogsYet = "لا توجد عمليات مسجّلة بعد."
+    override val aiCachedBadge = "من الكاش"
+    override val aiReusedBadge = "إعادة استخدام"
+    override val aiRetriedBadge = "إعادة محاولة"
+    override val done = "تم"
+    override val navHome = "الرئيسية"
+    override val navSolver = "حل المسائل"
+    override val navMaterials = "موادي"
+    override val navTools = "أدوات الدراسة"
+    override val navSettings = "الإعدادات"
+    override val uploadMaterials = "رفع ملفات (PDF, Word, PPT, صور)"
+    override val solverTitle = "حل المسائل بالذكاء الاصطناعي"
+    override val solverSubtitle = "صوّر مسألة بخط اليد أو مطبوعة، أو اكتبها لنشرح لك الحل خطوة بخطوة مع القوانين والرسم."
+    override val solverTakePhoto = "تصوير بالكاميرا"
+    override val solverPickGallery = "اختيار صورة"
+    override val solverProblemHint = "اكتب أو الصق المسألة هنا (رياضيات، فيزياء، كيمياء، أحياء...)"
+    override val solverSolveButton = "حل المسألة خطوة بخطوة"
+    override val solverSolving = "جاري تحليل المسألة وشرح خطوات الحل..."
+    override val solverRecognizedLabel = "المسألة المستخرجة"
+    override val solverFormulaLabel = "القانون / المفهوم الأساسي"
+    override val solverStepsLabel = "خطوات الحل المفصّلة"
+    override val solverFinalAnswerLabel = "الإجابة النهائية"
+    override val solverAltMethodLabel = "طريقة بديلة / تحقق سريع"
+    override val solverFollowUpHint = "اسأل سؤال متابعة حول أي خطوة في الحل..."
+    override val solverHistoryTitle = "المسائل المحلولة سابقاً"
+    override val solverNoHistory = "لم تحل أي مسألة بعد. جرّب تصوير أو كتابة أول مسألة!"
+    override val solverCameraDenied = "تم رفض إذن الكاميرا — يمكنك اختيار صورة من المعرض أو كتابة المسألة مباشرة."
+    override val solverClearPhoto = "إزالة الصورة"
+    override val solverNewProblem = "مسألة جديدة"
+    override val toolsTitle = "مختبر وأدوات الدراسة"
+    override val toolsTabExam = "الامتحان الموقوت"
+    override val toolsTabFlashcards = "التكرار المتباعد"
+    override val toolsTabAnalytics = "نقاط الضعف"
+    override val examSelectSubject = "اختر المادة للامتحان"
+    override val examStartTimed = "بدء الامتحان الآن"
+    override val examDifficultyLabel = "مستوى الصعوبة"
+    override val examTimerLabel = "مدة الامتحان"
+    override val examUntimed = "مفتوح"
+    override val examMinutesLabel: (Int) -> String = { m -> "$m د" }
+    override val examFeedbackLabel = "طريقة التصحيح"
+    override val examFeedbackImmediate = "تصحيح فوري"
+    override val examFeedbackEnd = "في النهاية"
+    override val examTimeRemaining = "الوقت المتبقي"
+    override val examTimeUp = "انتهى الوقت — تم تسليم الامتحان تلقائياً"
+    override val examWeakTopicsFound = "نقاط الضعف المكتشفة (أقل من 70%)"
+    override val examPracticeWeakTopics = "تدريب مركّز على نقاط الضعف"
+    override val examGenerateRevisionPlan = "إنشاء خطة مراجعة ذكية"
+    override val examRevisionPlanTitle = "خطة المراجعة الشخصية بالذكاء الاصطناعي"
+    override val examMatchInstruction = "اختر المقابل الصحيح لكل عنصر:"
+    override val examFillBlankHint = "اكتب الكلمة أو المصطلح الناقص..."
+    override val sm2DueToday: (Int) -> String = { n -> "$n بطاقة مستحقة اليوم" }
+    override val sm2AllCaughtUp = "رائع! أكملت جميع البطاقات المستحقة حالياً."
+    override val sm2Again = "مرة أخرى"
+    override val sm2Hard = "صعب"
+    override val sm2Good = "جيد"
+    override val sm2Easy = "سهل"
+    override val sm2NextReviewDays: (Int) -> String = { d -> if (d <= 0) "اليوم" else if (d == 1) "غداً" else "بعد $d أيام" }
+    override val analyticsNoData = "أكمل أول اختبار موقوت ليتم تحليل نقاط قوتك وضعفك تلقائياً."
+    override val analyticsWeakBadge = "تحتاج تقوية"
+    override val analyticsMasteredBadge = "متقَن"
+    override val analyticsWeakPulseTitle = "مواضيع تحتاج مراجعة سريعة"
+    override val tutorStyleLabel = "أسلوب الشرح"
+    override val settingsTitle = "الإعدادات والملف الشخصي"
+    override val settingsAccountSection = "الحساب والمزامنة السحابية (اختياري)"
+    override val settingsAiSection = "محرك الذكاء الاصطناعي ومفتاح Gemini"
+    override val settingsAppearanceSection = "المظهر واللغة"
+    override val settingsGuestStatus = "الوضع المحلي (يعمل بالكامل دون تسجيل دخول)"
+    override val settingsSignedInStatus: (String) -> String = { email -> "متصل عبر Google: $email" }
+    override val settingsManageAccount = "إدارة حساب Google"
+    override val settingsManageGemini = "إعداد نموذج Gemini ومفتاح API"
+    override val homeQuickSnapSolve = "صوّر وحل مسألة"
+    override val homeQuickSmartboard = "الأستاذ على اللوح"
+    override val homeQuickExamLab = "امتحان موقوت"
+    override val homeContinueLearning = "متابعة الدراسة"
+}
 
-private val EnglishStrings = StudyStrings(
-    appTitle = "KNOWRA",
-    appSubtitle = "Smart Study Platform",
-    signInTitle = "Welcome to KNOWRA",
-    signInSubtitle = "Transform your PDF lectures into an interactive study workspace with cited AI tutoring, summaries, quizzes, and flashcards synced permanently.",
-    signInWithGoogle = "Sign in with Google",
-    signOut = "Sign Out",
-    offlineBanner = "Offline mode — browse your PDFs and saved study guides; AI generation requires an internet connection.",
-    onlineRequiredForAi = "An internet connection is required for AI features.",
-    dashboard = "Dashboard",
-    subjects = "Study Subjects",
-    recentActivity = "Recent Activity",
-    recentlyStudied = "Recently Studied",
-    overallProgress = "Overall Mastery",
-    addSubject = "New Subject",
-    addPdfsToSubject = "Add PDFs to Subject",
-    uploadPdfs = "Upload PDFs",
-    searchSubjects = "Search subjects...",
-    noSubjectsTitle = "Build Your Smart Library",
-    noSubjectsHint = "Create your first subject and upload PDF lectures to unlock structured explanations, quizzes, flashcards, and a cited AI tutor.",
-    noActivityYet = "No study activity yet. Upload a PDF or start a study session.",
-    filesCount = { n -> "$n files" },
-    pagesCount = { n -> "$n pages" },
-    progressLabel = { p -> "$p% complete" },
-    lastReadLabel = { file, page -> "Last read: $file • p. $page" },
-    createSubjectTitle = "Create New Subject",
-    editSubjectTitle = "Edit Subject",
-    subjectNameLabel = "Subject name (e.g., Medical Physics)",
-    subjectDescLabel = "Short description or semester (optional)",
-    chooseColor = "Accent Color",
-    chooseIcon = "Subject Icon",
-    save = "Save",
-    cancel = "Cancel",
-    delete = "Delete",
-    rename = "Rename",
-    replaceFile = "Replace File",
-    moveUp = "Move Up",
-    moveDown = "Move Down",
-    confirmDeleteSubject = "Delete this subject along with its local PDF files and saved study guides?",
-    selectTargetSubject = "Select a subject to add PDF files",
-    pdfViewer = "PDF Viewer",
-    studyStudio = "Study Modes",
-    aiTutor = "AI Tutor",
-    knowledgeBase = "Knowledge Base",
-    filesAndChapters = "Files & Chapters",
-    allFilesUnified = "All Files (Unified Source)",
-    singleFileScope = "Current File Only",
-    showSplitView = "Split Screen",
-    hidePdfPane = "Hide PDF",
-    processingPdfs = "Processing PDF files...",
-    noPdfsYet = "No PDFs uploaded for this subject yet",
-    noPdfsHint = "Upload one or multiple PDFs at once to build your unified knowledge base.",
-    pageIndicator = { curr, total -> "Page $curr of $total" },
-    diagramDetectedBadge = "Diagram / Figure",
-    ocrAppliedBadge = "Vision OCR Applied",
-    runVisionOcr = "Run Vision OCR on Page",
-    extractedTextDrawer = "Extracted Text & Snippet Selection",
-    askTutorAboutPage = "Explain This Page",
-    askTutorAboutSelection = "Ask Tutor About Selection",
-    pasteOrSelectSnippetHint = "Select or refine text from this page to ask the tutor...",
-    explainSelection = "Explain Selected Text",
-    corruptedPdfError = "The PDF file appears corrupted or invalid.",
-    passwordProtectedPdfError = "This PDF is password-protected and cannot be opened.",
-    ingestStageCopying = "Copying PDF locally...",
-    ingestStageValidating = "Validating PDF structure...",
-    ingestStageExtracting = "Extracting text, headings & diagrams...",
-    ingestStageOcr = "Running Vision OCR on scanned pages...",
-    ingestStageChunking = "Chunking & indexing for RAG retrieval...",
-    ingestStageComplete = "Processing complete",
-    buildKnowledgeBase = "Analyze & Build Knowledge Base",
-    rebuildKnowledgeBase = "Refresh Knowledge Base",
-    knowledgeBaseEmptyHint = "Tap 'Analyze & Build Knowledge Base' to extract units, definitions, cross-file links, conflicts, and scientific glossary.",
-    unitsAndChapters = "Organized Units & Chapters",
-    keyConcepts = "Key Concepts & Definitions",
-    crossFileRelations = "Cross-File Connections",
-    duplicatesAndConflicts = "Repeated & Conflicting Info",
-    scientificGlossary = "Scientific Terminology",
-    jumpToPage = { file, page -> "$file • p. $page" },
-    modeExplain = "Guided Explanation",
-    modeWhiteboard = "Professor Smartboard",
-    modeExplain3D = "3D Explanation",
-    modeSummary = "Smart Summary",
-    modeSimplified = "Simplified",
-    modeDetailed = "Detailed Academic",
-    modeQa = "Q&A Bank",
-    modeQuiz = "Quizzes",
-    modeFlashcards = "Flashcards",
-    modeComparison = "Comparison",
-    modeExamReview = "Exam Review",
-    whiteboardFocusHint = "Explain full subject (leave blank) or focus on a specific topic",
-    whiteboardStartLecture = "Start Board Lecture",
-    whiteboardPlayVoice = "Play Professor Voice",
-    whiteboardPauseVoice = "Pause Lecture",
-    whiteboardReplayBoard = "Replay Board",
-    whiteboardBoardStep = { cur, tot -> "Board $cur of $tot" },
-    whiteboardProfessorLecturing = "Professor is writing & lecturing...",
-    whiteboardProfessorWaiting = "Professor is ready for your response",
-    whiteboardShowAllText = "Show Full Board",
-    whiteboardLiveAdditionsTitle = "Live Professor Board Notes",
-    whiteboardCheckpointTitle = "Professor's Checkpoint Question",
-    whiteboardShowHint = "Professor Hint",
-    whiteboardAnswerTab = "Answer Professor",
-    whiteboardAskTab = "Ask About Board",
-    whiteboardAnswerInputHint = "Type your answer or tap the mic to speak...",
-    whiteboardAskInputHint = "Ask the professor about anything on this board...",
-    whiteboardMicListening = "Professor is listening... speak clearly",
-    whiteboardMicPermissionDenied = "Microphone permission denied — you can type your response directly.",
-    whiteboardProfessorThinking = "Professor is reviewing your answer & writing on the board...",
-    whiteboardVerdictCorrect = "Excellent Answer",
-    whiteboardVerdictPartial = "Almost There — Clarification",
-    whiteboardVerdictCorrection = "Let's Correct This Together",
-    whiteboardVerdictAnswered = "Professor's Explanation",
-    whiteboardContinueNextBoard = "Continue to Next Board",
-    whiteboardFollowUpLabel = "Professor Follow-Up Question:",
-    whiteboardLectureTakeaway = "Professor's Final Takeaway",
-    whiteboardDiagramTitle = "Live Chalkboard Flow Sketch",
-    generateNow = "Explain with Gemini AI",
-    regenerate = "Regenerate with Gemini",
-    savedOfflineBadge = "Saved Offline",
-    generatingWithAi = "Gemini AI is reading your PDF files directly...",
-    geminiEngineBadge = "Powered by Google Gemini AI",
-    comparisonFocusHint = "Comparison focus (optional, e.g., Mitosis vs Meiosis)",
-    explain3DFocusHint = "3D topic focus (optional, e.g., Action Potential or Synapse)",
-    explain3DDragHint = "Drag to orbit 360° • Tap any 3D part to inspect",
-    explain3DStepLabel = { cur, tot -> "Step $cur of $tot" },
-    explain3DComponentsLabel = "3D Model Components",
-    explain3DAutoRotate = "Auto Orbit",
-    explain3DResetView = "Reset View",
-    explain3DPrevStep = "Previous",
-    explain3DNextStep = "Next",
-    generateQuiz = "Generate Interactive Quiz",
-    quizQuestionCount = "Questions",
-    submitQuiz = "Grade Quiz",
-    quizScoreTitle = { score, total, pct -> "Score: $score / $total ($pct%)" },
-    quizCorrect = "Correct",
-    quizIncorrect = "Incorrect",
-    quizShortAnswerHint = "Type your short answer here...",
-    quizModelAnswer = "Model Answer & Explanation:",
-    quizHistory = "Past Quiz Results",
-    retakeQuiz = "New Quiz",
-    generateFlashcards = "Generate Flashcards",
-    tapToFlip = "Tap to flip card",
-    markMastered = "Mastered",
-    needsReview = "Review Again",
-    masteredCount = { m, t -> "$m of $t cards mastered" },
-    cardProgress = { idx, total -> "Card $idx of $total" },
-    tutorWelcome = "I am your dedicated AI Tutor for this subject. Ask any question and I will ground my answer in your PDFs with exact file and page citations.",
-    tutorInputHint = "Ask about any concept, file, or page...",
-    send = "Send",
-    clearSnippet = "Clear snippet",
-    selectedSnippetLabel = "Selected PDF excerpt:",
-    quickPromptSimplify = "Explain simply",
-    quickPromptExample = "Give a real-life example",
-    quickPromptCompare = "Compare key concepts",
-    quickPromptKeyPoints = "Exam high-yield points",
-    citationsLabel = "Sources (tap to jump to page):",
-    toggleTheme = "Toggle theme",
-    toggleLanguage = "عربي / EN",
-    retry = "Retry",
-    aiEngineTitle = "AI Engine & Providers",
-    aiUsageSummaryTitle = "Live Consumption Analytics",
-    aiSwitchModelTitle = "Choose AI Provider & Model",
-    aiTotalTokensLabel = "Total Tokens",
-    aiTotalRequestsLabel = "Requests",
-    aiInputTokensLabel = "Input Tokens",
-    aiOutputTokensLabel = "Output Tokens",
-    aiLastRequestLabel = "Last Completed Call",
-    aiNoUsageYet = "No AI requests recorded yet.",
-    aiFreeTierBadge = "Free Tier",
-    aiBlazeTierBadge = "API Key",
-    aiActiveBadge = "Active",
-    aiResetUsage = "Reset Counter",
-    aiUsageFooterNote = "Usage metrics are recorded automatically from Gemini responses.",
-    aiModelUsageLine = { reqs, toks -> "$reqs reqs • $toks tokens" },
-    aiCacheHitsLabel = "Cache Hits (0 req)",
-    aiMetadataUnavailable = "Unavailable (no usageMetadata)",
-    aiOperationLogsTitle = "Per-Operation AI Telemetry",
-    aiNoOperationLogsYet = "No AI operations logged yet.",
-    aiCachedBadge = "Cache",
-    aiReusedBadge = "Reused",
-    aiRetriedBadge = "Retried",
-    done = "Done",
-    navHome = "Home",
-    navSolver = "AI Solver",
-    navMaterials = "Materials",
-    navTools = "Study Tools",
-    navSettings = "Settings",
-    uploadMaterials = "Upload Files (PDF, DOCX, PPTX, Images)",
-    solverTitle = "AI Homework Solver",
-    solverSubtitle = "Snap a handwritten or printed question, pick an image, or type it for step-by-step reasoning and visual sketches.",
-    solverTakePhoto = "Camera Snap",
-    solverPickGallery = "Pick Photo",
-    solverProblemHint = "Type or paste your problem here (Math, Physics, Chemistry, Biology...)",
-    solverSolveButton = "Solve Step by Step",
-    solverSolving = "Analyzing problem & building step-by-step solution...",
-    solverRecognizedLabel = "Recognized Problem",
-    solverFormulaLabel = "Core Concept & Formula",
-    solverStepsLabel = "Step-by-Step Solution",
-    solverFinalAnswerLabel = "Final Answer",
-    solverAltMethodLabel = "Alternative Method / Verification",
-    solverFollowUpHint = "Ask a follow-up question about any step...",
-    solverHistoryTitle = "Recent Solved Problems",
-    solverNoHistory = "No solved problems yet. Snap a photo or type your first question!",
-    solverCameraDenied = "Camera permission denied — you can still pick a photo from gallery or type the problem.",
-    solverClearPhoto = "Remove Photo",
-    solverNewProblem = "New Problem",
-    toolsTitle = "Study Tools & Exam Lab",
-    toolsTabExam = "Timed Exam",
-    toolsTabFlashcards = "SM-2 Deck",
-    toolsTabAnalytics = "Weak Topics",
-    examSelectSubject = "Select Subject for Exam",
-    examStartTimed = "Start Timed Exam",
-    examDifficultyLabel = "Difficulty",
-    examTimerLabel = "Exam Timer",
-    examUntimed = "Untimed",
-    examMinutesLabel = { m -> "${m}m" },
-    examFeedbackLabel = "Feedback",
-    examFeedbackImmediate = "Immediate",
-    examFeedbackEnd = "End of Exam",
-    examTimeRemaining = "Time Left",
-    examTimeUp = "Time's up — Exam submitted automatically",
-    examWeakTopicsFound = "Weak Topics Detected (< 70%)",
-    examPracticeWeakTopics = "Practice Weak Topics",
-    examGenerateRevisionPlan = "Generate AI Revision Plan",
-    examRevisionPlanTitle = "Personalized AI Revision Plan",
-    examMatchInstruction = "Pick the matching answer for each item:",
-    examFillBlankHint = "Type the missing term...",
-    sm2DueToday = { n -> "$n cards due today" },
-    sm2AllCaughtUp = "All caught up! Every due card has been reviewed.",
-    sm2Again = "Again",
-    sm2Hard = "Hard",
-    sm2Good = "Good",
-    sm2Easy = "Easy",
-    sm2NextReviewDays = { d -> if (d <= 0) "Today" else if (d == 1) "Tomorrow" else "In $d days" },
-    analyticsNoData = "Complete your first timed exam to unlock per-topic strength & weakness analytics.",
-    analyticsWeakBadge = "Needs Focus",
-    analyticsMasteredBadge = "Mastered",
-    analyticsWeakPulseTitle = "Topics Needing Quick Review",
-    tutorStyleLabel = "Teaching Style",
-    settingsTitle = "Settings & Profile",
-    settingsAccountSection = "Account & Cloud Sync (Optional)",
-    settingsAiSection = "Gemini AI Engine & API Key",
-    settingsAppearanceSection = "Appearance & Language",
-    settingsGuestStatus = "Local-First Guest Mode (Full offline & AI access)",
-    settingsSignedInStatus = { email -> "Signed in with Google: $email" },
-    settingsManageAccount = "Manage Google Account",
-    settingsManageGemini = "Configure Gemini Model & API Key",
-    homeQuickSnapSolve = "Snap & Solve",
-    homeQuickSmartboard = "Smartboard",
-    homeQuickExamLab = "Timed Exam",
-    homeContinueLearning = "Continue Studying"
-)
+private val EnglishStrings: StudyStrings = object : StudyStrings {
+    override val appTitle = "KNOWRA"
+    override val appSubtitle = "Smart Study Platform"
+    override val signInTitle = "Welcome to KNOWRA"
+    override val signInSubtitle = "Transform your PDF lectures into an interactive study workspace with cited AI tutoring, summaries, quizzes, and flashcards synced permanently."
+    override val signInWithGoogle = "Sign in with Google"
+    override val signOut = "Sign Out"
+    override val offlineBanner = "Offline mode — browse your PDFs and saved study guides; AI generation requires an internet connection."
+    override val onlineRequiredForAi = "An internet connection is required for AI features."
+    override val dashboard = "Dashboard"
+    override val subjects = "Study Subjects"
+    override val recentActivity = "Recent Activity"
+    override val recentlyStudied = "Recently Studied"
+    override val overallProgress = "Overall Mastery"
+    override val addSubject = "New Subject"
+    override val addPdfsToSubject = "Add PDFs to Subject"
+    override val uploadPdfs = "Upload PDFs"
+    override val searchSubjects = "Search subjects..."
+    override val noSubjectsTitle = "Build Your Smart Library"
+    override val noSubjectsHint = "Create your first subject and upload PDF lectures to unlock structured explanations, quizzes, flashcards, and a cited AI tutor."
+    override val noActivityYet = "No study activity yet. Upload a PDF or start a study session."
+    override val filesCount: (Int) -> String = { n -> "$n files" }
+    override val pagesCount: (Int) -> String = { n -> "$n pages" }
+    override val progressLabel: (Int) -> String = { p -> "$p% complete" }
+    override val lastReadLabel: (String, Int) -> String = { file, page -> "Last read: $file • p. $page" }
+    override val createSubjectTitle = "Create New Subject"
+    override val editSubjectTitle = "Edit Subject"
+    override val subjectNameLabel = "Subject name (e.g., Medical Physics)"
+    override val subjectDescLabel = "Short description or semester (optional)"
+    override val chooseColor = "Accent Color"
+    override val chooseIcon = "Subject Icon"
+    override val save = "Save"
+    override val cancel = "Cancel"
+    override val delete = "Delete"
+    override val rename = "Rename"
+    override val replaceFile = "Replace File"
+    override val moveUp = "Move Up"
+    override val moveDown = "Move Down"
+    override val confirmDeleteSubject = "Delete this subject along with its local PDF files and saved study guides?"
+    override val selectTargetSubject = "Select a subject to add PDF files"
+    override val pdfViewer = "PDF Viewer"
+    override val studyStudio = "Study Modes"
+    override val aiTutor = "AI Tutor"
+    override val knowledgeBase = "Knowledge Base"
+    override val filesAndChapters = "Files & Chapters"
+    override val allFilesUnified = "All Files (Unified Source)"
+    override val singleFileScope = "Current File Only"
+    override val showSplitView = "Split Screen"
+    override val hidePdfPane = "Hide PDF"
+    override val processingPdfs = "Processing PDF files..."
+    override val noPdfsYet = "No PDFs uploaded for this subject yet"
+    override val noPdfsHint = "Upload one or multiple PDFs at once to build your unified knowledge base."
+    override val pageIndicator: (Int, Int) -> String = { curr, total -> "Page $curr of $total" }
+    override val diagramDetectedBadge = "Diagram / Figure"
+    override val ocrAppliedBadge = "Vision OCR Applied"
+    override val runVisionOcr = "Run Vision OCR on Page"
+    override val extractedTextDrawer = "Extracted Text & Snippet Selection"
+    override val askTutorAboutPage = "Explain This Page"
+    override val askTutorAboutSelection = "Ask Tutor About Selection"
+    override val pasteOrSelectSnippetHint = "Select or refine text from this page to ask the tutor..."
+    override val explainSelection = "Explain Selected Text"
+    override val corruptedPdfError = "The PDF file appears corrupted or invalid."
+    override val passwordProtectedPdfError = "This PDF is password-protected and cannot be opened."
+    override val ingestStageCopying = "Copying PDF locally..."
+    override val ingestStageValidating = "Validating PDF structure..."
+    override val ingestStageExtracting = "Extracting text, headings & diagrams..."
+    override val ingestStageOcr = "Running Vision OCR on scanned pages..."
+    override val ingestStageChunking = "Chunking & indexing for RAG retrieval..."
+    override val ingestStageComplete = "Processing complete"
+    override val buildKnowledgeBase = "Analyze & Build Knowledge Base"
+    override val rebuildKnowledgeBase = "Refresh Knowledge Base"
+    override val knowledgeBaseEmptyHint = "Tap 'Analyze & Build Knowledge Base' to extract units, definitions, cross-file links, conflicts, and scientific glossary."
+    override val unitsAndChapters = "Organized Units & Chapters"
+    override val keyConcepts = "Key Concepts & Definitions"
+    override val crossFileRelations = "Cross-File Connections"
+    override val duplicatesAndConflicts = "Repeated & Conflicting Info"
+    override val scientificGlossary = "Scientific Terminology"
+    override val jumpToPage: (String, Int) -> String = { file, page -> "$file • p. $page" }
+    override val modeExplain = "Guided Explanation"
+    override val modeWhiteboard = "Professor Smartboard"
+    override val modeExplain3D = "3D Explanation"
+    override val modeSummary = "Smart Summary"
+    override val modeSimplified = "Simplified"
+    override val modeDetailed = "Detailed Academic"
+    override val modeQa = "Q&A Bank"
+    override val modeQuiz = "Quizzes"
+    override val modeFlashcards = "Flashcards"
+    override val modeComparison = "Comparison"
+    override val modeExamReview = "Exam Review"
+    override val whiteboardFocusHint = "Explain full subject (leave blank) or focus on a specific topic"
+    override val whiteboardStartLecture = "Start Board Lecture"
+    override val whiteboardPlayVoice = "Play Professor Voice"
+    override val whiteboardPauseVoice = "Pause Lecture"
+    override val whiteboardReplayBoard = "Replay Board"
+    override val whiteboardBoardStep: (Int, Int) -> String = { cur, tot -> "Board $cur of $tot" }
+    override val whiteboardProfessorLecturing = "Professor is writing & lecturing..."
+    override val whiteboardProfessorWaiting = "Professor is ready for your response"
+    override val whiteboardShowAllText = "Show Full Board"
+    override val whiteboardLiveAdditionsTitle = "Live Professor Board Notes"
+    override val whiteboardCheckpointTitle = "Professor's Checkpoint Question"
+    override val whiteboardShowHint = "Professor Hint"
+    override val whiteboardAnswerTab = "Answer Professor"
+    override val whiteboardAskTab = "Ask About Board"
+    override val whiteboardAnswerInputHint = "Type your answer or tap the mic to speak..."
+    override val whiteboardAskInputHint = "Ask the professor about anything on this board..."
+    override val whiteboardMicListening = "Professor is listening... speak clearly"
+    override val whiteboardMicPermissionDenied = "Microphone permission denied — you can type your response directly."
+    override val whiteboardProfessorThinking = "Professor is reviewing your answer & writing on the board..."
+    override val whiteboardVerdictCorrect = "Excellent Answer"
+    override val whiteboardVerdictPartial = "Almost There — Clarification"
+    override val whiteboardVerdictCorrection = "Let's Correct This Together"
+    override val whiteboardVerdictAnswered = "Professor's Explanation"
+    override val whiteboardContinueNextBoard = "Continue to Next Board"
+    override val whiteboardFollowUpLabel = "Professor Follow-Up Question:"
+    override val whiteboardLectureTakeaway = "Professor's Final Takeaway"
+    override val whiteboardDiagramTitle = "Live Chalkboard Flow Sketch"
+    override val generateNow = "Explain with Gemini AI"
+    override val regenerate = "Regenerate with Gemini"
+    override val savedOfflineBadge = "Saved Offline"
+    override val generatingWithAi = "Gemini AI is reading your PDF files directly..."
+    override val geminiEngineBadge = "Powered by Google Gemini AI"
+    override val comparisonFocusHint = "Comparison focus (optional, e.g., Mitosis vs Meiosis)"
+    override val explain3DFocusHint = "3D topic focus (optional, e.g., Action Potential or Synapse)"
+    override val explain3DDragHint = "Drag to orbit 360° • Tap any 3D part to inspect"
+    override val explain3DStepLabel: (Int, Int) -> String = { cur, tot -> "Step $cur of $tot" }
+    override val explain3DComponentsLabel = "3D Model Components"
+    override val explain3DAutoRotate = "Auto Orbit"
+    override val explain3DResetView = "Reset View"
+    override val explain3DPrevStep = "Previous"
+    override val explain3DNextStep = "Next"
+    override val generateQuiz = "Generate Interactive Quiz"
+    override val quizQuestionCount = "Questions"
+    override val submitQuiz = "Grade Quiz"
+    override val quizScoreTitle: (Int, Int, Int) -> String = { score, total, pct -> "Score: $score / $total ($pct%)" }
+    override val quizCorrect = "Correct"
+    override val quizIncorrect = "Incorrect"
+    override val quizShortAnswerHint = "Type your short answer here..."
+    override val quizModelAnswer = "Model Answer & Explanation:"
+    override val quizHistory = "Past Quiz Results"
+    override val retakeQuiz = "New Quiz"
+    override val generateFlashcards = "Generate Flashcards"
+    override val tapToFlip = "Tap to flip card"
+    override val markMastered = "Mastered"
+    override val needsReview = "Review Again"
+    override val masteredCount: (Int, Int) -> String = { m, t -> "$m of $t cards mastered" }
+    override val cardProgress: (Int, Int) -> String = { idx, total -> "Card $idx of $total" }
+    override val tutorWelcome = "I am your dedicated AI Tutor for this subject. Ask any question and I will ground my answer in your PDFs with exact file and page citations."
+    override val tutorInputHint = "Ask about any concept, file, or page..."
+    override val send = "Send"
+    override val clearSnippet = "Clear snippet"
+    override val selectedSnippetLabel = "Selected PDF excerpt:"
+    override val quickPromptSimplify = "Explain simply"
+    override val quickPromptExample = "Give a real-life example"
+    override val quickPromptCompare = "Compare key concepts"
+    override val quickPromptKeyPoints = "Exam high-yield points"
+    override val citationsLabel = "Sources (tap to jump to page):"
+    override val toggleTheme = "Toggle theme"
+    override val toggleLanguage = "عربي / EN"
+    override val retry = "Retry"
+    override val aiEngineTitle = "AI Engine & Providers"
+    override val aiUsageSummaryTitle = "Live Consumption Analytics"
+    override val aiSwitchModelTitle = "Choose AI Provider & Model"
+    override val aiTotalTokensLabel = "Total Tokens"
+    override val aiTotalRequestsLabel = "Requests"
+    override val aiInputTokensLabel = "Input Tokens"
+    override val aiOutputTokensLabel = "Output Tokens"
+    override val aiLastRequestLabel = "Last Completed Call"
+    override val aiNoUsageYet = "No AI requests recorded yet."
+    override val aiFreeTierBadge = "Free Tier"
+    override val aiBlazeTierBadge = "API Key"
+    override val aiActiveBadge = "Active"
+    override val aiResetUsage = "Reset Counter"
+    override val aiUsageFooterNote = "Usage metrics are recorded automatically from Gemini responses."
+    override val aiModelUsageLine: (Long, String) -> String = { reqs, toks -> "$reqs reqs • $toks tokens" }
+    override val aiCacheHitsLabel = "Cache Hits (0 req)"
+    override val aiMetadataUnavailable = "Unavailable (no usageMetadata)"
+    override val aiOperationLogsTitle = "Per-Operation AI Telemetry"
+    override val aiNoOperationLogsYet = "No AI operations logged yet."
+    override val aiCachedBadge = "Cache"
+    override val aiReusedBadge = "Reused"
+    override val aiRetriedBadge = "Retried"
+    override val done = "Done"
+    override val navHome = "Home"
+    override val navSolver = "AI Solver"
+    override val navMaterials = "Materials"
+    override val navTools = "Study Tools"
+    override val navSettings = "Settings"
+    override val uploadMaterials = "Upload Files (PDF, DOCX, PPTX, Images)"
+    override val solverTitle = "AI Homework Solver"
+    override val solverSubtitle = "Snap a handwritten or printed question, pick an image, or type it for step-by-step reasoning and visual sketches."
+    override val solverTakePhoto = "Camera Snap"
+    override val solverPickGallery = "Pick Photo"
+    override val solverProblemHint = "Type or paste your problem here (Math, Physics, Chemistry, Biology...)"
+    override val solverSolveButton = "Solve Step by Step"
+    override val solverSolving = "Analyzing problem & building step-by-step solution..."
+    override val solverRecognizedLabel = "Recognized Problem"
+    override val solverFormulaLabel = "Core Concept & Formula"
+    override val solverStepsLabel = "Step-by-Step Solution"
+    override val solverFinalAnswerLabel = "Final Answer"
+    override val solverAltMethodLabel = "Alternative Method / Verification"
+    override val solverFollowUpHint = "Ask a follow-up question about any step..."
+    override val solverHistoryTitle = "Recent Solved Problems"
+    override val solverNoHistory = "No solved problems yet. Snap a photo or type your first question!"
+    override val solverCameraDenied = "Camera permission denied — you can still pick a photo from gallery or type the problem."
+    override val solverClearPhoto = "Remove Photo"
+    override val solverNewProblem = "New Problem"
+    override val toolsTitle = "Study Tools & Exam Lab"
+    override val toolsTabExam = "Timed Exam"
+    override val toolsTabFlashcards = "SM-2 Deck"
+    override val toolsTabAnalytics = "Weak Topics"
+    override val examSelectSubject = "Select Subject for Exam"
+    override val examStartTimed = "Start Timed Exam"
+    override val examDifficultyLabel = "Difficulty"
+    override val examTimerLabel = "Exam Timer"
+    override val examUntimed = "Untimed"
+    override val examMinutesLabel: (Int) -> String = { m -> "${m}m" }
+    override val examFeedbackLabel = "Feedback"
+    override val examFeedbackImmediate = "Immediate"
+    override val examFeedbackEnd = "End of Exam"
+    override val examTimeRemaining = "Time Left"
+    override val examTimeUp = "Time's up — Exam submitted automatically"
+    override val examWeakTopicsFound = "Weak Topics Detected (< 70%)"
+    override val examPracticeWeakTopics = "Practice Weak Topics"
+    override val examGenerateRevisionPlan = "Generate AI Revision Plan"
+    override val examRevisionPlanTitle = "Personalized AI Revision Plan"
+    override val examMatchInstruction = "Pick the matching answer for each item:"
+    override val examFillBlankHint = "Type the missing term..."
+    override val sm2DueToday: (Int) -> String = { n -> "$n cards due today" }
+    override val sm2AllCaughtUp = "All caught up! Every due card has been reviewed."
+    override val sm2Again = "Again"
+    override val sm2Hard = "Hard"
+    override val sm2Good = "Good"
+    override val sm2Easy = "Easy"
+    override val sm2NextReviewDays: (Int) -> String = { d -> if (d <= 0) "Today" else if (d == 1) "Tomorrow" else "In $d days" }
+    override val analyticsNoData = "Complete your first timed exam to unlock per-topic strength & weakness analytics."
+    override val analyticsWeakBadge = "Needs Focus"
+    override val analyticsMasteredBadge = "Mastered"
+    override val analyticsWeakPulseTitle = "Topics Needing Quick Review"
+    override val tutorStyleLabel = "Teaching Style"
+    override val settingsTitle = "Settings & Profile"
+    override val settingsAccountSection = "Account & Cloud Sync (Optional)"
+    override val settingsAiSection = "Gemini AI Engine & API Key"
+    override val settingsAppearanceSection = "Appearance & Language"
+    override val settingsGuestStatus = "Local-First Guest Mode (Full offline & AI access)"
+    override val settingsSignedInStatus: (String) -> String = { email -> "Signed in with Google: $email" }
+    override val settingsManageAccount = "Manage Google Account"
+    override val settingsManageGemini = "Configure Gemini Model & API Key"
+    override val homeQuickSnapSolve = "Snap & Solve"
+    override val homeQuickSmartboard = "Smartboard"
+    override val homeQuickExamLab = "Timed Exam"
+    override val homeContinueLearning = "Continue Studying"
+}

@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,9 +134,13 @@ fun PdfAnnotationToolbar(
     onAddTextNote: (() -> Unit)? = null,
     onMinimizeToolbar: (() -> Unit)? = null,
     dragHandleModifier: Modifier = Modifier,
+    resizeHandleModifier: Modifier = Modifier,
+    dockScale: Float = 1f,
+    onCycleDockSize: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (interactionMode == PdfInteractionMode.READ) return
+    val isAr = language == AppLanguage.AR
 
     var internalShowSettings by remember { mutableStateOf(false) }
     var internalShowBeautify by remember { mutableStateOf(false) }
@@ -157,38 +163,42 @@ fun PdfAnnotationToolbar(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(ScholarRadius.md),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        border = studioHairlineBorder(0.76f),
-        tonalElevation = 2.dp,
-        shadowElevation = 6.dp
+        shape = RoundedCornerShape(ScholarRadius.xl),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        tonalElevation = 4.dp,
+        shadowElevation = 10.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Single sleek horizontal tools + quick actions strip with Drag Grip + Minimize
+            // Subtle top pill accent + modern single-row dock
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Draggable grip handle so user can freely reposition the floating toolbar anywhere on the canvas
+                // Draggable grip handle so user can freely reposition the floating pen dock in 1:1 physical coordinates
                 Box(
                     modifier = dragHandleModifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                        .padding(horizontal = 3.dp, vertical = 6.dp)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                        .padding(horizontal = 5.dp)
                         .testTag("pdf_toolbar_drag_handle"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DragIndicator,
-                        contentDescription = if (language == AppLanguage.AR) "اسحب لتحريك شريط الأدوات" else "Drag to move toolbar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else "Drag to move pen dock",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -319,17 +329,17 @@ fun PdfAnnotationToolbar(
                             ) {
                                 Icon(
                                     imageVector = iconForAnnotationTool(tool),
-                                    contentDescription = tool.titleAr,
+                                    contentDescription = if (isAr) tool.titleAr else tool.titleEn,
                                     tint = if (isSelected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size((17f * dockScale).coerceIn(15f, 22f).dp)
                                 )
                                 if (isSelected) {
                                     Text(
-                                        text = tool.titleAr,
+                                        text = if (isAr) tool.titleAr else tool.titleEn,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -339,7 +349,7 @@ fun PdfAnnotationToolbar(
                                 if (tool.isDrawingTool) {
                                     Box(
                                         modifier = Modifier
-                                            .size(7.dp)
+                                            .size((8f * dockScale).coerceIn(7f, 11f).dp)
                                             .clip(CircleShape)
                                             .background(toolColor)
                                     )
@@ -495,6 +505,22 @@ fun PdfAnnotationToolbar(
                 }
                 }
 
+                // Quick Size Cycle Button (Compact / Regular / Large)
+                if (onCycleDockSize != null) {
+                    IconButton(
+                        onClick = onCycleDockSize,
+                        modifier = Modifier.testTag("pdf_toolbar_size_cycle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UnfoldMore,
+                            contentDescription = if (isAr) "تكبير أو تصغير حجم حاملة الأقلام" else "Cycle pen dock size",
+                            tint = if (dockScale > 1.05f) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
                 // 1-tap Minimize Floating Toolbar so it never obstructs the page
                 if (onMinimizeToolbar != null) {
                     IconButton(
@@ -507,11 +533,29 @@ fun PdfAnnotationToolbar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CloseFullscreen,
-                            contentDescription = if (language == AppLanguage.AR) "تصغير شريط الأدوات" else "Minimize toolbar",
+                            contentDescription = if (isAr) "تصغير شريط الأدوات" else "Minimize toolbar",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+
+                // Interactive Resize Grip Handle (drag to widen/narrow dock within PDF viewport bounds)
+                Box(
+                    modifier = resizeHandleModifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                        .padding(horizontal = 5.dp)
+                        .testTag("pdf_toolbar_resize_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = if (isAr) "اسحب لتغيير عرض وحجم حاملة الأقلام" else "Drag to resize pen dock",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
             }
 

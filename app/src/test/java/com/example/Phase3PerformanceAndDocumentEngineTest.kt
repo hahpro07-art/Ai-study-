@@ -255,18 +255,17 @@ class Phase3PerformanceAndDocumentEngineTest {
     private fun createMinimalDocx(file: File, bodyXml: String): File {
         ZipOutputStream(FileOutputStream(file)).use { zos ->
             zos.putNextEntry(ZipEntry("word/document.xml"))
-            zos.write(
-                """
-                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-                            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-                  <w:body>
-                    $bodyXml
-                    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
-                  </w:body>
-                </w:document>
-                """.trimIndent().toByteArray(Charsets.UTF_8)
-            )
+            val xml = buildString {
+                appendLine("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+                appendLine("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"")
+                appendLine("""            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">""")
+                appendLine("""  <w:body>""")
+                appendLine(bodyXml)
+                appendLine("""    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>""")
+                appendLine("""  </w:body>""")
+                append("""</w:document>""")
+            }
+            zos.write(xml.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
         }
         return file

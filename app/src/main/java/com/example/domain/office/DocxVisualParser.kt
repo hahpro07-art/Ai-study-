@@ -1031,7 +1031,7 @@ object DocxVisualParser {
 
     private fun newParser(xml: String): XmlPullParser =
         XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }.newPullParser().apply {
-            setInput(StringReader(xml))
+            setInput(StringReader(xml.removePrefix("\uFEFF").trimStart()))
         }
 
     private fun localName(raw: String): String = raw.substringAfter(':')
