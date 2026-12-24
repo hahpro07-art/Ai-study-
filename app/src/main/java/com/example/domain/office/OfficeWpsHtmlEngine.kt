@@ -245,6 +245,13 @@ function wpsScrollToBlock(blockIdx) {
         val headerText = document.headers.joinToString("  •  ").take(140)
         val footerText = document.footers.joinToString("  •  ").take(140)
 
+        val imageCount = document.blocks.count { it is DocxBlock.Image } +
+            document.blocks.filterIsInstance<DocxBlock.Table>().sumOf { tbl ->
+                tbl.rows.sumOf { row -> row.sumOf { it.images.size } }
+            }
+        val (imgMaxDim, imgQuality) = adaptiveImageBudget(imageCount, defaultMaxDim = 1400)
+        val (cellImgMaxDim, _) = adaptiveImageBudget(imageCount, defaultMaxDim = 820)
+
         pageChunks.forEachIndexed { pagePos, (pageNum, blocks) ->
             sb.append("""<section class="wps-page" id="wps-page-$pageNum">""")
             if (headerText.isNotBlank()) {
@@ -257,13 +264,13 @@ function wpsScrollToBlock(blockIdx) {
                         renderDocxParagraphHtml(blockIdx, block, effectiveDark, bodyInk, headingInk, linkInk)
                     )
                     is DocxBlock.Image -> {
-                        val uri = bitmapToDataUri(block.bitmap, maxDim = 1600)
+                        val uri = bitmapToDataUri(block.bitmap, maxDim = imgMaxDim, jpegQuality = imgQuality)
                         if (uri != null) {
                             sb.append("""<div class="wps-img-wrap" data-block-index="$blockIdx"><img src="$uri" alt="Document image"/></div>""")
                         }
                     }
                     is DocxBlock.Table -> sb.append(
-                        renderDocxTableHtml(blockIdx, block, effectiveDark, bodyInk, headingInk, linkInk)
+                        renderDocxTableHtml(blockIdx, block, effectiveDark, bodyInk, headingInk, linkInk, cellImgMaxDim, imgQuality)
                     )
                     is DocxBlock.PageBreak -> Unit
                 }
@@ -384,7 +391,9 @@ function wpsScrollToBlock(blockIdx) {
         effectiveDark: Boolean,
         bodyInk: String,
         headingInk: String,
-        linkInk: String
+        linkInk: String,
+        cellImgMaxDim: Int = 900,
+        imgQuality: Int = 85
     ): String {
         val rowCount = table.rows.size
         // Pre-compute rowspans for vMerge
@@ -439,7 +448,7 @@ function wpsScrollToBlock(blockIdx) {
                     sb.append(renderDocxParagraphHtml(blockIdx, p, effectiveDark, bodyInk, headingInk, linkInk))
                 }
                 for (img in cell.images) {
-                    val uri = bitmapToDataUri(img.bitmap, maxDim = 900)
+                    val uri = bitmapToDataUri(img.bitmap, maxDim = cellImgMaxDim, jpegQuality = imgQuality)
                     if (uri != null) {
                         sb.append("""<div class="wps-img-wrap"><img src="$uri" alt="Cell image"/></div>""")
                     }
@@ -468,6 +477,12 @@ function wpsScrollToBlock(blockIdx) {
         val baseH = (baseW / presentation.aspectRatio).coerceIn(380f, 1200f)
         val slidesHtml = StringBuilder()
 
+        val pptxImageCount = presentation.slides.sumOf { slide ->
+            (if (slide.background.imageBitmap != null) 1 else 0) +
+                slide.elements.count { it is PptxSlideElement.Image }
+        }
+        val (slideImgMaxDim, slideImgQuality) = adaptiveImageBudget(pptxImageCount, defaultMaxDim = 1400)
+
         presentation.slides.forEach { slide ->
             val slideTitle = slide.inferredTitle
             val label = buildString {
@@ -487,13 +502,24 @@ function wpsScrollToBlock(blockIdx) {
             }
             slidesHtml.append("""<div class="wps-slide-frame"><div class="wps-slide-canvas" style="width:${baseW.roundToInt()}px;height:${baseH.roundToInt()}px;$bgStyle">""")
             slide.background.imageBitmap?.let { bmp ->
-                bitmapToDataUri(bmp, maxDim = 1600)?.let { uri ->
+                bitmapToDataUri(bmp, maxDim = slideImgMaxDim, jpegQuality = slideImgQuality)?.let { uri ->
                     slidesHtml.append("""<img src="$uri" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;" alt=""/>""")
                 }
             }
 
             slide.elements.forEachIndexed { idx, el ->
-                slidesHtml.append(renderPptxElementHtml(el, baseW, baseH, slide.slideNumber, idx))
+                slidesHtml.append(
+                    renderPptxElementHtml(
+                        el = el,
+                        baseW = baseW,
+                        baseH = baseH,
+                        slideNum = slide.slideNumber,
+                        elIdx = idx,
+                        imgMaxDim = slideImgMaxDim,
+                        imgQuality = slideImgQuality,
+                        isAr = isAr
+                    )
+                )
             }
             slidesHtml.append("""</div></div>""")
 
@@ -613,7 +639,10 @@ function wpsScrollToSlide(slideNum) {
         baseW: Float,
         baseH: Float,
         slideNum: Int,
-        elIdx: Int
+        elIdx: Int,
+        imgMaxDim: Int = 1400,
+        imgQuality: Int = 85,
+        isAr: Boolean = false
     ): String {
         val leftPct = String.format(Locale.US, "%.3f%%", el.bounds.x * 100f)
         val topPct = String.format(Locale.US, "%.3f%%", el.bounds.y * 100f)
@@ -639,7 +668,7 @@ function wpsScrollToSlide(slideNum) {
                 sb.toString()
             }
             is PptxSlideElement.Image -> {
-                val uri = bitmapToDataUri(el.bitmap, maxDim = 1600) ?: return ""
+                val uri = bitmapToDataUri(el.bitmap, maxDim = imgMaxDim, jpegQuality = imgQuality) ?: return ""
                 val rotCss = buildString {
                     if (el.rotationDeg != 0f) append("rotate(${el.rotationDeg}deg) ")
                     if (el.flipH) append("scaleX(-1) ")
@@ -674,7 +703,7 @@ function wpsScrollToSlide(slideNum) {
                 sb.append("</table></div>")
                 sb.toString()
             }
-            is PptxSlideElement.Chart -> renderPptxChartCardHtml(el, boxPos)
+            is PptxSlideElement.Chart -> renderPptxChartCardHtml(el, boxPos, isAr)
         }
     }
 
@@ -768,12 +797,23 @@ function wpsScrollToSlide(slideNum) {
         return sb.toString()
     }
 
-    private fun renderPptxChartCardHtml(chart: PptxSlideElement.Chart, boxPos: String): String {
+    private fun renderPptxChartCardHtml(chart: PptxSlideElement.Chart, boxPos: String, isAr: Boolean): String {
+        val defaultTitle = if (isAr) "مخطط بياني" else "Chart"
+        val chartHeading = escapeHtml(chart.title.ifBlank { chart.seriesName.ifBlank { defaultTitle } })
+        if (chart.values.isEmpty()) {
+            val emptyLabel = if (isAr) "لا توجد بيانات رقمية معروضة" else "No numeric chart series"
+            return """
+<div style="${boxPos}background:#FFFFFF;border:1px solid #CBD5E1;border-radius:8px;padding:10px;display:flex;flex-direction:column;justify-content:space-between;">
+  <div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:6px;">$chartHeading</div>
+  <div style="flex:1;display:flex;align-items:center;justify-content:center;font-size:11px;color:#64748B;text-align:center;">$emptyLabel</div>
+</div>
+""".trimIndent()
+        }
         val palette = listOf("#2563EB", "#0EA5E9", "#10B981", "#F59E0B", "#8B5CF6", "#EC4899")
         val maxVal = (chart.values.maxOrNull() ?: 1f).coerceAtLeast(1f)
         val svgContent = StringBuilder()
 
-        if (chart.chartKind == "PIE" && chart.values.isNotEmpty()) {
+        if (chart.chartKind == "PIE") {
             val total = chart.values.sum().coerceAtLeast(1f)
             var startDeg = -90.0
             chart.values.take(6).forEachIndexed { i, v ->
@@ -788,7 +828,7 @@ function wpsScrollToSlide(slideNum) {
                 svgContent.append("""<path d="M50,50 L$x1,$y1 A40,40 0 $largeArc,1 $x2,$y2 Z" fill="$col"/>""")
                 startDeg = endDeg
             }
-        } else if (chart.chartKind == "LINE" && chart.values.isNotEmpty()) {
+        } else if (chart.chartKind == "LINE") {
             val pts = chart.values.take(16)
             val count = pts.size
             val denom = (count - 1).coerceAtLeast(1)
@@ -820,7 +860,7 @@ function wpsScrollToSlide(slideNum) {
 
         return """
 <div style="${boxPos}background:#FFFFFF;border:1px solid #CBD5E1;border-radius:8px;padding:10px;display:flex;flex-direction:column;">
-  <div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:6px;">${escapeHtml(chart.title.ifBlank { chart.seriesName.ifBlank { "Chart" } })}</div>
+  <div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:6px;">$chartHeading</div>
   <svg viewBox="0 0 100 100" preserveAspectRatio="none" style="flex:1;width:100%;">$svgContent</svg>
 </div>
 """.trimIndent()
@@ -956,7 +996,7 @@ function wpsScrollToSlide(slideNum) {
                     if (rowSpan > 1) append(""" rowspan="$rowSpan"""")
                 }
                 val textHtml = escapeHtml(cell?.displayText.orEmpty())
-                sb.append("""<td$spanAttrs data-row="$r" data-col="$c" style="$cellStyle" onclick="selectCell(this, $r, $c)">$textHtml</td>""")
+                sb.append("""<td$spanAttrs dir="auto" data-row="$r" data-col="$c" style="unicode-bidi:plaintext;$cellStyle" onclick="selectCell(this, $r, $c)">$textHtml</td>""")
                 colPos++
             }
             sb.append("</tr>")
@@ -1164,7 +1204,14 @@ function wpsJumpMatch(idx) {
         ) trimmed else null
     }
 
-    private fun bitmapToDataUri(bitmap: Bitmap, maxDim: Int): String? {
+    private fun adaptiveImageBudget(imageCount: Int, defaultMaxDim: Int): Pair<Int, Int> = when {
+        imageCount <= 4 -> defaultMaxDim to 85
+        imageCount <= 15 -> minOf(defaultMaxDim, 960) to 78
+        imageCount <= 40 -> minOf(defaultMaxDim, 680) to 70
+        else -> minOf(defaultMaxDim, 500) to 65
+    }
+
+    private fun bitmapToDataUri(bitmap: Bitmap, maxDim: Int, jpegQuality: Int = 85): String? {
         if (bitmap.isRecycled) return null
         return runCatching {
             val scale = minOf(
@@ -1183,7 +1230,7 @@ function wpsJumpMatch(idx) {
             val baos = ByteArrayOutputStream()
             val fmt = if (target.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
             val mime = if (fmt == Bitmap.CompressFormat.PNG) "image/png" else "image/jpeg"
-            target.compress(fmt, 88, baos)
+            target.compress(fmt, jpegQuality.coerceIn(55, 95), baos)
             if (target !== bitmap && !target.isRecycled) target.recycle()
             "data:$mime;base64,${Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)}"
         }.getOrNull()

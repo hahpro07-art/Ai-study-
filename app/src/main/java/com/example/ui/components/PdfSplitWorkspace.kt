@@ -124,6 +124,7 @@ fun PdfSplitWorkspace(
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional Split-Screen Control Bar (hidden when merged into the slim unified workspace bar!)
             if (showTopControlBar) {
+                val isArBar = isRtl
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -149,17 +150,17 @@ fun PdfSplitWorkspace(
                     ) {
                         SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT,
-                            label = "مقسمة",
+                            label = if (isArBar) "مقسمة" else "Split",
                             icon = Icons.Default.VerticalSplit,
-                            contentDesc = "استعادة الشاشة المقسمة",
+                            contentDesc = if (isArBar) "استعادة الشاشة المقسمة" else "Restore split view",
                             tag = "split_mode_restore_button",
                             onClick = { onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT) }
                         )
                         SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF,
-                            label = "PDF فقط",
+                            label = if (isArBar) "المستند فقط" else "PDF Only",
                             icon = Icons.Default.PictureAsPdf,
-                            contentDesc = "تكبير لوحة PDF",
+                            contentDesc = if (isArBar) "تكبير لوحة المستند" else "Maximize PDF panel",
                             tag = "split_mode_maximize_pdf_button",
                             onClick = {
                                 onSplitDisplayModeChange(
@@ -173,9 +174,9 @@ fun PdfSplitWorkspace(
                         )
                         SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
-                            label = "المساعد فقط",
+                            label = if (isArBar) "المساعد فقط" else "AI Only",
                             icon = Icons.Default.AutoAwesome,
-                            contentDesc = "تكبير لوحة المساعد الذكي",
+                            contentDesc = if (isArBar) "تكبير لوحة المساعد الذكي" else "Maximize AI panel",
                             tag = "split_mode_maximize_ai_button",
                             onClick = {
                                 onSplitDisplayModeChange(
@@ -213,7 +214,7 @@ fun PdfSplitWorkspace(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.FullscreenExit,
-                                        contentDescription = "إعادة ضبط التقسيم 50/50",
+                                        contentDescription = if (isArBar) "إعادة ضبط التقسيم 50/50" else "Reset split 50/50",
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
@@ -226,7 +227,7 @@ fun PdfSplitWorkspace(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FullscreenExit,
-                                contentDescription = "العودة للشاشة المقسمة",
+                                contentDescription = if (isArBar) "العودة للشاشة المقسمة" else "Return to split view",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )

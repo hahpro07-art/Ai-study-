@@ -163,34 +163,34 @@ fun PdfAnnotationToolbar(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(ScholarRadius.xl),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f),
         border = BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
         ),
-        tonalElevation = 4.dp,
-        shadowElevation = 10.dp
+        tonalElevation = 6.dp,
+        shadowElevation = 14.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Subtle top pill accent + modern single-row dock
+            // Subtle modern single-row capsule dock (Goodnotes / Apple Pencil Pro aesthetic)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Draggable grip handle so user can freely reposition the floating pen dock in 1:1 physical coordinates
+                // Draggable grip handle (stationary root-coordinate drag in PdfViewerPane)
                 Box(
                     modifier = dragHandleModifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-                        .padding(horizontal = 5.dp)
+                        .height(42.dp)
+                        .width(28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                         .testTag("pdf_toolbar_drag_handle"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -231,7 +231,7 @@ fun PdfAnnotationToolbar(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.SwapHoriz,
-                                contentDescription = "تبديل سريع بين القلم والممحاة",
+                                contentDescription = if (isAr) "تبديل سريع بين القلم والممحاة" else "Quick swap pen and eraser",
                                 tint = if (activeTool == PdfAnnotationTool.ERASER) {
                                     MaterialTheme.colorScheme.onErrorContainer
                                 } else {
@@ -242,15 +242,15 @@ fun PdfAnnotationToolbar(
                         }
                     }
 
-                    // Real-time Handwriting Beautification Toggle Pill (Screenshot 2 — Sparkle Pen + ON badge)
+                    // Real-time Handwriting Beautification Toggle Pill
                     val isBeautifyOn = handwritingSettings.beautification.enabled
                     Surface(
                         onClick = { setBeautifyExpanded(!isBeautifyExpanded) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = when {
                             isBeautifyExpanded -> MaterialTheme.colorScheme.primaryContainer
                             isBeautifyOn -> MaterialTheme.colorScheme.tertiaryContainer
-                            else -> MaterialTheme.colorScheme.surface
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
                         },
                         border = if (isBeautifyOn || isBeautifyExpanded) {
                             BorderStroke(
@@ -261,25 +261,25 @@ fun PdfAnnotationToolbar(
                         modifier = Modifier.testTag("pdf_beautify_toggle_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AutoFixHigh,
-                                contentDescription = if (language == AppLanguage.AR) "تحسين الخط الفوري" else "Real-time handwriting beautification",
+                                contentDescription = if (isAr) "تحسين الخط الفوري" else "Real-time handwriting beautification",
                                 tint = if (isBeautifyOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             if (isBeautifyOn) {
                                 Surface(
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = MaterialTheme.colorScheme.tertiary
                                 ) {
                                     Text(
-                                        text = "ON",
+                                        text = if (isAr) "مفعّل" else "ON",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onTertiary,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -289,70 +289,85 @@ fun PdfAnnotationToolbar(
                         }
                     }
 
-                    // All 11 professional tools
-                    PdfAnnotationTool.ALL_NINE_TOOLS.forEach { tool ->
-                        val isSelected = activeTool == tool
-                        val toolColor = if (tool.isDrawingTool) {
-                            Color(activeToolSettings.colorArgb.takeIf { isSelected } ?: tool.defaultColorArgb)
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
-                        Surface(
-                            onClick = {
-                                if (activeTool == tool) {
-                                    setSettingsExpanded(!isSettingsExpanded)
-                                } else {
-                                    onSelectTool(tool)
-                                    setSettingsExpanded(false)
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            border = if (isSelected) {
-                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.testTag("pdf_tool_${tool.name.lowercase()}")
+                    ToolbarClusterDivider()
+
+                    // Modern icon-first pen dock tray
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    horizontal = if (isSelected) 9.dp else 7.dp,
-                                    vertical = 6.dp
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = iconForAnnotationTool(tool),
-                                    contentDescription = if (isAr) tool.titleAr else tool.titleEn,
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size((17f * dockScale).coerceIn(15f, 22f).dp)
-                                )
-                                if (isSelected) {
-                                    Text(
-                                        text = if (isAr) tool.titleAr else tool.titleEn,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1
-                                    )
+                            PdfAnnotationTool.ALL_NINE_TOOLS.forEach { tool ->
+                                val isSelected = activeTool == tool
+                                val toolColor = if (tool.isDrawingTool) {
+                                    Color(activeToolSettings.colorArgb.takeIf { isSelected } ?: tool.defaultColorArgb)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
                                 }
-                                if (tool.isDrawingTool) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size((8f * dockScale).coerceIn(7f, 11f).dp)
-                                            .clip(CircleShape)
-                                            .background(toolColor)
-                                    )
+                                Surface(
+                                    onClick = {
+                                        if (activeTool == tool) {
+                                            setSettingsExpanded(!isSettingsExpanded)
+                                        } else {
+                                            onSelectTool(tool)
+                                            setSettingsExpanded(false)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    border = if (isSelected) {
+                                        BorderStroke(1.3.dp, toolColor.copy(alpha = 0.85f))
+                                    } else {
+                                        null
+                                    },
+                                    shadowElevation = if (isSelected) 2.dp else 0.dp,
+                                    modifier = Modifier.testTag("pdf_tool_${tool.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            horizontal = if (isSelected) 9.dp else 7.dp,
+                                            vertical = 6.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = iconForAnnotationTool(tool),
+                                            contentDescription = if (isAr) tool.titleAr else tool.titleEn,
+                                            tint = if (isSelected) {
+                                                toolColor
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size((18f * dockScale).coerceIn(16f, 23f).dp)
+                                        )
+                                        if (isSelected) {
+                                            Text(
+                                                text = if (isAr) tool.titleAr else tool.titleEn,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        if (tool.isDrawingTool) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size((9f * dockScale).coerceIn(7f, 11f).dp)
+                                                    .clip(CircleShape)
+                                                    .background(toolColor)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -404,7 +419,7 @@ fun PdfAnnotationToolbar(
                             onClick = { onSelectMarkupSubTool(subTool) },
                             label = {
                                 Text(
-                                    text = subTool.titleAr,
+                                    text = if (isAr) subTool.titleAr else subTool.titleEn,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             },
@@ -540,13 +555,13 @@ fun PdfAnnotationToolbar(
                     }
                 }
 
-                // Interactive Resize Grip Handle (drag to widen/narrow dock within PDF viewport bounds)
+                // Interactive Resize Grip Handle (stationary root-coordinate width drag)
                 Box(
                     modifier = resizeHandleModifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                        .padding(horizontal = 5.dp)
+                        .height(42.dp)
+                        .width(28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
                         .testTag("pdf_toolbar_resize_handle"),
                     contentAlignment = Alignment.Center
                 ) {

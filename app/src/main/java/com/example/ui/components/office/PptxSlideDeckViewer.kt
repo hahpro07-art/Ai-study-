@@ -147,18 +147,18 @@ internal fun PptxSlideDeckViewer(
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
-    var jsCommand by remember { mutableStateOf<String?>(null) }
-    var jsCommandNonce by remember { mutableLongStateOf(0L) }
+    var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
+    var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var expandedNotesSlide by remember { mutableIntStateOf(-1) }
-    var lastScrolledFromExternal by remember { mutableIntStateOf(-1) }
-    var showSlideGrid by remember { mutableStateOf(false) }
-    var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var showPresentationMode by remember { mutableStateOf(false) }
+    var zoomScale by remember(docKey) { mutableFloatStateOf(1f) }
+    var panOffset by remember(docKey) { mutableStateOf(Offset.Zero) }
+    var expandedNotesSlide by remember(docKey) { mutableIntStateOf(-1) }
+    var lastScrolledFromExternal by remember(docKey) { mutableIntStateOf(-1) }
+    var showSlideGrid by remember(docKey) { mutableStateOf(false) }
+    var showSearch by remember(docKey) { mutableStateOf(false) }
+    var searchQuery by remember(docKey) { mutableStateOf("") }
+    var showPresentationMode by remember(docKey) { mutableStateOf(false) }
 
     fun dispatchJs(cmd: String) {
         jsCommand = cmd
@@ -215,11 +215,18 @@ internal fun PptxSlideDeckViewer(
         }
     }
 
-    LaunchedEffect(currentPageNumber, slides.size) {
-        val targetIdx = (currentPageNumber - 1).coerceIn(0, slides.lastIndex)
-        if (lastScrolledFromExternal != currentPageNumber && listState.firstVisibleItemIndex != targetIdx) {
+    LaunchedEffect(currentPageNumber, slides.size, useWpsWebView) {
+        val targetSlide = currentPageNumber.coerceIn(1, slides.size)
+        val targetIdx = targetSlide - 1
+        if (lastScrolledFromExternal != currentPageNumber) {
             lastScrolledFromExternal = currentPageNumber
-            runCatching { listState.animateScrollToItem(targetIdx) }
+            if (useWpsWebView) {
+                if (targetSlide > 1) {
+                    dispatchJs("if(window.wpsScrollToSlide) wpsScrollToSlide($targetSlide);")
+                }
+            } else if (listState.firstVisibleItemIndex != targetIdx) {
+                runCatching { listState.animateScrollToItem(targetIdx) }
+            }
         }
     }
 

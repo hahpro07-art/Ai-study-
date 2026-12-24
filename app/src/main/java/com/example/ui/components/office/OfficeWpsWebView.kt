@@ -81,10 +81,13 @@ internal fun OfficeWpsWebView(
         )
     }
 
-    LaunchedEffect(jsCommandNonce, jsCommand, webViewRef) {
+    var isPageLoaded by remember { mutableStateOf(false) }
+    val latestJsCommand by rememberUpdatedState(jsCommand)
+
+    LaunchedEffect(jsCommandNonce, jsCommand, webViewRef, isPageLoaded) {
         val wv = webViewRef
         val cmd = jsCommand
-        if (wv != null && !cmd.isNullOrBlank()) {
+        if (wv != null && isPageLoaded && !cmd.isNullOrBlank()) {
             wv.evaluateJavascript(cmd, null)
         }
     }
@@ -120,6 +123,15 @@ internal fun OfficeWpsWebView(
                 isVerticalScrollBarEnabled = true
                 addJavascriptInterface(jsBridge, "OfficeBridge")
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        isPageLoaded = true
+                        val pendingCmd = latestJsCommand
+                        if (view != null && !pendingCmd.isNullOrBlank()) {
+                            view.evaluateJavascript(pendingCmd, null)
+                        }
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?
@@ -153,6 +165,7 @@ internal fun OfficeWpsWebView(
                         }
                     }
                 }
+                isPageLoaded = false
                 loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
                 lastLoadedKey = htmlKey
                 webViewRef = this
@@ -160,6 +173,7 @@ internal fun OfficeWpsWebView(
         },
         update = { wv ->
             if (lastLoadedKey != htmlKey) {
+                isPageLoaded = false
                 wv.loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
                 lastLoadedKey = htmlKey
             }

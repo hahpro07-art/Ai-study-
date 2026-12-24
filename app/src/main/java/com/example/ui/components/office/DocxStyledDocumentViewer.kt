@@ -130,14 +130,14 @@ internal fun DocxStyledDocumentViewer(
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
     var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
-    var showSearch by remember { mutableStateOf(false) }
-    var showOutline by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var activeMatchCursor by remember { mutableIntStateOf(0) }
-    var webSearchTotal by remember { mutableIntStateOf(0) }
-    var webSearchCursor by remember { mutableIntStateOf(0) }
-    var jsCommand by remember { mutableStateOf<String?>(null) }
-    var jsCommandNonce by remember { mutableLongStateOf(0L) }
+    var showSearch by remember(docKey) { mutableStateOf(false) }
+    var showOutline by remember(docKey) { mutableStateOf(false) }
+    var searchQuery by remember(docKey) { mutableStateOf("") }
+    var activeMatchCursor by remember(docKey) { mutableIntStateOf(0) }
+    var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
+    var webSearchCursor by remember(docKey) { mutableIntStateOf(0) }
+    var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
+    var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     var textScale by remember { mutableFloatStateOf(1f) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->
         textScale = (textScale * zoomChange).coerceIn(0.8f, 1.9f)

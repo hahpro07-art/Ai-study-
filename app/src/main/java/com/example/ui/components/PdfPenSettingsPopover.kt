@@ -87,6 +87,7 @@ fun PdfPenSettingsPopover(
     language: AppLanguage = AppLanguage.AR,
     modifier: Modifier = Modifier
 ) {
+    val isAr = language == AppLanguage.AR
     val fullColorPalette = remember {
         listOf(
             0xFF0F172AL, // Jet Ink
@@ -139,8 +140,11 @@ fun PdfPenSettingsPopover(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (interactionMode == PdfInteractionMode.MARKUP) "إعدادات التحديد والتظليل"
-                    else "إعدادات: ${activeTool.titleAr}",
+                    text = if (interactionMode == PdfInteractionMode.MARKUP) {
+                        if (isAr) "إعدادات التحديد والتظليل" else "Markup & Highlight Settings"
+                    } else {
+                        if (isAr) "إعدادات: ${activeTool.titleAr}" else "${activeTool.titleEn} Settings"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -150,7 +154,7 @@ fun PdfPenSettingsPopover(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "إغلاق الإعدادات",
+                        contentDescription = if (isAr) "إغلاق الإعدادات" else "Close settings",
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -170,7 +174,10 @@ fun PdfPenSettingsPopover(
                             selected = eraserBehaviorMode == mode,
                             onClick = { onSelectEraserBehavior(mode) },
                             label = {
-                                Text(mode.titleAr, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    if (isAr) mode.titleAr else mode.titleEn,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             },
                             modifier = Modifier.testTag("pdf_eraser_mode_${mode.name.lowercase()}")
                         )
@@ -178,11 +185,16 @@ fun PdfPenSettingsPopover(
 
                     AssistChip(
                         onClick = onClearCurrentPageAnnotations,
-                        label = { Text("مسح الصفحة", style = MaterialTheme.typography.labelSmall) },
+                        label = {
+                            Text(
+                                if (isAr) "مسح الصفحة" else "Clear page",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = "مسح كل شروح الصفحة",
+                                contentDescription = if (isAr) "مسح كل شروح الصفحة" else "Clear all annotations on page",
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -202,7 +214,11 @@ fun PdfPenSettingsPopover(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "حجم وحساسية الممحاة: ${(handwritingSettings.eraserSensitivity * 100f).roundToInt()}%",
+                            text = if (isAr) {
+                                "حجم وحساسية الممحاة: ${(handwritingSettings.eraserSensitivity * 100f).roundToInt()}%"
+                            } else {
+                                "Eraser size & sensitivity: ${(handwritingSettings.eraserSensitivity * 100f).roundToInt()}%"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -436,7 +452,7 @@ fun PdfPenSettingsPopover(
                     ) {
                         Icon(
                             imageVector = if (isCurrentColorFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                            contentDescription = "تثبيت اللون بالمفضلة",
+                            contentDescription = if (isAr) "تثبيت اللون بالمفضلة" else "Pin favorite color",
                             tint = if (isCurrentColorFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -513,7 +529,11 @@ fun PdfPenSettingsPopover(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "السُمك: ${String.format("%.1f", activeToolSettings.strokeWidthDp)} pt",
+                            text = if (isAr) {
+                                "السُمك: ${String.format(java.util.Locale.US, "%.1f", activeToolSettings.strokeWidthDp)} pt"
+                            } else {
+                                "Width: ${String.format(java.util.Locale.US, "%.1f", activeToolSettings.strokeWidthDp)} pt"
+                            },
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -534,7 +554,11 @@ fun PdfPenSettingsPopover(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "الشفافية: ${(activeToolSettings.opacity * 100).toInt()}%",
+                            text = if (isAr) {
+                                "الشفافية: ${(activeToolSettings.opacity * 100).toInt()}%"
+                            } else {
+                                "Opacity: ${(activeToolSettings.opacity * 100).toInt()}%"
+                            },
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -560,13 +584,13 @@ fun PdfPenSettingsPopover(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "مستوى تنعيم الخط (Smoothing)",
+                            text = if (isAr) "مستوى تنعيم الخط" else "Stroke Smoothing",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${handwritingSettings.smoothingLevel.titleAr} (${handwritingSettings.smoothingLevel.titleEn})",
+                            text = if (isAr) handwritingSettings.smoothingLevel.titleAr else handwritingSettings.smoothingLevel.titleEn,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
@@ -604,7 +628,7 @@ fun PdfPenSettingsPopover(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = level.titleAr,
+                                        text = if (isAr) level.titleAr else level.titleEn,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) {
@@ -627,7 +651,11 @@ fun PdfPenSettingsPopover(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ثبات إضافي: ${(activeToolSettings.stabilization * 100f).roundToInt()}%",
+                            text = if (isAr) {
+                                "ثبات إضافي: ${(activeToolSettings.stabilization * 100f).roundToInt()}%"
+                            } else {
+                                "Stabilization: ${(activeToolSettings.stabilization * 100f).roundToInt()}%"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -645,7 +673,11 @@ fun PdfPenSettingsPopover(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "حساسية القلم: ${(handwritingSettings.penSensitivity * 100f).roundToInt()}%",
+                            text = if (isAr) {
+                                "حساسية القلم: ${(handwritingSettings.penSensitivity * 100f).roundToInt()}%"
+                            } else {
+                                "Pen sensitivity: ${(handwritingSettings.penSensitivity * 100f).roundToInt()}%"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -678,7 +710,12 @@ fun PdfPenSettingsPopover(
                                     activeToolSettings.copy(pressureSensitive = !activeToolSettings.pressureSensitive)
                                 )
                             },
-                            label = { Text("حساسية الضغط", style = MaterialTheme.typography.labelSmall) },
+                            label = {
+                                Text(
+                                    if (isAr) "حساسية الضغط" else "Pressure",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
                             modifier = Modifier.testTag("pdf_pen_pressure_switch")
                         )
                     }
@@ -690,7 +727,12 @@ fun PdfPenSettingsPopover(
                                     activeToolSettings.copy(tiltSensitive = !activeToolSettings.tiltSensitive)
                                 )
                             },
-                            label = { Text("تظليل الميل (Tilt)", style = MaterialTheme.typography.labelSmall) },
+                            label = {
+                                Text(
+                                    if (isAr) "تظليل الميل" else "Tilt shading",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
                             modifier = Modifier.testTag("pdf_pen_tilt_switch")
                         )
                     }
@@ -702,7 +744,12 @@ fun PdfPenSettingsPopover(
                                     activeToolSettings.copy(autoShapeEnabled = !activeToolSettings.autoShapeEnabled)
                                 )
                             },
-                            label = { Text("تصحيح الأشكال تلقائياً", style = MaterialTheme.typography.labelSmall) },
+                            label = {
+                                Text(
+                                    if (isAr) "تصحيح الأشكال تلقائياً" else "Auto-shape",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
                             modifier = Modifier.testTag("pdf_pen_autoshape_switch")
                         )
                     }
@@ -722,7 +769,12 @@ fun PdfPenSettingsPopover(
                                 modifier = Modifier.size(14.dp)
                             )
                         },
-                        label = { Text("الكتابة بالقلم فقط (Palm Rejection)", style = MaterialTheme.typography.labelSmall) },
+                        label = {
+                            Text(
+                                if (isAr) "الكتابة بالقلم فقط" else "Palm rejection",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
                         modifier = Modifier.testTag("pdf_palm_rejection_chip")
                     )
                 }
@@ -738,7 +790,8 @@ fun PdfPenSettingsPopover(
                     ) {
                         AssistChip(
                             onClick = {
-                                val label = "${activeTool.titleAr} ${String.format("%.1f", activeToolSettings.strokeWidthDp)}"
+                                val toolTitle = if (isAr) activeTool.titleAr else activeTool.titleEn
+                                val label = "$toolTitle ${String.format(java.util.Locale.US, "%.1f", activeToolSettings.strokeWidthDp)}"
                                 onSaveCustomPenPreset(
                                     CustomPenPreset(
                                         name = label,
@@ -753,7 +806,12 @@ fun PdfPenSettingsPopover(
                                     modifier = Modifier.size(15.dp)
                                 )
                             },
-                            label = { Text("حفظ كمفضل", style = MaterialTheme.typography.labelSmall) },
+                            label = {
+                                Text(
+                                    if (isAr) "حفظ كمفضل" else "Save preset",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
                             modifier = Modifier.testTag("pdf_save_custom_preset_button")
                         )
                         customPenPresets.forEach { preset ->
@@ -784,7 +842,7 @@ fun PdfPenSettingsPopover(
                                     if (customPenPresets.size > 1) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "حذف القالب",
+                                            contentDescription = if (isAr) "حذف القالب" else "Delete preset",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier
                                                 .size(14.dp)
@@ -801,7 +859,6 @@ fun PdfPenSettingsPopover(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
             // Footer: Palm rejection quick status + Pen Settings link
-            val isAr = language == AppLanguage.AR
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

@@ -88,6 +88,7 @@ internal fun XlsxSpreadsheetViewer(
     onOpenExternally: (() -> Unit)? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
+    docKey: String = "",
     modifier: Modifier = Modifier
 ) {
     val sheets = workbook.sheets
@@ -114,20 +115,20 @@ internal fun XlsxSpreadsheetViewer(
     val defaultInkColor = if (isSystemDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
 
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
-    var jsCommand by remember { mutableStateOf<String?>(null) }
-    var jsCommandNonce by remember { mutableLongStateOf(0L) }
-    var webSearchTotal by remember { mutableIntStateOf(0) }
-    var webSearchCursor by remember { mutableIntStateOf(0) }
+    var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
+    var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
+    var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
+    var webSearchCursor by remember(docKey) { mutableIntStateOf(0) }
     val clipboard = LocalClipboardManager.current
-    var activeSheetIdx by remember(sheets.size, currentPageNumber) {
+    var activeSheetIdx by remember(docKey, sheets.size, currentPageNumber) {
         mutableIntStateOf((currentPageNumber - 1).coerceIn(0, sheets.lastIndex))
     }
     val sheet = sheets[activeSheetIdx.coerceIn(0, sheets.lastIndex)]
-    var selectedCellCoord by remember(activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var selectedCellCoord by remember(docKey, activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
-    var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember(activeSheetIdx) { mutableStateOf("") }
-    var activeMatchIdx by remember(activeSheetIdx) { mutableIntStateOf(0) }
+    var showSearch by remember(docKey) { mutableStateOf(false) }
+    var searchQuery by remember(docKey, activeSheetIdx) { mutableStateOf("") }
+    var activeMatchIdx by remember(docKey, activeSheetIdx) { mutableIntStateOf(0) }
 
     fun dispatchJs(cmd: String) {
         jsCommand = cmd
@@ -408,29 +409,58 @@ internal fun XlsxSpreadsheetViewer(
         }
 
         if (useWpsWebView) {
-            val xlsxHtml = remember(sheet, isSystemDark, isAr, zoomScale) {
-                OfficeWpsHtmlEngine.buildXlsxHtml(
-                    sheet = sheet,
-                    isSystemDark = isSystemDark,
-                    isAr = isAr,
-                    zoomScale = zoomScale
-                )
+            val stableId = docKey.ifBlank { workbook.hashCode().toString() }
+            val htmlKey = "xlsx_${stableId}_${activeSheetIdx}_${sheet.name}_${isSystemDark}_${isAr}_${(zoomScale * 100).toInt()}"
+            val cachedHtml = remember(htmlKey) {
+                com.example.domain.office.OfficeDocumentCache.getHtml(htmlKey)
             }
-            OfficeWpsWebView(
-                htmlContent = xlsxHtml,
-                htmlKey = "xlsx_${activeSheetIdx}_${sheet.name}_${isSystemDark}_${isAr}_${(zoomScale * 100).toInt()}",
-                jsCommand = jsCommand,
-                jsCommandNonce = jsCommandNonce,
-                onCellSelected = { r, c -> selectedCellCoord = r to c },
-                onSearchResults = { total, cur ->
-                    webSearchTotal = total
-                    webSearchCursor = cur
-                },
-                testTagName = "xlsx_wps_webview",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            )
+            val xlsxHtml by androidx.compose.runtime.produceState<String?>(
+                initialValue = cachedHtml,
+                htmlKey,
+                sheet
+            ) {
+                if (cachedHtml != null) {
+                    value = cachedHtml
+                    return@produceState
+                }
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    OfficeWpsHtmlEngine.buildXlsxHtml(
+                        sheet = sheet,
+                        isSystemDark = isSystemDark,
+                        isAr = isAr,
+                        zoomScale = zoomScale
+                    ).also {
+                        com.example.domain.office.OfficeDocumentCache.putHtml(htmlKey, it)
+                    }
+                }
+            }
+            val readyHtml = xlsxHtml
+            if (readyHtml != null) {
+                OfficeWpsWebView(
+                    htmlContent = readyHtml,
+                    htmlKey = htmlKey,
+                    jsCommand = jsCommand,
+                    jsCommandNonce = jsCommandNonce,
+                    onCellSelected = { r, c -> selectedCellCoord = r to c },
+                    onSearchResults = { total, cur ->
+                        webSearchTotal = total
+                        webSearchCursor = cur
+                    },
+                    testTagName = "xlsx_wps_webview",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(strokeWidth = 2.dp)
+                }
+            }
         } else {
         // Sticky column headers row
         Row(

@@ -23,6 +23,7 @@ import com.example.data.local.StudyWorkspaceLocalDao
 import com.example.data.local.SubjectMemoryEntity
 import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.TutorConversation
+import com.example.data.local.UNFILED_SUBJECT_ID
 import com.example.data.local.encodeCitationsToJson
 import com.example.data.local.toDomain
 import com.example.data.remote.QuizResult
@@ -247,6 +248,9 @@ class HybridStudyRepository(
         }
     }
 
+    private fun isVirtualUnfiledSubject(subjectId: String): Boolean =
+        subjectId.isBlank() || subjectId == UNFILED_SUBJECT_ID
+
     suspend fun updateSubjectProgress(
         subjectId: String,
         fileCount: Int? = null,
@@ -257,6 +261,7 @@ class HybridStudyRepository(
         knowledgeSummary: String? = null
     ): Result<Unit> {
         if (subjectId.isBlank()) return Result.failure(IllegalArgumentException("Blank subjectId"))
+        if (subjectId == UNFILED_SUBJECT_ID) return Result.success(Unit)
         return try {
             val existing = localWorkspaceDao.getSubjectById(subjectId)
             if (existing != null) {
@@ -294,7 +299,7 @@ class HybridStudyRepository(
     }
 
     suspend fun deleteSubject(subjectId: String): Result<Unit> {
-        if (subjectId.isBlank()) return Result.success(Unit)
+        if (isVirtualUnfiledSubject(subjectId)) return Result.success(Unit)
         deletedSubjectIds.add(subjectId)
         return try {
             docIntelligenceDao?.deleteSubjectIntelligenceAtomically(subjectId)
@@ -856,7 +861,7 @@ class HybridStudyRepository(
     ): Result<Unit> {
         val cleanDetail = detail.trim().take(300)
         val cleanTitle = subjectTitle.trim().take(120)
-        if (subjectId.isBlank() || cleanDetail.isEmpty() || cleanTitle.isEmpty()) {
+        if (isVirtualUnfiledSubject(subjectId) || cleanDetail.isEmpty() || cleanTitle.isEmpty()) {
             return Result.success(Unit)
         }
         return try {
@@ -1128,7 +1133,7 @@ class HybridStudyRepository(
         topics: List<KnowledgeTopicEntity>,
         coverage: DocumentCoverageEntity
     ): Result<Unit> {
-        if (activeCloudUid() == null) return Result.success(Unit)
+        if (activeCloudUid() == null || isVirtualUnfiledSubject(map.subjectId)) return Result.success(Unit)
         val syncHash = TokenEstimator.shortSha256(
             "${map.mapId}|${map.materialHash}|${map.status}|${map.completedBatches}|${map.overview.hashCode()}|" +
                 "${topics.size}|${topics.sumOf { it.title.hashCode() + it.pageNumbersJson.hashCode() }}|" +
@@ -1143,7 +1148,7 @@ class HybridStudyRepository(
     }
 
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
-        if (activeCloudUid() == null) return Result.success(Unit)
+        if (activeCloudUid() == null || isVirtualUnfiledSubject(explanation.subjectId)) return Result.success(Unit)
         val syncHash = TokenEstimator.shortSha256(
             "${explanation.explanationId}|${explanation.materialHash}|${explanation.fullMarkdown.hashCode()}|${explanation.coveragePercent}"
         )
@@ -1156,7 +1161,7 @@ class HybridStudyRepository(
     }
 
     suspend fun hydrateDocumentIntelligenceFromCloud(subjectId: String): Result<Unit> {
-        if (activeCloudUid() == null || subjectId.isBlank()) return Result.success(Unit)
+        if (activeCloudUid() == null || isVirtualUnfiledSubject(subjectId)) return Result.success(Unit)
         val dao = docIntelligenceDao ?: return Result.success(Unit)
         return cloudRepo.fetchDocumentIntelligenceForSubject(subjectId).map { snap ->
             snap.maps.forEach { cloudMap ->
@@ -1231,6 +1236,7 @@ class HybridStudyRepository(
             }
             // 2. Push all local Room subjects to the active cloud database
             val localSubjects = localWorkspaceDao.getAllSubjectsForBackup()
+                .filterNot { isVirtualUnfiledSubject(it.id) }
             var synced = 0
             localSubjects.forEach { subj ->
                 val res = cloudRepo.ensureLocalSubjectInCloud(

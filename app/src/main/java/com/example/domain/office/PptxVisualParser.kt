@@ -185,10 +185,10 @@ object PptxVisualParser {
                 var event = parser.eventType
                 while (event != XmlPullParser.END_DOCUMENT) {
                     if (event == XmlPullParser.START_TAG && localName(parser.name) == "sldId") {
-                        val rId = parser.getAttributeValue(null, "r:id")
-                            ?: (0 until parser.attributeCount)
-                                .firstOrNull { localName(parser.getAttributeName(it)) == "id" && parser.getAttributeName(it).contains(':') }
-                                ?.let { parser.getAttributeValue(it) }
+                        val rId = (0 until parser.attributeCount)
+                            .firstOrNull { localName(parser.getAttributeName(it)) == "id" && parser.getAttributeName(it).contains(':') }
+                            ?.let { parser.getAttributeValue(it) }
+                            ?: parser.getAttributeValue(null, "id")
                         val target = rId?.let { presRels[it] }
                         if (target != null) {
                             val normalized = normalizeZipPath("ppt", target)
@@ -262,51 +262,55 @@ object PptxVisualParser {
         rels: Map<String, String>,
         bitmapCache: MutableMap<String, Bitmap>
     ): PptxBackground? {
-        val bgStart = xml.indexOf("<p:bg")
-        if (bgStart == -1) return null
-        val bgEnd = xml.indexOf("</p:bg>", bgStart)
-        if (bgEnd == -1) return null
-        val bgXml = xml.substring(bgStart, bgEnd + 7)
-
         var solid: Int? = null
         var gradFirst: Int? = null
         var gradLast: Int? = null
         var bgImg: Bitmap? = null
 
         runCatching {
-            val parser = newParser(bgXml)
+            val parser = newParser(xml)
             var event = parser.eventType
+            var bgDepth = -1
             var insideGrad = false
             var insideSolid = false
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
-                        when (localName(parser.name)) {
-                            "solidFill" -> insideSolid = true
-                            "gradFill" -> insideGrad = true
-                            "srgbClr", "schemeClr" -> {
-                                val c = resolveColorFromTag(parser, theme)
-                                if (c != null) {
-                                    if (insideGrad) {
-                                        if (gradFirst == null) gradFirst = c else gradLast = c
-                                    } else if (insideSolid && solid == null) {
-                                        solid = c
+                        val tag = localName(parser.name)
+                        if (bgDepth == -1) {
+                            if (tag == "bg") bgDepth = parser.depth
+                        } else {
+                            when (tag) {
+                                "solidFill" -> insideSolid = true
+                                "gradFill" -> insideGrad = true
+                                "srgbClr", "schemeClr" -> {
+                                    val c = resolveColorFromTag(parser, theme)
+                                    if (c != null) {
+                                        if (insideGrad) {
+                                            if (gradFirst == null) gradFirst = c else gradLast = c
+                                        } else if (insideSolid && solid == null) {
+                                            solid = c
+                                        }
                                     }
                                 }
-                            }
-                            "blip" -> {
-                                val rId = getEmbedAttr(parser)
-                                val target = rId?.let { rels[it] }
-                                if (target != null) {
-                                    bgImg = decodeZipBitmap(zip, normalizeZipPath(baseDir, target), bitmapCache)
+                                "blip" -> {
+                                    val rId = getEmbedAttr(parser)
+                                    val target = rId?.let { rels[it] }
+                                    if (target != null) {
+                                        bgImg = decodeZipBitmap(zip, normalizeZipPath(baseDir, target), bitmapCache)
+                                    }
                                 }
                             }
                         }
                     }
                     XmlPullParser.END_TAG -> {
-                        when (localName(parser.name)) {
-                            "solidFill" -> insideSolid = false
-                            "gradFill" -> insideGrad = false
+                        if (bgDepth != -1) {
+                            val tag = localName(parser.name)
+                            when {
+                                tag == "bg" && parser.depth == bgDepth -> break
+                                tag == "solidFill" -> insideSolid = false
+                                tag == "gradFill" -> insideGrad = false
+                            }
                         }
                     }
                 }
@@ -689,8 +693,9 @@ object PptxVisualParser {
                             currentRow?.add(parseTableCell(parser, theme))
                         }
                         "chart" -> {
-                            chartRelId = parser.getAttributeValue(null, "r:id")
-                                ?: parser.getAttributeValue(null, "id")
+                            chartRelId = (0 until parser.attributeCount)
+                                .firstOrNull { localName(parser.getAttributeName(it)) == "id" }
+                                ?.let { parser.getAttributeValue(it) }
                         }
                     }
                 }

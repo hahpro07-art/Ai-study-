@@ -292,6 +292,7 @@ fun OfficeDocumentViewer(
                     onOpenExternally = openExternallyAction,
                     isFullscreen = isFullscreen,
                     onToggleFullscreen = onToggleFullscreen,
+                    docKey = fileKey,
                     modifier = Modifier.fillMaxSize()
                 )
             }

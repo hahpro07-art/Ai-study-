@@ -529,8 +529,7 @@ object DocxVisualParser {
                             indentLevel = getValAttr(parser)?.toIntOrNull()?.coerceIn(0, 5) ?: 0
                         }
                         inPPr && tag == "shd" -> {
-                            val fill = parser.getAttributeValue(null, "w:fill")
-                                ?: parser.getAttributeValue(null, "fill")
+                            val fill = getAttrByLocalName(parser, "fill")
                             if (!fill.equals("auto", ignoreCase = true)) {
                                 shadingColor = OfficeColorUtil.parseHexColor(fill)
                             }
@@ -784,7 +783,7 @@ object DocxVisualParser {
             if (event == XmlPullParser.START_TAG) {
                 when (localName(parser.name)) {
                     "shd" -> {
-                        val fill = parser.getAttributeValue(null, "w:fill") ?: parser.getAttributeValue(null, "fill")
+                        val fill = getAttrByLocalName(parser, "fill")
                         if (!fill.equals("auto", ignoreCase = true)) {
                             fillColor = OfficeColorUtil.parseHexColor(fill)
                         }

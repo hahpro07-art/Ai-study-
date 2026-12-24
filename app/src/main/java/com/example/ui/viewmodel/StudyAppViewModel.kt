@@ -816,14 +816,50 @@ class StudyAppViewModel(
         _workspace.update { it.copy(statusBannerMessage = null) }
     }
 
+    private var openSubjectJob: Job? = null
+
+    private fun isUnfiledSubject(subjectId: String): Boolean =
+        subjectId.isBlank() || subjectId == com.example.data.local.UNFILED_SUBJECT_ID
+
+    private fun resolveSubjectOrUnfiled(subjectId: String): StudySubject? {
+        if (subjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
+            val isAr = preferences.value.language == AppLanguage.AR
+            return StudySubject(
+                id = com.example.data.local.UNFILED_SUBJECT_ID,
+                title = if (isAr) "ملفات غير موزعة" else "Unfiled Files"
+            )
+        }
+        return currentSubjectsList().firstOrNull { it.id == subjectId }
+    }
+
     // --- SUBJECT NAVIGATION & CRUD ---
-    fun openSubject(subjectId: String, initialPdfFileId: String? = null) {
+    fun openSubject(
+        subjectId: String,
+        initialPdfFileId: String? = null,
+        initialPageNumber: Int? = null
+    ) {
+        openSubjectJob?.cancel()
+        selectPdfPageJob?.cancel()
+        scrollPageSettleJob?.cancel()
+        batchedExamJob?.cancel()
         readingPositionRepository.flushAllPendingAsync()
+
+        val trimmedSid = subjectId.trim()
+        val loadedSubjects = (subjectsState.value as? DataUiState.Success)?.data
+        val resolvedSid = when {
+            trimmedSid.isBlank() || trimmedSid == com.example.data.local.UNFILED_SUBJECT_ID ->
+                com.example.data.local.UNFILED_SUBJECT_ID
+            loadedSubjects != null && loadedSubjects.none { it.id == trimmedSid } ->
+                com.example.data.local.UNFILED_SUBJECT_ID
+            else -> trimmedSid
+        }
+        val isUnfiled = resolvedSid == com.example.data.local.UNFILED_SUBJECT_ID
+
         _workspace.update { prev ->
             val defaultMode = StudyMode.EXPLAIN
-            val key = modeStateKey(subjectId, defaultMode)
+            val key = modeStateKey(resolvedSid, defaultMode)
             WorkspaceUiState(
-                activeSubjectId = subjectId,
+                activeSubjectId = resolvedSid,
                 activeStudyMode = defaultMode,
                 isGeneratingStudy = key in prev.generatingStudyKeys,
                 streamingStudyText = prev.streamingStudyTextByKey[key],
@@ -842,41 +878,72 @@ class StudyAppViewModel(
                 teachingError = null
             )
         }
-        attachAutonomousObservers(subjectId)
-        refreshSavedBatchedExams(subjectId)
+        attachAutonomousObservers(resolvedSid)
+        refreshSavedBatchedExams(resolvedSid)
         documentPreparationScheduler.cancelAll()
-        viewModelScope.launch {
-            refreshExtractionReport(subjectId)
-            val files = withContext(Dispatchers.IO) { localDao.getPdfFiles(subjectId) }
+
+        openSubjectJob = viewModelScope.launch {
+            var files = withContext(Dispatchers.IO) { localDao.getPdfFiles(resolvedSid) }
+            if (initialPdfFileId != null && files.none { it.id == initialPdfFileId }) {
+                val directFile = withContext(Dispatchers.IO) { localDao.getPdfFileById(initialPdfFileId) }
+                if (directFile != null && !directFile.isTrashed && isUnfiled) {
+                    withContext(Dispatchers.IO) {
+                        localDao.movePdfFileToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID, directFile.sortOrder)
+                        localDao.movePdfPagesToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                        localDao.movePdfChunksToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                        localDao.movePdfAnnotationsToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                        localDao.movePdfReadingPositionToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                    }
+                    files = withContext(Dispatchers.IO) { localDao.getPdfFiles(resolvedSid) }
+                }
+            }
             val target = initialPdfFileId?.let { id -> files.firstOrNull { it.id == id } }
                 ?: files.firstOrNull()
             if (target != null) {
-                selectPdfFile(target.id, pageNumber = null, isExplicitNavigation = true)
+                selectPdfFile(
+                    pdfFileId = target.id,
+                    pageNumber = initialPageNumber,
+                    isExplicitNavigation = true
+                )
+            }
+            // Refresh extraction report in parallel without delaying initial document display
+            launch(Dispatchers.IO) {
+                refreshExtractionReport(resolvedSid)
             }
             // Bounded, cancellable background warm-up for likely next files (never blocks first view)
             documentPreparationScheduler.scheduleSubjectPreparation(
-                subjectId = subjectId,
+                subjectId = resolvedSid,
                 files = files,
                 excludeFileId = target?.id
             )
-            // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore if signed in
+            // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore for real subjects only
             launch(Dispatchers.IO) {
-                runCatching {
-                    val convs = cloudRepo.getConversations(subjectId)
-                    val firstConvId = convs.firstOrNull()?.id
-                    if (firstConvId != null) {
-                        val totalCount = cloudRepo.countConversationMessages(firstConvId)
-                        _totalMessageCountByConversation.update { it + (firstConvId to totalCount) }
+                if (!isUnfiled) {
+                    runCatching {
+                        val convs = cloudRepo.getConversations(resolvedSid)
+                        val firstConvId = convs.firstOrNull()?.id
+                        if (firstConvId != null) {
+                            val totalCount = cloudRepo.countConversationMessages(firstConvId)
+                            _totalMessageCountByConversation.update { it + (firstConvId to totalCount) }
+                        }
                     }
+                    runCatching { cloudRepo.hydrateDocumentIntelligenceFromCloud(resolvedSid) }
                 }
-                runCatching { cloudRepo.hydrateDocumentIntelligenceFromCloud(subjectId) }
-                refreshDocumentIntelligenceStructure(subjectId, forceRebuild = false)
+                refreshDocumentIntelligenceStructure(
+                    subjectId = resolvedSid,
+                    forceRebuild = false,
+                    targetFileId = if (isUnfiled) target?.id else null
+                )
             }
         }
     }
 
     fun closeSubject() {
         val closingSubjectId = _workspace.value.activeSubjectId
+        openSubjectJob?.cancel()
+        openSubjectJob = null
+        batchedExamJob?.cancel()
+        batchedExamJob = null
         readingPositionRepository.flushAllPendingAsync()
         selectionAiJob?.cancel()
         selectionAiJob = null
@@ -1384,17 +1451,19 @@ class StudyAppViewModel(
                 }
             }
             cloudRepo.invalidateSubjectAnalysisCache(subjectId)
-            val updatedHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
-            val existingMemory = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-            val refreshedMemory = SubjectMemoryEngine.mergeFromModeResult(
-                existing = existingMemory,
-                subjectId = subjectId,
-                materialHash = updatedHash,
-                modeKey = "INGESTION",
-                resultContent = "",
-                pages = allPages
-            )
-            cloudRepo.saveSubjectMemory(refreshedMemory.toEntity())
+            if (!isUnfiledSubject(subjectId)) {
+                val updatedHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
+                val existingMemory = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                val refreshedMemory = SubjectMemoryEngine.mergeFromModeResult(
+                    existing = existingMemory,
+                    subjectId = subjectId,
+                    materialHash = updatedHash,
+                    modeKey = "INGESTION",
+                    resultContent = "",
+                    pages = allPages
+                )
+                cloudRepo.saveSubjectMemory(refreshedMemory.toEntity())
+            }
         }
 
         val totalPages = allFiles.sumOf { it.pageCount }
@@ -1849,11 +1918,11 @@ class StudyAppViewModel(
     }
 
     fun openSubjectAtCitation(subjectId: String, fileId: String, pageNumber: Int) {
-        openSubject(subjectId)
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(180L)
-            selectPdfFile(pdfFileId = fileId, pageNumber = pageNumber.coerceAtLeast(1), isExplicitNavigation = true)
-        }
+        openSubject(
+            subjectId = subjectId,
+            initialPdfFileId = fileId,
+            initialPageNumber = pageNumber.coerceAtLeast(1)
+        )
     }
 
     fun saveQaAsFlashcard(question: String, answer: String, sourceLabel: String = "") {
@@ -2088,20 +2157,26 @@ class StudyAppViewModel(
         allowedQuestionTypes: List<String> = BatchedInteractiveExamEngine.SUPPORTED_QUESTION_TYPES,
         difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED
     ) {
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
+        val unfiledPinnedScopeId = if (isUnfiledSubject(subjectId)) {
+            scopeFileId ?: _workspace.value.selectedPdfFileId
+        } else {
+            scopeFileId
+        }
+        val effectiveExplicitAll = if (isUnfiledSubject(subjectId)) false else isExplicitAllFilesScope
         batchedExamJob?.cancel()
         viewModelScope.launch {
             val isAr = preferences.value.language == AppLanguage.AR
             val subjectFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(subjectId) }
-            val allKnownMap = if (!scopeFileId.isNullOrBlank() && subjectFiles.none { it.id == scopeFileId }) {
-                val foreign = withContext(Dispatchers.IO) { localDao.getPdfFileById(scopeFileId) }
+            val allKnownMap = if (!unfiledPinnedScopeId.isNullOrBlank() && subjectFiles.none { it.id == unfiledPinnedScopeId }) {
+                val foreign = withContext(Dispatchers.IO) { localDao.getPdfFileById(unfiledPinnedScopeId) }
                 if (foreign != null) mapOf(foreign.id to foreign.subjectId) else emptyMap()
             } else emptyMap()
 
             val validation = BatchedInteractiveExamEngine.validateSourceScope(
                 subjectId = subjectId,
-                scopeFileId = scopeFileId,
-                isExplicitAllFiles = isExplicitAllFilesScope,
+                scopeFileId = unfiledPinnedScopeId,
+                isExplicitAllFiles = effectiveExplicitAll,
                 subjectFiles = subjectFiles,
                 allKnownFileSubjectMap = allKnownMap
             )
@@ -2180,7 +2255,7 @@ class StudyAppViewModel(
         val session = _workspace.value.activeBatchedExam ?: return
         if (_workspace.value.isGeneratingExamBatch) return
         val nextRange = BatchedInteractiveExamEngine.nextBatchRange(session) ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == session.blueprint.subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(session.blueprint.subjectId) ?: return
         val isAr = preferences.value.language == AppLanguage.AR
 
         if (!networkMonitor.isCurrentlyOnline()) {
@@ -2536,15 +2611,12 @@ class StudyAppViewModel(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun observeAllDocumentPipelineSnapshots(): Flow<Map<String, DocumentPipelineSnapshot>> {
         return subjectsState.flatMapLatest { state ->
-            val subjectIds = (state as? DataUiState.Success)?.data?.map { it.id }.orEmpty()
-            if (subjectIds.isEmpty()) {
-                kotlinx.coroutines.flow.flowOf(emptyMap())
-            } else {
-                kotlinx.coroutines.flow.combine(subjectIds.map { observeDocumentPipelineSnapshots(it) }) { perSubjectLists ->
-                    buildMap {
-                        perSubjectLists.forEach { list ->
-                            list.forEach { snap -> put(snap.documentId, snap) }
-                        }
+            val userSubjectIds = (state as? DataUiState.Success)?.data?.map { it.id }.orEmpty()
+            val subjectIds = (userSubjectIds + com.example.data.local.UNFILED_SUBJECT_ID).distinct()
+            kotlinx.coroutines.flow.combine(subjectIds.map { observeDocumentPipelineSnapshots(it) }) { perSubjectLists ->
+                buildMap {
+                    perSubjectLists.forEach { list ->
+                        list.forEach { snap -> put(snap.documentId, snap) }
                     }
                 }
             }
@@ -2621,10 +2693,12 @@ class StudyAppViewModel(
             val needsFallbackBitmap = false
 
             _workspace.update {
-                val followOpenFileScope = !isSameFile && !it.isExplicitAllFilesScope
+                val isUnfiledFile = isUnfiledSubject(file.subjectId)
+                val followOpenFileScope = isUnfiledFile || (!isSameFile && !it.isExplicitAllFilesScope)
                 it.copy(
                     selectedPdfFileId = pdfFileId,
-                    scopeFileId = if (followOpenFileScope || it.scopeFileId.isNullOrBlank() && !it.isExplicitAllFilesScope) pdfFileId else it.scopeFileId,
+                    scopeFileId = if (followOpenFileScope || (it.scopeFileId.isNullOrBlank() && !it.isExplicitAllFilesScope)) pdfFileId else it.scopeFileId,
+                    isExplicitAllFilesScope = if (isUnfiledFile) false else it.isExplicitAllFilesScope,
                     currentPageNumber = navSnapshot.authoritativePage,
                     explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) navSnapshot.sequenceToken else it.explicitPageNavNonce,
                     activeReadingPosition = savedPosition,
@@ -2664,11 +2738,11 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(isRenderingPage = false) }
             }
 
-            // Persist last read file & page + reading progress asynchronously (throttled when same file)
+            // Persist last read file & page + reading progress asynchronously (throttled when same file, skipped for virtual unfiled bucket)
+            val sid = file.subjectId
             val nowMs = System.currentTimeMillis()
-            if (!isSameFile || nowMs - lastCloudProgressSyncMs >= 10_000L) {
+            if (!isUnfiledSubject(sid) && (!isSameFile || nowMs - lastCloudProgressSyncMs >= 10_000L)) {
                 lastCloudProgressSyncMs = nowMs
-                val sid = file.subjectId
                 val allFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(sid) }
                 val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
                 val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
@@ -2776,11 +2850,11 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(currentPageEntity = pageEntity) }
             }
 
-            // Throttle Firestore subject progress writes to at most once every 12 seconds during reading
+            // Throttle Firestore subject progress writes to at most once every 12 seconds during reading (skip virtual unfiled bucket)
+            val sid = file.subjectId
             val nowMs = System.currentTimeMillis()
-            if (nowMs - lastCloudProgressSyncMs >= 12_000L) {
+            if (!isUnfiledSubject(sid) && nowMs - lastCloudProgressSyncMs >= 12_000L) {
                 lastCloudProgressSyncMs = nowMs
-                val sid = file.subjectId
                 val allFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(sid) }
                 val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
                 val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
@@ -3294,10 +3368,12 @@ class StudyAppViewModel(
     }
 
     fun setScopeFileId(fileId: String?) {
-        _workspace.update {
-            it.copy(
-                scopeFileId = fileId,
-                isExplicitAllFilesScope = (fileId == null),
+        _workspace.update { state ->
+            val isUnfiled = isUnfiledSubject(state.activeSubjectId.orEmpty())
+            val effectiveFileId = if (isUnfiled) (fileId ?: state.selectedPdfFileId) else fileId
+            state.copy(
+                scopeFileId = effectiveFileId,
+                isExplicitAllFilesScope = !isUnfiled && (effectiveFileId == null),
                 selectedStudyTopicIds = emptySet(),
                 wholeStudyPartialResumeAvailable = false
             )
@@ -3446,17 +3522,27 @@ class StudyAppViewModel(
     // --- KNOWLEDGE BASE ENGINE ---
     fun buildSubjectKnowledgeBase(forceRefresh: Boolean = false) {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
-        val reqKey = "kb:$subjectId"
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
+        val isUnfiled = isUnfiledSubject(subjectId)
+        val pinnedUnfiledFileId = if (isUnfiled) {
+            _workspace.value.selectedPdfFileId ?: _workspace.value.scopeFileId
+        } else null
+        val reqKey = if (isUnfiled && !pinnedUnfiledFileId.isNullOrBlank()) "kb:$subjectId:$pinnedUnfiledFileId" else "kb:$subjectId"
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
         viewModelScope.launch {
             _workspace.update { it.copy(isBuildingKnowledgeBase = true, knowledgeBaseError = null) }
             try {
                 val lang = preferences.value.language
-                val allFiles = localDao.getPdfFiles(subjectId)
-                val allPages = localDao.getPagesForSubject(subjectId)
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allFiles = localDao.getPdfFiles(subjectId).let { list ->
+                    if (isUnfiled && !pinnedUnfiledFileId.isNullOrBlank()) list.filter { it.id == pinnedUnfiledFileId } else list
+                }
+                val allPages = localDao.getPagesForSubject(subjectId).let { list ->
+                    if (isUnfiled && !pinnedUnfiledFileId.isNullOrBlank()) list.filter { it.pdfFileId == pinnedUnfiledFileId } else list
+                }
+                val allChunks = localDao.getChunksForSubject(subjectId).let { list ->
+                    if (isUnfiled && !pinnedUnfiledFileId.isNullOrBlank()) list.filter { it.pdfFileId == pinnedUnfiledFileId } else list
+                }
                 if (allFiles.isEmpty() && allChunks.isEmpty()) {
                     _workspace.update {
                         it.copy(
@@ -3469,11 +3555,11 @@ class StudyAppViewModel(
                     return@launch
                 }
 
-                val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
+                val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = pinnedUnfiledFileId)
                 val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
                     subjectId = subjectId,
                     operationType = "KNOWLEDGE_BASE",
-                    scopeFileId = null,
+                    scopeFileId = pinnedUnfiledFileId,
                     materialHash = materialHash,
                     focusKey = "",
                     languageCode = lang.code
@@ -3489,17 +3575,19 @@ class StudyAppViewModel(
                             mode = "KNOWLEDGE_BASE",
                             title = cached.title.ifBlank { subject.title },
                             content = cached.resultJson,
-                            scopeLabel = "Unified"
+                            scopeLabel = if (isUnfiled) (allFiles.firstOrNull()?.displayName ?: "Document") else "Unified"
                         )
-                        val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-                        val mergedMem = SubjectMemoryEngine.mergeFromKnowledgeBase(
-                            existing = existingMem,
-                            subjectId = subjectId,
-                            materialHash = materialHash,
-                            kb = parsedCached,
-                            pages = allPages
-                        )
-                        cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                        if (!isUnfiled) {
+                            val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                            val mergedMem = SubjectMemoryEngine.mergeFromKnowledgeBase(
+                                existing = existingMem,
+                                subjectId = subjectId,
+                                materialHash = materialHash,
+                                kb = parsedCached,
+                                pages = allPages
+                            )
+                            cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                        }
                         recordCacheHitTelemetry(
                             subjectId = subjectId,
                             operationName = "KnowledgeBase",
@@ -3529,7 +3617,7 @@ class StudyAppViewModel(
                 )
                 val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
                     subjectId = subjectId,
-                    scopeFileId = null,
+                    scopeFileId = pinnedUnfiledFileId,
                     files = allFiles,
                     pages = allPages,
                     chunks = allChunks,
@@ -3549,7 +3637,7 @@ class StudyAppViewModel(
 
                 val usedModel = preferences.value.selectedModel
                 val kb = aiService.buildKnowledgeBase(
-                    subjectTitle = subject.title,
+                    subjectTitle = if (isUnfiled) (allFiles.firstOrNull()?.displayName ?: subject.title) else subject.title,
                     pdfSources = pdfSources,
                     pageSnapshots = pageSnapshots,
                     chunks = selectedChunks,
@@ -3557,20 +3645,21 @@ class StudyAppViewModel(
                     selectedModel = usedModel
                 )
                 val kbJson = kb.toJsonString()
+                val scopeLabel = if (isUnfiled) (allFiles.firstOrNull()?.displayName ?: "Document") else "Unified"
                 cacheLocalArtifact(
                     subjectId = subjectId,
                     mode = "KNOWLEDGE_BASE",
-                    title = subject.title,
+                    title = if (isUnfiled) scopeLabel else subject.title,
                     content = kbJson,
-                    scopeLabel = "Unified"
+                    scopeLabel = scopeLabel
                 )
                 val existingKbId = subjectArtifacts.value.firstOrNull { it.mode == "KNOWLEDGE_BASE" }?.id
                 cloudRepo.saveArtifact(
                     subjectId = subjectId,
                     mode = "KNOWLEDGE_BASE",
-                    title = subject.title,
+                    title = if (isUnfiled) scopeLabel else subject.title,
                     content = kbJson,
-                    scopeLabel = "Unified",
+                    scopeLabel = scopeLabel,
                     existingArtifactId = existingKbId
                 )
                 if (materialHash.isNotBlank() && (kb.units.isNotEmpty() || kb.concepts.isNotEmpty() || kb.overview.isNotBlank())) {
@@ -3579,41 +3668,43 @@ class StudyAppViewModel(
                             cacheKey = cacheKey,
                             subjectId = subjectId,
                             operationType = "KNOWLEDGE_BASE",
-                            scopeFileId = "ALL",
+                            scopeFileId = pinnedUnfiledFileId ?: "ALL",
                             materialHash = materialHash,
                             focusKey = "",
                             languageCode = lang.code,
-                            title = subject.title,
+                            title = if (isUnfiled) scopeLabel else subject.title,
                             resultJson = kbJson,
                             modelUsed = usedModel.modelId,
                             isComplete = true
                         )
                     )
                 }
-                val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-                val mergedMem = SubjectMemoryEngine.mergeFromKnowledgeBase(
-                    existing = existingMem,
-                    subjectId = subjectId,
-                    materialHash = materialHash,
-                    kb = kb,
-                    pages = allPages
-                )
-                cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                if (!isUnfiled) {
+                    val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                    val mergedMem = SubjectMemoryEngine.mergeFromKnowledgeBase(
+                        existing = existingMem,
+                        subjectId = subjectId,
+                        materialHash = materialHash,
+                        kb = kb,
+                        pages = allPages
+                    )
+                    cloudRepo.saveSubjectMemory(mergedMem.toEntity())
 
-                val nextPct = (subject.progressPercent + 15).coerceAtMost(100)
-                cloudRepo.updateSubjectProgress(
-                    subjectId = subjectId,
-                    knowledgeSummary = kb.overview.take(8000),
-                    progressPercent = nextPct
-                )
-                cloudRepo.recordActivity(
-                    subjectId = subjectId,
-                    subjectTitle = subject.title,
-                    activityType = "ANALYZE",
-                    detail = if (lang == AppLanguage.AR)
-                        "تم بناء قاعدة المعرفة (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
-                    else "Built Knowledge Base (${kb.units.size} units, ${kb.concepts.size} concepts)"
-                )
+                    val nextPct = (subject.progressPercent + 15).coerceAtMost(100)
+                    cloudRepo.updateSubjectProgress(
+                        subjectId = subjectId,
+                        knowledgeSummary = kb.overview.take(8000),
+                        progressPercent = nextPct
+                    )
+                    cloudRepo.recordActivity(
+                        subjectId = subjectId,
+                        subjectTitle = subject.title,
+                        activityType = "ANALYZE",
+                        detail = if (lang == AppLanguage.AR)
+                            "تم بناء قاعدة المعرفة (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
+                        else "Built Knowledge Base (${kb.units.size} units, ${kb.concepts.size} concepts)"
+                    )
+                }
                 _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
             } catch (e: TimeoutCancellationException) {
                 Log.e(VM_TAG, "Knowledge Base timed out", e)
@@ -3722,9 +3813,13 @@ class StudyAppViewModel(
         forceRefresh: Boolean = false
     ) {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val mode = _workspace.value.activeStudyMode
-        val scopeId = _workspace.value.scopeFileId
+        val scopeId = if (isUnfiledSubject(subjectId)) {
+            _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId
+        } else {
+            _workspace.value.scopeFileId
+        }
         val reqKey = "mode:$subjectId:${mode.key}"
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
@@ -3824,16 +3919,18 @@ class StudyAppViewModel(
                             }
                         }
                         if (cacheSatisfied) {
-                            val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-                            val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
-                                existing = existingMem,
-                                subjectId = subjectId,
-                                materialHash = materialHash,
-                                modeKey = mode.key,
-                                resultContent = cached.resultJson,
-                                pages = allPages
-                            )
-                            cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                            if (!isUnfiledSubject(subjectId)) {
+                                val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                                val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
+                                    existing = existingMem,
+                                    subjectId = subjectId,
+                                    materialHash = materialHash,
+                                    modeKey = mode.key,
+                                    resultContent = cached.resultJson,
+                                    pages = allPages
+                                )
+                                cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                            }
                             recordCacheHitTelemetry(
                                 subjectId = subjectId,
                                 operationName = "StudyMode:${mode.key}",
@@ -4418,16 +4515,18 @@ class StudyAppViewModel(
                             isComplete = true
                         )
                     )
-                    val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-                    val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
-                        existing = existingMem,
-                        subjectId = subjectId,
-                        materialHash = materialHash,
-                        modeKey = mode.key,
-                        resultContent = generatedContentForCache,
-                        pages = allPages
-                    )
-                    cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                    if (!isUnfiledSubject(subjectId)) {
+                        val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                        val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
+                            existing = existingMem,
+                            subjectId = subjectId,
+                            materialHash = materialHash,
+                            modeKey = mode.key,
+                            resultContent = generatedContentForCache,
+                            pages = allPages
+                        )
+                        cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                    }
                 }
 
                 updateModeGenerationState(
@@ -4492,8 +4591,12 @@ class StudyAppViewModel(
         val trimmed = studentInput.trim()
         if (trimmed.isEmpty()) return
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
-        val scopeId = _workspace.value.scopeFileId
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
+        val scopeId = if (isUnfiledSubject(subjectId)) {
+            _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId
+        } else {
+            _workspace.value.scopeFileId
+        }
         val reqKey = "wb_turn:$subjectId:$slideIndex"
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
@@ -4602,7 +4705,7 @@ class StudyAppViewModel(
 
     fun submitActiveQuiz() {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val quizState = _workspace.value.activeQuiz
         val quiz = quizState.quiz ?: return
         if (quizState.submitted) return
@@ -4664,7 +4767,7 @@ class StudyAppViewModel(
         feedbackMode: ExamFeedbackMode,
         weakTopicsOnly: Boolean = false
     ) {
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val reqKey = "exam:$subjectId"
         if (!requestCoordinator.tryAcquire(reqKey)) return
         examTimerJob?.cancel()
@@ -4808,17 +4911,19 @@ class StudyAppViewModel(
                             isComplete = true
                         )
                     )
-                    val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-                    val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
-                        existing = existingMem,
-                        subjectId = subjectId,
-                        materialHash = materialHash,
-                        modeKey = "QUIZ",
-                        resultContent = quizJson,
-                        pages = allPages,
-                        weakTopics = weakTopics
-                    )
-                    cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                    if (!isUnfiledSubject(subjectId)) {
+                        val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                        val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
+                            existing = existingMem,
+                            subjectId = subjectId,
+                            materialHash = materialHash,
+                            modeKey = "QUIZ",
+                            resultContent = quizJson,
+                            pages = allPages,
+                            weakTopics = weakTopics
+                        )
+                        cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                    }
                 }
                 _examLabState.update {
                     it.copy(
@@ -4913,7 +5018,7 @@ class StudyAppViewModel(
     }
 
     fun generateWeakTopicsRevisionPlan(subjectId: String) {
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         viewModelScope.launch {
             _examLabState.update { it.copy(isGeneratingRevisionPlan = true, revisionPlanText = "") }
             try {
@@ -5323,18 +5428,23 @@ class StudyAppViewModel(
     ) {
         val cleanQuestion = questionText.trim()
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         if (cleanQuestion.isEmpty()) return
         val reqKey = "chat:$subjectId"
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
+        val isUnfiled = isUnfiledSubject(subjectId)
         val subjectFileIds = subjectPdfFiles.value.map { it.id }.toSet()
-        val scopeId = com.example.domain.assistant.SmartTeacherEngine.resolveEffectiveScopeFileId(
-            scopeFileId = _workspace.value.scopeFileId,
-            selectedPdfFileId = _workspace.value.selectedPdfFileId,
-            isExplicitAllFilesScope = _workspace.value.isExplicitAllFilesScope,
-            subjectFileIds = subjectFileIds
-        )
+        val scopeId = if (isUnfiled) {
+            _workspace.value.selectedPdfFileId ?: _workspace.value.scopeFileId
+        } else {
+            com.example.domain.assistant.SmartTeacherEngine.resolveEffectiveScopeFileId(
+                scopeFileId = _workspace.value.scopeFileId,
+                selectedPdfFileId = _workspace.value.selectedPdfFileId,
+                isExplicitAllFilesScope = _workspace.value.isExplicitAllFilesScope,
+                subjectFileIds = subjectFileIds
+            )
+        }
         val scopeName = selectedFileNameOverride?.takeIf { it.isNotBlank() }
             ?: subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
         val snippet = snippetOverride?.takeIf { it.isNotBlank() }
@@ -5539,7 +5649,7 @@ class StudyAppViewModel(
                         }
                     }
                 }
-                val memoryData = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                val memoryData = if (isUnfiled) null else SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
                 val contextBundle = SubjectMemoryEngine.selectContextForQuestion(
                     memory = memoryData,
                     question = cleanQuestion,
@@ -6037,6 +6147,7 @@ class StudyAppViewModel(
         )
 
     private suspend fun recordStudyProgress(subject: StudySubject, type: String, detail: String) {
+        if (isUnfiledSubject(subject.id)) return
         val nextPct = (subject.progressPercent + 6).coerceAtMost(100)
         cloudRepo.updateSubjectProgress(subjectId = subject.id, progressPercent = nextPct)
         cloudRepo.recordActivity(subject.id, subject.title, type, detail)
@@ -6086,8 +6197,8 @@ class StudyAppViewModel(
                 }
             }
             launch {
-                val savedSession = cloudRepo.getAutonomousSession(subjectId)
-                if (savedSession != null) {
+                val restored = withContext(Dispatchers.IO) {
+                    val savedSession = cloudRepo.getAutonomousSession(subjectId) ?: return@withContext null
                     val envelope = AutonomousTeachingSessionEnvelope.fromJsonString(savedSession.interruptStackJson)
                     val restoredBoards = envelope.classroomBoards
                     val restoredActiveBoard = restoredBoards.firstOrNull { it.id == envelope.activeBoardId }
@@ -6097,6 +6208,20 @@ class StudyAppViewModel(
                         plan = envelope.preparationPlan,
                         language = preferences.value.language
                     )
+                    val fallbackElements = restoredActiveBoard?.boardElements?.ifEmpty {
+                        SmartboardElement.listFromJson(savedSession.boardElementsJson)
+                    } ?: SmartboardElement.listFromJson(savedSession.boardElementsJson)
+                    val fallbackSegments = restoredActiveBoard?.segments?.ifEmpty {
+                        SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson)
+                    } ?: SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson)
+                    Triple(savedSession, envelope, Pair(restoredActiveBoard, Pair(restoredBusy, Pair(fallbackElements, fallbackSegments))))
+                }
+                if (restored != null) {
+                    val (savedSession, envelope, bundle) = restored
+                    val (restoredActiveBoard, inner) = bundle
+                    val (restoredBusy, media) = inner
+                    val (fallbackElements, fallbackSegments) = media
+                    val restoredBoards = envelope.classroomBoards
                     _autonomousTutorState.update { st ->
                         st.copy(
                             sessionId = envelope.sessionId.ifBlank { "session_${subjectId.take(10)}" },
@@ -6112,12 +6237,8 @@ class StudyAppViewModel(
                                 restoredActiveBoard?.title ?: st.currentHeadline
                             },
                             currentSubConcept = envelope.currentSubConcept,
-                            boardElements = restoredActiveBoard?.boardElements?.ifEmpty {
-                                SmartboardElement.listFromJson(savedSession.boardElementsJson)
-                            } ?: SmartboardElement.listFromJson(savedSession.boardElementsJson),
-                            segments = restoredActiveBoard?.segments?.ifEmpty {
-                                SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson)
-                            } ?: SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson),
+                            boardElements = fallbackElements,
+                            segments = fallbackSegments,
                             interruptStack = envelope.interruptStack,
                             completedObjectivesList = envelope.completedObjectives,
                             remainingObjectivesList = envelope.remainingObjectives,
@@ -6226,7 +6347,7 @@ class StudyAppViewModel(
      */
     fun buildFullCourseSyllabus(resumeFromStage: MaterialPipelineStage? = null) {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val currentSt = _autonomousTutorState.value
         if (currentSt.isBuildingSyllabus || currentSt.isGeneratingTurn || syllabusPipelineJob?.isActive == true) {
             return
@@ -6570,14 +6691,16 @@ class StudyAppViewModel(
                     )
                 }
 
-                cloudRepo.recordActivity(
-                    subjectId = subjectId,
-                    subjectTitle = subject.title,
-                    activityType = "AUTONOMOUS_SYLLABUS",
-                    detail = if (isAr)
-                        "تم بناء خريطة المنهج (${entities.size} موضوع) وبدء الدرس الأول: ${firstTopic.topicTitle}"
-                    else "Built curriculum map (${entities.size} topics) and started lesson: ${firstTopic.topicTitle}"
-                )
+                if (!isUnfiledSubject(subjectId)) {
+                    cloudRepo.recordActivity(
+                        subjectId = subjectId,
+                        subjectTitle = subject.title,
+                        activityType = "AUTONOMOUS_SYLLABUS",
+                        detail = if (isAr)
+                            "تم بناء خريطة المنهج (${entities.size} موضوع) وبدء الدرس الأول: ${firstTopic.topicTitle}"
+                        else "Built curriculum map (${entities.size} topics) and started lesson: ${firstTopic.topicTitle}"
+                    )
+                }
             } catch (e: CancellationException) {
                 _autonomousTutorState.update {
                     it.copy(
@@ -6802,9 +6925,11 @@ class StudyAppViewModel(
                 updatedAtMillis = System.currentTimeMillis()
             )
             cloudRepo.upsertCourseTopic(updated)
-            val updatedTopics = _autonomousTutorState.value.syllabusTopics.map { if (it.id == topicId) updated else it }
-            val newPct = computeAutonomousCoveragePercent(updatedTopics)
-            cloudRepo.updateSubjectProgress(subjectId = subjectId, progressPercent = newPct)
+            if (!isUnfiledSubject(subjectId)) {
+                val updatedTopics = _autonomousTutorState.value.syllabusTopics.map { if (it.id == topicId) updated else it }
+                val newPct = computeAutonomousCoveragePercent(updatedTopics)
+                cloudRepo.updateSubjectProgress(subjectId = subjectId, progressPercent = newPct)
+            }
         }
     }
 
@@ -6829,7 +6954,7 @@ class StudyAppViewModel(
         isInterrupt: Boolean = false
     ) {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val st = _autonomousTutorState.value
         if (st.isGeneratingTurn || st.isBuildingSyllabus || tutorTurnJob?.isActive == true) {
             return
@@ -7004,7 +7129,7 @@ class StudyAppViewModel(
 
     fun resumeFromInterrupt() {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val st = _autonomousTutorState.value
         val anchor = st.interruptStack.lastOrNull() ?: return
         val remainingStack = st.interruptStack.dropLast(1)
@@ -7198,10 +7323,12 @@ class StudyAppViewModel(
         }
         persistAutonomousSession(subjectId)
 
-        val refreshedTopics = cloudRepo.getCourseTopics(subjectId)
-        val realPct = computeAutonomousCoveragePercent(refreshedTopics)
-        if (realPct > subject.progressPercent) {
-            cloudRepo.updateSubjectProgress(subjectId = subjectId, progressPercent = realPct)
+        if (!isUnfiledSubject(subjectId)) {
+            val refreshedTopics = cloudRepo.getCourseTopics(subjectId)
+            val realPct = computeAutonomousCoveragePercent(refreshedTopics)
+            if (realPct > subject.progressPercent) {
+                cloudRepo.updateSubjectProgress(subjectId = subjectId, progressPercent = realPct)
+            }
         }
 
         // Trigger async Gemini scientific image generation for any new AI_SCIENTIFIC_IMAGE element lacking cache
@@ -7353,7 +7480,7 @@ class StudyAppViewModel(
      */
     fun prepareFullLessonForActiveTopic(forceRebuild: Boolean = false) {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val currentSt = _autonomousTutorState.value
         val activeTopic = currentSt.activeTopic
         if (currentSt.isGeneratingTurn || currentSt.isApplyingProfessorAction) return
@@ -7728,7 +7855,7 @@ class StudyAppViewModel(
 
     private fun prepareSingleIdeaOnDemand(ideaIndex: Int, autoSpeak: Boolean) {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val st = _autonomousTutorState.value
         val plan = st.preparationPlan
         val lang = preferences.value.language
@@ -8325,7 +8452,7 @@ class StudyAppViewModel(
 
     fun generateInBoardMultiQuiz() {
         val subjectId = _workspace.value.activeSubjectId ?: return
-        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val subject = resolveSubjectOrUnfiled(subjectId) ?: return
         val st = _autonomousTutorState.value
         if (st.inBoardQuiz.isGenerating) return
 
@@ -8843,20 +8970,22 @@ class StudyAppViewModel(
                             terminalNotice = result.map.lastError
                         }
 
-                        // PHASE 4 — SYNC TO FIRESTORE ONCE AFTER COMPLETION (deduplicated by hash)
-                        runCatching {
-                            cloudRepo.syncKnowledgeMapAndTopics(
-                                map = result.map,
-                                topics = result.topics,
-                                coverage = result.coverage
-                            )
-                        }
-                        if (subject != null && result.map.status == "COMPLETED") {
-                            val detail = if (lang == AppLanguage.AR)
-                                "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
-                            else
-                                "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
-                            runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
+                        // PHASE 4 — SYNC TO FIRESTORE ONCE AFTER COMPLETION (deduplicated by hash, skipped for virtual unfiled bucket)
+                        if (!isUnfiledSubject(subjectId)) {
+                            runCatching {
+                                cloudRepo.syncKnowledgeMapAndTopics(
+                                    map = result.map,
+                                    topics = result.topics,
+                                    coverage = result.coverage
+                                )
+                            }
+                            if (subject != null && result.map.status == "COMPLETED") {
+                                val detail = if (lang == AppLanguage.AR)
+                                    "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
+                                else
+                                    "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
+                                runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
+                            }
                         }
                     }
                     if (executed == null) {
@@ -9905,9 +10034,12 @@ class StudyAppViewModel(
         taskType: String = ""
     ) {
         if (subjectId.isNotBlank()) {
-            openSubject(subjectId)
-        }
-        if (documentId.isNotBlank()) {
+            openSubject(
+                subjectId = subjectId,
+                initialPdfFileId = documentId.takeIf { it.isNotBlank() },
+                initialPageNumber = pageNumber?.coerceAtLeast(1)
+            )
+        } else if (documentId.isNotBlank()) {
             selectPdfFile(
                 pdfFileId = documentId,
                 pageNumber = pageNumber?.coerceAtLeast(1),
@@ -9940,6 +10072,8 @@ class StudyAppViewModel(
     override fun onCleared() {
         super.onCleared()
         requestCoordinator.cancelAll()
+        openSubjectJob?.cancel()
+        batchedExamJob?.cancel()
         examTimerJob?.cancel()
         autonomousObserversJob?.cancel()
         syllabusPipelineJob?.cancel()

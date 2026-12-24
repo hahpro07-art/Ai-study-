@@ -1140,13 +1140,15 @@ fun PdfFullscreenCornerControls(
     isAr: Boolean,
     onOpenPageNavigator: () -> Unit,
     onExitFullscreen: () -> Unit,
+    isPenActive: Boolean = false,
+    onTogglePenMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(ScholarRadius.pill),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         border = studioHairlineBorder(0.75f),
-        shadowElevation = 3.dp,
+        shadowElevation = 4.dp,
         modifier = modifier
     ) {
         Row(
@@ -1168,6 +1170,31 @@ fun PdfFullscreenCornerControls(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                }
+            }
+            if (onTogglePenMode != null) {
+                IconButton(
+                    onClick = onTogglePenMode,
+                    modifier = Modifier.testTag(if (isPenActive) "pdf_fullscreen_mode_read" else "pdf_fullscreen_mode_pen")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.sm),
+                        color = if (isPenActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Draw,
+                                contentDescription = if (isPenActive) {
+                                    if (isAr) "إنهاء وضع الكتابة" else "Exit pen mode"
+                                } else {
+                                    if (isAr) "وضع الكتابة والتظليل" else "Pen & annotations"
+                                },
+                                tint = if (isPenActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
             IconButton(

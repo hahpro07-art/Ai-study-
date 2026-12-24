@@ -87,7 +87,11 @@ interface StudyLocalDao {
     @Query("SELECT * FROM pdf_pages WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber LIMIT 1")
     suspend fun getPage(pdfFileId: String, pageNumber: Int): PdfPageEntity?
 
-    @Query("SELECT * FROM pdf_pages WHERE subjectId = :subjectId ORDER BY pdfFileId ASC, pageNumber ASC")
+    @Query(
+        "SELECT * FROM pdf_pages WHERE subjectId = :subjectId " +
+            "AND pdfFileId NOT IN (SELECT id FROM pdf_files WHERE isTrashed = 1) " +
+            "ORDER BY pdfFileId ASC, pageNumber ASC"
+    )
     suspend fun getPagesForSubject(subjectId: String): List<PdfPageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -118,7 +122,10 @@ interface StudyLocalDao {
     suspend fun countActiveFilesByContentHash(contentHash: String, excludeDocumentId: String): Int
 
     // Chunks
-    @Query("SELECT * FROM pdf_chunks WHERE subjectId = :subjectId")
+    @Query(
+        "SELECT * FROM pdf_chunks WHERE subjectId = :subjectId " +
+            "AND pdfFileId NOT IN (SELECT id FROM pdf_files WHERE isTrashed = 1)"
+    )
     suspend fun getChunksForSubject(subjectId: String): List<PdfChunkEntity>
 
     @Query(
