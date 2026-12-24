@@ -59,7 +59,7 @@ class MinimalContinueWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setTextViewText(
                     R.id.widget_minimal_title,
-                    "KNOWRA"
+                    if (isAr) "KNOWRA" else "KNOWRA"
                 )
                 views.setTextViewText(
                     R.id.widget_minimal_position,

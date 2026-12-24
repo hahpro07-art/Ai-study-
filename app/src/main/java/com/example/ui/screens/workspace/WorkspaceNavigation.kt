@@ -301,6 +301,7 @@ fun WorkspaceAssistantTabs(
                     splitRatio = splitRatio,
                     backgroundTasksCount = backgroundTasks.size,
                     isExportingAnnotatedPdf = isExportingAnnotatedPdf,
+                    showFilesActionInMenu = !showBackAndFilesControls,
                     onDismiss = { showOverflowMenu = false },
                     onToggleFilesDrawer = onToggleFilesDrawer,
                     onOpenTaskCenter = onOpenTaskCenter,

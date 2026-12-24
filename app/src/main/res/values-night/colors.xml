@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- KNOWRA Widget Palette (Dark) -->
-    <color name="widget_surface">#FF0B1730</color>
-    <color name="widget_surface_border">#FF1F3456</color>
-    <color name="widget_surface_variant">#FF11213D</color>
-    <color name="widget_chip_bg">#FF162A4C</color>
+    <color name="widget_surface">#FF101F3D</color>
+    <color name="widget_surface_border">#FF223759</color>
+    <color name="widget_surface_variant">#FF15284A</color>
+    <color name="widget_chip_bg">#FF15345B</color>
     <color name="widget_primary">#FF65D5F5</color>
     <color name="widget_on_primary">#FF0B1730</color>
     <color name="widget_text_primary">#FFF1F5FA</color>
     <color name="widget_text_secondary">#FFB4C2D6</color>
     <color name="widget_accent_success">#FF34D399</color>
     <color name="widget_accent_warning">#FFFBBF24</color>
-    <color name="widget_progress_track">#FF15345B</color>
+    <color name="widget_progress_track">#FF1B3259</color>
 </resources>

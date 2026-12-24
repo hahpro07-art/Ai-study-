@@ -389,7 +389,7 @@ object LanguageQualityControlEngine {
         } else ""
 
         return """
-            You are an independent Academic Language Quality Control Editor for ScholarAI.
+            You are an independent Academic Language Quality Control Editor for KNOWRA.
             Review and refine the candidate educational text below across 4 stages BEFORE display or neural TTS playback:
             - Stage A (Grammar Check): Fix grammar, morphology, spelling, hamzas, taa marbuta, gender/number agreement, verb-subject agreement, punctuation, and awkward phrasing.
             - Stage B (Academic Review): Preserve scientific accuracy as Priority #1 and original meaning as Priority #2. NEVER invent facts or alter scientific meaning. Flag any ambiguity or contradiction in `scientificNotes`.

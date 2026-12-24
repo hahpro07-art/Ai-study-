@@ -9,11 +9,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
@@ -84,13 +81,10 @@ private val DarkStudyColorScheme = darkColorScheme(
 @Composable
 fun StudyCompanionTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    isArabic: Boolean? = null,
     content: @Composable () -> Unit
 ) {
-    val effectiveIsArabic = isArabic ?: (LocalLayoutDirection.current == LayoutDirection.Rtl)
     val colorScheme = if (darkTheme) DarkStudyColorScheme else LightStudyColorScheme
     val semanticColors = if (darkTheme) DarkScholarSemanticColors else LightScholarSemanticColors
-    val typography = remember(effectiveIsArabic) { knowraTypography(effectiveIsArabic) }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -107,7 +101,7 @@ fun StudyCompanionTheme(
     CompositionLocalProvider(LocalScholarColors provides semanticColors) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = typography,
+            typography = Typography,
             shapes = ScholarShapes,
             content = content
         )

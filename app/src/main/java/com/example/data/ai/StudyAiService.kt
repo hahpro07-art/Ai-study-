@@ -5023,7 +5023,7 @@ class StudyAiService(
 
         val contextExcerpt = surroundingPageContext.trim().take(1800)
         val prompt = """
-            You are ScholarAI's fast in-reader academic assistant helping a student reading "$documentName" (Page $pageNumber).
+            You are KNOWRA's fast in-reader academic assistant helping a student reading "$documentName" (Page $pageNumber).
             ${languagePrompt(language, cleanSelection)}
 
             ACTION REQUESTED: ${action.name}

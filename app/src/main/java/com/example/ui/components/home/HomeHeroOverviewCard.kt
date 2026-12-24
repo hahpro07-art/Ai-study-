@@ -30,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,11 +37,9 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.remote.StudySubject
-import com.example.ui.components.KnowraHeroSurfaceCard
 import com.example.ui.components.ScholarFolioRingProgress
 import com.example.ui.components.ScholarHairlineDivider
 import com.example.ui.components.iconForKey
-import com.example.ui.theme.KnowraIceCyan
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
@@ -133,10 +130,12 @@ fun HomePrimaryFocusCard(
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Official KNOWRA Midnight Navy Curved-Ribbon Hero Overview
-            KnowraHeroSurfaceCard(
-                contentPadding = ScholarSpacing.md,
-                cornerRadius = 0.dp
+            // Top Accent Hairline
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f))
+                    .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -148,21 +147,21 @@ fun HomePrimaryFocusCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isAr) "نظرة عامة على التقدّم • KNOWRA" else "ACADEMIC PROGRESS • KNOWRA",
+                            text = if (isAr) "نظرة عامة على التقدّم" else "ACADEMIC PROGRESS",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            fontWeight = FontWeight.Bold,
-                            color = KnowraIceCyan
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            HomeHeroStat(label = strings.subjects, value = "$subjectCount")
-                            HomeHeroStat(
+                            HomeInlineStat(label = strings.subjects, value = "$subjectCount")
+                            HomeInlineStat(
                                 label = if (isAr) "الملفات" else "Materials",
                                 value = "$totalFiles"
                             )
-                            HomeHeroStat(
+                            HomeInlineStat(
                                 label = if (isAr) "الإتقان" else "Mastery",
                                 value = "$overallProgress%",
                                 highlight = true
@@ -172,10 +171,8 @@ fun HomePrimaryFocusCard(
 
                     ScholarFolioRingProgress(
                         progress = (overallProgress / 100f).coerceIn(0f, 1f),
-                        accentColor = KnowraIceCyan,
-                        size = 56.dp,
-                        valueColor = Color.White,
-                        trackColorOverride = Color.White.copy(alpha = 0.22f)
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        size = 54.dp
                     )
                 }
             }
@@ -341,7 +338,7 @@ fun HomePrimaryFocusCard(
 }
 
 @Composable
-private fun HomeHeroStat(
+private fun HomeInlineStat(
     label: String,
     value: String,
     highlight: Boolean = false
@@ -351,12 +348,12 @@ private fun HomeHeroStat(
             text = value,
             style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
             fontWeight = FontWeight.Bold,
-            color = if (highlight) KnowraIceCyan else Color.White
+            color = if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.80f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

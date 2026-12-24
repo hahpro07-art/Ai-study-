@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * ScholarAI Modern Academic spacing grid (strict 4/8dp rhythm).
+ * KNOWRA Modern Academic spacing grid (strict 4/8dp rhythm).
  */
 object ScholarSpacing {
     val xxs = 4.dp
@@ -171,11 +171,11 @@ val MaterialTheme.scholarColors: ScholarSemanticColors
 
 /**
  * Semantic dark-board tokens for the Classroom Board workspace,
- * aligned with the Midnight Navy × Calm Sky Blue identity.
+ * aligned with the KNOWRA Midnight Navy × Electric Blue × Ice Cyan identity.
  */
 object ScholarClassroomPalette {
-    val statusInk = Color(0xFFE6EFFA)
-    val iconMuted = Color(0xFF9CC5F0)
-    val captionSurface = Color(0xFF10223A)
-    val captionInk = Color(0xFFEAF2FC)
+    val statusInk = Color(0xFFEAF3FC)
+    val iconMuted = Color(0xFF65D5F5)
+    val captionSurface = Color(0xFF101F3D)
+    val captionInk = Color(0xFFF1F5FA)
 }

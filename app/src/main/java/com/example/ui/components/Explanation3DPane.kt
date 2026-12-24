@@ -518,7 +518,7 @@ fun Explanation3DSceneCard(
                         .height(290.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
-                            Brush.linearGradient(listOf(Color(0xFF0A191E), Color(0xFF102A2E)))
+                            Brush.linearGradient(listOf(Color(0xFF0B1730), Color(0xFF15345B)))
                         )
                         .testTag("adaptive_2d_diagram_stage")
                 ) {
@@ -561,7 +561,7 @@ fun Explanation3DSceneCard(
                         .clip(RoundedCornerShape(com.example.ui.theme.ScholarRadius.lg))
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(Color(0xFF132C3C), Color(0xFF0A1624), Color(0xFF050B14))
+                                colors = listOf(Color(0xFF15345B), Color(0xFF0B1730), Color(0xFF060E1F))
                             )
                         )
                         .testTag("scene_3d_canvas")
@@ -753,7 +753,7 @@ fun Explanation3DSceneCard(
                             Icon(
                                 imageVector = if (controller.isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.ViewInAr,
                                 contentDescription = null,
-                                tint = Color(0xFF7DD3FC),
+                                tint = Color(0xFF65D5F5),
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -1224,7 +1224,7 @@ private fun Small3DIconButton(
     onClick: () -> Unit
 ) {
     Surface(
-        color = if (active) Color(0xFF0284C7) else Color(0xAA0F172A),
+        color = if (active) Color(0xFF2788E8) else Color(0xCC0B1730),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = if (active) 0.6f else 0.22f))
     ) {

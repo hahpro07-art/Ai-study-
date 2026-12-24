@@ -159,10 +159,11 @@ fun SubjectWorkspaceScreen(
             (global.customNotesEnabled && doc?.isEnabled == true && doc.customNotes.isNotEmpty())
     }
 
-    val knowledgeBase = remember(data.artifacts) {
-        data.artifacts.firstOrNull { it.mode == "KNOWLEDGE_BASE" }
-            ?.content
-            ?.let { KnowledgeBaseData.fromJsonString(it) }
+    val knowledgeBaseRawJson = remember(data.artifacts) {
+        data.artifacts.firstOrNull { it.mode == "KNOWLEDGE_BASE" }?.content
+    }
+    val knowledgeBase = remember(knowledgeBaseRawJson) {
+        knowledgeBaseRawJson?.let { KnowledgeBaseData.fromJsonString(it) }
     }
     val selectedPdf = remember(data.pdfFiles, workspace.selectedPdfFileId) {
         data.pdfFiles.firstOrNull { it.id == workspace.selectedPdfFileId } ?: data.pdfFiles.firstOrNull()
@@ -172,9 +173,10 @@ fun SubjectWorkspaceScreen(
         PdfStorageManager.resolveLocalPdfFile(localContext, selectedPdf)
             ?: selectedPdf?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
     }
-    val pdfPagesForSelectedFile = remember(data.pdfPages, selectedPdf?.id) {
-        val fid = selectedPdf?.id.orEmpty()
-        if (fid.isBlank()) emptyList() else data.pdfPages.filter { it.pdfFileId == fid }
+    val selectedPdfIdKey = selectedPdf?.id.orEmpty()
+    val pdfPagesForSelectedFile = remember(data.pdfPages, selectedPdfIdKey) {
+        if (selectedPdfIdKey.isBlank()) emptyList()
+        else data.pdfPages.filter { it.pdfFileId == selectedPdfIdKey }
     }
     val totalPagesForSelectedPdf = (selectedPdf?.pageCount ?: 1).coerceAtLeast(1)
 
@@ -699,6 +701,7 @@ fun SubjectWorkspaceScreen(
                                                 PdfSourceAnchor(documentName = fileName, pageNumber = page)
                                             )
                                         },
+                                        showContainerBorder = false,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }

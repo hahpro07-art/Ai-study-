@@ -8,9 +8,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-// Static bundled fonts from res/font/ (`fvar=False`, `OS2.usWeightClass=400`).
-// Each family honestly registers only FontWeight.Normal so we never falsely map
-// a Regular font file as Medium, SemiBold, or Bold.
+// Note: `font-util` provides a single static Regular (400) TTF per family
+// (`fvar=False`, `OS2.usWeightClass=400`). Each family therefore registers only
+// `FontWeight.Normal` instead of falsely mapping Regular files to Medium/SemiBold/Bold.
 val CairoFontFamily = FontFamily(
     Font(R.font.cairo, FontWeight.Normal)
 )
@@ -27,112 +27,98 @@ val MonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal)
 )
 
-/**
- * Builds the KNOWRA typography scale adapted to the active script:
- * - Arabic (RTL): Cairo for UI/headings + IBM Plex Sans Arabic for long-form reading.
- * - English (LTR): Plus Jakarta Sans across headings, body, and UI controls.
- * - Technical/Numeric readouts: JetBrains Mono via [MonoFontFamily].
- */
-fun knowraTypography(isArabic: Boolean): Typography {
-    val headingFont = if (isArabic) CairoFontFamily else PlusJakartaSansFontFamily
-    val bodyFont = if (isArabic) IbmPlexArabicFontFamily else PlusJakartaSansFontFamily
-    val lineBoost = if (isArabic) 1.08f else 1.0f
-
-    return Typography(
-        displayLarge = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 36.sp,
-            lineHeight = (44f * lineBoost).sp,
-            letterSpacing = (-0.5).sp
-        ),
-        displayMedium = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 30.sp,
-            lineHeight = (38f * lineBoost).sp,
-            letterSpacing = (-0.25).sp
-        ),
-        displaySmall = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 26.sp,
-            lineHeight = (34f * lineBoost).sp,
-            letterSpacing = (-0.15).sp
-        ),
-        headlineLarge = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 24.sp,
-            lineHeight = (32f * lineBoost).sp
-        ),
-        headlineMedium = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 21.sp,
-            lineHeight = (29f * lineBoost).sp
-        ),
-        headlineSmall = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
-            lineHeight = (26f * lineBoost).sp
-        ),
-        titleLarge = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
-            lineHeight = (25f * lineBoost).sp
-        ),
-        titleMedium = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 15.5.sp,
-            lineHeight = (22f * lineBoost).sp
-        ),
-        titleSmall = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = 14.sp,
-            lineHeight = (20f * lineBoost).sp
-        ),
-        bodyLarge = TextStyle(
-            fontFamily = bodyFont,
-            fontWeight = FontWeight.Normal,
-            fontSize = 16.sp,
-            lineHeight = (25f * lineBoost).sp
-        ),
-        bodyMedium = TextStyle(
-            fontFamily = bodyFont,
-            fontWeight = FontWeight.Normal,
-            fontSize = 14.5.sp,
-            lineHeight = (22f * lineBoost).sp
-        ),
-        bodySmall = TextStyle(
-            fontFamily = bodyFont,
-            fontWeight = FontWeight.Normal,
-            fontSize = 12.5.sp,
-            lineHeight = (18f * lineBoost).sp
-        ),
-        labelLarge = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-            lineHeight = 20.sp
-        ),
-        labelMedium = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp
-        ),
-        labelSmall = TextStyle(
-            fontFamily = headingFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = 11.5.sp,
-            lineHeight = 15.sp
-        )
+val Typography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 40.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-0.5).sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.25).sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.15).sp
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 26.sp,
+        lineHeight = 34.sp
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 30.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 19.sp,
+        lineHeight = 27.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 25.sp
+    ),
+    titleMedium = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 22.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = IbmPlexArabicFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 26.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = IbmPlexArabicFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 22.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = IbmPlexArabicFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 18.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = CairoFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 15.sp
     )
-}
-
-val Typography = knowraTypography(isArabic = true)
+)

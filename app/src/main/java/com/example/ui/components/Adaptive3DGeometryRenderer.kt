@@ -142,12 +142,12 @@ internal fun resolveNodeMotionOffset(
 }
 
 internal fun resolveNodeColor(colorRole: String): Color = when (colorRole.uppercase()) {
-    "PRIMARY" -> Color(0xFF38BDF8)
+    "PRIMARY" -> Color(0xFF65D5F5)
     "SECONDARY" -> Color(0xFF34D399)
     "ACCENT" -> Color(0xFFFBBF24)
     "ALERT" -> Color(0xFFFB7185)
-    "NEUTRAL" -> Color(0xFFA5B4FC)
-    else -> Color(0xFF38BDF8)
+    "NEUTRAL" -> Color(0xFF9FB8DA)
+    else -> Color(0xFF65D5F5)
 }
 
 internal fun DrawScope.draw3DReferenceGrid(
@@ -179,7 +179,7 @@ internal fun DrawScope.draw3DReferenceGrid(
     val (zx, zy, _) = projectPoint3D(0f, 0f, 1f, yawRad, pitchRad, axOrigin.x, axOrigin.y, axisLen)
     drawLine(Color(0xFFFB7185).copy(alpha = 0.8f), axOrigin, Offset(xx, xy), strokeWidth = 2.2f, cap = StrokeCap.Round)
     drawLine(Color(0xFF34D399).copy(alpha = 0.8f), axOrigin, Offset(yx, yy), strokeWidth = 2.2f, cap = StrokeCap.Round)
-    drawLine(Color(0xFF38BDF8).copy(alpha = 0.8f), axOrigin, Offset(zx, zy), strokeWidth = 2.2f, cap = StrokeCap.Round)
+    drawLine(Color(0xFF2788E8).copy(alpha = 0.85f), axOrigin, Offset(zx, zy), strokeWidth = 2.2f, cap = StrokeCap.Round)
 }
 
 internal fun DrawScope.draw3DConnection(
@@ -232,7 +232,7 @@ internal fun DrawScope.draw3DConnection(
 
         ConnectionStyle3D.FLOW -> {
             val lineColor = if (isHighlighted) Color(0xFFFBBF24).copy(alpha = 0.9f)
-            else Color(0xFF7DD3FC).copy(alpha = 0.52f)
+            else Color(0xFF65D5F5).copy(alpha = 0.55f)
             drawLine(lineColor, start, end, strokeWidth = if (isHighlighted) 4.2f else 2.8f, cap = StrokeCap.Round)
             // Direction arrow near target
             val tipT = 0.78f

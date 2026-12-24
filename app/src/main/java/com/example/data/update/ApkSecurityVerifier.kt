@@ -182,7 +182,7 @@ class ApkSecurityVerifier(
         if (!hasMatchingCertificate) {
             return ApkVerificationOutcome.Failed(
                 category = UpdateErrorCategory.APK_SIGNATURE_MISMATCH,
-                reason = "APK signing certificate does not match the installed ScholarAI signature."
+                reason = "APK signing certificate does not match the installed KNOWRA signature."
             )
         }
 

@@ -87,7 +87,7 @@ object BackupVerifier {
         if (manifest.manifestVersion > BackupManifest.CURRENT_MANIFEST_VERSION) {
             return Result.failure(
                 IllegalStateException(
-                    "Backup manifest version ${manifest.manifestVersion} requires a newer version of ScholarAI."
+                    "Backup manifest version ${manifest.manifestVersion} requires a newer version of KNOWRA."
                 )
             )
         }
@@ -105,7 +105,7 @@ object BackupVerifier {
         if (snapshot.backupFormatVersion > BackupManifest.CURRENT_BACKUP_FORMAT_VERSION) {
             return Result.failure(
                 IllegalStateException(
-                    "Snapshot format version ${snapshot.backupFormatVersion} requires a newer ScholarAI version."
+                    "Snapshot format version ${snapshot.backupFormatVersion} requires a newer KNOWRA version."
                 )
             )
         }

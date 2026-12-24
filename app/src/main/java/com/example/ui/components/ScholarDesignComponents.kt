@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -72,8 +73,8 @@ enum class ScholarBadgeTone {
 }
 
 /**
- * KNOWRA Brand Emblem — renders the official Midnight Navy pen-and-paper mark
- * framed inside a crisp rounded square with a subtle hairline border.
+ * KNOWRA Brand Emblem — displays the user-supplied official KNOWRA mark
+ * preserving exact aspect ratio without cropping or distortion.
  */
 @Composable
 fun ScholarAtelierMonogram(
@@ -82,40 +83,37 @@ fun ScholarAtelierMonogram(
 ) {
     Surface(
         shape = RoundedCornerShape(ScholarRadius.sm),
-        color = MaterialTheme.colorScheme.primary,
+        color = Color(0xFF010611),
         border = studioHairlineBorder(0.55f),
         modifier = modifier.size(size)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_knowra_monogram),
+            painter = painterResource(id = R.drawable.img_knowra_logo),
             contentDescription = "KNOWRA",
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
     }
 }
 
 /**
- * Reusable KNOWRA surface backdrop card featuring the official deep Midnight Navy
- * curved ribbon texture with a high-contrast scrim ensuring WCAG AAA text readability.
+ * Integration slot for a future user-supplied background asset.
+ * Intentionally renders only the clean theme canvas color until an explicit
+ * drawable resource is supplied — never introduces generated/temporary imagery.
  */
 @Composable
-fun KnowraHeroSurfaceCard(
+fun KnowraBrandBackdrop(
     modifier: Modifier = Modifier,
-    contentPadding: Dp = ScholarSpacing.lg,
-    cornerRadius: Dp = ScholarRadius.lg,
-    content: @Composable ColumnScope.() -> Unit
+    @DrawableRes userBackgroundRes: Int? = null,
+    overlayAlpha: Float = 0.88f,
+    content: @Composable BoxScope.() -> Unit
 ) {
-    val semantic = MaterialTheme.scholarColors
-    Surface(
-        shape = RoundedCornerShape(cornerRadius),
-        color = semantic.obsidianSurface,
-        border = BorderStroke(0.75.dp, semantic.obsidianBorder.copy(alpha = 0.7f)),
-        modifier = modifier.fillMaxWidth()
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.background)
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        if (userBackgroundRes != null) {
             Image(
-                painter = painterResource(id = R.drawable.img_knowra_surface_bg),
+                painter = painterResource(id = userBackgroundRes),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
@@ -123,23 +121,10 @@ fun KnowraHeroSurfaceCard(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                semantic.obsidianSurface.copy(alpha = 0.80f),
-                                semantic.obsidianSurface.copy(alpha = 0.56f),
-                                semantic.obsidianSurface.copy(alpha = 0.42f)
-                            )
-                        )
-                    )
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding),
-                content = content
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = overlayAlpha))
             )
         }
+        content()
     }
 }
 
@@ -271,12 +256,10 @@ fun ScholarFolioRingProgress(
     progress: Float,
     accentColor: Color,
     size: Dp = 50.dp,
-    modifier: Modifier = Modifier,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface,
-    trackColorOverride: Color? = null
+    modifier: Modifier = Modifier
 ) {
     val clamped = progress.coerceIn(0f, 1f)
-    val trackColor = trackColorOverride ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -304,7 +287,7 @@ fun ScholarFolioRingProgress(
             text = "${(clamped * 100).toInt()}%",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
             fontWeight = FontWeight.Bold,
-            color = valueColor
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

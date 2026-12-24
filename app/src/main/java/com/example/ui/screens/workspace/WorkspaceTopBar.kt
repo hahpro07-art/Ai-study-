@@ -23,8 +23,10 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.VerticalSplit
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -133,13 +135,15 @@ fun WorkspacePhoneAssistantHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val subtitle = when {
-                        selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else "Open or import a file"
-                        pdfFiles.size > 1 -> {
-                            val idx = (pdfFiles.indexOf(selectedPdf).takeIf { it >= 0 } ?: 0) + 1
-                            "${selectedPdf.displayName} ($idx/${pdfFiles.size})"
+                    val subtitle = remember(selectedPdf?.id, selectedPdf?.displayName, pdfFiles.size) {
+                        when {
+                            selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else "Open or import a file"
+                            pdfFiles.size > 1 -> {
+                                val idx = (pdfFiles.indexOfFirst { it.id == selectedPdf.id }.takeIf { it >= 0 } ?: 0) + 1
+                                "${selectedPdf.displayName} ($idx/${pdfFiles.size})"
+                            }
+                            else -> selectedPdf.displayName
                         }
-                        else -> selectedPdf.displayName
                     }
                     Text(
                         text = subtitle,
@@ -233,6 +237,7 @@ fun WorkspacePhoneAssistantHeader(
                     splitRatio = 0.56f,
                     backgroundTasksCount = backgroundTasks.size,
                     isExportingAnnotatedPdf = isExportingAnnotatedPdf,
+                    showFilesActionInMenu = false,
                     onDismiss = { showOverflowMenu = false },
                     onToggleFilesDrawer = onToggleFilesDrawer,
                     onOpenTaskCenter = onOpenTaskCenter,
@@ -262,6 +267,7 @@ fun WorkspaceActionMenu(
     splitRatio: Float,
     backgroundTasksCount: Int = 0,
     isExportingAnnotatedPdf: Boolean = false,
+    showFilesActionInMenu: Boolean = true,
     onDismiss: () -> Unit,
     onToggleFilesDrawer: (() -> Unit)? = null,
     onOpenTaskCenter: (() -> Unit)? = null,
@@ -332,7 +338,8 @@ fun WorkspaceActionMenu(
             HorizontalDivider()
         }
 
-        if (onToggleFilesDrawer != null) {
+        // Group 2: Document & Tasks
+        if (showFilesActionInMenu && onToggleFilesDrawer != null) {
             DropdownMenuItem(
                 text = {
                     Text(if (isArabic) "الملفات والفصول" else "Files & Chapters")
@@ -341,25 +348,6 @@ fun WorkspaceActionMenu(
                 onClick = {
                     onDismiss()
                     onToggleFilesDrawer()
-                }
-            )
-        }
-
-        if (onOpenTaskCenter != null) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (backgroundTasksCount > 0) {
-                            if (isArabic) "مركز المهام الخلفية ($backgroundTasksCount)" else "Background Tasks ($backgroundTasksCount)"
-                        } else {
-                            if (isArabic) "مركز المهام الخلفية" else "Background Tasks"
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onOpenTaskCenter()
                 }
             )
         }
@@ -390,6 +378,76 @@ fun WorkspaceActionMenu(
                 modifier = Modifier.testTag("pdf_export_annotated_button")
             )
         }
+
+        if (onOpenTaskCenter != null) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (backgroundTasksCount > 0) {
+                            if (isArabic) "مركز المهام الخلفية ($backgroundTasksCount)" else "Background Tasks ($backgroundTasksCount)"
+                        } else {
+                            if (isArabic) "مركز المهام الخلفية" else "Background Tasks"
+                        }
+                    )
+                },
+                leadingIcon = { Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onOpenTaskCenter()
+                }
+            )
+        }
+
+        HorizontalDivider()
+
+        // Group 3: Study & Display Controls (restored previously unwired actions)
+        DropdownMenuItem(
+            text = {
+                Text(if (isArabic) "اختبار شامل متدرّج" else "Interactive Batched Exam")
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Quiz,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = {
+                onDismiss()
+                onOpenBatchedExam()
+            },
+            modifier = Modifier.testTag("workspace_menu_batched_exam_button")
+        )
+
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (keepScreenOn) {
+                        if (isArabic) "✓ إبقاء الشاشة مضاءة" else "✓ Keep Screen On"
+                    } else {
+                        if (isArabic) "إبقاء الشاشة مضاءة" else "Keep Screen On"
+                    }
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.WbSunny,
+                    contentDescription = null,
+                    tint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = {
+                onDismiss()
+                onToggleKeepScreenOn()
+            },
+            modifier = Modifier.testTag("workspace_menu_keep_screen_on_button")
+        )
+
+        HorizontalDivider()
+
+        // Group 4: AI Memory & Engine
 
         DropdownMenuItem(
             text = {

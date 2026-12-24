@@ -88,12 +88,13 @@ fun WorkspaceFilesSidebar(
     onDeletePdf: (PdfFileEntity) -> Unit,
     onJumpToUnit: (String, Int) -> Unit,
     onReorderPdfList: ((List<String>) -> Unit)? = null,
+    showContainerBorder: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(ScholarRadius.md),
-        border = studioHairlineBorder(0.72f),
+        border = if (showContainerBorder) studioHairlineBorder(0.72f) else null,
         modifier = modifier
     ) {
         WorkspaceFilesListContent(

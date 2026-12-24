@@ -318,9 +318,9 @@ object CentralAssistantOrchestrator {
         val isAr = request.language == AppLanguage.AR
         appendLine(
             if (isAr) {
-                "أنت المساعد الأكاديمي المركزي في ScholarAI. التزم بالدقة العلمية الصارمة."
+                "أنت المساعد الأكاديمي المركزي في KNOWRA. التزم بالدقة العلمية الصارمة."
             } else {
-                "You are ScholarAI's Central Academic Assistant. Enforce strict scientific grounding."
+                "You are KNOWRA's Central Academic Assistant. Enforce strict scientific grounding."
             }
         )
         appendLine("INTENT: ${intent.storageKey}")

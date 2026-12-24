@@ -3,21 +3,24 @@
     <color name="knowra_midnight_navy">#FF0B1730</color>
     <color name="knowra_deep_navy">#FF15345B</color>
     <color name="knowra_electric_blue">#FF2788E8</color>
+    <color name="knowra_electric_blue_accessible">#FF1A6FC4</color>
     <color name="knowra_ice_cyan">#FF65D5F5</color>
     <color name="knowra_soft_bg">#FFF7F9FC</color>
+    <color name="knowra_logo_bg">#FF010611</color>
+
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
     <!-- KNOWRA Widget Palette (Light) -->
     <color name="widget_surface">#FFFFFFFF</color>
     <color name="widget_surface_border">#FFE5EAF2</color>
-    <color name="widget_surface_variant">#FFEFF5FC</color>
-    <color name="widget_chip_bg">#FFEDF2F8</color>
+    <color name="widget_surface_variant">#FFF1F5FA</color>
+    <color name="widget_chip_bg">#FFE4F2FD</color>
     <color name="widget_primary">#FF0B1730</color>
     <color name="widget_on_primary">#FFFFFFFF</color>
     <color name="widget_text_primary">#FF14233D</color>
     <color name="widget_text_secondary">#FF56657D</color>
     <color name="widget_accent_success">#FF0D6E52</color>
     <color name="widget_accent_warning">#FFB45309</color>
-    <color name="widget_progress_track">#FFDFEAFA</color>
+    <color name="widget_progress_track">#FFE4F2FD</color>
 </resources>

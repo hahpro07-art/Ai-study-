@@ -58,13 +58,13 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val StageBg = Color(0xFF0A1D19)
+private val StageBg = Color(0xFF0B1730)
 private val StageGrid = Color(0xFFFFFFFF).copy(alpha = 0.045f)
-private val StylusGlow = Color(0xFFFFEE58)
+private val StylusGlow = Color(0xFF65D5F5)
 
-private val ChalkWhite = Color(0xFFF4F7F4)
+private val ChalkWhite = Color(0xFFF1F5FA)
 private val ChalkYellow = Color(0xFFFFE082)
-private val ChalkCyan = Color(0xFF80DEEA)
+private val ChalkCyan = Color(0xFF65D5F5)
 private val ChalkGreen = Color(0xFFA5D6A7)
 private val ChalkCoral = Color(0xFFFFAB91)
 
@@ -149,14 +149,14 @@ fun WhiteboardVectorCanvas(
                     Icon(
                         imageVector = Icons.Rounded.Draw,
                         contentDescription = null,
-                        tint = Color(0xFF80DEEA),
+                        tint = Color(0xFF65D5F5),
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = caption,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF80DEEA),
+                        color = Color(0xFF65D5F5),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
