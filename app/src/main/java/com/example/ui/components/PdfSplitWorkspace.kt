@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -100,15 +101,20 @@ fun PdfSplitWorkspace(
     val latestPdfPanelContent by rememberUpdatedState(pdfPanelContent)
     val latestAiPanelContent by rememberUpdatedState(aiPanelContent)
 
+    val saveableStateHolder = rememberSaveableStateHolder()
     // Preserve panel Compose state (PDF scroll, zoom, active pen tool, AI chat scroll) across mode transitions
     val movablePdfPanel = remember {
         movableContentOf<Modifier> { panelMod ->
-            latestPdfPanelContent(panelMod)
+            saveableStateHolder.SaveableStateProvider("split_pdf_panel") {
+                latestPdfPanelContent(panelMod)
+            }
         }
     }
     val movableAiPanel = remember {
         movableContentOf<Modifier> { panelMod ->
-            latestAiPanelContent(panelMod)
+            saveableStateHolder.SaveableStateProvider("split_ai_panel") {
+                latestAiPanelContent(panelMod)
+            }
         }
     }
 

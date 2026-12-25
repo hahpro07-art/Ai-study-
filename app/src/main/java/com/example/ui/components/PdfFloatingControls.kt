@@ -377,77 +377,13 @@ fun FloatingCornerDockableOverlay(
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    // Physical LTR stationary container; inner content restores the app's original RTL/LTR direction.
-    // Drag tracking runs on the stationary outer Box in PointerEventPass.Initial so offsetting
-    // the child Box never creates a coordinate feedback loop in either RTL or LTR.
+    // Physical LTR stationary container WITHOUT pointerInput so touches & stylus strokes outside
+    // the floating pill pass straight through to the PDF viewport behind it.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { containerCoords = it }
-                .pointerInput(Unit) {
-                    val touchSlopPx = viewConfiguration.touchSlop.coerceAtLeast(10f)
-                    awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial
-                        )
-                        if (down.type == PointerType.Stylus || down.type == PointerType.Eraser) {
-                            return@awaitEachGesture
-                        }
-                        val cCoords = containerCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                        val iCoords = itemCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                        val hitRect = cCoords.localBoundingBoxOf(iCoords, clipBounds = false).inflate(10f)
-                        if (!hitRect.contains(down.position)) {
-                            return@awaitEachGesture
-                        }
-
-                        val pointerId = down.id
-                        val initialOrigin = cCoords.localPositionOf(iCoords, Offset.Zero)
-                        var startedDrag = false
-
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val tracked = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                if (!tracked.pressed) {
-                                    if (startedDrag) {
-                                        tracked.consume()
-                                    }
-                                    break
-                                }
-                                val dx = tracked.position.x - down.position.x
-                                val dy = tracked.position.y - down.position.y
-
-                                if (!startedDrag && hypot(dx, dy) > touchSlopPx) {
-                                    startedDrag = true
-                                    isDragging = true
-                                }
-
-                                if (startedDrag) {
-                                    tracked.consume()
-                                    val maxW = (latestViewportW - itemSize.width.toFloat()).coerceAtLeast(0f)
-                                    val maxH = (latestViewportH - itemSize.height.toFloat()).coerceAtLeast(0f)
-                                    dragPosX = (initialOrigin.x + dx).coerceIn(0f, maxW)
-                                    dragPosY = (initialOrigin.y + dy).coerceIn(0f, maxH)
-                                }
-                            }
-                        } finally {
-                            if (startedDrag) {
-                                val centerX = dragPosX + itemSize.width * 0.5f
-                                val centerY = dragPosY + itemSize.height * 0.5f
-                                val snapped = PdfFloatingCorner.snapToNearest(
-                                    centerX = centerX,
-                                    centerY = centerY,
-                                    containerWidth = latestViewportW,
-                                    containerHeight = latestViewportH
-                                )
-                                isDragging = false
-                                latestOnCornerSnapped(snapped)
-                            }
-                        }
-                    }
-                }
         ) {
             Box(
                 modifier = modifier
@@ -455,6 +391,68 @@ fun FloatingCornerDockableOverlay(
                     .offset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
                     .onGloballyPositioned { itemCoords = it }
                     .onSizeChanged { itemSize = it }
+                    .pointerInput(Unit) {
+                        val touchSlopPx = viewConfiguration.touchSlop.coerceAtLeast(10f)
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            if (down.type == PointerType.Stylus || down.type == PointerType.Eraser) {
+                                return@awaitEachGesture
+                            }
+                            val cCoords = containerCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                            val iCoords = itemCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                            val startPos = cCoords.localPositionOf(iCoords, down.position)
+                            val initialOrigin = cCoords.localPositionOf(iCoords, Offset.Zero)
+                            val pointerId = down.id
+                            var startedDrag = false
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val tracked = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (!tracked.pressed) {
+                                        if (startedDrag) {
+                                            tracked.consume()
+                                        }
+                                        break
+                                    }
+                                    val curContainer = containerCoords?.takeIf { it.isAttached } ?: break
+                                    val curItem = itemCoords?.takeIf { it.isAttached } ?: break
+                                    val currPos = curContainer.localPositionOf(curItem, tracked.position)
+                                    val dx = currPos.x - startPos.x
+                                    val dy = currPos.y - startPos.y
+
+                                    if (!startedDrag && hypot(dx, dy) > touchSlopPx) {
+                                        startedDrag = true
+                                        isDragging = true
+                                    }
+
+                                    if (startedDrag) {
+                                        tracked.consume()
+                                        val maxW = (latestViewportW - itemSize.width.toFloat()).coerceAtLeast(0f)
+                                        val maxH = (latestViewportH - itemSize.height.toFloat()).coerceAtLeast(0f)
+                                        dragPosX = (initialOrigin.x + dx).coerceIn(0f, maxW)
+                                        dragPosY = (initialOrigin.y + dy).coerceIn(0f, maxH)
+                                    }
+                                }
+                            } finally {
+                                if (startedDrag) {
+                                    val centerX = dragPosX + itemSize.width * 0.5f
+                                    val centerY = dragPosY + itemSize.height * 0.5f
+                                    val snapped = PdfFloatingCorner.snapToNearest(
+                                        centerX = centerX,
+                                        centerY = centerY,
+                                        containerWidth = latestViewportW,
+                                        containerHeight = latestViewportH
+                                    )
+                                    isDragging = false
+                                    latestOnCornerSnapped(snapped)
+                                }
+                            }
+                        }
+                    }
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                     content(Modifier)
