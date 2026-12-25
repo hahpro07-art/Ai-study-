@@ -76,7 +76,20 @@ fun OfficeDocumentViewer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val upperFormat = docFormat.uppercase()
+    val upperFormat = androidx.compose.runtime.remember(docFormat, file?.name) {
+        val raw = docFormat.trim().uppercase()
+        val ext = file?.extension?.trim()?.lowercase().orEmpty()
+        when {
+            raw in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG") -> raw
+            ext in setOf("pptx", "ppsx", "potx") -> "PPTX"
+            ext in setOf("docx", "docm", "dotx") -> "DOCX"
+            ext in setOf("xlsx", "xlsm") -> "XLSX"
+            ext in setOf("txt", "md", "csv", "tsv", "log", "json") -> "TXT"
+            ext in setOf("png", "jpg", "jpeg", "webp", "bmp") -> "IMAGE"
+            ext in setOf("ppt", "doc", "xls") -> "LEGACY_${ext.uppercase()}"
+            else -> raw
+        }
+    }
     val fileExists = file != null && file.exists()
     val fileMod = if (fileExists) file!!.lastModified() else 0L
     val fileLen = if (fileExists) file!!.length() else 0L
@@ -108,46 +121,68 @@ fun OfficeDocumentViewer(
             value = cachedInitialState
             return@produceState
         }
-        value = when (upperFormat) {
-            "PPTX" -> {
-                val parsed = PptxVisualParser.parse(file)
-                if (parsed.slides.isEmpty() && parsed.warningMessage != null) {
-                    OfficeLoadState.Failed(parsed.warningMessage)
-                } else {
-                    OfficeLoadState.PptxReady(parsed)
-                }
-            }
-            "DOCX" -> {
-                val parsed = DocxVisualParser.parse(file)
-                if (parsed.blocks.isEmpty() && parsed.warningMessage != null) {
-                    OfficeLoadState.Failed(parsed.warningMessage)
-                } else {
-                    OfficeLoadState.DocxReady(parsed)
-                }
-            }
-            "XLSX" -> {
-                val parsed = XlsxVisualParser.parse(file)
-                if (parsed.sheets.isEmpty() && parsed.warningMessage != null) {
-                    OfficeLoadState.Failed(parsed.warningMessage)
-                } else {
-                    OfficeLoadState.XlsxReady(parsed)
-                }
-            }
-            "TXT" -> {
-                val cached = OfficeDocumentCache.getTxt(file)
-                val content = if (cached != null) {
-                    cached
-                } else {
-                    withContext(Dispatchers.IO) {
-                        MultiFormatDocumentExtractor.readTextPreservingEncoding(file).also {
-                            OfficeDocumentCache.putTxt(file, it)
-                        }
+        value = try {
+            when (upperFormat) {
+                "PPTX" -> {
+                    val parsed = PptxVisualParser.parse(file)
+                    if (parsed.slides.isEmpty()) {
+                        OfficeLoadState.Failed(
+                            parsed.warningMessage ?: if (isAr) "تعذّر قراءة شرائح العرض التقديمي. افتحه بتطبيق خارجي." else "Unable to read presentation slides. Try opening externally."
+                        )
+                    } else {
+                        OfficeLoadState.PptxReady(parsed)
                     }
                 }
-                OfficeLoadState.TxtReady(content, content.count { it == '\n' } + 1)
+                "DOCX" -> {
+                    val parsed = DocxVisualParser.parse(file)
+                    if (parsed.blocks.isEmpty()) {
+                        OfficeLoadState.Failed(
+                            parsed.warningMessage ?: if (isAr) "تعذّر عرض مستند Word. افتحه بتطبيق خارجي." else "Unable to render Word document. Try opening externally."
+                        )
+                    } else {
+                        OfficeLoadState.DocxReady(parsed)
+                    }
+                }
+                "XLSX" -> {
+                    val parsed = XlsxVisualParser.parse(file)
+                    if (parsed.sheets.isEmpty()) {
+                        OfficeLoadState.Failed(
+                            parsed.warningMessage ?: if (isAr) "تعذّر عرض جدول Excel. افتحه بتطبيق خارجي." else "Unable to render Excel workbook. Try opening externally."
+                        )
+                    } else {
+                        OfficeLoadState.XlsxReady(parsed)
+                    }
+                }
+                "TXT" -> {
+                    val cached = OfficeDocumentCache.getTxt(file)
+                    val content = if (cached != null) {
+                        cached
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            MultiFormatDocumentExtractor.readTextPreservingEncoding(file).also {
+                                OfficeDocumentCache.putTxt(file, it)
+                            }
+                        }
+                    }
+                    OfficeLoadState.TxtReady(content, content.count { it == '\n' } + 1)
+                }
+                "IMAGE", "IMG" -> OfficeLoadState.ImageReady(file)
+                "LEGACY_DOC", "LEGACY_PPT", "LEGACY_XLS" -> OfficeLoadState.Failed(
+                    if (isAr) {
+                        "هذا الملف بصيغة Office القديمة (${upperFormat.removePrefix("LEGACY_")}). يرجى تحويله إلى DOCX/PPTX/XLSX أو فتحه بتطبيق خارجي."
+                    } else {
+                        "This file uses a legacy binary Office format (${upperFormat.removePrefix("LEGACY_")}). Convert it to DOCX/PPTX/XLSX or open externally."
+                    }
+                )
+                else -> OfficeLoadState.Failed(if (isAr) "صيغة غير مدعومة للعرض المرئي." else "Unsupported visual document format.")
             }
-            "IMAGE", "IMG" -> OfficeLoadState.ImageReady(file)
-            else -> OfficeLoadState.Failed(if (isAr) "صيغة غير مدعومة للعرض المرئي." else "Unsupported visual document format.")
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            com.example.core.AppLogger.e("OfficeDocumentViewer", "Failed rendering $upperFormat", e)
+            OfficeLoadState.Failed(
+                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "An error occurred while rendering this file. You can open it externally."
+            )
         }
     }.value
 

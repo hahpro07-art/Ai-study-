@@ -2,15 +2,25 @@ name = "scholarai-hybrid-gateway"
 main = "index.js"
 compatibility_date = "2025-01-01"
 
-# NEVER place real API keys or OAuth credentials in this file!
+[vars]
+RATE_LIMIT_PER_MIN = "60"
+UPDATE_RATE_LIMIT_PER_MIN = "30"
+MAX_REQUEST_BODY_BYTES = "262144"
+
+# NEVER place real API keys, tokens, or OAuth credentials in this file!
 # Store secrets securely in Cloudflare Worker Secrets:
 #   wrangler secret put GEMINI_API_KEY
 #   wrangler secret put GROQ_API_KEY
 #   wrangler secret put OPENROUTER_API_KEY
-#   wrangler secret put GATEWAY_CLIENT_TOKEN
+#   wrangler secret put GATEWAY_CLIENT_TOKEN          # Required fail-closed token for /v1/generate & /v1/stream
+#   wrangler secret put FIREBASE_PROJECT_ID           # Optional: enables Firebase Auth RS256 JWT verification
 #
-# For private Google Drive In-App Auto-Update streaming (from your existing rclone.conf):
+# Required fail-closed auth & private Google Drive In-App Auto-Update streaming:
+#   wrangler secret put UPDATE_CLIENT_TOKEN           # Required fail-closed token for /v1/update/*
 #   wrangler secret put GOOGLE_DRIVE_CLIENT_ID
 #   wrangler secret put GOOGLE_DRIVE_CLIENT_SECRET
 #   wrangler secret put GOOGLE_DRIVE_REFRESH_TOKEN
 #   wrangler secret put UPDATE_MANIFEST_DRIVE_FILE_ID
+#   wrangler secret put UPDATE_MANIFEST_DEBUG_DRIVE_FILE_ID    # Optional channel pin
+#   wrangler secret put UPDATE_MANIFEST_RELEASE_DRIVE_FILE_ID  # Optional channel pin
+#   wrangler secret put ALLOWED_APK_FILE_IDS                   # Optional comma-separated allowlist

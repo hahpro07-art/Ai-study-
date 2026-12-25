@@ -103,7 +103,7 @@ service cloud.firestore {
       return data.userId == userId &&
              isValidId(data.subjectId) &&
              data.subjectTitle is string && data.subjectTitle.size() >= 1 && data.subjectTitle.size() <= 120 &&
-             data.activityType in ['UPLOAD', 'ANALYZE', 'STUDY_MODE', 'QUIZ', 'FLASHCARD', 'TUTOR', 'READ'] &&
+             data.activityType in ['UPLOAD', 'ANALYZE', 'STUDY_MODE', 'QUIZ', 'FLASHCARD', 'TUTOR', 'READ', 'AUTONOMOUS_SYLLABUS', 'EXAM'] &&
              data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }

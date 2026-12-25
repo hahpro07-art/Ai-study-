@@ -250,9 +250,15 @@ fun WebGL3DViewport(
 
                 settings.apply {
                     javaScriptEnabled = true
+                    javaScriptCanOpenWindowsAutomatically = false
                     domStorageEnabled = true
-                    allowFileAccess = true
+                    allowFileAccess = false
                     allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
+                    mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     loadWithOverviewMode = true
                     useWideViewPort = true
                     setSupportZoom(false)
@@ -262,10 +268,43 @@ fun WebGL3DViewport(
                 }
 
                 webChromeClient = WebChromeClient()
+                val virtualHost = "appassets.androidplatform.net"
+                val virtualEntryUrl = "https://$virtualHost/assets/scholar3d_engine.html"
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?
+                    ): Boolean {
+                        return true // Strictly block all navigation away from the local 3D engine
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?
+                    ): android.webkit.WebResourceResponse? {
+                        val uri = request?.url ?: return null
+                        if (uri.scheme.equals("https", ignoreCase = true) &&
+                            uri.host.equals(virtualHost, ignoreCase = true) &&
+                            uri.path == "/assets/scholar3d_engine.html"
+                        ) {
+                            return runCatching {
+                                android.webkit.WebResourceResponse(
+                                    "text/html",
+                                    "utf-8",
+                                    context.assets.open("scholar3d_engine.html")
+                                )
+                            }.getOrNull()
+                        }
+                        // Block all external network/file subresource requests (zero CDN, zero exfiltration)
+                        return android.webkit.WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            java.io.ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
-                        // If bridge didn't fire onReady yet (e.g., older WebView timing), try pushing once
                         if (!engineReady && view != null) {
                             view.evaluateJavascript(
                                 "typeof window.Scholar3D !== 'undefined';"
@@ -275,6 +314,16 @@ fun WebGL3DViewport(
                                 }
                             }
                         }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: android.webkit.RenderProcessGoneDetail?
+                    ): Boolean {
+                        com.example.core.AppLogger.w("WebGL3DViewport", "3D WebView renderer exited; falling back gracefully")
+                        webViewRef = null
+                        post { latestUnavailable() }
+                        return true
                     }
                 }
 
@@ -309,7 +358,7 @@ fun WebGL3DViewport(
                 }
 
                 webViewRef = this
-                loadUrl("file:///android_asset/scholar3d_engine.html")
+                loadUrl(virtualEntryUrl)
             }
         }
     )

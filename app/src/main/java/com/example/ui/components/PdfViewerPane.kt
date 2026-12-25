@@ -2048,7 +2048,10 @@ private fun PdfViewerFloatingOverlays(
             val latestParentDir by rememberUpdatedState(parentDirection)
             var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var dragHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            var topGripCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var resizeHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            val dragHitInflatePx = with(density) { 16.dp.toPx() }
+            val resizeHitInflatePx = with(density) { 18.dp.toPx() }
 
             // Physical LTR stationary container so drag & resize match finger 1:1 in both Arabic RTL & English LTR
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -2057,7 +2060,7 @@ private fun PdfViewerFloatingOverlays(
                         .fillMaxSize()
                         .zIndex(30f)
                         .onGloballyPositioned { containerCoords = it }
-                        .pointerInput(Unit) {
+                        .pointerInput(dragHitInflatePx, resizeHitInflatePx) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(
                                     requireUnconsumed = false,
@@ -2067,14 +2070,20 @@ private fun PdfViewerFloatingOverlays(
                                 if (cCoords == null || !cCoords.isAttached) return@awaitEachGesture
                                 val resizeCoords = resizeHandleCoords
                                 val dragCoords = dragHandleCoords
+                                val gripCoords = topGripCoords
                                 val isResizeHit = resizeCoords != null && resizeCoords.isAttached &&
                                     cCoords.localBoundingBoxOf(resizeCoords, clipBounds = false)
-                                        .inflate(14f)
+                                        .inflate(resizeHitInflatePx)
                                         .contains(down.position)
-                                val isDragHit = !isResizeHit && dragCoords != null && dragCoords.isAttached &&
+                                val isSideDragHit = !isResizeHit && dragCoords != null && dragCoords.isAttached &&
                                     cCoords.localBoundingBoxOf(dragCoords, clipBounds = false)
-                                        .inflate(12f)
+                                        .inflate(dragHitInflatePx)
                                         .contains(down.position)
+                                val isTopGripHit = !isResizeHit && !isSideDragHit && gripCoords != null && gripCoords.isAttached &&
+                                    cCoords.localBoundingBoxOf(gripCoords, clipBounds = false)
+                                        .inflate(dragHitInflatePx * 0.65f)
+                                        .contains(down.position)
+                                val isDragHit = isSideDragHit || isTopGripHit
                                 if (!isResizeHit && !isDragHit) return@awaitEachGesture
 
                                 val startPos = down.position
@@ -2084,7 +2093,7 @@ private fun PdfViewerFloatingOverlays(
                                 val startScale = latestDockScale
                                 val startToolbarW = latestToolbarSize.width.toFloat().coerceAtLeast(1f)
                                 var engaged = false
-                                val slopPx = (viewConfiguration.touchSlop * 0.35f).coerceIn(2f, 8f)
+                                val slopPx = (viewConfiguration.touchSlop * 0.3f).coerceIn(2f, 8f)
 
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -2273,6 +2282,7 @@ private fun PdfViewerFloatingOverlays(
                     preferExpandUpward = preferExpandUpward,
                     maxPopoverHeightDp = maxPopoverHeightDp,
                     dragHandleModifier = Modifier.onGloballyPositioned { coords -> dragHandleCoords = coords },
+                    topGripModifier = Modifier.onGloballyPositioned { coords -> topGripCoords = coords },
                     resizeHandleModifier = Modifier.onGloballyPositioned { coords -> resizeHandleCoords = coords }
                 )
                         }

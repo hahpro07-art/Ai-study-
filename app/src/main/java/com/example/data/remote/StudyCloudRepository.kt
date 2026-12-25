@@ -737,6 +737,11 @@ class StudyCloudRepository(
         if (subjectId.isBlank() || cleanDetail.isEmpty() || cleanTitle.isEmpty()) {
             return Result.success(Unit)
         }
+        val allowedTypes = setOf(
+            "UPLOAD", "ANALYZE", "STUDY_MODE", "QUIZ", "FLASHCARD",
+            "TUTOR", "READ", "AUTONOMOUS_SYLLABUS", "EXAM"
+        )
+        val safeType = if (activityType in allowedTypes) activityType else "STUDY_MODE"
         var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/activities"
         return try {
             val uid = requireUserId()
@@ -747,7 +752,7 @@ class StudyCloudRepository(
                     "userId" to uid,
                     "subjectId" to subjectId,
                     "subjectTitle" to cleanTitle,
-                    "activityType" to activityType,
+                    "activityType" to safeType,
                     "detail" to cleanDetail,
                     "createdAt" to FieldValue.serverTimestamp()
                 )

@@ -26,6 +26,8 @@ object DocxVisualParser {
     private const val MAX_IMAGE_DIM_PX = 2400
     private const val MAX_MEDIA_BYTES = 24 * 1024 * 1024
     private const val MAX_CUMULATIVE_MEDIA_BYTES = 28L * 1024L * 1024L
+    private const val MAX_DOC_XML_BYTES = 16 * 1024 * 1024
+    private const val MAX_AUX_XML_BYTES = 8 * 1024 * 1024
     private val parseMediaBudgetUsed = ThreadLocal.withInitial { LongArray(1) }
     private val parseDownscaledMedia = ThreadLocal.withInitial { BooleanArray(1) }
 
@@ -63,9 +65,8 @@ object DocxVisualParser {
             val result = ZipFile(file).use { zip ->
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val rels = parseRelationships(zip, "word/_rels/document.xml.rels")
-                val xml = zip.getEntry("word/document.xml")?.let { entry ->
-                    zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                } ?: return@withContext DocxDocument(warningMessage = "Invalid DOCX structure.")
+                val xml = readEntryTextSafe(zip, "word/document.xml", MAX_DOC_XML_BYTES)
+                    ?: return@withContext DocxDocument(warningMessage = "Invalid or oversized DOCX structure.")
 
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val bitmapCache = HashMap<String, Bitmap>()
@@ -139,9 +140,7 @@ object DocxVisualParser {
     }
 
     private fun parseStyles(zip: ZipFile): Map<String, WordStyleDef> {
-        val entry = zip.getEntry("word/styles.xml") ?: return emptyMap()
-        val xml = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() } }
-            .getOrNull() ?: return emptyMap()
+        val xml = readEntryTextSafe(zip, "word/styles.xml", MAX_AUX_XML_BYTES) ?: return emptyMap()
 
         val rawMap = LinkedHashMap<String, WordStyleDef>()
         runCatching {
@@ -819,9 +818,7 @@ object DocxVisualParser {
     }
 
     private fun parseNumberingFormats(zip: ZipFile): Map<String, String> {
-        val entry = zip.getEntry("word/numbering.xml") ?: return emptyMap()
-        val xml = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() } }
-            .getOrNull() ?: return emptyMap()
+        val xml = readEntryTextSafe(zip, "word/numbering.xml", MAX_AUX_XML_BYTES) ?: return emptyMap()
         val abstractLevelFmt = mutableMapOf<String, String>()
         val numToAbstract = mutableMapOf<String, String>()
         runCatching {
@@ -875,7 +872,7 @@ object DocxVisualParser {
             .take(3)
         return entries.mapNotNull { entry ->
             runCatching {
-                val xml = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val xml = readEntryTextSafe(zip, entry.name, MAX_AUX_XML_BYTES) ?: return@mapNotNull null
                 val parser = newParser(xml)
                 val sb = StringBuilder()
                 var inText = false
@@ -922,10 +919,7 @@ object DocxVisualParser {
     }
 
     private fun parseRelationships(zip: ZipFile, relsPath: String): Map<String, String> {
-        val entry = zip.getEntry(relsPath) ?: return emptyMap()
-        val xml = runCatching {
-            zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrNull() ?: return emptyMap()
+        val xml = readEntryTextSafe(zip, relsPath, MAX_AUX_XML_BYTES) ?: return emptyMap()
         val map = mutableMapOf<String, String>()
         runCatching {
             val parser = newParser(xml)
@@ -948,7 +942,10 @@ object DocxVisualParser {
         cache: MutableMap<String, Bitmap>
     ): Bitmap? {
         cache[entryPath]?.takeIf { !it.isRecycled }?.let { return it }
-        val entry = zip.getEntry(entryPath) ?: return null
+        val cleanPath = entryPath.trimStart('/')
+        val entry = zip.getEntry(cleanPath)
+            ?: zip.entries().asSequence().firstOrNull { it.name.trimStart('/').equals(cleanPath, ignoreCase = true) }
+            ?: return null
         if (entry.size > MAX_MEDIA_BYTES) return null
         return runCatching {
             val bytes = zip.getInputStream(entry).use { it.readBytes() }
@@ -1032,6 +1029,29 @@ object DocxVisualParser {
         XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }.newPullParser().apply {
             setInput(StringReader(xml.removePrefix("\uFEFF").trimStart()))
         }
+
+    private fun readEntryTextSafe(zip: ZipFile, path: String, maxBytes: Int): String? {
+        val cleanPath = path.trimStart('/')
+        val entry = zip.getEntry(cleanPath)
+            ?: zip.entries().asSequence().firstOrNull { it.name.trimStart('/').equals(cleanPath, ignoreCase = true) }
+            ?: return null
+        if (entry.size > maxBytes.toLong()) return null
+        return runCatching {
+            zip.getInputStream(entry).use { input ->
+                val buffer = ByteArray(8192)
+                val out = java.io.ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return@use null
+                    out.write(buffer, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
+        }.getOrNull()
+    }
 
     private fun localName(raw: String): String = raw.substringAfter(':')
 }

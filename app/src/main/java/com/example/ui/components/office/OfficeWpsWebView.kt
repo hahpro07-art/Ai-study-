@@ -108,9 +108,14 @@ internal fun OfficeWpsWebView(
             WebView(ctx).apply {
                 settings.apply {
                     javaScriptEnabled = true
+                    javaScriptCanOpenWindowsAutomatically = false
                     domStorageEnabled = false
                     allowFileAccess = false
                     allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
                     builtInZoomControls = true
                     displayZoomControls = false
                     useWideViewPort = true
@@ -118,6 +123,9 @@ internal fun OfficeWpsWebView(
                     setSupportZoom(true)
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     cacheMode = WebSettings.LOAD_NO_CACHE
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        safeBrowsingEnabled = true
+                    }
                 }
                 isHorizontalScrollBarEnabled = true
                 isVerticalScrollBarEnabled = true
@@ -137,10 +145,8 @@ internal fun OfficeWpsWebView(
                         request: WebResourceRequest?
                     ): Boolean {
                         val url = request?.url?.toString().orEmpty()
-                        if (url.startsWith("http://", ignoreCase = true) ||
-                            url.startsWith("https://", ignoreCase = true) ||
-                            url.startsWith("mailto:", ignoreCase = true)
-                        ) {
+                        val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                        if (scheme in setOf("http", "https", "mailto")) {
                             runCatching {
                                 context.startActivity(
                                     Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -148,7 +154,6 @@ internal fun OfficeWpsWebView(
                                     }
                                 )
                             }
-                            return true
                         }
                         return true
                     }
@@ -163,6 +168,15 @@ internal fun OfficeWpsWebView(
                         } else {
                             null
                         }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: android.webkit.RenderProcessGoneDetail?
+                    ): Boolean {
+                        com.example.core.AppLogger.w("OfficeWpsWebView", "WebView renderer process exited; preventing crash")
+                        webViewRef = null
+                        return true
                     }
                 }
                 isPageLoaded = false

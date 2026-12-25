@@ -191,6 +191,9 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Mandatory App Check configuration with launch Intent before UI/ViewModels
         configureAppCheck(this, intent)
 
+        // Initialize WIP feature flags (isolated off by default; persisted only in debug builds)
+        com.example.core.FeatureFlags.init(this)
+
         // Capture background notification deep-link if launched from a task notification
         captureTaskNavigationIntentIfPresent(intent)
 
@@ -1313,11 +1316,17 @@ private fun StudyAppShell(
         }
         mainActivity?.pendingEcosystemIntent?.value = null
     }
-    val activeSubject = remember(subjects, workspace.activeSubjectId, prefs.language) {
+    val activeSubject = remember(subjects, workspace.activeSubjectId, workspace.selectedPdfFileId, allActiveDocsForIncoming, prefs.language) {
         if (workspace.activeSubjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
+            val standaloneFile = workspace.selectedPdfFileId?.let { id ->
+                allActiveDocsForIncoming.firstOrNull { it.id == id }
+            }
+            val standaloneTitle = standaloneFile?.displayName?.removeSuffix(".pdf")?.removeSuffix(".PDF")?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: if (prefs.language == com.example.core.AppLanguage.AR) "ملف مستقل" else "Standalone File"
             StudySubject(
                 id = com.example.data.local.UNFILED_SUBJECT_ID,
-                title = if (prefs.language == com.example.core.AppLanguage.AR) "غير موزع" else "Unfiled"
+                title = standaloneTitle
             )
         } else {
             subjects.firstOrNull { it.id == workspace.activeSubjectId }
@@ -2222,6 +2231,32 @@ private fun StudyAppShell(
                 )
             },
             onDismiss = { onSetShowAccountDialog(false) }
+        )
+    }
+
+    var showOnboardingDialog by rememberSaveable {
+        mutableStateOf(
+            currentUser == null && !com.example.ui.components.KnowraOnboardingPrefs.hasCompleted(context)
+        )
+    }
+    LaunchedEffect(currentUser) {
+        if (currentUser != null && showOnboardingDialog) {
+            com.example.ui.components.KnowraOnboardingPrefs.markCompleted(context)
+            showOnboardingDialog = false
+        }
+    }
+    if (showOnboardingDialog && !showAccountDialog) {
+        com.example.ui.components.KnowraOnboardingDialog(
+            language = prefs.language,
+            onSignInWithGoogle = {
+                com.example.ui.components.KnowraOnboardingPrefs.markCompleted(context)
+                showOnboardingDialog = false
+                onStartGoogleSignIn()
+            },
+            onContinueOffline = {
+                com.example.ui.components.KnowraOnboardingPrefs.markCompleted(context)
+                showOnboardingDialog = false
+            }
         )
     }
 

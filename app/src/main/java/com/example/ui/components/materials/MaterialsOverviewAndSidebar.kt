@@ -324,7 +324,7 @@ fun MaterialsFolderSidebar(
             val isUnfiledDropHovered = hoveredDropTargetId == UNFILED_SUBJECT_ID
             SidebarFilterRow(
                 icon = Icons.Rounded.BookmarkBorder,
-                label = if (isAr) "غير موزع" else "Unfiled",
+                label = if (isAr) "ملفات مستقلة (غير موزع)" else "Standalone (Unfiled)",
                 count = unfiledCount,
                 selected = filterMode == LibraryFilterMode.UNFILED,
                 isDropHovered = isUnfiledDropHovered,
@@ -720,7 +720,7 @@ fun MaterialsPhoneScopeAndFoldersBar(
                     }
             ) {
                 Text(
-                    text = if (isAr) "غير موزع ($unfiledCount)" else "Unfiled ($unfiledCount)",
+                    text = if (isAr) "ملفات مستقلة ($unfiledCount)" else "Standalone ($unfiledCount)",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

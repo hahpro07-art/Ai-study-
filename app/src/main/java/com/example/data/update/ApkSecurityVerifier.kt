@@ -99,7 +99,8 @@ class ApkSecurityVerifier(
      */
     fun verifyManifestSigningCertCompatibility(
         context: Context,
-        manifest: UpdateManifest
+        manifest: UpdateManifest,
+        failClosedWhenInstalledCertMissing: Boolean = false
     ): ApkVerificationOutcome {
         val manifestCert = manifest.signingCertSha256.trim().lowercase()
         if (manifestCert.isEmpty()) {
@@ -109,7 +110,14 @@ class ApkSecurityVerifier(
         val installedDigests = installedCertDigestsProvider?.invoke(context)
             ?: extractInstalledSigningCertDigests(context)
         if (installedDigests.isEmpty()) {
-            return ApkVerificationOutcome.Verified
+            return if (failClosedWhenInstalledCertMissing) {
+                ApkVerificationOutcome.Failed(
+                    category = UpdateErrorCategory.APK_SIGNATURE_MISMATCH,
+                    reason = "Unable to verify installed app signing certificate in release mode."
+                )
+            } else {
+                ApkVerificationOutcome.Verified
+            }
         }
         return if (manifestCert in installedDigests) {
             ApkVerificationOutcome.Verified
@@ -196,15 +204,23 @@ class ApkSecurityVerifier(
      */
     fun verifyManifestSignature(
         manifest: UpdateManifest,
-        publicKeyBase64: String
+        publicKeyBase64: String,
+        requireSignature: Boolean = false
     ): ApkVerificationOutcome {
         val cleanKey = publicKeyBase64
             .replace("-----BEGIN PUBLIC KEY-----", "")
             .replace("-----END PUBLIC KEY-----", "")
             .replace("\\s+".toRegex(), "")
         if (cleanKey.isEmpty()) {
-            // No public key configured -> asymmetric manifest verification is not enabled
-            return ApkVerificationOutcome.Verified
+            return if (requireSignature) {
+                ApkVerificationOutcome.Failed(
+                    category = UpdateErrorCategory.MANIFEST_SIGNATURE_INVALID,
+                    reason = "Manifest signing public key is not configured for this release build."
+                )
+            } else {
+                // Debug/dev build without configured key -> asymmetric manifest verification is not enabled
+                ApkVerificationOutcome.Verified
+            }
         }
         val sigBase64 = manifest.signature.trim()
         if (sigBase64.isEmpty()) {

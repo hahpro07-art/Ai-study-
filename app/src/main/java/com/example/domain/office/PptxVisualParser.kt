@@ -1104,10 +1104,30 @@ object PptxVisualParser {
         return resolved.joinToString("/")
     }
 
+    private const val MAX_XML_ENTRY_BYTES = 12 * 1024 * 1024
+
     private fun readEntryText(zip: ZipFile, path: String): String? {
-        val entry = zip.getEntry(path) ?: return null
+        val cleanPath = path.trimStart('/')
+        val entry = zip.getEntry(cleanPath)
+            ?: zip.getEntry(path)
+            ?: zip.entries().asSequence().firstOrNull {
+                it.name.trimStart('/').equals(cleanPath, ignoreCase = true)
+            }
+            ?: return null
         return runCatching {
-            zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            zip.getInputStream(entry).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_XML_ENTRY_BYTES) return null
+                    out.write(buf, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         }.getOrNull()
     }
 

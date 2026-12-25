@@ -1,20 +1,34 @@
-# ScholarAI Hybrid AI Gateway & Auto-Update Proxy ($0 Free-Tier Cloudflare Worker)
+# ScholarAI / KNOWRA Hybrid AI Gateway & Auto-Update Proxy (Cloudflare Worker)
 
-This backend proxy lets ScholarAI:
-1. Route AI requests to Gemini (primary) and optional free-tier fallback providers (Groq / OpenRouter) while keeping all shared API keys inside Cloudflare Worker Secrets.
-2. Serve `update.json` (`/v1/update/manifest`) and stream APK binaries (`/v1/update/download?fileId=...`) directly from your **private** `gdrive:ScholarAI Builds` Google Drive folder using OAuth2 Refresh Token exchange (with HTTP `Range` `206 Partial Content` support), so you never have to expose your Google Drive folder publicly.
+This backend proxy lets the app:
+1. Route AI requests to Gemini (primary) and optional fallback providers (Groq / OpenRouter) with **real SSE streaming** and multi-turn `systemInstruction` + `history` support, keeping all provider keys inside Cloudflare Worker Secrets.
+2. Serve `update.json` (`/v1/update/manifest`) and stream APK binaries (`/v1/update/download?fileId=...`) from your **private** Google Drive folder with HTTP `Range` (`206 Partial Content`) resumable downloads and strict `fileId` allowlist enforcement.
 
-## Zero-Cost Deployment Steps
-1. Install Wrangler: `npm install -g wrangler`
-2. Authenticate: `wrangler login`
-3. Set your AI & Google Drive secrets (extract `client_id`, `client_secret`, and `refresh_token` from your existing `rclone.conf`):
-   ```bash
-   wrangler secret put GEMINI_API_KEY
-   wrangler secret put GOOGLE_DRIVE_CLIENT_ID
-   wrangler secret put GOOGLE_DRIVE_CLIENT_SECRET
-   wrangler secret put GOOGLE_DRIVE_REFRESH_TOKEN
-   # Optional: pin a specific update.json Drive File ID (if omitted, the worker looks up update.json automatically via Drive API v3)
-   wrangler secret put UPDATE_MANIFEST_DRIVE_FILE_ID
-   ```
-4. Deploy: `wrangler deploy`
-5. Configure `https://<your-worker>.workers.dev/v1/update/manifest` as `UPDATE_MANIFEST_URL` in AI Studio Secrets (or inside ScholarAI Settings -> App Updates -> Configure Endpoint).
+## Security Model
+- **Fail-closed authentication**:
+  - `/v1/update/manifest` and `/v1/update/download` require `UPDATE_CLIENT_TOKEN` (returns `503` if unset, `401` on invalid token).
+  - `/v1/generate` and `/v1/stream` require either `GATEWAY_CLIENT_TOKEN` or a verified Firebase Auth ID Token (`FIREBASE_PROJECT_ID`).
+  - All shared secret comparisons use constant-time `timingSafeEqual`.
+- **IDOR protection**: `/v1/update/manifest` ignores client-supplied `fileId` query parameters; `/v1/update/download` only streams Drive IDs present in the active server-side manifest or `ALLOWED_APK_FILE_IDS`.
+- **Abuse limits**: sliding-window rate limits per IP/user and a 256 KB request body limit.
+- **Secret redaction**: error payloads strip API keys, OAuth tokens, and Bearer credentials.
+
+## Deployment
+```bash
+npm install -g wrangler
+wrangler login
+wrangler secret put GEMINI_API_KEY
+wrangler secret put GATEWAY_CLIENT_TOKEN
+wrangler secret put UPDATE_CLIENT_TOKEN
+wrangler secret put FIREBASE_PROJECT_ID
+wrangler secret put GOOGLE_DRIVE_CLIENT_ID
+wrangler secret put GOOGLE_DRIVE_CLIENT_SECRET
+wrangler secret put GOOGLE_DRIVE_REFRESH_TOKEN
+wrangler secret put UPDATE_MANIFEST_DRIVE_FILE_ID
+wrangler deploy
+```
+
+## Run Unit Tests
+```bash
+node --test gateway/cloudflare-worker/worker.test.mjs
+```

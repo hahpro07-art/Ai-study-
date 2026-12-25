@@ -878,12 +878,34 @@ class StudyAppViewModel(
                 teachingError = null
             )
         }
-        attachAutonomousObservers(resolvedSid)
-        refreshSavedBatchedExams(resolvedSid)
+        if (com.example.core.FeatureFlags.isAutonomousClassroomEnabled.value && !isUnfiled) {
+            attachAutonomousObservers(resolvedSid)
+        } else {
+            autonomousObserversJob?.cancel()
+            autonomousObserversJob = null
+        }
         documentPreparationScheduler.cancelAll()
 
         openSubjectJob = viewModelScope.launch {
-            var files = withContext(Dispatchers.IO) { localDao.getPdfFiles(resolvedSid) }
+            var files = withContext(Dispatchers.IO) {
+                if (isUnfiled && initialPdfFileId != null) {
+                    val directFile = localDao.getPdfFileById(initialPdfFileId)
+                    if (directFile != null && !directFile.isTrashed) {
+                        if (directFile.subjectId != com.example.data.local.UNFILED_SUBJECT_ID && directFile.subjectId.isBlank()) {
+                            localDao.movePdfFileToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID, directFile.sortOrder)
+                            localDao.movePdfPagesToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                            localDao.movePdfChunksToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                            localDao.movePdfAnnotationsToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                            localDao.movePdfReadingPositionToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
+                        }
+                        listOf(directFile)
+                    } else {
+                        emptyList()
+                    }
+                } else {
+                    localDao.getPdfFiles(resolvedSid)
+                }
+            }
             if (initialPdfFileId != null && files.none { it.id == initialPdfFileId }) {
                 val directFile = withContext(Dispatchers.IO) { localDao.getPdfFileById(initialPdfFileId) }
                 if (directFile != null && !directFile.isTrashed && isUnfiled) {
@@ -894,7 +916,8 @@ class StudyAppViewModel(
                         localDao.movePdfAnnotationsToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
                         localDao.movePdfReadingPositionToSubject(directFile.id, com.example.data.local.UNFILED_SUBJECT_ID)
                     }
-                    files = withContext(Dispatchers.IO) { localDao.getPdfFiles(resolvedSid) }
+                    // Each unassigned PDF stands alone instead of merging all unfiled PDFs into a fake subject.
+                    files = listOf(directFile)
                 }
             }
             val target = initialPdfFileId?.let { id -> files.firstOrNull { it.id == id } }
@@ -906,19 +929,17 @@ class StudyAppViewModel(
                     isExplicitNavigation = true
                 )
             }
-            // Refresh extraction report in parallel without delaying initial document display
+            // Defer non-critical background hydration & warm-up past the first rendered frame to keep subject switches instant.
             launch(Dispatchers.IO) {
-                refreshExtractionReport(resolvedSid)
-            }
-            // Bounded, cancellable background warm-up for likely next files (never blocks first view)
-            documentPreparationScheduler.scheduleSubjectPreparation(
-                subjectId = resolvedSid,
-                files = files,
-                excludeFileId = target?.id
-            )
-            // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore for real subjects only
-            launch(Dispatchers.IO) {
+                kotlinx.coroutines.delay(220L)
                 if (!isUnfiled) {
+                    refreshSavedBatchedExams(resolvedSid)
+                    refreshExtractionReport(resolvedSid)
+                    documentPreparationScheduler.scheduleSubjectPreparation(
+                        subjectId = resolvedSid,
+                        files = files,
+                        excludeFileId = target?.id
+                    )
                     runCatching {
                         val convs = cloudRepo.getConversations(resolvedSid)
                         val firstConvId = convs.firstOrNull()?.id

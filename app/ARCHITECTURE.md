@@ -8,19 +8,20 @@ It exists to make navigation, debugging, and incremental refactoring fast for bo
 
 | Layer | Package Root | Responsibilities |
 |---|---|---|
-| **Core** | `com.example.core` | Language/strings (`AppStrings`), DataStore preferences (`PreferencesRepository`), network monitor, App Check config, local key cipher, shared formatting utilities. |
-| **Data** | `com.example.data` | Room DB v15 (`data/local`), Firestore/Auth (`data/remote`), hybrid sync (`HybridStudyRepository`), backup/restore (`data/backup`), app updates (`data/update`), AI clients & payloads (`data/ai`, `data/ai/gateway`). |
-| **Domain** | `com.example.domain` | Pure business rules & engines: AI helpers (`ai`), assistant orchestration (`assistant`), WorkManager background pipeline (`background`), canonical models (`core`), Phase 8 Android ecosystem (`ecosystem`, `ecosystem/widgets`), exam engine (`exam`), document intelligence (`intelligence`), language/speech (`language`), DOCX/PPTX/XLSX parsers (`office`), PDF rendering/ink/selection/ingestion (`pdf`), RAG search (`rag`), SM-2 scheduler (`study`), formatting (`text`), autonomous tutor logic (`tutor`), TTS/audio/MediaSession (`voice`). |
-| **Presentation** | `com.example.ui` | Screens (`ui/screens`, `ui/screens/workspace`), modular Compose components (`ui/components/{home,materials,office,pdf,settings,solver,study,tutor}`), Phase 8 import/temp reader UI (`ui/ecosystem`), theme (`ui/theme`), and ViewModels/state (`ui/viewmodel`). |
-| **Entry Point** | `com.example.MainActivity` | Edge-to-edge host, Google Sign-In, deep link & inbound intent routing, permission launchers, and top-level Compose shell. |
+| **Core** | `com.example.core` | Language/strings (`AppStrings`), DataStore preferences (`PreferencesRepository`), network monitor, App Check config, local key cipher, release-safe logging (`AppLogger`), WIP isolation toggles (`FeatureFlags`), shared formatting utilities. |
+| **Data** | `com.example.data` | Room DB v15 (`data/local`), Firestore/Auth (`data/remote`), hybrid sync (`HybridStudyRepository`), backup/restore (`data/backup`), fail-closed release app updates (`data/update`), AI clients, pipeline helpers & payloads (`data/ai`, `data/ai/gateway`). |
+| **Domain** | `com.example.domain` | Pure business rules & engines: AI helpers (`ai`), assistant orchestration (`assistant`), WorkManager background pipeline (`background`), canonical models (`core`), Phase 8 Android ecosystem (`ecosystem`, `ecosystem/widgets`), exam engine (`exam`), document intelligence (`intelligence`), language/speech (`language`), hardened DOCX/PPTX/XLSX parsers (`office`), PDF rendering/ink/selection/ingestion (`pdf`), RAG search (`rag`), SM-2 scheduler (`study`), formatting (`text`), autonomous tutor logic (`tutor`), TTS/audio/MediaSession (`voice`). |
+| **Presentation** | `com.example.ui` | Screens (`ui/screens`, `ui/screens/workspace`), modular Compose components (`ui/components/{home,materials,office,pdf,settings,solver,study,tutor}`), first-run onboarding (`KnowraOnboardingDialog`), Phase 8 import/temp reader UI (`ui/ecosystem`), theme (`ui/theme`), ViewModels/state/domain coordinators (`ui/viewmodel`). |
+| **Entry Point** | `com.example.MainActivity` | Edge-to-edge host, `FeatureFlags.init`, App Check init, Google Sign-In, deep link & inbound intent routing, permission launchers, and top-level Compose shell. |
 
 ## 2. Key Architectural Hubs
 
-- **State & Orchestration**: `ui/viewmodel/StudyAppViewModel.kt` exposes immutable `StateFlow` snapshots defined in `ui/viewmodel/StudyAppUiState.kt` (alongside `DocumentIntelligenceUiState.kt`).
-- **AI Gateway & Validation**: `data/ai/StudyAiService.kt` routes requests across Firebase AI Logic, direct REST fallback (`GeminiDirectRestClient.kt`), and optional external providers (`ExternalAiProvidersClient.kt`). Shared exceptions, truncation/completeness validation (`AiCompletenessValidator`), and inline PDF payload models live in `data/ai/StudyAiServiceTypes.kt`.
+- **State & Orchestration**: `ui/viewmodel/StudyAppViewModel.kt` exposes immutable `StateFlow` snapshots defined in `ui/viewmodel/StudyAppUiState.kt` (alongside `DocumentIntelligenceUiState.kt`). `KnowraDomainCoordinators.kt` provides cohesive 7-domain scoping and standalone unfiled PDF resolution.
+- **AI Gateway & Validation**: `data/ai/StudyAiService.kt` routes requests across Firebase AI Logic, Cloudflare Worker hybrid gateway (`gateway/cloudflare-worker/`), direct REST fallback (`GeminiDirectRestClient.kt`), and optional external providers (`ExternalAiProvidersClient.kt`). Shared helpers (`StudyPromptBuilder`, `AiResponseParser`, `AiTransportRouter`) live in `data/ai/AiPipelineHelpers.kt`, and completeness/payload models live in `data/ai/StudyAiServiceTypes.kt`.
+- **WIP Isolation**: Experimental **3D Explanation Mode** (`StudyMode.EXPLAIN_3D`) and **Autonomous Classroom** (`StudyMode.WHITEBOARD`) remain intact on disk but are gated behind `com.example.core.FeatureFlags` (default `false`; toggleable only in `BuildConfig.DEBUG` builds via Settings).
 - **Document Viewers & Engines**:
-  - PDF: `domain/pdf/` (rendering, caching, extraction, ink, shapes, stylus, selection, outline/print) + `ui/components/PdfViewerPane.kt` & `ui/components/pdf/`.
-  - Office: `domain/office/` (`DocxVisualParser`, `PptxVisualParser`, `OfficeDocumentModels`) + `ui/components/office/` (`DocxStyledDocumentViewer`, `PptxSlideDeckViewer`, `XlsxSpreadsheetViewer`).
+  - PDF: `domain/pdf/` (rendering, caching, extraction, ink, shapes, stylus, selection, outline/print) + `ui/components/PdfViewerPane.kt` (density-scaled RTL/LTR-safe pen dock drag & top grip) & `ui/components/pdf/`.
+  - Office: `domain/office/` (`DocxVisualParser`, `PptxVisualParser`, `XlsxVisualParser`, `OfficeDocumentModels`) with zip-bomb byte caps and case-insensitive entry lookup + `ui/components/office/` (`OfficeDocumentViewer`, `OfficeWpsWebView`, `DocxStyledDocumentViewer`, `PptxSlideDeckViewer`, `XlsxSpreadsheetViewer`).
 - **Android Ecosystem (Phase 8)**:
   - Deep links & preferences: `domain/ecosystem/StudyDeepLinkContract.kt`, `Phase8PreferencesModels.kt`.
   - Inbound intents (`ACTION_VIEW` PDF, `ACTION_SEND`/`ACTION_SEND_MULTIPLE`): `domain/ecosystem/IncomingDocumentIntentHandler.kt` -> `ui/ecosystem/IncomingImportPreviewSheet.kt` / `TemporaryPdfReaderScreen.kt`.
@@ -31,16 +32,19 @@ It exists to make navigation, debugging, and incremental refactoring fast for bo
 
 ## 3. Data & Security Boundaries
 
-- **Persistence**: Room DB remains at **v15** with no destructive migrations. Phase 8 notification/reader preferences live in DataStore (`PreferencesRepository`).
-- **Secrets**: No API keys are hardcoded in `src/main`. Keys come from `BuildConfig` / Secrets panel or encrypted user-entered storage (`SecureLocalKeyCipher`).
+- **Persistence**: Room DB remains at **v15** (`schemas/.../15.json`, non-destructive `MIGRATION_14_15`). `firestore.rules` stays aligned with `StudyCloudRepository` (including `AUTONOMOUS_SYLLABUS` and `EXAM` activity types). Phase 8 preferences live in DataStore (`PreferencesRepository`).
+- **Secrets & Logging**: No API keys are hardcoded in `src/main`. `AppLogger` suppresses verbose logs in release and redacts API keys, bearer/OAuth tokens, and email addresses. See `docs/SECRETS_SETUP.md` for local, CI, and Worker secret management.
+- **Cloudflare Worker Gateway (`gateway/cloudflare-worker/`)**: Enforces fail-closed auth (`UPDATE_CLIENT_TOKEN` / `GATEWAY_CLIENT_TOKEN` or Firebase RS256 JWT verification via Google JWKS), constant-time token comparison, Drive `fileId` IDOR allowlisting, sliding-window rate limits, 256 KB body caps, real upstream SSE streaming, and HTTP Range `206` forwarding. Tested via `node --test gateway/cloudflare-worker/worker.test.mjs`.
+- **WebView Security**: `OfficeWpsWebView` disables window-open & file/universal access, restricts URL schemes to `http`/`https`/`mailto`, enables Safe Browsing, and guards `onRenderProcessGone`. `WebGL3DViewport` serves its bundled HTML over virtual HTTPS (`https://appassets.androidplatform.net/...`) via `shouldInterceptRequest`, blocks external traffic, and guards renderer crashes.
+- **Release Auto-Updates**: `ApkSecurityVerifier` + `AppUpdateManager` fail closed in Release builds (`!BuildConfig.DEBUG`) when `UPDATE_SIGNING_PUBLIC_KEY_BASE64` is missing or the installed signing certificate cannot be read.
 - **External URIs**: Always read via `ContentResolver`, validated by magic bytes, and staged strictly inside `cacheDir/incoming_docs` exposed via `FileProvider`.
-- **Build & CI**: Preserve `applicationId`, `namespace`, `signingConfigs`, `debug.keystore`, `google-services.json`, and `.github/workflows/`.
+- **Build & CI**: Preserve `applicationId`, `namespace`, `signingConfigs`, `debug.keystore`, local `app/google-services.json`, and `.github/workflows/`.
 
 ## 4. Recommended Future Refactoring Targets (Incremental)
 
-These oversized files remain intentionally intact until compiler verification is available in a non-throttled build environment:
-1. `ui/viewmodel/StudyAppViewModel.kt` — split feature workflows (Batched Exam, Autonomous Tutor, Knowledge Base, Study Modes, Annotations) into cohesive coordinator classes or `internal` extension files in `com.example.ui.viewmodel`.
-2. `data/ai/StudyAiService.kt` — separate prompt builders, streaming transport adapters, and structured JSON parsers.
-3. `ui/components/` (46 top-level files) — gradually move flat feature-specific composables into their existing `home/`, `materials/`, `pdf/`, `tutor/`, `study/`, and `settings/` subpackages.
+1. `ui/viewmodel/StudyAppViewModel.kt` — continue migrating feature workflows (Batched Exam, Autonomous Tutor, Knowledge Base, Study Modes, Annotations) behind `KnowraDomainCoordinators`.
+2. `data/ai/StudyAiService.kt` — route additional prompt-building, response-parsing, and transport decisions through `AiPipelineHelpers.kt`.
+3. `ui/components/` — gradually move flat feature-specific composables into their existing `home/`, `materials/`, `pdf/`, `tutor/`, `study/`, and `settings/` subpackages.
 4. `ui/components/DocumentIntelligenceUi.kt` — split `InteractiveKnowledgeMapSection`, `DocumentCoverageDashboardSection`, and `DeepTopicExplanationReaderView` into sibling files sharing `internal` JSON decoding helpers.
-5. `MainActivity.kt` — extract top-level Compose shell hosts (`StudyAppShell`, `StudyAppGlobalDialogsHost`, `ActiveSubjectWorkspaceHost`) into `ui/app/`.
+5. `MainActivity.kt` — extract remaining top-level Compose shell hosts (`StudyAppShell`, `ActiveSubjectWorkspaceHost`) into `ui/app/`.
+6. Evaluate `android:largeHeap="true"` in `AndroidManifest.xml` using real-device memory profiling on large PDFs/PPTX before considering removal.

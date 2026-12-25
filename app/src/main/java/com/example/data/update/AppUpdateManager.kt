@@ -274,11 +274,16 @@ class AppUpdateManager(
 
                     val manifest = (parseRes as ManifestParseResult.Valid).manifest
 
-                    // Optional asymmetric manifest signature check
+                    // Asymmetric manifest signature check (mandatory fail-closed in Release builds)
                     val pubKey = signingPublicKeyBase64Override
                         ?: BuildConfig.UPDATE_SIGNING_PUBLIC_KEY_BASE64.trim()
-                    if (pubKey.isNotBlank()) {
-                        val sigOutcome = verifier.verifyManifestSignature(manifest, pubKey)
+                    val requireManifestSignature = !BuildConfig.DEBUG && signingPublicKeyBase64Override == null
+                    if (pubKey.isNotBlank() || requireManifestSignature) {
+                        val sigOutcome = verifier.verifyManifestSignature(
+                            manifest = manifest,
+                            publicKeyBase64 = pubKey,
+                            requireSignature = requireManifestSignature
+                        )
                         if (sigOutcome is ApkVerificationOutcome.Failed) {
                             _uiState.update {
                                 it.copy(
@@ -295,7 +300,11 @@ class AppUpdateManager(
                     }
 
                     // Pre-download APK signing certificate compatibility check (prevents Debug vs Release channel mismatch)
-                    val certCompat = verifier.verifyManifestSigningCertCompatibility(appContext, manifest)
+                    val certCompat = verifier.verifyManifestSigningCertCompatibility(
+                        context = appContext,
+                        manifest = manifest,
+                        failClosedWhenInstalledCertMissing = !BuildConfig.DEBUG
+                    )
                     if (certCompat is ApkVerificationOutcome.Failed) {
                         _uiState.update {
                             it.copy(
