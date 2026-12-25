@@ -92,7 +92,31 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        val offlineProp = providers.gradleProperty("robolectric.offline").orNull
+        if (offlineProp != null) {
+          testTask.systemProperty("robolectric.offline", offlineProp)
+        }
+        val depDirProp = providers.gradleProperty("robolectric.dependency.dir").orNull
+        if (depDirProp != null) {
+          testTask.systemProperty("robolectric.dependency.dir", depDirProp)
+        }
+        testTask.systemProperty(
+          "robolectric.dependency.repo.url",
+          providers.gradleProperty("robolectric.dependency.repo.url")
+            .getOrElse("https://maven-central.storage-download.googleapis.com/maven2")
+        )
+        testTask.systemProperty(
+          "robolectric.dependency.repo.id",
+          providers.gradleProperty("robolectric.dependency.repo.id")
+            .getOrElse("google-maven-central-mirror")
+        )
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

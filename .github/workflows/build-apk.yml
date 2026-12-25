@@ -290,11 +290,88 @@ jobs:
           printf '%s\n' "$VERSION_EXPORTS"
           printf '%s\n' "$VERSION_EXPORTS" >> "$GITHUB_ENV"
 
+      # 13.4. Cache & Pre-fetch Robolectric SDK 36 runtime JAR (prevents Maven Central HTTP 429/IOException in CI)
+      - name: Cache Robolectric Maven Artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-android-all-16-13921718-i7-v1
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      - name: Pre-fetch Robolectric SDK 36 Runtime
+        run: |
+          set -euo pipefail
+
+          ROBO_VER="16-robolectric-13921718-i7"
+          ROBO_REL="org/robolectric/android-all-instrumented/${ROBO_VER}"
+          ROBO_DIR="$HOME/.m2/repository/${ROBO_REL}"
+          BASE_NAME="android-all-instrumented-${ROBO_VER}"
+          mkdir -p "$ROBO_DIR"
+
+          download_with_fallback() {
+            local file="$1"
+            local dest="${ROBO_DIR}/${file}"
+            for repo in \
+              "https://maven-central.storage-download.googleapis.com/maven2" \
+              "https://repo1.maven.org/maven2"; do
+              echo "Downloading ${file} from ${repo}..."
+              if curl -fSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 \
+                "${repo}/${ROBO_REL}/${file}" -o "${dest}.tmp"; then
+                mv "${dest}.tmp" "${dest}"
+                return 0
+              fi
+              rm -f "${dest}.tmp"
+            done
+            echo "::error::Failed to download ${file} from all Maven repositories."
+            return 1
+          }
+
+          verify_sha512() {
+            local file="$1"
+            local path="${ROBO_DIR}/${file}"
+            local sha_file="${path}.sha512"
+            test -s "$path" && test -s "$sha_file" || return 1
+            local expected actual
+            expected=$(awk '{print tolower($1)}' "$sha_file" | tr -d '[:space:]')
+            actual=$(sha512sum "$path" | awk '{print tolower($1)}')
+            [ "$expected" = "$actual" ]
+          }
+
+          for ext in jar.sha512 pom.sha512 pom jar; do
+            f="${BASE_NAME}.${ext}"
+            if [ ! -s "${ROBO_DIR}/${f}" ]; then
+              download_with_fallback "$f"
+            fi
+          done
+
+          if ! verify_sha512 "${BASE_NAME}.jar"; then
+            echo "Cached ${BASE_NAME}.jar failed SHA-512 verification; re-downloading..."
+            rm -f "${ROBO_DIR}/${BASE_NAME}.jar" "${ROBO_DIR}/${BASE_NAME}.jar.sha512"
+            download_with_fallback "${BASE_NAME}.jar.sha512"
+            download_with_fallback "${BASE_NAME}.jar"
+            verify_sha512 "${BASE_NAME}.jar"
+          fi
+
+          if ! verify_sha512 "${BASE_NAME}.pom"; then
+            echo "Cached ${BASE_NAME}.pom failed SHA-512 verification; re-downloading..."
+            rm -f "${ROBO_DIR}/${BASE_NAME}.pom" "${ROBO_DIR}/${BASE_NAME}.pom.sha512"
+            download_with_fallback "${BASE_NAME}.pom.sha512"
+            download_with_fallback "${BASE_NAME}.pom"
+            verify_sha512 "${BASE_NAME}.pom"
+          fi
+
+          echo "Verified Robolectric runtime in ${ROBO_DIR}"
+
       # 13.5. Unit Test Quality Gate (never publish broken APKs)
       - name: Run Unit Test Suite
         run: |
           set -euo pipefail
-          ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
+          ./gradlew :app:testDebugUnitTest \
+            -Probolectric.offline=true \
+            -Probolectric.dependency.dir="$HOME/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" \
+            --stacktrace \
+            --no-daemon
 
       # 14. Build Debug APK
       - name: Build Debug APK
