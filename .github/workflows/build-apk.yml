@@ -60,6 +60,10 @@ jobs:
       INPUT_RELEASE_NOTES: ${{ inputs.release_notes || '' }}
       INPUT_VERSION_NAME: ${{ inputs.version_name || '' }}
       DRIVE_DIR: "gdrive:ScholarAI Builds"
+      # Public APK configuration only. Never embed Worker or Drive credentials.
+      UPDATE_MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL }}
+      UPDATE_MANIFEST_DRIVE_FILE_ID: ${{ vars.UPDATE_MANIFEST_DRIVE_FILE_ID }}
+      UPDATE_SIGNING_PUBLIC_KEY_BASE64: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY_BASE64 || secrets.UPDATE_SIGNING_PUBLIC_KEY_BASE64 }}
 
     steps:
 
@@ -127,7 +131,7 @@ jobs:
 
           sdkmanager --install \
             "platform-tools" \
-            "platforms;android-36" \
+            "platforms;android-36.1" \
             "build-tools;36.0.0"
 
           sdkmanager --list_installed
