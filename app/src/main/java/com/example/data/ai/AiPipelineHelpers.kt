@@ -2,6 +2,12 @@ package com.example.data.ai
 
 import com.example.core.AppLanguage
 import com.example.core.AppLogger
+import com.example.core.proseLanguage
+import com.example.data.local.PdfChunkEntity
+import com.example.domain.ai.ScholarAiPersonaConfig
+import com.example.domain.language.AcademicWritingDirectives
+import com.example.domain.rag.RagRetriever
+import com.google.firebase.Firebase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -89,4 +95,47 @@ object AiTransportRouter {
         }
         throw lastError ?: IllegalStateException("AI transport failed without exception details")
     }
+}
+
+internal fun formatOptionalSources(
+    chunks: List<PdfChunkEntity>,
+    pdfSources: List<PdfInlineSource>
+): String {
+    val sb = StringBuilder()
+    if (pdfSources.isNotEmpty()) {
+        sb.appendLine("SUBJECT PDF FILES (${pdfSources.size}):")
+        pdfSources.forEach { sb.appendLine("- ${it.displayName}") }
+        sb.appendLine()
+    }
+    if (chunks.isNotEmpty()) {
+        sb.appendLine("INDEXED TEXT EXCERPTS:")
+        sb.append(RagRetriever.formatChunksForPrompt(chunks))
+    }
+    return sb.toString().trim()
+}
+
+internal fun languagePrompt(
+    language: AppLanguage,
+    sourceSample: String = "",
+    documentTitle: String? = null,
+    includeExternalContext: Boolean = true,
+    forStructuredJson: Boolean = false
+): String {
+    val learning = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
+    val language = learning.proseLanguage
+    val scholarPersona = ScholarAiPersonaConfig.buildEducationalSystemPrompt(
+        language = language,
+        documentTitle = documentTitle,
+        includeExternalContext = includeExternalContext,
+        forStructuredJson = forStructuredJson,
+        learningLanguage = learning
+    )
+    val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
+    return """
+        $scholarPersona
+
+        $coreStandards
+        ${com.example.core.AcademicLanguageConfig(learningLanguage = learning).buildLearningPromptDirective()}
+        FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
+    """.trimIndent()
 }

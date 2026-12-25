@@ -1,5 +1,12 @@
 package com.example.core
 
+enum class AppLanguage(val code: String) {
+    AR("ar"),
+    EN("en");
+
+    val isRtl: Boolean get() = this == AR
+}
+
 /**
  * Independent 3-layer language configuration for KNOWRA / ScholarAI:
  * - Layer 1: [AppLanguage] controls UI chrome & layout direction (AR/EN).

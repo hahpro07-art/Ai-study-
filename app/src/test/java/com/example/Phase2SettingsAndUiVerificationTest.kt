@@ -13,6 +13,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.AcademicLanguageConfig
+import com.example.core.ExamExplanationLanguage
+import com.example.core.ExamLanguage
+import com.example.core.LearningLanguage
 import com.example.core.AppLanguage
 import com.example.core.PreferencesRepository
 import com.example.core.ThemePreference
@@ -42,6 +46,28 @@ class Phase2SettingsAndUiVerificationTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
+
+    @Test
+    fun academicLanguagesPersistTogetherWithoutChangingTheInterface() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = PreferencesRepository(context)
+        val previous = repo.getAcademicLanguageConfigNow()
+        val uiLanguage = repo.rootShellPrefsFlow.first().language
+        val next = AcademicLanguageConfig(
+            learningLanguage = LearningLanguage.EN,
+            examLanguage = ExamLanguage.AR,
+            examExplanationLanguage = ExamExplanationLanguage.BILINGUAL
+        )
+        try {
+            repo.setAcademicLanguageConfig(next)
+            val reopened = PreferencesRepository(context)
+            assertEquals(next, reopened.getAcademicLanguageConfigNow())
+            assertEquals(next, reopened.preferencesFlow.first().academicLanguageConfig)
+            assertEquals(uiLanguage, reopened.rootShellPrefsFlow.first().language)
+        } finally {
+            repo.setAcademicLanguageConfig(previous)
+        }
+    }
 
     @Test
     fun themeAndLanguagePersistAcrossRepositoryReads() = runTest {
