@@ -37,7 +37,6 @@ import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
 import com.example.data.ai.QaItem
 import com.example.domain.study.StudyQuizGrader
-import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.StudyAiService
@@ -85,10 +84,8 @@ import com.example.domain.core.AssistantIntentKind
 import com.example.domain.exam.BatchedInteractiveExamEngine
 import com.example.domain.exam.ExamDifficultyPreset
 import com.example.domain.exam.ExamGenerationStatus
-import com.example.domain.exam.ExamQuestionDifficulty
-import com.example.domain.exam.ExamQuestionSelectionType
 import com.example.domain.exam.ExamSourceValidationResult
-import com.example.domain.exam.InteractiveExamQuestion
+import com.example.domain.exam.ExamQuestionMapper
 import com.example.domain.exam.InteractiveExamSession
 import com.example.domain.rag.KnowledgeSearchFilter
 import com.example.domain.rag.UnifiedKnowledgeSearchEngine
@@ -2462,6 +2459,8 @@ class StudyAppViewModel(
                         else -> ExamDifficulty.HARD
                     }
                 }
+                val academic = preferences.value.academicLanguageConfig
+                val allowedTypes = session.blueprint.allowedQuestionTypes.toSet()
                 val generated = aiService.generateQuiz(
                     subjectTitle = subject.title,
                     pdfSources = emptyList(),
@@ -2471,47 +2470,18 @@ class StudyAppViewModel(
                     language = preferences.value.language,
                     selectedModel = preferences.value.selectedModel,
                     difficulty = difficulty,
-                    weakTopicsFocus = weakTopicsFocus
+                    weakTopicsFocus = weakTopicsFocus,
+                    examLanguage = academic.examLanguage,
+                    examExplanationLanguage = academic.examExplanationLanguage,
+                    choiceTypes = allowedTypes
                 )
-                val allowedTypes = session.blueprint.allowedQuestionTypes.toSet()
-                val mappedQuestions = generated.questions.mapIndexedNotNull { idx, q ->
-                    if (allowedTypes.isNotEmpty() && q.type.name !in allowedTypes) return@mapIndexedNotNull null
-                    val options = when (q.type) {
-                        QuizQuestionType.TRUE_FALSE -> q.options.ifEmpty {
-                            if (isAr) listOf("صحيح", "خطأ") else listOf("True", "False")
-                        }
-                        QuizQuestionType.MCQ -> q.options
-                        else -> return@mapIndexedNotNull null
-                    }
-                    val correctIdx = options.indexOfFirst { it.trim().equals(q.correctAnswer.trim(), ignoreCase = true) }
-                        .takeIf { it >= 0 } ?: 0
-                    val (safeFile, safePage) = BatchedInteractiveExamEngine.sanitizeQuestionSource(
-                        reportedFileName = q.fileName,
-                        reportedPageNumber = q.pageNumber,
-                        suppliedSources = suppliedSources
-                    )
-                    if (options.size < 2 || q.question.isBlank()) null
-                    else InteractiveExamQuestion(
-                        id = "bq_${session.blueprint.examId}_${nextRange.first + idx}_${java.util.UUID.randomUUID().toString().take(6)}",
-                        index = nextRange.first + idx,
-                        topicTitle = q.topicTag.ifBlank { subject.title },
-                        questionText = q.question.trim(),
-                        options = options,
-                        correctOptionIndices = setOf(correctIdx),
-                        explanation = q.explanation.trim(),
-                        sourceFileName = safeFile,
-                        sourcePageNumber = safePage,
-                        selectionType = ExamQuestionSelectionType.SINGLE_CHOICE,
-                        difficulty = when (difficulty) {
-                            ExamDifficulty.EASY -> ExamQuestionDifficulty.EASY
-                            ExamDifficulty.MEDIUM -> ExamQuestionDifficulty.MEDIUM
-                            ExamDifficulty.HARD -> ExamQuestionDifficulty.HARD
-                        },
-                        questionType = q.type.name
-                    )
-                }
+                val mappedQuestions = ExamQuestionMapper.mapBatch(
+                    generated, session.blueprint.examId, nextRange.first, subject.title,
+                    difficulty, allowedTypes, suppliedSources
+                )
 
                 val currentLatest = _workspace.value.activeBatchedExam ?: return@launch
+                if (currentLatest.blueprint.examId != session.blueprint.examId) return@launch
                 val updated = BatchedInteractiveExamEngine.appendBatch(currentLatest, mappedQuestions)
                 val addedCount = updated.questions.size - currentLatest.questions.size
                 _workspace.update {
@@ -3960,6 +3930,7 @@ class StudyAppViewModel(
                 clearError = true
             )
             try {
+                val academic = preferences.value.academicLanguageConfig
                 val lang = preferences.value.language
                 val activeModel = preferences.value.selectedModel
                 val allFiles = localDao.getPdfFiles(subjectId)
@@ -3982,7 +3953,7 @@ class StudyAppViewModel(
                 val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = scopeId)
                 val focusKey = when (mode) {
                     StudyMode.COMPARISON, StudyMode.EXPLAIN_3D, StudyMode.WHITEBOARD -> comparisonFocus.trim()
-                    StudyMode.QUIZ -> quizQuestionCount.toString()
+                    StudyMode.QUIZ -> "${quizQuestionCount}_${academic.examLanguage.code}_${academic.examExplanationLanguage.code}"
                     else -> if (selectedTopicIdsForScope.isEmpty()) "" else "topics:${selectedTopicIdsForScope.sorted().joinToString(",")}"
                 }
                 val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
@@ -4571,6 +4542,8 @@ class StudyAppViewModel(
                             chunks = selectedChunks,
                             questionCount = quizQuestionCount,
                             language = lang,
+                            examLanguage = academic.examLanguage,
+                            examExplanationLanguage = academic.examExplanationLanguage,
                             selectedModel = activeModel
                         )
                         val quizJson = quiz.toJsonString()
@@ -4907,6 +4880,7 @@ class StudyAppViewModel(
                 isGenerating = true
             )
             try {
+                val academic = preferences.value.academicLanguageConfig
                 val lang = preferences.value.language
                 val activeModel = preferences.value.selectedModel
                 val allFiles = localDao.getPdfFiles(subjectId)
@@ -4926,7 +4900,8 @@ class StudyAppViewModel(
                 }
 
                 val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
-                val focusKey = "${questionCount}_${difficulty.name}_${if (weakTopicsOnly) "WEAK" else "ALL"}"
+                val focusKey = "${questionCount}_${difficulty.name}_${if (weakTopicsOnly) "WEAK" else "ALL"}_" +
+                    "${academic.examLanguage.code}_${academic.examExplanationLanguage.code}"
                 val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
                     subjectId = subjectId,
                     operationType = "TIMED_EXAM",
@@ -5015,6 +4990,8 @@ class StudyAppViewModel(
                     chunks = selectedChunks,
                     questionCount = questionCount,
                     language = lang,
+                    examLanguage = academic.examLanguage,
+                    examExplanationLanguage = academic.examExplanationLanguage,
                     selectedModel = activeModel,
                     difficulty = difficulty,
                     weakTopicsFocus = weakTopics

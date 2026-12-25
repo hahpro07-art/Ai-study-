@@ -3061,7 +3061,8 @@ class StudyAiService(
         difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
         weakTopicsFocus: List<String> = emptyList(),
         examLanguage: com.example.core.ExamLanguage? = null,
-        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null
+        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null,
+        choiceTypes: Set<String>? = null
     ): GeneratedQuiz {
         val safeCount = questionCount.coerceIn(4, 15)
         val sources = formatOptionalSources(chunks, pdfSources)
@@ -3093,17 +3094,27 @@ class StudyAiService(
         } else {
             languagePrompt(language, forStructuredJson = true)
         }
+        val formats = buildList {
+            if (choiceTypes.isNullOrEmpty() || "MCQ" in choiceTypes) {
+                add("- Multiple choice (MCQ): provide 4 options; correctAnswer must exactly match one option; matchingPairs = [].")
+            }
+            if (choiceTypes.isNullOrEmpty() || "TRUE_FALSE" in choiceTypes) {
+                add("- True/False (TRUE_FALSE): options MUST be $tfOptions; correctAnswer must match one of them; matchingPairs = [].")
+            }
+            if (choiceTypes == null) {
+                add("- Fill-in-the-Blank (FILL_BLANK): use ____ for the exact missing term; options = []; matchingPairs = [].")
+                add("- Short Answer (SHORT_ANSWER): correctAnswer is the concise model answer; options = []; matchingPairs = [].")
+                add("- Matching Pairs (MATCHING): for 5+ questions include one with 3 to 4 matchingPairs [{left, right}]; options = [].")
+            }
+        }
+        require(formats.isNotEmpty()) { "No supported exam formats" }
         val prompt = """
             Subject: $subjectTitle
             $langDirective
             $difficultyDirective
             $weakTopicsDirective
-            Read the provided study material and generate an interactive exam quiz with EXACTLY $safeCount questions mixing ALL 5 question formats appropriately:
-            - Multiple choice (MCQ): provide 4 options; correctAnswer must exactly match one option; matchingPairs = [].
-            - True/False (TRUE_FALSE): options MUST be $tfOptions; correctAnswer must match one of them; matchingPairs = [].
-            - Fill-in-the-Blank (FILL_BLANK): write a sentence containing "____" for the missing key term; options = []; correctAnswer is the exact missing term; matchingPairs = [].
-            - Short Answer (SHORT_ANSWER): options = []; correctAnswer is the concise model answer; matchingPairs = [].
-            - Matching Pairs (MATCHING): include 1 matching question when questionCount >= 5 with 3 to 4 pairs in matchingPairs[{left, right}]; options = []; correctAnswer = "All pairs matched".
+            Generate EXACTLY $safeCount questions from the supplied material using ONLY these formats:
+            ${formats.joinToString("\n            ")}
             For EVERY question provide:
             - 'topicTag': short 2-4 word topic/concept name (consistent across related questions for analytics).
             - 'explanation': helpful explanation citing why the answer is right.

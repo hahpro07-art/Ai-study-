@@ -10,7 +10,6 @@ import com.example.core.StudyErrorFormatter
 import com.example.data.ai.ExamDifficulty
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.PdfPageSnapshot
-import com.example.data.ai.QuizQuestionType
 import com.example.data.local.AiAnalysisCacheEntity
 import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.BackgroundTaskStatus
@@ -21,10 +20,8 @@ import com.example.domain.ai.ContentHashUtil
 import com.example.domain.exam.BatchedInteractiveExamEngine
 import com.example.domain.exam.ExamDifficultyPreset
 import com.example.domain.exam.ExamGenerationStatus
-import com.example.domain.exam.ExamQuestionDifficulty
-import com.example.domain.exam.ExamQuestionSelectionType
 import com.example.domain.exam.ExamSourceValidationResult
-import com.example.domain.exam.InteractiveExamQuestion
+import com.example.domain.exam.ExamQuestionMapper
 import com.example.domain.intelligence.DocumentProcessingCoordinator
 import com.example.domain.intelligence.DocumentStructureExtractor
 import com.example.domain.intelligence.DocumentStudyCoverageLedger
@@ -1758,46 +1755,13 @@ class ScholarAiLongTaskWorker(
                     difficulty = difficulty,
                     weakTopicsFocus = weakTopics,
                     examLanguage = academicLangConfig.examLanguage,
-                    examExplanationLanguage = academicLangConfig.examExplanationLanguage
+                    examExplanationLanguage = academicLangConfig.examExplanationLanguage,
+                    choiceTypes = allowedTypes
                 )
-
-                val mapped = generated.questions.mapIndexedNotNull { idx, q ->
-                    val qTypeKey = q.type.name
-                    if (allowedTypes.isNotEmpty() && qTypeKey !in allowedTypes) return@mapIndexedNotNull null
-                    val options = when (q.type) {
-                        QuizQuestionType.TRUE_FALSE -> q.options.ifEmpty {
-                            if (isAr) listOf("صحيح", "خطأ") else listOf("True", "False")
-                        }
-                        QuizQuestionType.MCQ -> q.options
-                        else -> return@mapIndexedNotNull null
-                    }
-                    if (options.size < 2 || q.question.isBlank()) return@mapIndexedNotNull null
-                    val correctIdx = options.indexOfFirst { it.trim().equals(q.correctAnswer.trim(), ignoreCase = true) }
-                        .takeIf { it >= 0 } ?: 0
-                    val (safeFile, safePage) = BatchedInteractiveExamEngine.sanitizeQuestionSource(
-                        reportedFileName = q.fileName,
-                        reportedPageNumber = q.pageNumber,
-                        suppliedSources = suppliedSources
-                    )
-                    InteractiveExamQuestion(
-                        id = "bq_${examId}_${session.questions.size + idx + 1}_${java.util.UUID.randomUUID().toString().take(6)}",
-                        index = session.questions.size + idx + 1,
-                        topicTitle = q.topicTag.ifBlank { subjectTitle },
-                        questionText = q.question.trim(),
-                        options = options,
-                        correctOptionIndices = setOf(correctIdx),
-                        explanation = q.explanation.trim(),
-                        sourceFileName = safeFile,
-                        sourcePageNumber = safePage,
-                        selectionType = ExamQuestionSelectionType.SINGLE_CHOICE,
-                        difficulty = when (difficulty) {
-                            ExamDifficulty.EASY -> ExamQuestionDifficulty.EASY
-                            ExamDifficulty.MEDIUM -> ExamQuestionDifficulty.MEDIUM
-                            ExamDifficulty.HARD -> ExamQuestionDifficulty.HARD
-                        },
-                        questionType = qTypeKey
-                    )
-                }
+                val mapped = ExamQuestionMapper.mapBatch(
+                    generated, examId, session.questions.size + 1, subjectTitle,
+                    difficulty, allowedTypes, suppliedSources
+                )
 
                 // Reload latest file before appending so concurrent user answers/flags are NEVER overwritten!
                 val latestOnDisk = BatchedInteractiveExamEngine.loadSessionFromFile(sessionFile) ?: session
