@@ -82,7 +82,11 @@ class BackupCollector(
         )
 
         val safePrefs = preferencesRepository.exportSafePreferencesMap()
-        val assets = scanUserBinaryAssets(filesRoot, rawHomeworks.map { it.imagePath })
+        val assets = scanUserBinaryAssets(
+            filesRoot = filesRoot,
+            homeworkImagePaths = rawHomeworks.map { it.imagePath },
+            documentPaths = rawPdfFiles.map { it.localPath }
+        )
 
         CollectedBackupData(
             databaseSnapshot = dbSnapshot,
@@ -93,40 +97,64 @@ class BackupCollector(
 
     private fun scanUserBinaryAssets(
         filesRoot: File,
-        homeworkImagePaths: List<String>
+        homeworkImagePaths: List<String>,
+        documentPaths: List<String> = emptyList()
     ): List<CollectedAssetFile> {
         val collected = LinkedHashMap<String, CollectedAssetFile>()
         val rootCanonical = filesRoot.canonicalPath
+
+        fun registerFileIfValid(file: File, category: String, preferredRelative: String? = null) {
+            if (!file.exists() || !file.isFile || file.length() <= 0L) return
+            if (file.name.endsWith(".tmp") || file.name.endsWith(".dlpart")) return
+            val canonical = runCatching { file.canonicalPath }.getOrDefault("")
+            val rel = preferredRelative?.takeIf { BackupVerifier.isSafeRelativePath(it) }
+                ?: toPortableRelativePath(canonical.ifBlank { file.absolutePath }, rootCanonical)
+            val safeRel = if (BackupVerifier.isSafeRelativePath(rel) && !rel.startsWith("/")) {
+                rel
+            } else {
+                val folder = if (category == "documents") "study_pdfs" else "attachments"
+                "$folder/${file.name}"
+            }
+            if (!BackupVerifier.isSafeRelativePath(safeRel) || collected.containsKey(safeRel)) return
+            val sha = BackupVerifier.computeSha256(file)
+            collected[safeRel] = CollectedAssetFile(
+                metadata = BackupFileAsset(
+                    assetId = safeRel,
+                    category = category,
+                    relativePath = safeRel,
+                    fileName = file.name,
+                    sha256 = sha,
+                    sizeBytes = file.length(),
+                    modifiedAtMillis = file.lastModified()
+                ),
+                localFile = file
+            )
+        }
 
         fun registerDirectory(subDirName: String, category: String) {
             val dir = File(filesRoot, subDirName)
             if (!dir.exists() || !dir.isDirectory) return
             dir.walkTopDown()
                 .filter { it.isFile && it.length() > 0L && !it.name.endsWith(".tmp") && !it.name.endsWith(".dlpart") }
-                .forEach { file ->
-                    val rel = toPortableRelativePath(file.canonicalPath, rootCanonical)
-                    if (BackupVerifier.isSafeRelativePath(rel) && !collected.containsKey(rel)) {
-                        val sha = BackupVerifier.computeSha256(file)
-                        collected[rel] = CollectedAssetFile(
-                            metadata = BackupFileAsset(
-                                assetId = rel,
-                                category = category,
-                                relativePath = rel,
-                                fileName = file.name,
-                                sha256 = sha,
-                                sizeBytes = file.length(),
-                                modifiedAtMillis = file.lastModified()
-                            ),
-                            localFile = file
-                        )
-                    }
-                }
+                .forEach { file -> registerFileIfValid(file, category) }
         }
 
         registerDirectory("study_pdfs", "documents")
         registerDirectory("smartboard_images", "smartboard")
         registerDirectory("attachments", "attachments")
         registerDirectory("exports", "exports")
+
+        // Explicitly register every original binary referenced in pdfFiles (handles custom folders inside filesDir)
+        documentPaths.forEach { path ->
+            if (path.isBlank()) return@forEach
+            val file = File(path)
+            if (file.exists() && file.isFile && file.length() > 0L) {
+                val canonical = runCatching { file.canonicalPath }.getOrDefault("")
+                if (canonical.startsWith(rootCanonical + File.separator)) {
+                    registerFileIfValid(file, "documents")
+                }
+            }
+        }
 
         // Also capture any homework image attachments stored directly inside filesDir
         homeworkImagePaths.forEach { path ->
@@ -135,22 +163,7 @@ class BackupCollector(
             if (file.exists() && file.isFile && file.length() > 0L) {
                 val canonical = runCatching { file.canonicalPath }.getOrDefault("")
                 if (canonical.startsWith(rootCanonical + File.separator)) {
-                    val rel = toPortableRelativePath(canonical, rootCanonical)
-                    if (BackupVerifier.isSafeRelativePath(rel) && !collected.containsKey(rel)) {
-                        val sha = BackupVerifier.computeSha256(file)
-                        collected[rel] = CollectedAssetFile(
-                            metadata = BackupFileAsset(
-                                assetId = rel,
-                                category = "attachments",
-                                relativePath = rel,
-                                fileName = file.name,
-                                sha256 = sha,
-                                sizeBytes = file.length(),
-                                modifiedAtMillis = file.lastModified()
-                            ),
-                            localFile = file
-                        )
-                    }
+                    registerFileIfValid(file, "attachments")
                 }
             }
         }
@@ -187,9 +200,16 @@ class BackupCollector(
             return rawPath
         }
 
-        fun resolveRestoredLocalPath(storedPath: String, filesRoot: File, fallbackFileId: String = ""): String {
+        fun resolveRestoredLocalPath(
+            storedPath: String,
+            filesRoot: File,
+            fallbackFileId: String = "",
+            fallbackDisplayName: String = ""
+        ): String {
             if (storedPath.isBlank() && fallbackFileId.isNotBlank()) {
-                return File(File(filesRoot, "study_pdfs"), "$fallbackFileId.pdf").absolutePath
+                val rawExt = fallbackDisplayName.substringAfterLast('.', "").lowercase()
+                val safeExt = if (rawExt in setOf("pdf", "docx", "pptx", "xlsx", "epub")) rawExt else "pdf"
+                return File(File(filesRoot, "study_pdfs"), "$fallbackFileId.$safeExt").absolutePath
             }
             if (storedPath.isBlank()) return ""
             if (BackupVerifier.isSafeRelativePath(storedPath) && !storedPath.startsWith("/")) {

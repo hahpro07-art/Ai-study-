@@ -222,6 +222,11 @@ class BackupRestorer(
                     if (!assetCheck.isValid) {
                         throw SecurityException("Restored asset checksum mismatch for ${asset.fileName}: ${assetCheck.errorReason}")
                     }
+                    if (asset.category.equals("documents", ignoreCase = true) &&
+                        !BackupVerifier.isValidBinaryDocumentHeader(stagedFile, asset.fileName)
+                    ) {
+                        throw SecurityException("Restored document ${asset.fileName} failed binary header verification (corrupted or non-original file).")
+                    }
                     downloadedAssetPairs.add(asset to stagedFile)
                 }
             }
@@ -249,9 +254,16 @@ class BackupRestorer(
                 pdfFiles = filteredPdfFiles
             )
 
-            // Remap portable relative paths to current device's filesDir
+            // Remap portable relative paths to current device's filesDir preserving original extensions
             val remappedPdfFiles = mergedSnapshot.pdfFiles.map { f ->
-                f.copy(localPath = BackupCollector.resolveRestoredLocalPath(f.localPath, filesRoot, fallbackFileId = f.id))
+                f.copy(
+                    localPath = BackupCollector.resolveRestoredLocalPath(
+                        storedPath = f.localPath,
+                        filesRoot = filesRoot,
+                        fallbackFileId = f.id,
+                        fallbackDisplayName = f.displayName
+                    )
+                )
             }
             val remappedHomeworks = mergedSnapshot.homeworkSolutions.map { hw ->
                 hw.copy(imagePath = BackupCollector.resolveRestoredLocalPath(hw.imagePath, filesRoot))
@@ -314,11 +326,31 @@ class BackupRestorer(
 
                         if (matchedRemote != null && matchedRemote.id.isNotBlank()) {
                             runCatching {
-                                targetFile.parentFile?.mkdirs()
-                                provider.downloadFileStreaming(matchedRemote.id, targetFile).getOrThrow()
-                                if (targetFile.exists() && targetFile.length() > 0L) {
-                                    overwrittenTargets.add(targetFile to null)
+                                val tempRecovery = File(stagedAssetsDir, "fallback_${pdf.id}_${targetFile.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")}")
+                                provider.downloadFileStreaming(matchedRemote.id, tempRecovery).getOrThrow()
+                                val expectedSha = manifest.assetIndex.values.firstOrNull {
+                                    it.remoteFileId == matchedRemote.id
+                                }?.sha256.orEmpty()
+                                val shaOk = expectedSha.isBlank() ||
+                                    BackupVerifier.verifyFileChecksum(tempRecovery, expectedSha).isValid
+                                val headerOk = BackupVerifier.isValidBinaryDocumentHeader(
+                                    tempRecovery,
+                                    targetFile.name.ifBlank { pdf.displayName }
+                                )
+                                if (shaOk && headerOk && tempRecovery.exists() && tempRecovery.length() > 0L) {
+                                    val backupCopy = if (targetFile.exists()) {
+                                        File(rollbackFilesDir, "bak_fb_${overwrittenTargets.size}_${targetFile.name}").also { bak ->
+                                            targetFile.copyTo(bak, overwrite = true)
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                    overwrittenTargets.add(targetFile to backupCopy)
+                                    targetFile.parentFile?.mkdirs()
+                                    tempRecovery.copyTo(targetFile, overwrite = true)
                                     restoredFileCount++
+                                } else {
+                                    Log.w(TAG, "Rejected fallback download for ${pdf.id}: shaOk=$shaOk headerOk=$headerOk")
                                 }
                             }.onFailure {
                                 Log.w(TAG, "Fallback Drive PDF download warning for ${pdf.id}: ${it.javaClass.simpleName}")
@@ -438,17 +470,38 @@ class BackupRestorer(
                 preferencesRepository.mergeDeletedTombstones(combinedDeletedSubjects, combinedDeletedPdfs)
             }
 
+            // Post-restore binary document integrity audit (never reconstructs PDFs from extracted text)
+            var verifiedBinaryFiles = 0
+            var missingBinaryFiles = 0
+            var corruptedBinaryFiles = 0
+            for (pdf in remappedPdfFiles) {
+                val target = File(pdf.localPath)
+                when {
+                    !target.exists() || target.length() <= 0L -> missingBinaryFiles++
+                    !BackupVerifier.isValidBinaryDocumentHeader(target, target.name.ifBlank { pdf.displayName }) -> corruptedBinaryFiles++
+                    else -> verifiedBinaryFiles++
+                }
+            }
+
             onProgress(
                 BackupProgress(
                     state = BackupState.SUCCESS,
                     fraction = 1f,
-                    messageAr = "اكتملت الاستعادة بنجاح.",
-                    messageEn = "Restore completed successfully."
+                    messageAr = if (missingBinaryFiles == 0 && corruptedBinaryFiles == 0) {
+                        "اكتملت الاستعادة بنجاح — تم التحقق من جميع الملفات الأصلية ($verifiedBinaryFiles)."
+                    } else {
+                        "اكتملت الاستعادة: $verifiedBinaryFiles ملف سليم، $missingBinaryFiles مفقود، $corruptedBinaryFiles تالف."
+                    },
+                    messageEn = if (missingBinaryFiles == 0 && corruptedBinaryFiles == 0) {
+                        "Restore completed — all $verifiedBinaryFiles original binary documents verified."
+                    } else {
+                        "Restore completed: $verifiedBinaryFiles verified, $missingBinaryFiles missing, $corruptedBinaryFiles corrupted."
+                    }
                 )
             )
             Log.i(
                 TAG,
-                "Restore succeeded: subjects=${mergedSnapshot.subjects.size}, docs=${remappedPdfFiles.size}, convs=${mergedSnapshot.conversations.size}, msgs=${mergedSnapshot.chatMessages.size}, files=$restoredFileCount"
+                "Restore succeeded: subjects=${mergedSnapshot.subjects.size}, docs=${remappedPdfFiles.size}, verified=$verifiedBinaryFiles, missing=$missingBinaryFiles, corrupted=$corruptedBinaryFiles, files=$restoredFileCount"
             )
             RestoreResult(
                 success = true,
@@ -456,7 +509,10 @@ class BackupRestorer(
                 restoredDocuments = remappedPdfFiles.size,
                 restoredConversations = mergedSnapshot.conversations.size,
                 restoredMessages = mergedSnapshot.chatMessages.size,
-                restoredFiles = restoredFileCount
+                restoredFiles = restoredFileCount,
+                verifiedBinaryFiles = verifiedBinaryFiles,
+                missingBinaryFiles = missingBinaryFiles,
+                corruptedBinaryFiles = corruptedBinaryFiles
             )
         } catch (e: CancellationException) {
             rollbackOverwrittenFiles(overwrittenTargets)

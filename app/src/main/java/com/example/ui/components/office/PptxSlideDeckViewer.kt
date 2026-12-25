@@ -922,6 +922,22 @@ private fun PptxShapeView(
         element.kind == PptxShapeKind.UP_ARROW ||
         element.kind == PptxShapeKind.DOWN_ARROW
 
+    val verticalAlignment: Alignment = when (element.verticalAlign) {
+        "ctr" -> Alignment.CenterStart
+        "b" -> Alignment.BottomStart
+        else -> if (element.verticalCenter) Alignment.CenterStart else Alignment.TopStart
+    }
+    val vectorVerticalAlignment: Alignment = when (element.verticalAlign) {
+        "ctr" -> Alignment.Center
+        "b" -> Alignment.BottomCenter
+        else -> if (element.verticalCenter) Alignment.Center else Alignment.TopCenter
+    }
+    val padStart = (element.insetLeftPt * fontScaleFactor).coerceIn(0f, 36f).dp
+    val padTop = (element.insetTopPt * fontScaleFactor).coerceIn(0f, 28f).dp
+    val padEnd = (element.insetRightPt * fontScaleFactor).coerceIn(0f, 36f).dp
+    val padBottom = (element.insetBottomPt * fontScaleFactor).coerceIn(0f, 28f).dp
+    val effectiveFontScale = fontScaleFactor * element.fontScale.coerceIn(0.45f, 1.35f)
+
     if (isVectorShape) {
         val density = LocalDensity.current
         val strokePx = with(density) { (element.strokeWidthPt * fontScaleFactor).coerceAtLeast(0.7f).dp.toPx() }
@@ -930,18 +946,22 @@ private fun PptxShapeView(
                 .offset(x = x, y = y)
                 .size(width = w, height = h)
                 .rotate(element.rotationDeg),
-            contentAlignment = if (element.verticalCenter) Alignment.Center else Alignment.TopStart
+            contentAlignment = vectorVerticalAlignment
         ) {
             PptxVectorShapeBackdrop(element = element, strokeWidthPx = strokePx)
             if (element.paragraphs.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = (6f * fontScaleFactor).dp, vertical = (2f * fontScaleFactor).dp),
-                    verticalArrangement = Arrangement.spacedBy((2.5f * fontScaleFactor).dp)
+                        .padding(start = padStart, top = padTop, end = padEnd, bottom = padBottom)
                 ) {
                     for (para in element.paragraphs) {
-                        PptxParagraphView(para = para, fontScaleFactor = fontScaleFactor)
+                        PptxParagraphView(
+                            para = para,
+                            fontScaleFactor = effectiveFontScale,
+                            lineSpacingReduction = element.lineSpacingReduction,
+                            wrapText = element.wrapText
+                        )
                     }
                 }
             }
@@ -985,16 +1005,18 @@ private fun PptxShapeView(
         )
 
     Box(
-        modifier = boxMod.padding(horizontal = (6f * fontScaleFactor).dp, vertical = (3f * fontScaleFactor).dp),
-        contentAlignment = if (element.verticalCenter) Alignment.CenterStart else Alignment.TopStart
+        modifier = boxMod.padding(start = padStart, top = padTop, end = padEnd, bottom = padBottom),
+        contentAlignment = verticalAlignment
     ) {
         if (element.paragraphs.isNotEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy((2.5f * fontScaleFactor).dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 for (para in element.paragraphs) {
-                    PptxParagraphView(para = para, fontScaleFactor = fontScaleFactor)
+                    PptxParagraphView(
+                        para = para,
+                        fontScaleFactor = effectiveFontScale,
+                        lineSpacingReduction = element.lineSpacingReduction,
+                        wrapText = element.wrapText
+                    )
                 }
             }
         }
@@ -1014,7 +1036,7 @@ private fun PptxTableView(
         modifier = Modifier
             .offset(x = x, y = y)
             .size(width = w, height = h)
-            .background(Color.White.copy(alpha = 0.92f))
+            .background(Color.White.copy(alpha = 0.94f))
             .border(0.75.dp, Color(0xFFCBD5E1))
     ) {
         val rowCount = element.rows.size.coerceAtLeast(1)
@@ -1026,10 +1048,19 @@ private fun PptxTableView(
             ) {
                 val colCount = row.size.coerceAtLeast(1)
                 row.forEachIndexed { colIdx, cell ->
-                    val weight = element.columnWeights.getOrNull(colIdx) ?: (1f / colCount)
+                    if (cell.isMergedContinuation) return@forEachIndexed
+                    val spannedWeight = (colIdx until (colIdx + cell.colSpan).coerceAtMost(colCount))
+                        .sumOf { idx -> (element.columnWeights.getOrNull(idx) ?: (1f / colCount)).toDouble() }
+                        .toFloat()
+                        .coerceAtLeast(0.05f)
+                    val cellAlign = when (cell.verticalAlign) {
+                        "t" -> Alignment.TopStart
+                        "b" -> Alignment.BottomStart
+                        else -> Alignment.CenterStart
+                    }
                     Box(
                         modifier = Modifier
-                            .weight(weight.coerceAtLeast(0.05f))
+                            .weight(spannedWeight)
                             .fillMaxHeight()
                             .then(
                                 if (cell.fillColorArgb != null) Modifier.background(Color(cell.fillColorArgb))
@@ -1037,11 +1068,11 @@ private fun PptxTableView(
                             )
                             .border(0.5.dp, Color(cell.borderColorArgb ?: 0xFFCBD5E1.toInt()))
                             .padding((3f * fontScaleFactor).dp),
-                        contentAlignment = Alignment.CenterStart
+                        contentAlignment = cellAlign
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             for (para in cell.paragraphs) {
-                                PptxParagraphView(para = para, fontScaleFactor = fontScaleFactor * 0.92f)
+                                PptxParagraphView(para = para, fontScaleFactor = fontScaleFactor * 0.94f)
                             }
                         }
                     }
@@ -1054,7 +1085,9 @@ private fun PptxTableView(
 @Composable
 private fun PptxParagraphView(
     para: PptxParagraph,
-    fontScaleFactor: Float
+    fontScaleFactor: Float,
+    lineSpacingReduction: Float = 0f,
+    wrapText: Boolean = true
 ) {
     val direction = if (para.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val align = when (para.align) {
@@ -1081,14 +1114,22 @@ private fun PptxParagraphView(
                 pop()
             }
             for (run in para.runs) {
-                val scaledSp = (run.fontSizeSp * fontScaleFactor).coerceIn(7f, 46f).sp
+                val scaledSp = (run.fontSizeSp * fontScaleFactor).coerceIn(7f, 48f).sp
+                val decoration = when {
+                    run.underline && run.strike -> TextDecoration.combine(
+                        listOf(TextDecoration.Underline, TextDecoration.LineThrough)
+                    )
+                    run.underline -> TextDecoration.Underline
+                    run.strike -> TextDecoration.LineThrough
+                    else -> TextDecoration.None
+                }
                 pushStyle(
                     SpanStyle(
                         color = Color(run.colorArgb),
                         fontSize = scaledSp,
                         fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
-                        textDecoration = if (run.underline) TextDecoration.Underline else TextDecoration.None
+                        textDecoration = decoration
                     )
                 )
                 append(run.text)
@@ -1097,16 +1138,24 @@ private fun PptxParagraphView(
         }
     }
 
-    val startPad = (para.indentLevel * 12f * fontScaleFactor).dp
+    val startPad = if (para.marginLeftPt > 0f) {
+        (para.marginLeftPt * fontScaleFactor).coerceIn(0f, 96f).dp
+    } else {
+        (para.indentLevel * 12f * fontScaleFactor).dp
+    }
+    val topPad = (para.spaceBeforePt * fontScaleFactor).coerceIn(0f, 24f).dp
+    val bottomPad = (para.spaceAfterPt * fontScaleFactor).coerceIn(0f, 24f).dp
+    val lineMult = (para.lineSpacingMultiplier - lineSpacingReduction).coerceIn(0.95f, 2.5f)
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
         Text(
             text = annotated,
             textAlign = align,
-            lineHeight = ((para.runs.maxOfOrNull { it.fontSizeSp } ?: 14f) * fontScaleFactor * 1.24f)
-                .coerceIn(9f, 54f).sp,
+            softWrap = wrapText,
+            lineHeight = ((para.runs.maxOfOrNull { it.fontSizeSp } ?: 14f) * fontScaleFactor * lineMult)
+                .coerceIn(8.5f, 58f).sp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = startPad)
+                .padding(start = startPad, top = topPad, bottom = bottomPad)
         )
     }
 }

@@ -76,6 +76,7 @@ import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.pdf.ShapeToolKind
+import com.example.ui.components.pdf.StationeryPenItem
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.studioHairlineBorder
 
@@ -288,28 +289,33 @@ fun PdfAnnotationToolbar(
         }
     }
 
+    val obsidianSurface = Color(0xFF17191F).copy(alpha = 0.96f)
+    val obsidianRim = if (anyPopoverOpen) {
+        Color(0xFF60A5FA).copy(alpha = 0.72f)
+    } else {
+        Color.White.copy(alpha = 0.14f)
+    }
+    val iconMutedOnDark = Color(0xFFD1D5DB)
+    val iconActiveBlue = Color(0xFF3B82F6)
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
         shape = RoundedCornerShape(capsuleRadius),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+        color = obsidianSurface,
         border = BorderStroke(
             width = if (anyPopoverOpen) 1.5.dp else 1.dp,
-            color = if (anyPopoverOpen) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            }
+            color = obsidianRim
         ),
-        tonalElevation = 8.dp,
-        shadowElevation = 18.dp
+        tonalElevation = 10.dp,
+        shadowElevation = 22.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = (5f * dockScale).coerceIn(4f, 8f).dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 8.dp, vertical = (4f * dockScale).coerceIn(3f, 7f).dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (preferExpandUpward) {
                 contextualPanels()
@@ -319,152 +325,213 @@ fun PdfAnnotationToolbar(
             Box(
                 modifier = topGripModifier
                     .fillMaxWidth()
-                    .height(14.dp)
+                    .height(10.dp)
                     .testTag("pdf_toolbar_top_grip"),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .width(44.dp)
-                        .height(4.dp)
+                        .width(42.dp)
+                        .height(3.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f))
+                        .background(Color.White.copy(alpha = 0.28f))
                 )
             }
 
-            // Sleek modern studio capsule dock
+            // Sleek dark obsidian Pin Floating capsule dock (reference screenshot layout)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 // Draggable grip handle (stationary root-coordinate drag in PdfViewerPane)
                 Box(
                     modifier = dragHandleModifier
                         .height((42f * dockScale).coerceIn(36f, 48f).dp)
-                        .width(34.dp)
-                        .clip(RoundedCornerShape(17.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                        .width(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
                         .testTag("pdf_toolbar_drag_handle"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DragIndicator,
                         contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else "Drag to move pen dock",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size((18f * dockScale).coerceIn(16f, 22f).dp)
+                        tint = iconMutedOnDark,
+                        modifier = Modifier.size((17f * dockScale).coerceIn(15f, 21f).dp)
                     )
                 }
 
+                // Scrollable left utility + right vertical illustrated stationery pen tray
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                if (interactionMode == PdfInteractionMode.PEN) {
-                    // Instant 1-tap Pen <-> Eraser swap pill
-                    Surface(
-                        onClick = {
-                            setSettingsExpanded(false)
-                            onQuickSwapPenEraser()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (activeTool == PdfAnnotationTool.ERASER) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                        modifier = Modifier.testTag("pdf_quick_swap_pen_eraser")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    if (interactionMode == PdfInteractionMode.PEN) {
+                        // Circular pen <-> eraser swap toggle (dark obsidian circle matching reference)
+                        Surface(
+                            onClick = {
+                                setSettingsExpanded(false)
+                                onQuickSwapPenEraser()
+                            },
+                            shape = CircleShape,
+                            color = if (activeTool == PdfAnnotationTool.ERASER) {
+                                Color(0xFFEF4444).copy(alpha = 0.28f)
+                            } else {
+                                Color.White.copy(alpha = 0.12f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeTool == PdfAnnotationTool.ERASER) Color(0xFFF87171) else Color.White.copy(alpha = 0.14f)
+                            ),
+                            modifier = Modifier
+                                .size((36f * dockScale).coerceIn(32f, 42f).dp)
+                                .testTag("pdf_quick_swap_pen_eraser")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapHoriz,
+                                    contentDescription = if (isAr) "تبديل سريع بين القلم والممحاة" else "Quick swap pen and eraser",
+                                    tint = if (activeTool == PdfAnnotationTool.ERASER) Color(0xFFFCA5A5) else Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+
+                        // Real-time Handwriting Beautification spark icon
+                        val isBeautifyOn = handwritingSettings.beautification.enabled
+                        Surface(
+                            onClick = { setBeautifyExpanded(!isBeautifyExpanded) },
+                            shape = CircleShape,
+                            color = when {
+                                isBeautifyExpanded -> iconActiveBlue.copy(alpha = 0.28f)
+                                isBeautifyOn -> Color(0xFF38BDF8).copy(alpha = 0.24f)
+                                else -> Color.Transparent
+                            },
+                            border = if (isBeautifyOn || isBeautifyExpanded) {
+                                BorderStroke(1.dp, Color(0xFF60A5FA))
+                            } else null,
+                            modifier = Modifier
+                                .size((36f * dockScale).coerceIn(32f, 42f).dp)
+                                .testTag("pdf_beautify_toggle_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoFixHigh,
+                                    contentDescription = if (isAr) "تحسين الخط الفوري" else "Real-time handwriting beautification",
+                                    tint = if (isBeautifyOn || isBeautifyExpanded) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+
+                        // Sticky Text Note button
+                        if (onAddTextNote != null) {
+                            IconButton(
+                                onClick = {
+                                    setSettingsExpanded(false)
+                                    setBeautifyExpanded(false)
+                                    onAddTextNote()
+                                },
+                                modifier = Modifier.testTag("pdf_add_text_note_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.StickyNote2,
+                                    contentDescription = if (isAr) "إضافة ملاحظة نصية على الصفحة" else "Add Text Note",
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        // Undo / Redo crisp thin outline icons on dark pill
+                        IconButton(
+                            onClick = onUndo,
+                            enabled = canUndo,
+                            modifier = Modifier.testTag("pdf_annotation_undo")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.SwapHoriz,
-                                contentDescription = if (isAr) "تبديل سريع بين القلم والممحاة" else "Quick swap pen and eraser",
-                                tint = if (activeTool == PdfAnnotationTool.ERASER) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                },
-                                modifier = Modifier.size(16.dp)
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = if (isAr) "تراجع" else "Undo",
+                                tint = if (canUndo) Color.White else Color.White.copy(alpha = 0.34f),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
-
-                    // Real-time Handwriting Beautification Toggle Pill
-                    val isBeautifyOn = handwritingSettings.beautification.enabled
-                    Surface(
-                        onClick = { setBeautifyExpanded(!isBeautifyExpanded) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = when {
-                            isBeautifyExpanded -> MaterialTheme.colorScheme.primaryContainer
-                            isBeautifyOn -> MaterialTheme.colorScheme.tertiaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        border = if (isBeautifyOn || isBeautifyExpanded) {
-                            BorderStroke(
-                                1.2.dp,
-                                if (isBeautifyOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                            )
-                        } else null,
-                        modifier = Modifier.testTag("pdf_beautify_toggle_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        IconButton(
+                            onClick = onRedo,
+                            enabled = canRedo,
+                            modifier = Modifier.testTag("pdf_annotation_redo")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AutoFixHigh,
-                                contentDescription = if (isAr) "تحسين الخط الفوري" else "Real-time handwriting beautification",
-                                tint = if (isBeautifyOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                contentDescription = if (isAr) "إعادة" else "Redo",
+                                tint = if (canRedo) Color.White else Color.White.copy(alpha = 0.34f),
+                                modifier = Modifier.size(18.dp)
                             )
-                            if (isBeautifyOn) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.tertiary
+                        }
+
+                        // Active ink dot + stroke badge (styled like the crisp active blue badge)
+                        if (activeTool.isDrawingTool) {
+                            val activeColor = Color(activeToolSettings.colorArgb)
+                            val strokePt = String.format(java.util.Locale.US, "%.1f", activeToolSettings.strokeWidthDp)
+                            Surface(
+                                onClick = { setSettingsExpanded(!isSettingsExpanded) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = iconActiveBlue.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, iconActiveBlue.copy(alpha = 0.65f)),
+                                modifier = Modifier.testTag("pdf_active_ink_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size((10f * dockScale).coerceIn(8f, 13f).dp)
+                                            .clip(CircleShape)
+                                            .background(activeColor)
+                                    )
                                     Text(
-                                        text = if (isAr) "مفعّل" else "ON",
+                                        text = "${strokePt}pt",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onTertiary,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDBEAFE)
                                     )
                                 }
                             }
                         }
-                    }
 
-                    ToolbarClusterDivider()
+                        // Thin vertical translucent divider separating utilities & stationery pens
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp)
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(Color.White.copy(alpha = 0.18f))
+                        )
 
-                    // Modern circular studio pen wells with active ink-color ring (zero horizontal jitter on switch)
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    ) {
+                        // Vertical illustrated Compose Canvas stationery pens rising from capsule bottom
                         Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             PdfAnnotationTool.ALL_NINE_TOOLS.forEach { tool ->
                                 val isSelected = activeTool == tool
-                                val toolColor = if (tool.isDrawingTool) {
+                                val toolInk = if (tool.isDrawingTool) {
                                     Color(activeToolSettings.colorArgb.takeIf { isSelected } ?: tool.defaultColorArgb)
                                 } else {
-                                    MaterialTheme.colorScheme.primary
+                                    iconActiveBlue
                                 }
-                                val wellSize = (36f * dockScale).coerceIn(32f, 44f).dp
-                                Surface(
+                                StationeryPenItem(
+                                    tool = tool,
+                                    inkColor = toolInk,
+                                    isSelected = isSelected,
+                                    contentDescription = if (isAr) tool.titleAr else tool.titleEn,
+                                    dockScale = dockScale,
                                     onClick = {
                                         if (activeTool == tool) {
                                             setSettingsExpanded(!isSettingsExpanded)
@@ -472,213 +539,136 @@ fun PdfAnnotationToolbar(
                                             onSelectTool(tool)
                                             setSettingsExpanded(false)
                                         }
+                                    }
+                                )
+                            }
+                        }
+
+                        // Quick favorite preset color dots
+                        if (customPenPresets.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 5.dp)
+                                    .width(1.dp)
+                                    .height(22.dp)
+                                    .background(Color.White.copy(alpha = 0.18f))
+                            )
+                            customPenPresets.take(3).forEach { preset ->
+                                val isActivePreset = activeTool == preset.settings.tool &&
+                                    activeToolSettings.colorArgb == preset.settings.colorArgb &&
+                                    kotlin.math.abs(activeToolSettings.strokeWidthDp - preset.settings.strokeWidthDp) < 0.35f
+                                Surface(
+                                    onClick = {
+                                        setSettingsExpanded(false)
+                                        onApplyCustomPenPreset(preset)
                                     },
                                     shape = CircleShape,
-                                    color = if (isSelected) {
-                                        toolColor.copy(alpha = 0.18f)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    border = if (isSelected) {
-                                        BorderStroke(2.dp, toolColor)
-                                    } else {
-                                        null
-                                    },
-                                    shadowElevation = if (isSelected) 3.dp else 0.dp,
-                                    modifier = Modifier
-                                        .size(wellSize)
-                                        .testTag("pdf_tool_${tool.name.lowercase()}")
+                                    color = if (isActivePreset) Color.White.copy(alpha = 0.2f) else Color.Transparent,
+                                    border = BorderStroke(
+                                        width = if (isActivePreset) 1.6.dp else 1.dp,
+                                        color = Color(preset.settings.colorArgb)
+                                    ),
+                                    modifier = Modifier.size(28.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = iconForAnnotationTool(tool),
-                                            contentDescription = if (isAr) tool.titleAr else tool.titleEn,
-                                            tint = if (isSelected) {
-                                                toolColor
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size((18f * dockScale).coerceIn(16f, 23f).dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(11.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.settings.colorArgb))
                                         )
-                                        if (tool.isDrawingTool) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .padding(3.dp)
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(toolColor)
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
-                    }
-
-                    // Compact live ink & stroke width pill for drawing tools
-                    if (activeTool.isDrawingTool) {
-                        val activeColor = Color(activeToolSettings.colorArgb)
-                        val strokePt = String.format(java.util.Locale.US, "%.1f", activeToolSettings.strokeWidthDp)
-                        Surface(
-                            onClick = { setSettingsExpanded(!isSettingsExpanded) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, activeColor.copy(alpha = 0.5f)),
-                            modifier = Modifier.testTag("pdf_active_ink_badge")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size((11f * dockScale).coerceIn(9f, 14f).dp)
-                                        .clip(CircleShape)
-                                        .background(activeColor)
-                                )
-                                Text(
-                                    text = "${strokePt}pt",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-
-                    // Compact quick favorite preset dots (top 3)
-                    if (customPenPresets.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .width(1.dp)
-                                .size(width = 1.dp, height = 20.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        )
-                        customPenPresets.take(3).forEach { preset ->
-                            val isActivePreset = activeTool == preset.settings.tool &&
-                                activeToolSettings.colorArgb == preset.settings.colorArgb &&
-                                kotlin.math.abs(activeToolSettings.strokeWidthDp - preset.settings.strokeWidthDp) < 0.35f
-                            Surface(
-                                onClick = {
-                                    setSettingsExpanded(false)
-                                    onApplyCustomPenPreset(preset)
-                                },
-                                shape = CircleShape,
-                                color = if (isActivePreset) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (isActivePreset) 1.5.dp else 1.dp,
-                                    color = Color(preset.settings.colorArgb)
-                                ),
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(11.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(preset.settings.colorArgb))
+                    } else if (interactionMode == PdfInteractionMode.MARKUP) {
+                        MarkupSubTool.entries.forEach { subTool ->
+                            val selected = markupSubTool == subTool
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectMarkupSubTool(subTool) },
+                                label = {
+                                    Text(
+                                        text = if (isAr) subTool.titleAr else subTool.titleEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) Color(0xFF0F172A) else Color.White
                                     )
-                                }
-                            }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (subTool) {
+                                            MarkupSubTool.TEXT_HIGHLIGHT -> Icons.Default.Highlight
+                                            MarkupSubTool.TEXT_UNDERLINE -> Icons.Default.FormatUnderlined
+                                            MarkupSubTool.TEXT_STRIKETHROUGH -> Icons.Default.FormatStrikethrough
+                                            MarkupSubTool.STICKY_NOTE -> Icons.Default.StickyNote2
+                                        },
+                                        contentDescription = if (isAr) subTool.titleAr else subTool.titleEn,
+                                        tint = if (selected) Color(0xFF0F172A) else Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("pdf_markup_${subTool.name.lowercase()}")
+                            )
+                        }
+                        IconButton(
+                            onClick = onUndo,
+                            enabled = canUndo,
+                            modifier = Modifier.testTag("pdf_annotation_undo")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = if (isAr) "تراجع" else "Undo",
+                                tint = if (canUndo) Color.White else Color.White.copy(alpha = 0.34f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onRedo,
+                            enabled = canRedo,
+                            modifier = Modifier.testTag("pdf_annotation_redo")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                contentDescription = if (isAr) "إعادة" else "Redo",
+                                tint = if (canRedo) Color.White else Color.White.copy(alpha = 0.34f),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                } else if (interactionMode == PdfInteractionMode.MARKUP) {
-                    MarkupSubTool.entries.forEach { subTool ->
-                        val selected = markupSubTool == subTool
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectMarkupSubTool(subTool) },
-                            label = {
-                                Text(
-                                    text = if (isAr) subTool.titleAr else subTool.titleEn,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = when (subTool) {
-                                        MarkupSubTool.TEXT_HIGHLIGHT -> Icons.Default.Highlight
-                                        MarkupSubTool.TEXT_UNDERLINE -> Icons.Default.FormatUnderlined
-                                        MarkupSubTool.TEXT_STRIKETHROUGH -> Icons.Default.FormatStrikethrough
-                                        MarkupSubTool.STICKY_NOTE -> Icons.Default.StickyNote2
-                                    },
-                                    contentDescription = if (language == AppLanguage.AR) subTool.titleAr else subTool.titleEn,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("pdf_markup_${subTool.name.lowercase()}")
-                        )
-                    }
                 }
 
-                Spacer(modifier = Modifier.width(2.dp))
+                // PINNED RIGHT CLUSTER (OUTSIDE horizontalScroll — ALWAYS visible in landscape & portrait!)
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(Color.White.copy(alpha = 0.16f))
+                )
 
-                // Undo / Redo
-                IconButton(
-                    onClick = onUndo,
-                    enabled = canUndo,
-                    modifier = Modifier.testTag("pdf_annotation_undo")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = if (language == AppLanguage.AR) "تراجع" else "Undo",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onRedo,
-                    enabled = canRedo,
-                    modifier = Modifier.testTag("pdf_annotation_redo")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Redo,
-                        contentDescription = if (language == AppLanguage.AR) "إعادة" else "Redo",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // Quick Sticky Text Note button
-                if (onAddTextNote != null) {
-                    IconButton(
-                        onClick = {
-                            setSettingsExpanded(false)
-                            setBeautifyExpanded(false)
-                            onAddTextNote()
-                        },
-                        modifier = Modifier.testTag("pdf_add_text_note_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.StickyNote2,
-                            contentDescription = if (language == AppLanguage.AR) "إضافة ملاحظة نصية على الصفحة" else "Add Text Note",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Tool Settings & Live Smoothing Popover Toggle
-                IconButton(
+                // Circular outlined Settings / Tune trigger matching the reference '+' badge
+                Surface(
                     onClick = { setSettingsExpanded(!isSettingsExpanded) },
-                    modifier = Modifier.testTag("pdf_tool_settings_toggle")
+                    shape = CircleShape,
+                    color = if (isSettingsExpanded) iconActiveBlue.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(
+                        1.1.dp,
+                        if (isSettingsExpanded) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.52f)
+                    ),
+                    modifier = Modifier
+                        .size((34f * dockScale).coerceIn(30f, 40f).dp)
+                        .testTag("pdf_tool_settings_toggle")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = if (language == AppLanguage.AR) "إعدادات القلم والتنعيم" else "Pen & smoothing settings",
-                        tint = if (isSettingsExpanded) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = if (isAr) "إعدادات القلم والتنعيم" else "Pen & smoothing settings",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
 
-                // Direct Stylus Settings Launcher
+                // Direct Stylus Settings Launcher (pinned!)
                 IconButton(
                     onClick = {
                         setSettingsExpanded(false)
@@ -688,14 +678,13 @@ fun PdfAnnotationToolbar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Gesture,
-                        contentDescription = if (language == AppLanguage.AR) "إعدادات الستيلس" else "Stylus Settings",
-                        tint = MaterialTheme.colorScheme.primary,
+                        contentDescription = if (isAr) "إعدادات الستيلس" else "Stylus Settings",
+                        tint = Color(0xFF93C5FD),
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                }
 
-                // Quick Size Cycle Button (Compact / Regular / Large) with live size tier badge
+                // Quick Size Cycle Button (Compact / Regular / Large)
                 if (onCycleDockSize != null) {
                     val sizeBadge = when {
                         dockScale > 1.1f -> if (isAr) "ك" else "L"
@@ -713,23 +702,21 @@ fun PdfAnnotationToolbar(
                             Icon(
                                 imageVector = Icons.Rounded.UnfoldMore,
                                 contentDescription = if (isAr) "تكبير أو تصغير حجم حاملة الأقلام ($sizeBadge)" else "Cycle pen dock size ($sizeBadge)",
-                                tint = if (dockScale > 1.05f) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                tint = if (dockScale > 1.05f) Color(0xFF93C5FD) else iconMutedOnDark,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = sizeBadge,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (dockScale > 1.05f) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (dockScale > 1.05f) Color(0xFF93C5FD) else iconMutedOnDark
                             )
                         }
                     }
                 }
 
-                // 1-tap Minimize Floating Toolbar so it never obstructs the page
+                // 1-tap Minimize Floating Toolbar
                 if (onMinimizeToolbar != null) {
                     IconButton(
                         onClick = {
@@ -742,8 +729,8 @@ fun PdfAnnotationToolbar(
                         Icon(
                             imageVector = Icons.Rounded.CloseFullscreen,
                             contentDescription = if (isAr) "تصغير شريط الأدوات" else "Minimize toolbar",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            tint = iconMutedOnDark,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -751,18 +738,18 @@ fun PdfAnnotationToolbar(
                 // Interactive Resize Grip Handle (stationary root-coordinate width & scale drag)
                 Box(
                     modifier = resizeHandleModifier
-                        .height((44f * dockScale).coerceIn(38f, 52f).dp)
-                        .width(30.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f))
+                        .height((42f * dockScale).coerceIn(36f, 48f).dp)
+                        .width(28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
                         .testTag("pdf_toolbar_resize_handle"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = if (isAr) "اسحب لتغيير عرض وحجم حاملة الأقلام" else "Drag to resize pen dock",
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size((16f * dockScale).coerceIn(14f, 20f).dp)
+                        tint = Color.White,
+                        modifier = Modifier.size((15f * dockScale).coerceIn(13f, 19f).dp)
                     )
                 }
             }

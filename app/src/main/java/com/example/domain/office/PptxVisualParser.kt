@@ -478,6 +478,15 @@ object PptxVisualParser {
         var strokeWidthPt = 0f
         var noLine = false
         var verticalCenter = false
+        var verticalAlign = "t"
+        var insetLeftPt = 7.2f
+        var insetTopPt = 3.6f
+        var insetRightPt = 7.2f
+        var insetBottomPt = 3.6f
+        var fontScale = 1f
+        var lineSpacingReduction = 0f
+        var wrapText = true
+        var placeholderType: String? = null
         val paragraphs = mutableListOf<PptxParagraph>()
 
         var inSpPr = false
@@ -486,7 +495,12 @@ object PptxVisualParser {
         var inGradFill = false
         var inTxBody = false
         var inLstStyle = false
-        var defaultFontPt = 16f
+        var inBodyPr = false
+        var defaultFontPt = 18f
+        val levelFontSizes = mutableMapOf<Int, Float>()
+        var currentLstLevel = 0
+        var autoNumCounter = 1
+        var lastAutoNumType: String? = null
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -494,20 +508,78 @@ object PptxVisualParser {
                 XmlPullParser.START_TAG -> {
                     val tag = localName(parser.name)
                     when {
+                        tag == "ph" && !inTxBody && !inSpPr -> {
+                            placeholderType = parser.getAttributeValue(null, "type") ?: "body"
+                            defaultFontPt = when (placeholderType) {
+                                "title", "ctrTitle" -> 36f
+                                "subTitle" -> 22f
+                                "ftr", "dt", "sldNum" -> 11f
+                                else -> 18f
+                            }
+                        }
                         tag == "spPr" -> inSpPr = true
                         tag == "txBody" -> inTxBody = true
                         inTxBody && tag == "lstStyle" -> inLstStyle = true
                         inTxBody && tag == "bodyPr" -> {
+                            inBodyPr = true
                             val anchor = parser.getAttributeValue(null, "anchor")
-                            if (anchor == "ctr" || anchor == "mid") verticalCenter = true
+                            if (anchor == "ctr" || anchor == "mid") {
+                                verticalCenter = true
+                                verticalAlign = "ctr"
+                            } else if (anchor == "b") {
+                                verticalAlign = "b"
+                            }
+                            parser.getAttributeValue(null, "lIns")?.toFloatOrNull()?.let {
+                                insetLeftPt = (it / 12_700f).coerceIn(0f, 72f)
+                            }
+                            parser.getAttributeValue(null, "tIns")?.toFloatOrNull()?.let {
+                                insetTopPt = (it / 12_700f).coerceIn(0f, 72f)
+                            }
+                            parser.getAttributeValue(null, "rIns")?.toFloatOrNull()?.let {
+                                insetRightPt = (it / 12_700f).coerceIn(0f, 72f)
+                            }
+                            parser.getAttributeValue(null, "bIns")?.toFloatOrNull()?.let {
+                                insetBottomPt = (it / 12_700f).coerceIn(0f, 72f)
+                            }
+                            if (parser.getAttributeValue(null, "wrap") == "none") {
+                                wrapText = false
+                            }
+                        }
+                        inBodyPr && tag == "normAutofit" -> {
+                            parser.getAttributeValue(null, "fontScale")?.toFloatOrNull()?.let {
+                                fontScale = (it / 100_000f).coerceIn(0.4f, 1.0f)
+                            }
+                            parser.getAttributeValue(null, "lnSpcReduction")?.toFloatOrNull()?.let {
+                                lineSpacingReduction = (it / 100_000f).coerceIn(0f, 0.5f)
+                            }
+                        }
+                        inTxBody && inLstStyle && tag.matches(Regex("lvl[1-9]pPr")) -> {
+                            currentLstLevel = (tag[3] - '1').coerceIn(0, 8)
                         }
                         inTxBody && inLstStyle && tag == "defRPr" -> {
                             parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
-                                defaultFontPt = (it / 100f).coerceIn(8f, 64f)
+                                val pt = (it / 100f).coerceIn(7f, 72f)
+                                levelFontSizes[currentLstLevel] = pt
+                                if (currentLstLevel == 0) defaultFontPt = pt
                             }
                         }
                         inTxBody && !inLstStyle && tag == "p" -> {
-                            parseParagraph(parser, theme, defaultFontPt)?.let { paragraphs.add(it) }
+                            val parsed = parseParagraphWithMeta(
+                                parser = parser,
+                                theme = theme,
+                                defaultFontPt = defaultFontPt,
+                                levelFontSizes = levelFontSizes,
+                                autoNumIndex = autoNumCounter,
+                                previousAutoNumType = lastAutoNumType
+                            )
+                            if (parsed.autoNumType != null) {
+                                autoNumCounter = if (parsed.autoNumType == lastAutoNumType) autoNumCounter + 1 else 2
+                                lastAutoNumType = parsed.autoNumType
+                            } else {
+                                autoNumCounter = 1
+                                lastAutoNumType = null
+                            }
+                            parsed.paragraph?.let { paragraphs.add(it) }
                         }
                         inSpPr && tag == "xfrm" -> xfrm = parseXfrm(parser)
                         inSpPr && tag == "prstGeom" -> {
@@ -571,6 +643,7 @@ object PptxVisualParser {
                         "ln" -> inLn = false
                         "solidFill" -> inSolidFill = false
                         "gradFill" -> inGradFill = false
+                        "bodyPr" -> inBodyPr = false
                         "lstStyle" -> inLstStyle = false
                         "txBody" -> inTxBody = false
                     }
@@ -596,6 +669,14 @@ object PptxVisualParser {
             strokeWidthPt = if (finalStroke != null) strokeWidthPt.coerceAtLeast(0.75f) else 0f,
             paragraphs = paragraphs,
             verticalCenter = verticalCenter,
+            verticalAlign = verticalAlign,
+            insetLeftPt = insetLeftPt,
+            insetTopPt = insetTopPt,
+            insetRightPt = insetRightPt,
+            insetBottomPt = insetBottomPt,
+            fontScale = fontScale,
+            lineSpacingReduction = lineSpacingReduction,
+            wrapText = wrapText,
             rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f,
             hasHeadArrow = hasHeadArrow,
             hasTailArrow = hasTailArrow,
@@ -805,8 +886,11 @@ object PptxVisualParser {
         val startDepth = parser.depth
         val gridSpan = parser.getAttributeValue(null, "gridSpan")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val rowSpan = parser.getAttributeValue(null, "rowSpan")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val hMerge = parser.getAttributeValue(null, "hMerge") == "1" || parser.getAttributeValue(null, "hMerge") == "true"
+        val vMerge = parser.getAttributeValue(null, "vMerge") == "1" || parser.getAttributeValue(null, "vMerge") == "true"
         val paragraphs = mutableListOf<PptxParagraph>()
         var fillColor: Int? = null
+        var verticalAlign = "ctr"
         var inTcPr = false
         var inSolid = false
 
@@ -816,7 +900,11 @@ object PptxVisualParser {
                 XmlPullParser.START_TAG -> {
                     when (localName(parser.name)) {
                         "p" -> parseParagraph(parser, theme, 12f)?.let { paragraphs.add(it) }
-                        "tcPr" -> inTcPr = true
+                        "tcPr" -> {
+                            inTcPr = true
+                            val anchor = parser.getAttributeValue(null, "anchor")
+                            if (anchor == "t" || anchor == "b" || anchor == "ctr") verticalAlign = anchor
+                        }
                         "solidFill" -> if (inTcPr) inSolid = true
                         "srgbClr", "schemeClr" -> if (inTcPr && inSolid && fillColor == null) {
                             fillColor = resolveColorFromTag(parser, theme)
@@ -837,32 +925,75 @@ object PptxVisualParser {
             fillColorArgb = fillColor,
             borderColorArgb = AndroidColor.parseColor("#CBD5E1"),
             colSpan = gridSpan,
-            rowSpan = rowSpan
+            rowSpan = rowSpan,
+            isMergedContinuation = hMerge || vMerge,
+            verticalAlign = verticalAlign
         )
     }
+
+    private data class ParsedParagraphResult(
+        val paragraph: PptxParagraph?,
+        val autoNumType: String?
+    )
 
     private fun parseParagraph(
         parser: XmlPullParser,
         theme: PptxThemePalette,
         defaultFontPt: Float
-    ): PptxParagraph? {
+    ): PptxParagraph? = parseParagraphWithMeta(
+        parser = parser,
+        theme = theme,
+        defaultFontPt = defaultFontPt,
+        levelFontSizes = emptyMap(),
+        autoNumIndex = 1,
+        previousAutoNumType = null
+    ).paragraph
+
+    private fun formatAutoBullet(type: String, index: Int): String = when {
+        type.startsWith("arabic", ignoreCase = true) -> "$index."
+        type.startsWith("alphaLc", ignoreCase = true) -> "${('a'.code + ((index - 1) % 26)).toChar()}."
+        type.startsWith("alphaUc", ignoreCase = true) -> "${('A'.code + ((index - 1) % 26)).toChar()}."
+        else -> "$index."
+    }
+
+    private fun parseParagraphWithMeta(
+        parser: XmlPullParser,
+        theme: PptxThemePalette,
+        defaultFontPt: Float,
+        levelFontSizes: Map<Int, Float>,
+        autoNumIndex: Int,
+        previousAutoNumType: String?
+    ): ParsedParagraphResult {
         val startDepth = parser.depth
         val runs = mutableListOf<PptxTextRun>()
         var align = OfficeTextAlign.START
         var isRtl = false
         var bullet: String? = null
+        var autoNumType: String? = null
         var indentLevel = 0
+        var spaceBeforePt = 0f
+        var spaceAfterPt = 2f
+        var lineSpacingMultiplier = 1.18f
+        var marginLeftPt = 0f
+        var hangingIndentPt = 0f
 
+        var inPPr = false
+        var inSpcBef = false
+        var inSpcAft = false
+        var inLnSpc = false
         var inRun = false
         var inRPr = false
         var inSolidFill = false
         var inText = false
         var runText = StringBuilder()
+        var pDefSizePt: Float? = null
         var runBold = false
         var runItalic = false
         var runUnderline = false
+        var runStrike = false
         var runSizePt = defaultFontPt
         var runColor = theme.resolve("tx1") ?: AndroidColor.parseColor("#111827")
+        var runFontFamily: String? = null
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -871,6 +1002,7 @@ object PptxVisualParser {
                     val tag = localName(parser.name)
                     when {
                         tag == "pPr" -> {
+                            inPPr = true
                             align = when (parser.getAttributeValue(null, "algn")) {
                                 "ctr" -> OfficeTextAlign.CENTER
                                 "r" -> OfficeTextAlign.END
@@ -880,17 +1012,60 @@ object PptxVisualParser {
                             isRtl = parser.getAttributeValue(null, "rtl") == "1" ||
                                 parser.getAttributeValue(null, "rtl") == "true"
                             indentLevel = parser.getAttributeValue(null, "lvl")?.toIntOrNull()?.coerceIn(0, 5) ?: 0
+                            parser.getAttributeValue(null, "marL")?.toFloatOrNull()?.let {
+                                marginLeftPt = (it / 12_700f).coerceIn(0f, 96f)
+                            }
+                            parser.getAttributeValue(null, "indent")?.toFloatOrNull()?.let {
+                                if (it < 0f) hangingIndentPt = (-it / 12_700f).coerceIn(0f, 48f)
+                            }
                         }
-                        tag == "buChar" -> bullet = parser.getAttributeValue(null, "char") ?: "•"
-                        tag == "buAutoNum" -> bullet = "•"
-                        tag == "buNone" -> bullet = null
-                        tag == "r" -> {
+                        inPPr && tag == "spcBef" -> inSpcBef = true
+                        inPPr && tag == "spcAft" -> inSpcAft = true
+                        inPPr && tag == "lnSpc" -> inLnSpc = true
+                        inPPr && tag == "spcPts" -> {
+                            val pts = (parser.getAttributeValue(null, "val")?.toFloatOrNull() ?: 0f) / 100f
+                            when {
+                                inSpcBef -> spaceBeforePt = pts.coerceIn(0f, 48f)
+                                inSpcAft -> spaceAfterPt = pts.coerceIn(0f, 48f)
+                                inLnSpc && pts > 0f -> {
+                                    val basePt = (pDefSizePt ?: levelFontSizes[indentLevel] ?: defaultFontPt).coerceAtLeast(8f)
+                                    lineSpacingMultiplier = (pts / basePt).coerceIn(0.85f, 2.2f)
+                                }
+                            }
+                        }
+                        inPPr && tag == "spcPct" -> {
+                            val pct = (parser.getAttributeValue(null, "val")?.toFloatOrNull() ?: 115_000f) / 100_000f
+                            if (inLnSpc) lineSpacingMultiplier = pct.coerceIn(0.85f, 2.2f)
+                        }
+                        inPPr && tag == "defRPr" -> {
+                            parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
+                                pDefSizePt = (it / 100f).coerceIn(7f, 72f)
+                            }
+                        }
+                        tag == "buChar" -> {
+                            bullet = parser.getAttributeValue(null, "char") ?: "•"
+                            autoNumType = null
+                        }
+                        tag == "buAutoNum" -> {
+                            val type = parser.getAttributeValue(null, "type") ?: "arabicPeriod"
+                            val startAt = parser.getAttributeValue(null, "startAt")?.toIntOrNull()
+                            val idx = if (previousAutoNumType == type) autoNumIndex else (startAt ?: 1)
+                            autoNumType = type
+                            bullet = formatAutoBullet(type, idx)
+                        }
+                        tag == "buNone" -> {
+                            bullet = null
+                            autoNumType = null
+                        }
+                        tag == "r" || tag == "fld" -> {
                             inRun = true
                             runText = StringBuilder()
                             runBold = false
                             runItalic = false
                             runUnderline = false
-                            runSizePt = defaultFontPt
+                            runStrike = false
+                            runFontFamily = null
+                            runSizePt = pDefSizePt ?: levelFontSizes[indentLevel] ?: defaultFontPt
                             runColor = theme.resolve("tx1") ?: AndroidColor.parseColor("#111827")
                         }
                         tag == "rPr" && inRun -> {
@@ -901,8 +1076,16 @@ object PptxVisualParser {
                             runItalic = it == "1" || it == "true"
                             val u = parser.getAttributeValue(null, "u")
                             runUnderline = u != null && u != "none"
+                            val st = parser.getAttributeValue(null, "strike")
+                            runStrike = st != null && st != "noStrike"
                             parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
                                 runSizePt = (it / 100f).coerceIn(7f, 72f)
+                            }
+                        }
+                        (tag == "latin" || tag == "cs" || tag == "ea") && inRPr -> {
+                            val tf = parser.getAttributeValue(null, "typeface")
+                            if (!tf.isNullOrBlank() && !tf.startsWith("+")) {
+                                runFontFamily = tf
                             }
                         }
                         tag == "solidFill" && inRPr -> inSolidFill = true
@@ -921,7 +1104,11 @@ object PptxVisualParser {
                         "t" -> inText = false
                         "solidFill" -> inSolidFill = false
                         "rPr" -> { inRPr = false; inSolidFill = false }
-                        "r" -> {
+                        "spcBef" -> inSpcBef = false
+                        "spcAft" -> inSpcAft = false
+                        "lnSpc" -> inLnSpc = false
+                        "pPr" -> inPPr = false
+                        "r", "fld" -> {
                             if (runText.isNotEmpty()) {
                                 val str = runText.toString()
                                 if (!isRtl && str.any { it in '\u0600'..'\u06FF' }) {
@@ -933,8 +1120,10 @@ object PptxVisualParser {
                                         bold = runBold,
                                         italic = runItalic,
                                         underline = runUnderline,
+                                        strike = runStrike,
                                         fontSizeSp = runSizePt,
-                                        colorArgb = runColor
+                                        colorArgb = runColor,
+                                        fontFamily = runFontFamily
                                     )
                                 )
                             }
@@ -946,13 +1135,21 @@ object PptxVisualParser {
             event = parser.next()
         }
 
-        if (runs.isEmpty()) return null
-        return PptxParagraph(
-            runs = runs,
-            align = align,
-            isRtl = isRtl,
-            bullet = bullet,
-            indentLevel = indentLevel
+        if (runs.isEmpty()) return ParsedParagraphResult(null, null)
+        return ParsedParagraphResult(
+            paragraph = PptxParagraph(
+                runs = runs,
+                align = align,
+                isRtl = isRtl,
+                bullet = bullet,
+                indentLevel = indentLevel,
+                spaceBeforePt = spaceBeforePt,
+                spaceAfterPt = spaceAfterPt,
+                lineSpacingMultiplier = lineSpacingMultiplier,
+                marginLeftPt = marginLeftPt,
+                hangingIndentPt = hangingIndentPt
+            ),
+            autoNumType = autoNumType
         )
     }
 

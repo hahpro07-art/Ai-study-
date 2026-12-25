@@ -31,8 +31,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,6 +130,7 @@ internal fun XlsxSpreadsheetViewer(
     var selectedCellCoord by remember(docKey, activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
+    var showMoreMenu by remember(docKey) { mutableStateOf(false) }
     var searchQuery by remember(docKey, activeSheetIdx) { mutableStateOf("") }
     var activeMatchIdx by remember(docKey, activeSheetIdx) { mutableIntStateOf(0) }
 
@@ -254,20 +258,6 @@ internal fun XlsxSpreadsheetViewer(
                         }
                     }
                     IconButton(
-                        onClick = { zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.75f) },
-                        enabled = zoomScale > 0.77f,
-                        modifier = Modifier.testTag("xlsx_zoom_out_button")
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير الجدول" else "Zoom out", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = { zoomScale = (zoomScale + 0.15f).coerceAtMost(1.65f) },
-                        enabled = zoomScale < 1.63f,
-                        modifier = Modifier.testTag("xlsx_zoom_in_button")
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير الجدول" else "Zoom in", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
                         onClick = { showSearch = !showSearch },
                         modifier = Modifier.testTag("xlsx_search_toggle_button")
                     ) {
@@ -288,19 +278,6 @@ internal fun XlsxSpreadsheetViewer(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
-                    if (onOpenExternally != null) {
-                        IconButton(
-                            onClick = onOpenExternally,
-                            modifier = Modifier.testTag("office_open_external_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
                     if (onToggleFullscreen != null) {
                         IconButton(
                             onClick = onToggleFullscreen,
@@ -311,6 +288,59 @@ internal fun XlsxSpreadsheetViewer(
                                 contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
                                 modifier = Modifier.size(19.dp)
                             )
+                        }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.testTag("xlsx_more_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "تكبير الجدول (+15%)" else "Zoom in (+15%)") },
+                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                enabled = zoomScale < 1.63f,
+                                onClick = {
+                                    zoomScale = (zoomScale + 0.15f).coerceAtMost(1.65f)
+                                },
+                                modifier = Modifier.testTag("xlsx_zoom_in_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "تصغير الجدول (-15%)" else "Zoom out (-15%)") },
+                                leadingIcon = { Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                enabled = zoomScale > 0.77f,
+                                onClick = {
+                                    zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.75f)
+                                },
+                                modifier = Modifier.testTag("xlsx_zoom_out_button")
+                            )
+                            if (onOpenExternally != null) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (isAr) "فتح بتطبيق خارجي" else "Open in external app") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onOpenExternally()
+                                    },
+                                    modifier = Modifier.testTag("office_open_external_button")
+                                )
+                            }
                         }
                     }
                 }

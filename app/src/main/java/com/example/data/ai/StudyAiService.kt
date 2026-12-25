@@ -3059,11 +3059,27 @@ class StudyAiService(
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
         difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
-        weakTopicsFocus: List<String> = emptyList()
+        weakTopicsFocus: List<String> = emptyList(),
+        examLanguage: com.example.core.ExamLanguage? = null,
+        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null
     ): GeneratedQuiz {
         val safeCount = questionCount.coerceIn(4, 15)
         val sources = formatOptionalSources(chunks, pdfSources)
-        val tfOptions = if (language == AppLanguage.AR) "[\"صحيح\", \"خطأ\"]" else "[\"True\", \"False\"]"
+        val effectiveExamLang = examLanguage ?: if (language == AppLanguage.AR) {
+            com.example.core.ExamLanguage.AR
+        } else {
+            com.example.core.ExamLanguage.EN
+        }
+        val effectiveExplainLang = examExplanationLanguage ?: com.example.core.ExamExplanationLanguage.MATCH_EXAM
+        val examLangConfig = com.example.core.AcademicLanguageConfig(
+            examLanguage = effectiveExamLang,
+            examExplanationLanguage = effectiveExplainLang
+        )
+        val tfOptions = if (effectiveExamLang == com.example.core.ExamLanguage.AR) {
+            "[\"صحيح\", \"خطأ\"]"
+        } else {
+            "[\"True\", \"False\"]"
+        }
         val weakTopicsDirective = if (weakTopicsFocus.isNotEmpty()) {
             "PRIORITY WEAK TOPICS TO TARGET: Focus heavily on testing and reinforcing these specific weak concepts: ${weakTopicsFocus.joinToString(", ")}."
         } else ""
@@ -3072,9 +3088,14 @@ class StudyAiService(
             ExamDifficulty.MEDIUM -> "Difficulty: MEDIUM — mix conceptual understanding, application, and standard university exam questions."
             ExamDifficulty.HARD -> "Difficulty: HARD — include challenging analytical, multi-step, clinical/problem-solving, and subtle exam-trap questions."
         }
+        val langDirective = if (examLanguage != null || examExplanationLanguage != null) {
+            examLangConfig.buildExamPromptDirective()
+        } else {
+            languagePrompt(language, forStructuredJson = true)
+        }
         val prompt = """
             Subject: $subjectTitle
-            ${languagePrompt(language, forStructuredJson = true)}
+            $langDirective
             $difficultyDirective
             $weakTopicsDirective
             Read the provided study material and generate an interactive exam quiz with EXACTLY $safeCount questions mixing ALL 5 question formats appropriately:
@@ -4324,7 +4345,8 @@ class StudyAiService(
             language = language,
             documentTitle = documentTitle,
             includeExternalContext = includeExternalContext,
-            forStructuredJson = forStructuredJson
+            forStructuredJson = forStructuredJson,
+            learningLanguage = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
         )
         val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
         return """

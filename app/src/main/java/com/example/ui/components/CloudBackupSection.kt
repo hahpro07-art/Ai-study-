@@ -922,6 +922,52 @@ private fun RestoreBackupDialog(
                             )
                         }
                     }
+
+                    selectedSnapshot?.let { snap ->
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Surface(
+                            color = if (selectedStrategy == ConflictResolutionStrategy.REPLACE_LOCAL) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("restore_review_summary_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "ملخص المراجعة قبل الاستعادة:" else "Pre-restore Review:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isAr) {
+                                        "سيتم استعادة الملفات الثنائية الأصلية (PDF/DOCX/PPTX/XLSX) والتحقق من SHA-256 وترويسة الملفات مع تراجع تلقائي عند أي خطأ."
+                                    } else {
+                                        "Restores original binary files (PDF/DOCX/PPTX/XLSX) with SHA-256 + magic-byte checks and automatic rollback on failure."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                if (selectedStrategy == ConflictResolutionStrategy.REPLACE_LOCAL) {
+                                    Text(
+                                        text = if (isAr) {
+                                            "تنبيه: سيؤدي خيار الاستبدال الكامل إلى استبدال بياناتك المحلية الحالية بهذه النسخة (${snap.documentCount} ملف)."
+                                        } else {
+                                            "Warning: Full Replace overwrites current local records with this snapshot (${snap.documentCount} files)."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },

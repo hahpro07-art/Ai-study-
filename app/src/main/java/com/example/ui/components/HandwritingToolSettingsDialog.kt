@@ -247,6 +247,8 @@ fun HandwritingToolSettingsContent(
                 }
             }
         } else {
+            val penPct = (settings.penSensitivity * 100f).roundToInt()
+            val eraserPct = (settings.eraserSensitivity * 100f).roundToInt()
             Column(
                 modifier = bodyModifier.padding(
                     horizontal = if (embedded && !showHeader) 0.dp else ScholarSpacing.md,
@@ -254,9 +256,183 @@ fun HandwritingToolSettingsContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
             ) {
-                // Sensitivity & Input
+                // 0. Live Status Summary Banner (Pen Dash at a glance)
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.lg),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pen_settings_summary_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(ScholarSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Draw,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(ScholarSizes.iconMd)
+                                )
+                                Text(
+                                    text = if (isAr) "ملخص إعدادات القلم" else "Pen Dash Summary",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            ScholarStatusBadge(
+                                label = if (settings.palmRejectionStylusOnly) {
+                                    if (isAr) "رفض اليد مفعّل" else "Palm Guard On"
+                                } else {
+                                    if (isAr) "اللمس والقلم" else "Touch + Stylus"
+                                },
+                                tone = if (settings.palmRejectionStylusOnly) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PenSummaryStatChip(
+                                label = if (isAr) "القلم" else "Pen",
+                                value = "$penPct%",
+                                modifier = Modifier.weight(1f)
+                            )
+                            PenSummaryStatChip(
+                                label = if (isAr) "الممحاة" else "Eraser",
+                                value = "$eraserPct%",
+                                modifier = Modifier.weight(1f)
+                            )
+                            PenSummaryStatChip(
+                                label = if (isAr) "التنعيم" else "Smooth",
+                                value = if (isAr) settings.smoothingLevel.titleAr else settings.smoothingLevel.titleEn,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // 1. Input & Palm Rejection
                 ScholarSectionHeader(
-                    title = if (isAr) "الحساسية والإدخال" else "Sensitivity & Input"
+                    title = if (isAr) "الإدخال وراحة اليد" else "Input & Palm Rejection"
+                )
+                ScholarGroupedContainer {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = ScholarSizes.minTouchTarget)
+                            .clickable {
+                                onUpdateSettings(
+                                    settings.copy(palmRejectionStylusOnly = !settings.palmRejectionStylusOnly)
+                                )
+                            }
+                            .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PanTool,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(ScholarSizes.iconMd)
+                            )
+                            Column {
+                                Text(
+                                    text = if (isAr) "رفض راحة اليد" else "Palm Rejection",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (isAr) "القلم للكتابة والإصبع للتمرير والتكبير" else "Stylus writes, finger scrolls & zooms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(ScholarSpacing.xs))
+                        Switch(
+                            checked = settings.palmRejectionStylusOnly,
+                            onCheckedChange = { enabled ->
+                                onUpdateSettings(settings.copy(palmRejectionStylusOnly = enabled))
+                            },
+                            modifier = Modifier.testTag("palm_rejection_stylus_only_switch")
+                        )
+                    }
+
+                    ScholarHairlineDivider()
+
+                    // Ink Smoothing selector backed by existing HandwritingToolSettings.smoothingLevel
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                    ) {
+                        Text(
+                            text = if (isAr) "تنعيم الخط" else "Ink Smoothing",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            com.example.domain.pdf.InkSmoothingLevel.entries.forEach { level ->
+                                val selected = settings.smoothingLevel == level
+                                Surface(
+                                    onClick = { onUpdateSettings(settings.copy(smoothingLevel = level)) },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.25.dp else 0.75.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = ScholarSizes.minTouchTarget)
+                                        .testTag("pen_smoothing_${level.name.lowercase()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isAr) level.titleAr else level.titleEn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Precision, Sensitivity & Pressure Eraser
+                ScholarSectionHeader(
+                    title = if (isAr) "الحساسية والضغط" else "Sensitivity & Pressure"
                 )
 
                 ScholarGroupedContainer {
@@ -287,7 +463,6 @@ fun HandwritingToolSettingsContent(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            val penPct = (settings.penSensitivity * 100f).roundToInt()
                             ScholarStatusBadge(label = "$penPct%", tone = ScholarBadgeTone.PRIMARY)
                         }
                         Slider(
@@ -351,7 +526,6 @@ fun HandwritingToolSettingsContent(
                                             .background(eraserAccent)
                                     )
                                 }
-                                val eraserPct = (settings.eraserSensitivity * 100f).roundToInt()
                                 ScholarStatusBadge(label = "$eraserPct%", tone = ScholarBadgeTone.ERROR)
                             }
                         }
@@ -364,55 +538,6 @@ fun HandwritingToolSettingsContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("eraser_sensitivity_slider")
-                        )
-                    }
-
-                    ScholarHairlineDivider()
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = ScholarSizes.minTouchTarget)
-                            .clickable {
-                                onUpdateSettings(
-                                    settings.copy(palmRejectionStylusOnly = !settings.palmRejectionStylusOnly)
-                                )
-                            }
-                            .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PanTool,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(ScholarSizes.iconMd)
-                            )
-                            Column {
-                                Text(
-                                    text = if (isAr) "رفض راحة اليد" else "Palm Rejection",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (isAr) "القلم للكتابة والإصبع للتمرير" else "Stylus writes, finger scrolls",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(ScholarSpacing.xs))
-                        Switch(
-                            checked = settings.palmRejectionStylusOnly,
-                            onCheckedChange = { enabled ->
-                                onUpdateSettings(settings.copy(palmRejectionStylusOnly = enabled))
-                            },
-                            modifier = Modifier.testTag("palm_rejection_stylus_only_switch")
                         )
                     }
 
@@ -522,16 +647,16 @@ fun HandwritingToolSettingsContent(
                     }
                 }
 
-                // Shortcuts (hardware-dependent availability noted concisely)
+                // 3. Hardware Button & Gesture Shortcuts
                 ScholarSectionHeader(
                     title = if (isAr) "اختصارات الأزرار والإيماءات" else "Button & Gesture Shortcuts"
                 )
 
                 Text(
                     text = if (isAr) {
-                        "تعتمد هذه الاختصارات على الأزرار والإيماءات التي يدعمها قلمك."
+                        "تعتمد هذه الاختصارات على الأزرار والإيماءات التي يدعمها قلمك (مستقلة تماماً عن شريط أدوات PDF العائم)."
                     } else {
-                        "Shortcut availability depends on the buttons supported by your stylus."
+                        "Shortcut availability depends on your stylus hardware (separate from the PDF floating dock)."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -631,6 +756,40 @@ fun HandwritingToolSettingsContent(
                     Spacer(modifier = Modifier.height(ScholarSpacing.xs))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PenSummaryStatChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.sm),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        border = studioHairlineBorder(0.55f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

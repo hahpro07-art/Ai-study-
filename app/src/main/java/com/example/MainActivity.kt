@@ -94,6 +94,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.AppLanguage
 import com.example.core.AppPreferences
 import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
@@ -118,6 +119,7 @@ import com.example.data.remote.logAuthStage9Propagated
 import com.example.data.remote.onGoogleSignInClicked
 import com.example.data.remote.signOutUser
 import com.example.domain.pdf.NativePdfTextExtractor
+import kotlinx.coroutines.flow.first
 import com.example.domain.pdf.PdfIngestionEngine
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.study.Sm2Scheduler
@@ -872,36 +874,54 @@ private fun StudyCompanionRoot() {
         }
     }
 
+    val isStartupReady by androidx.compose.runtime.produceState(initialValue = false, context) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { prefsRepo.rootShellPrefsFlow.first() }
+            runCatching { prefsRepo.getAcademicLanguageConfigNow() }
+            runCatching { com.example.data.local.StudyLocalDatabase.getInstance(context.applicationContext) }
+        }
+        value = true
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         StudyCompanionTheme(darkTheme = isDark) {
-            val sessionKey = currentUser?.uid ?: "local_guest"
-            key(sessionKey) {
-                StudyAppShell(
-                    currentUser = currentUser,
-                    isDarkTheme = isDark,
-                    showAccountDialog = showAccountDialog,
-                    onSetShowAccountDialog = { show ->
-                        if (!show && !interactiveAuthState.isLoading) {
-                            interactiveAuthState = interactiveAuthState.copy(
-                                errorMessage = null,
-                                diagnostic = null
-                            )
-                        }
-                        showAccountDialog = show
-                    },
-                    interactiveAuthState = interactiveAuthState,
-                    onStartGoogleSignIn = startInteractiveGoogleSignIn,
-                    onClearAuthError = {
-                        interactiveAuthState = interactiveAuthState.copy(
-                            errorMessage = null,
-                            diagnostic = null
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (isStartupReady) {
+                    val sessionKey = currentUser?.uid ?: "local_guest"
+                    key(sessionKey) {
+                        StudyAppShell(
+                            currentUser = currentUser,
+                            isDarkTheme = isDark,
+                            showAccountDialog = showAccountDialog,
+                            onSetShowAccountDialog = { show ->
+                                if (!show && !interactiveAuthState.isLoading) {
+                                    interactiveAuthState = interactiveAuthState.copy(
+                                        errorMessage = null,
+                                        diagnostic = null
+                                    )
+                                }
+                                showAccountDialog = show
+                            },
+                            interactiveAuthState = interactiveAuthState,
+                            onStartGoogleSignIn = startInteractiveGoogleSignIn,
+                            onClearAuthError = {
+                                interactiveAuthState = interactiveAuthState.copy(
+                                    errorMessage = null,
+                                    diagnostic = null
+                                )
+                            },
+                            onSignedOut = {
+                                geminiAccessManager.onUserSignedOut()
+                                currentUser = null
+                                interactiveAuthState = InteractiveAuthUiState()
+                            }
                         )
-                    },
-                    onSignedOut = {
-                        geminiAccessManager.onUserSignedOut()
-                        currentUser = null
-                        interactiveAuthState = InteractiveAuthUiState()
                     }
+                }
+                com.example.ui.components.KnowraSplashOverlay(
+                    visible = !isStartupReady,
+                    isArabic = prefs.language == AppLanguage.AR,
+                    statusLabel = if (prefs.language == AppLanguage.AR) "جارٍ تهيئة بيئة الدراسة..." else "Preparing your workspace..."
                 )
             }
         }

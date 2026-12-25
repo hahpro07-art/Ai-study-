@@ -658,7 +658,62 @@ fun KnowledgeBasePane(
         }
     }
 
+    val totalTopicsCount = remember(summaryConceptTree, documentIntelligenceState.knowledgeTopics, subjectId) {
+        val scopedTopics = documentIntelligenceState.knowledgeTopics.count {
+            subjectId.isBlank() || it.subjectId == subjectId
+        }
+        if (scopedTopics > 0) scopedTopics else summaryConceptTree.size
+    }
+    val completedCoverageCount = remember(coverageSummaries) {
+        coverageSummaries.count { it.status == com.example.domain.intelligence.CoverageFileStatus.COMPLETED }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
+        // Unified Knowledge Base | قاعدة المعرفة header strip consolidating all 4 pillars
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("knowledge_base_unified_header")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Hub,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isAr) "قاعدة المعرفة الموحّدة" else "Knowledge Base",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isAr) {
+                            "${subjectScopedFiles.size} ملف · $totalTopicsCount موضوع · $relatedEdgesCount رابط · تغطية $completedCoverageCount/${coverageSummaries.size}"
+                        } else {
+                            "${subjectScopedFiles.size} files · $totalTopicsCount topics · $relatedEdgesCount links · $completedCoverageCount/${coverageSummaries.size} covered"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
         // Canonical 4-area Knowledge Base navigation: Related, Summary, Knowledge Map, Coverage
         val subTabs = listOf(
             Triple(
@@ -672,7 +727,11 @@ fun KnowledgeBasePane(
             ),
             Triple(
                 KnowledgeSubTab.SUMMARY,
-                if (isAr) "الملخص" else "Summary",
+                if (totalTopicsCount > 0) {
+                    if (isAr) "الملخص ($totalTopicsCount)" else "Summary ($totalTopicsCount)"
+                } else {
+                    if (isAr) "الملخص" else "Summary"
+                },
                 "knowledge_subtab_summary" to Icons.AutoMirrored.Rounded.MenuBook
             ),
             Triple(
@@ -682,7 +741,11 @@ fun KnowledgeBasePane(
             ),
             Triple(
                 KnowledgeSubTab.COVERAGE,
-                if (isAr) "التغطية" else "Coverage",
+                if (coverageSummaries.isNotEmpty()) {
+                    if (isAr) "التغطية ($completedCoverageCount/${coverageSummaries.size})" else "Coverage ($completedCoverageCount/${coverageSummaries.size})"
+                } else {
+                    if (isAr) "التغطية" else "Coverage"
+                },
                 "knowledge_subtab_coverage" to if (hasCoverageGaps) Icons.Rounded.WarningAmber else Icons.Rounded.Verified
             )
         )

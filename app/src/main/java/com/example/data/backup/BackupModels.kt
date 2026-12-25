@@ -159,6 +159,9 @@ data class RestoreResult(
     val restoredConversations: Int = 0,
     val restoredMessages: Int = 0,
     val restoredFiles: Int = 0,
+    val verifiedBinaryFiles: Int = 0,
+    val missingBinaryFiles: Int = 0,
+    val corruptedBinaryFiles: Int = 0,
     val rolledBackOnFailure: Boolean = false,
     val errorMessageAr: String = "",
     val errorMessageEn: String = ""

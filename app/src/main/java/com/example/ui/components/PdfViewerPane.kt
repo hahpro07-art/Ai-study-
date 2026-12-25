@@ -2031,8 +2031,16 @@ private fun PdfViewerFloatingOverlays(
             val clampedY = clampedInitial.y
             val preferExpandUpward = clampedY > viewportHeightPx * 0.45f
             val maxPopoverHeightDp = with(density) {
-                (viewportHeightPx - edgeMarginPx * 2f - 76.dp.toPx())
-                    .coerceAtLeast(150.dp.toPx())
+                val spaceAbove = clampedY - edgeMarginPx - 8.dp.toPx()
+                val spaceBelow = viewportHeightPx - (clampedY + actualH) - edgeMarginPx - 8.dp.toPx()
+                val bestAvailable = if (preferExpandUpward) {
+                    maxOf(spaceAbove, viewportHeightPx - edgeMarginPx * 2f - actualH.coerceAtMost(96.dp.toPx()) - 12.dp.toPx())
+                } else {
+                    maxOf(spaceBelow, viewportHeightPx - edgeMarginPx * 2f - actualH.coerceAtMost(96.dp.toPx()) - 12.dp.toPx())
+                }
+                bestAvailable
+                    .coerceAtLeast(96.dp.toPx())
+                    .coerceAtMost((viewportHeightPx - edgeMarginPx * 2f).coerceAtLeast(96.dp.toPx()))
                     .toDp()
             }.coerceAtMost(340.dp)
 

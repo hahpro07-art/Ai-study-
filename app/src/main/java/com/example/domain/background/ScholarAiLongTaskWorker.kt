@@ -1711,6 +1711,10 @@ class ScholarAiLongTaskWorker(
         var consecutiveEmpty = 0
         var warningMsg = ""
 
+        val academicLangConfig = runCatching {
+            com.example.core.PreferencesRepository(applicationContext).getAcademicLanguageConfigNow()
+        }.getOrDefault(com.example.core.AcademicLanguageConfig())
+
         try {
             while (session.questions.size < targetTotal) {
                 currentCoroutineContext().ensureActive()
@@ -1752,7 +1756,9 @@ class ScholarAiLongTaskWorker(
                     language = language,
                     selectedModel = selectedModel,
                     difficulty = difficulty,
-                    weakTopicsFocus = weakTopics
+                    weakTopicsFocus = weakTopics,
+                    examLanguage = academicLangConfig.examLanguage,
+                    examExplanationLanguage = academicLangConfig.examExplanationLanguage
                 )
 
                 val mapped = generated.questions.mapIndexedNotNull { idx, q ->

@@ -118,4 +118,53 @@ object BackupVerifier {
         }
         return Result.success(Unit)
     }
+
+    /**
+     * Verifies binary document magic-byte headers so restored PDF/Office files are guaranteed
+     * to be original binary documents — never plain extracted text renamed as `.pdf`.
+     */
+    fun isValidBinaryDocumentHeader(file: File, fileNameOrExt: String): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 8L) return false
+        val ext = fileNameOrExt.substringAfterLast('.', missingDelimiterValue = fileNameOrExt)
+            .lowercase()
+            .trim()
+        val header = ByteArray(8)
+        val read = runCatching {
+            FileInputStream(file).use { it.read(header) }
+        }.getOrDefault(0)
+        if (read < 4) return false
+
+        return when (ext) {
+            "pdf" -> read >= 5 &&
+                header[0] == 0x25.toByte() && // %
+                header[1] == 0x50.toByte() && // P
+                header[2] == 0x44.toByte() && // D
+                header[3] == 0x46.toByte() && // F
+                header[4] == 0x2D.toByte()    // -
+            "docx", "pptx", "xlsx", "epub", "zip" ->
+                header[0] == 0x50.toByte() && // P
+                    header[1] == 0x4B.toByte() && // K
+                    (
+                        (header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) ||
+                            (header[2] == 0x05.toByte() && header[3] == 0x06.toByte())
+                        )
+            else -> true
+        }
+    }
+
+    fun inferDocumentMimeType(fileNameOrExt: String): String {
+        val ext = fileNameOrExt.substringAfterLast('.', missingDelimiterValue = fileNameOrExt)
+            .lowercase()
+            .trim()
+        return when (ext) {
+            "pdf" -> "application/pdf"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "epub" -> "application/epub+zip"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> "application/octet-stream"
+        }
+    }
 }

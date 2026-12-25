@@ -191,8 +191,9 @@ class Phase2SettingsAndUiVerificationTest {
         }
 
         composeTestRule.onNodeWithTag("pen_settings_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pen_sensitivity_slider").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("eraser_sensitivity_slider").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pen_sensitivity_slider").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eraser_sensitivity_slider").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("pressure_eraser_enabled_switch").performScrollTo().assertIsDisplayed()
 
@@ -201,7 +202,7 @@ class Phase2SettingsAndUiVerificationTest {
         assertTrue("Automatic M-Pencil test/bind button should be removed", autoBindNodes.isEmpty())
 
         // Toggling palm rejection updates settings callback
-        composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").performClick()
+        composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").performScrollTo().performClick()
         assertEquals(false, updatedSettings?.palmRejectionStylusOnly)
     }
 }

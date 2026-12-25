@@ -104,7 +104,8 @@ data class AppPreferences(
     val notificationPrefs: com.example.domain.ecosystem.NotificationPreferences =
         com.example.domain.ecosystem.NotificationPreferences(),
     val readerPrefs: com.example.domain.ecosystem.ReaderPreferences =
-        com.example.domain.ecosystem.ReaderPreferences()
+        com.example.domain.ecosystem.ReaderPreferences(),
+    val academicLanguageConfig: AcademicLanguageConfig = AcademicLanguageConfig()
 ) {
     val providerApiKeys: com.example.data.ai.ProviderApiKeys
         get() = com.example.data.ai.ProviderApiKeys(
@@ -263,6 +264,10 @@ class PreferencesRepository(private val context: Context) {
         val READER_DOCX_PAGINATED = booleanPreferencesKey("p8_reader_docx_paginated")
         val READER_PPTX_NOTES = booleanPreferencesKey("p8_reader_pptx_notes")
         val READER_PROFESSOR_BG_PLAYBACK = booleanPreferencesKey("p8_reader_professor_bg_playback")
+
+        val LEARNING_LANGUAGE = stringPreferencesKey("academic_learning_language")
+        val EXAM_LANGUAGE = stringPreferencesKey("academic_exam_language")
+        val EXAM_EXPLANATION_LANGUAGE = stringPreferencesKey("academic_exam_explanation_language")
     }
 
     /**
@@ -512,7 +517,12 @@ class PreferencesRepository(private val context: Context) {
                 docxPaginatedMode = prefs[Keys.READER_DOCX_PAGINATED] ?: true,
                 pptxShowSpeakerNotes = prefs[Keys.READER_PPTX_NOTES] ?: false,
                 professorBackgroundPlaybackEnabled = prefs[Keys.READER_PROFESSOR_BG_PLAYBACK] ?: true
-            )
+            ),
+            academicLanguageConfig = AcademicLanguageConfig(
+                learningLanguage = LearningLanguage.fromCode(prefs[Keys.LEARNING_LANGUAGE]),
+                examLanguage = ExamLanguage.fromCode(prefs[Keys.EXAM_LANGUAGE]),
+                examExplanationLanguage = ExamExplanationLanguage.fromCode(prefs[Keys.EXAM_EXPLANATION_LANGUAGE])
+            ).also { AcademicLanguageRuntime.update(it) }
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
@@ -561,6 +571,30 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLanguage(language: AppLanguage) {
         context.studyPrefsDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setLearningLanguage(language: LearningLanguage) {
+        AcademicLanguageRuntime.currentLearningLanguage = language
+        context.studyPrefsDataStore.edit { it[Keys.LEARNING_LANGUAGE] = language.code }
+    }
+
+    suspend fun setExamLanguage(language: ExamLanguage) {
+        AcademicLanguageRuntime.currentExamLanguage = language
+        context.studyPrefsDataStore.edit { it[Keys.EXAM_LANGUAGE] = language.code }
+    }
+
+    suspend fun setExamExplanationLanguage(language: ExamExplanationLanguage) {
+        AcademicLanguageRuntime.currentExamExplanationLanguage = language
+        context.studyPrefsDataStore.edit { it[Keys.EXAM_EXPLANATION_LANGUAGE] = language.code }
+    }
+
+    suspend fun getAcademicLanguageConfigNow(): AcademicLanguageConfig {
+        val prefs = context.studyPrefsDataStore.data.first()
+        return AcademicLanguageConfig(
+            learningLanguage = LearningLanguage.fromCode(prefs[Keys.LEARNING_LANGUAGE]),
+            examLanguage = ExamLanguage.fromCode(prefs[Keys.EXAM_LANGUAGE]),
+            examExplanationLanguage = ExamExplanationLanguage.fromCode(prefs[Keys.EXAM_EXPLANATION_LANGUAGE])
+        ).also { AcademicLanguageRuntime.update(it) }
     }
 
     suspend fun setTheme(theme: ThemePreference) {

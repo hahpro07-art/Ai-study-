@@ -475,6 +475,8 @@ function wpsScrollToBlock(blockIdx) {
 
         val baseW = 960f
         val baseH = (baseW / presentation.aspectRatio).coerceIn(380f, 1200f)
+        val slideWidthPt = (presentation.slideWidthEmu / 12_700f).coerceAtLeast(360f)
+        val ptToCanvasPx = baseW / slideWidthPt
         val slidesHtml = StringBuilder()
 
         val pptxImageCount = presentation.slides.sumOf { slide ->
@@ -513,6 +515,7 @@ function wpsScrollToBlock(blockIdx) {
                         el = el,
                         baseW = baseW,
                         baseH = baseH,
+                        ptToCanvasPx = ptToCanvasPx,
                         slideNum = slide.slideNumber,
                         elIdx = idx,
                         imgMaxDim = slideImgMaxDim,
@@ -638,6 +641,7 @@ function wpsScrollToSlide(slideNum) {
         el: PptxSlideElement,
         baseW: Float,
         baseH: Float,
+        ptToCanvasPx: Float = 1f,
         slideNum: Int,
         elIdx: Int,
         imgMaxDim: Int = 1400,
@@ -652,15 +656,34 @@ function wpsScrollToSlide(slideNum) {
 
         return when (el) {
             is PptxSlideElement.Shape -> {
-                val rotCss = if (el.rotationDeg != 0f) "transform:rotate(${el.rotationDeg}deg);" else ""
+                val transformParts = buildString {
+                    if (el.rotationDeg != 0f) append("rotate(${el.rotationDeg}deg)")
+                }
+                val rotCss = if (transformParts.isNotEmpty()) "transform:$transformParts;transform-origin:center center;" else ""
                 val sb = StringBuilder()
                 sb.append("""<div style="$boxPos$rotCss">""")
                 sb.append(renderPptxShapeSvg(el, "grad_${slideNum}_$elIdx"))
                 if (el.paragraphs.isNotEmpty()) {
-                    val vAlign = if (el.verticalCenter) "justify-content:center;" else "justify-content:flex-start;"
-                    sb.append("""<div style="position:absolute;inset:0;padding:6px 10px;display:flex;flex-direction:column;$vAlign overflow:hidden;">""")
+                    val vAlign = when (el.verticalAlign) {
+                        "ctr" -> "justify-content:center;"
+                        "b" -> "justify-content:flex-end;"
+                        else -> if (el.verticalCenter) "justify-content:center;" else "justify-content:flex-start;"
+                    }
+                    val padT = String.format(Locale.US, "%.1f", (el.insetTopPt * ptToCanvasPx).coerceIn(0f, 36f))
+                    val padR = String.format(Locale.US, "%.1f", (el.insetRightPt * ptToCanvasPx).coerceIn(0f, 48f))
+                    val padB = String.format(Locale.US, "%.1f", (el.insetBottomPt * ptToCanvasPx).coerceIn(0f, 36f))
+                    val padL = String.format(Locale.US, "%.1f", (el.insetLeftPt * ptToCanvasPx).coerceIn(0f, 48f))
+                    val wrapCss = if (el.wrapText) "white-space:normal;overflow-wrap:break-word;word-break:break-word;" else "white-space:nowrap;"
+                    sb.append("""<div style="position:absolute;inset:0;padding:${padT}px ${padR}px ${padB}px ${padL}px;display:flex;flex-direction:column;$vAlign $wrapCss overflow:visible;">""")
                     for (p in el.paragraphs) {
-                        sb.append(renderPptxParagraphHtml(p))
+                        sb.append(
+                            renderPptxParagraphHtml(
+                                para = p,
+                                ptToCanvasPx = ptToCanvasPx,
+                                fontScale = el.fontScale,
+                                lineSpacingReduction = el.lineSpacingReduction
+                            )
+                        )
                     }
                     sb.append("</div>")
                 }
@@ -679,23 +702,33 @@ function wpsScrollToSlide(slideNum) {
             }
             is PptxSlideElement.Table -> {
                 val sb = StringBuilder()
-                sb.append("""<div style="${boxPos}overflow:auto;background:#FFFFFF;border-radius:4px;border:1px solid #CBD5E1;">""")
-                sb.append("""<table style="width:100%;height:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;">""")
+                sb.append("""<div style="${boxPos}overflow:hidden;background:#FFFFFF;border-radius:4px;border:1px solid #CBD5E1;">""")
+                sb.append("""<table style="width:100%;height:100%;border-collapse:collapse;table-layout:fixed;font-size:${String.format(Locale.US, "%.1f", 12f * ptToCanvasPx)}px;">""")
                 if (el.columnWeights.isNotEmpty()) {
                     sb.append("<colgroup>")
                     el.columnWeights.forEach { w ->
-                        sb.append("""<col style="width:${String.format(Locale.US, "%.1f", (w * 100f).coerceIn(5f, 95f))}%"/>""")
+                        sb.append("""<col style="width:${String.format(Locale.US, "%.2f", (w * 100f).coerceIn(3f, 97f))}%"/>""")
                     }
                     sb.append("</colgroup>")
                 }
                 el.rows.forEachIndexed { rIdx, row ->
                     sb.append("<tr>")
                     row.forEach { cell ->
+                        if (cell.isMergedContinuation) return@forEach
                         val bg = cell.fillColorArgb?.let { toCssHex(it) }
                             ?: if (rIdx == 0) "#E2E8F0" else "#FFFFFF"
                         val border = cell.borderColorArgb?.let { toCssHex(it) } ?: "#CBD5E1"
-                        sb.append("""<td colspan="${cell.colSpan}" rowspan="${cell.rowSpan}" style="background:$bg;border:1px solid $border;padding:4px 6px;vertical-align:middle;word-wrap:break-word;">""")
-                        cell.paragraphs.forEach { p -> sb.append(renderPptxParagraphHtml(p)) }
+                        val vAlign = when (cell.verticalAlign) {
+                            "t" -> "top"
+                            "b" -> "bottom"
+                            else -> "middle"
+                        }
+                        val colSpanAttr = if (cell.colSpan > 1) """ colspan="${cell.colSpan}"""" else ""
+                        val rowSpanAttr = if (cell.rowSpan > 1) """ rowspan="${cell.rowSpan}"""" else ""
+                        sb.append("""<td$colSpanAttr$rowSpanAttr style="background:$bg;border:1px solid $border;padding:${String.format(Locale.US, "%.1f", 4f * ptToCanvasPx)}px ${String.format(Locale.US, "%.1f", 6f * ptToCanvasPx)}px;vertical-align:$vAlign;overflow-wrap:break-word;word-break:break-word;">""")
+                        cell.paragraphs.forEach { p ->
+                            sb.append(renderPptxParagraphHtml(p, ptToCanvasPx = ptToCanvasPx))
+                        }
                         sb.append("</td>")
                     }
                     sb.append("</tr>")
@@ -769,7 +802,12 @@ function wpsScrollToSlide(slideNum) {
         return """<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible;">$defsBlock$groupOpen$shapeGeom$groupClose</svg>"""
     }
 
-    private fun renderPptxParagraphHtml(para: PptxParagraph): String {
+    private fun renderPptxParagraphHtml(
+        para: PptxParagraph,
+        ptToCanvasPx: Float = 1f,
+        fontScale: Float = 1f,
+        lineSpacingReduction: Float = 0f
+    ): String {
         val textAlign = when {
             para.align == OfficeTextAlign.CENTER -> "center"
             para.align == OfficeTextAlign.END -> if (para.isRtl) "left" else "right"
@@ -777,20 +815,44 @@ function wpsScrollToSlide(slideNum) {
             else -> if (para.isRtl) "right" else "left"
         }
         val dir = if (para.isRtl) "rtl" else "ltr"
-        val indentPx = para.indentLevel * 18
-        val sb = StringBuilder()
-        sb.append("""<p dir="$dir" style="margin:2px 0;text-align:$textAlign;padding-inline-start:${indentPx}px;line-height:1.25;">""")
-        if (!para.bullet.isNullOrBlank()) {
-            val bulletCol = para.runs.firstOrNull()?.colorArgb?.let { toCssHex(it) } ?: "#111827"
-            sb.append("""<span style="color:$bulletCol;font-weight:700;margin-inline-end:6px;">${escapeHtml(para.bullet)}</span>""")
+        val baseMarginLeftPx = if (para.marginLeftPt > 0f) {
+            para.marginLeftPt * ptToCanvasPx
+        } else {
+            para.indentLevel * 18f * ptToCanvasPx
         }
+        val hangPx = (para.hangingIndentPt * ptToCanvasPx).coerceIn(-36f, 36f)
+        val effectivePadStartPx = (baseMarginLeftPx + if (hangPx < 0f) -hangPx else 0f).coerceIn(0f, 120f)
+        val textIndentPx = if (hangPx < 0f) hangPx else 0f
+        val marginTopPx = (para.spaceBeforePt * ptToCanvasPx).coerceIn(0f, 32f)
+        val marginBottomPx = (para.spaceAfterPt * ptToCanvasPx).coerceIn(0f, 32f)
+        val effectiveLineHeight = (para.lineSpacingMultiplier - lineSpacingReduction).coerceIn(0.95f, 2.5f)
+        val sb = StringBuilder()
+        sb.append(
+            """<p dir="$dir" style="margin:${String.format(Locale.US, "%.1f", marginTopPx)}px 0 ${String.format(Locale.US, "%.1f", marginBottomPx)}px 0;text-align:$textAlign;padding-inline-start:${String.format(Locale.US, "%.1f", effectivePadStartPx)}px;text-indent:${String.format(Locale.US, "%.1f", textIndentPx)}px;line-height:${String.format(Locale.US, "%.2f", effectiveLineHeight)};">"""
+        )
+        if (!para.bullet.isNullOrBlank()) {
+            val leadRun = para.runs.firstOrNull()
+            val bulletCol = leadRun?.colorArgb?.let { toCssHex(it) } ?: "#111827"
+            val bulletSz = ((leadRun?.fontSizeSp ?: 14f) * ptToCanvasPx * fontScale).coerceIn(8f, 72f)
+            sb.append(
+                """<span style="color:$bulletCol;font-weight:700;font-size:${String.format(Locale.US, "%.1f", bulletSz)}px;margin-inline-end:${String.format(Locale.US, "%.1f", 6f * ptToCanvasPx)}px;">${escapeHtml(para.bullet)}</span>"""
+            )
+        }
+        val safeFontScale = fontScale.coerceIn(0.45f, 1.35f)
         for (run in para.runs) {
             val fw = if (run.bold) "700" else "400"
             val fs = if (run.italic) "italic" else "normal"
-            val td = if (run.underline) "underline" else "none"
-            val sz = (run.fontSizeSp * 1.15f).coerceIn(9f, 64f)
+            val decorations = buildList {
+                if (run.underline) add("underline")
+                if (run.strike) add("line-through")
+            }.joinToString(" ").ifBlank { "none" }
+            val sz = (run.fontSizeSp * ptToCanvasPx * safeFontScale).coerceIn(7.5f, 84f)
+            val fontFamilyCss = run.fontFamily?.takeIf { it.isNotBlank() }?.let { raw ->
+                val sanitized = escapeHtml(raw.replace("'", "").replace("\"", "").trim())
+                "font-family:'$sanitized','Noto Sans Arabic','Noto Sans',sans-serif;"
+            } ?: ""
             sb.append(
-                """<span style="font-weight:$fw;font-style:$fs;text-decoration:$td;font-size:${String.format(Locale.US, "%.1f", sz)}px;color:${toCssHex(run.colorArgb)};">${escapeHtml(run.text).replace("\n", "<br/>")}</span>"""
+                """<span style="${fontFamilyCss}font-weight:$fw;font-style:$fs;text-decoration:$decorations;font-size:${String.format(Locale.US, "%.1f", sz)}px;color:${toCssHex(run.colorArgb)};">${escapeHtml(run.text).replace("\n", "<br/>")}</span>"""
             )
         }
         sb.append("</p>")

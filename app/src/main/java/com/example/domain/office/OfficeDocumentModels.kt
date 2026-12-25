@@ -101,8 +101,10 @@ data class PptxTextRun(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
+    val strike: Boolean = false,
     val fontSizeSp: Float = 16f,
-    val colorArgb: Int = AndroidColor.parseColor("#111827")
+    val colorArgb: Int = AndroidColor.parseColor("#111827"),
+    val fontFamily: String? = null
 )
 
 data class PptxParagraph(
@@ -110,7 +112,12 @@ data class PptxParagraph(
     val align: OfficeTextAlign = OfficeTextAlign.START,
     val isRtl: Boolean = false,
     val bullet: String? = null,
-    val indentLevel: Int = 0
+    val indentLevel: Int = 0,
+    val spaceBeforePt: Float = 0f,
+    val spaceAfterPt: Float = 2f,
+    val lineSpacingMultiplier: Float = 1.18f,
+    val marginLeftPt: Float = 0f,
+    val hangingIndentPt: Float = 0f
 )
 
 enum class PptxShapeKind {
@@ -129,7 +136,9 @@ data class PptxTableCell(
     val fillColorArgb: Int? = null,
     val borderColorArgb: Int? = null,
     val colSpan: Int = 1,
-    val rowSpan: Int = 1
+    val rowSpan: Int = 1,
+    val isMergedContinuation: Boolean = false,
+    val verticalAlign: String = "ctr"
 )
 
 sealed interface PptxSlideElement {
@@ -144,6 +153,14 @@ sealed interface PptxSlideElement {
         val strokeWidthPt: Float = 0f,
         val paragraphs: List<PptxParagraph> = emptyList(),
         val verticalCenter: Boolean = false,
+        val verticalAlign: String = if (verticalCenter) "ctr" else "t",
+        val insetLeftPt: Float = 7.2f,
+        val insetTopPt: Float = 3.6f,
+        val insetRightPt: Float = 7.2f,
+        val insetBottomPt: Float = 3.6f,
+        val fontScale: Float = 1f,
+        val lineSpacingReduction: Float = 0f,
+        val wrapText: Boolean = true,
         val rotationDeg: Float = 0f,
         val hasHeadArrow: Boolean = false,
         val hasTailArrow: Boolean = false,

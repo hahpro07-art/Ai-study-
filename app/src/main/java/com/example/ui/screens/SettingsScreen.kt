@@ -186,14 +186,14 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState())
-                            .padding(ScholarSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = ScholarSpacing.sm, vertical = ScholarSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = strings.settingsTitle,
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 4.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                         )
 
                         SettingsCategoryRailRow(
@@ -205,6 +205,19 @@ fun SettingsScreen(
                             badgeTone = ScholarBadgeTone.SUCCESS,
                             onClick = { selectedTabletCategory = SettingsCategory.ACCOUNT },
                             testTag = "settings_nav_account"
+                        )
+
+                        SettingsCategoryRailRow(
+                            icon = Icons.Rounded.Draw,
+                            title = if (isAr) "إعدادات القلم" else "Pen Settings",
+                            valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
+                                if (isAr) "رفض راحة اليد مفعّل" else "Palm rejection on"
+                            } else {
+                                if (isAr) "اللمس والقلم" else "Touch & stylus"
+                            },
+                            selected = selectedTabletCategory == SettingsCategory.PEN_SETTINGS,
+                            onClick = { selectedTabletCategory = SettingsCategory.PEN_SETTINGS },
+                            testTag = "settings_nav_pen_settings"
                         )
 
                         SettingsCategoryRailRow(
@@ -236,19 +249,6 @@ fun SettingsScreen(
                             selected = selectedTabletCategory == SettingsCategory.AI_MEMORY,
                             onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
                             testTag = "settings_nav_ai_memory"
-                        )
-
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.Draw,
-                            title = if (isAr) "إعدادات القلم" else "Pen Settings",
-                            valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
-                                if (isAr) "رفض راحة اليد مفعّل" else "Palm rejection on"
-                            } else {
-                                if (isAr) "اللمس والقلم" else "Touch & stylus"
-                            },
-                            selected = selectedTabletCategory == SettingsCategory.PEN_SETTINGS,
-                            onClick = { selectedTabletCategory = SettingsCategory.PEN_SETTINGS },
-                            testTag = "settings_nav_pen_settings"
                         )
 
                         SettingsCategoryRailRow(

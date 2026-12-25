@@ -41,8 +41,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,6 +135,7 @@ internal fun DocxStyledDocumentViewer(
     var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
     var showOutline by remember(docKey) { mutableStateOf(false) }
+    var showMoreMenu by remember(docKey) { mutableStateOf(false) }
     var searchQuery by remember(docKey) { mutableStateOf("") }
     var activeMatchCursor by remember(docKey) { mutableIntStateOf(0) }
     var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
@@ -262,27 +266,6 @@ internal fun DocxStyledDocumentViewer(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير النص" else "Increase text size")
                         }
-                        listOf(
-                            DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else "Light"),
-                            DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else "Sepia"),
-                            DocxPaperTheme.DARK to (if (isAr) "ليلي" else "Dark")
-                        ).forEach { (themeOpt, label) ->
-                            val selected = paperTheme == themeOpt
-                            Surface(
-                                onClick = { paperTheme = themeOpt },
-                                shape = RoundedCornerShape(ScholarRadius.pill),
-                                color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                         Surface(
                             onClick = { useWpsWebView = !useWpsWebView },
                             shape = RoundedCornerShape(ScholarRadius.pill),
@@ -301,19 +284,6 @@ internal fun DocxStyledDocumentViewer(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
-                        if (onOpenExternally != null) {
-                            IconButton(
-                                onClick = onOpenExternally,
-                                modifier = Modifier.testTag("office_open_external_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
                         if (onToggleFullscreen != null) {
                             IconButton(
                                 onClick = onToggleFullscreen,
@@ -324,6 +294,60 @@ internal fun DocxStyledDocumentViewer(
                                     contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
                                     modifier = Modifier.size(20.dp)
                                 )
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier.testTag("docx_more_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false }
+                            ) {
+                                listOf(
+                                    DocxPaperTheme.LIGHT to (if (isAr) "ورقة فاتحة" else "Paper: Light"),
+                                    DocxPaperTheme.SEPIA to (if (isAr) "ورقة سيبيا" else "Paper: Sepia"),
+                                    DocxPaperTheme.DARK to (if (isAr) "ورقة ليلية" else "Paper: Dark")
+                                ).forEach { (themeOpt, label) ->
+                                    val selected = paperTheme == themeOpt
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (selected) "✓ $label" else label,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            paperTheme = themeOpt
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                }
+                                if (onOpenExternally != null) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(if (isAr) "فتح بتطبيق خارجي" else "Open in external app") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onOpenExternally()
+                                        },
+                                        modifier = Modifier.testTag("office_open_external_button")
+                                    )
+                                }
                             }
                         }
                     }

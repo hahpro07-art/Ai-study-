@@ -115,15 +115,15 @@ fun SettingsCategoryRailRow(
         border = border,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = 52.dp)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -412,11 +412,13 @@ fun SettingsAppearanceAndLanguageCard(
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "اللغة" else "Language",
+                title = if (isAr) "لغة التطبيق (الواجهة)" else "App UI Language",
                 subtitle = if (isAr) "العربية" else "English",
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )
+            ScholarHairlineDivider()
+            AcademicLanguagesPreferenceSection(isUiAr = isAr)
             ScholarHairlineDivider()
             Row(
                 modifier = Modifier

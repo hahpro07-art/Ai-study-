@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.assistant.AcademicResponseFormatter
 import com.example.domain.assistant.AssistantSmartActionKind
 import com.example.domain.assistant.CentralAssistantResponse
 import com.example.domain.assistant.CentralAssistantSourceCitation
@@ -218,19 +219,35 @@ fun CentralAssistantDynamicOutputCard(
                 )
             }
 
-            if (response.bodyMarkdown.isNotBlank() && interactiveMcqs.isEmpty()) {
-                Text(
-                    text = response.bodyMarkdown.trim(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            val formattedBody = remember(response.bodyMarkdown, isArabic) {
+                AcademicResponseFormatter.format(response.bodyMarkdown, isArabic = isArabic)
+            }
+            if (formattedBody.blocks.isNotEmpty() && interactiveMcqs.isEmpty()) {
+                FormattedAcademicBody(formatted = formattedBody)
             }
 
-            if (response.citations.isNotEmpty()) {
+            val combinedCitations = remember(response.citations, formattedBody.extractedReferences) {
+                if (response.citations.isNotEmpty()) response.citations
+                else formattedBody.extractedReferences.mapNotNull { ref ->
+                    val page = ref.pageNumber ?: return@mapNotNull null
+                    CentralAssistantSourceCitation(
+                        subjectId = "",
+                        subjectTitle = "",
+                        fileId = "",
+                        fileName = ref.fileName.ifBlank { if (isArabic) "المصدر" else "Source" },
+                        pageNumber = page,
+                        sectionTitle = "",
+                        versionFingerprint = "",
+                        snippet = ""
+                    )
+                }
+            }
+            if (combinedCitations.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Text(
-                        text = if (isArabic) "المصادر والمراجع" else "Source Citations",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (isArabic) "المصادر والمراجع" else "Source References",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -238,7 +255,7 @@ fun CentralAssistantDynamicOutputCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        response.citations.forEach { citation ->
+                        combinedCitations.forEach { citation ->
                             AssistChip(
                                 onClick = { onJumpToCitation(citation) },
                                 label = {
