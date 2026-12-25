@@ -6,7 +6,7 @@ import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
-import android.util.Log
+import com.example.core.AppLogger
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -187,7 +187,7 @@ fun sanitizeDiagnosticText(raw: String): String {
 
 fun logAuthStage9Propagated(user: FirebaseUser?) {
     val uidPrefix = user?.uid?.take(6)?.ifBlank { "empty" } ?: "null"
-    Log.i(
+    AppLogger.i(
         AUTH_TAG,
         "[Stage 9 OK] ${AuthTraceStage.UI_STATE_PROPAGATED.code}: authenticated=${user != null && user.uid.isNotBlank()}, uid=$uidPrefix..."
     )
@@ -517,14 +517,14 @@ fun attemptAutoSignIn(
 ) {
     runCatching { Firebase.auth.currentUser }.getOrNull()?.let { existingUser ->
         if (existingUser.uid.isNotBlank()) {
-            Log.i(AUTH_TAG, "Restored persistent Firebase session for uid=${existingUser.uid.take(6)}...")
+            AppLogger.i(AUTH_TAG, "Restored persistent Firebase session for uid=${existingUser.uid.take(6)}...")
             onAuthSuccess(existingUser)
             return
         }
     }
     val clientId = resolveDefaultWebClientId(context)
     if (clientId.isNullOrBlank()) {
-        Log.w(AUTH_TAG, "Silent auto sign-in skipped: default_web_client_id unavailable")
+        AppLogger.w(AUTH_TAG, "Silent auto sign-in skipped: default_web_client_id unavailable")
         onUnauthenticated()
         return
     }
@@ -550,7 +550,7 @@ fun attemptAutoSignIn(
                 val token = googleCredential.idToken
                 val tokenCheck = validateGoogleIdTokenStructure(token)
                 if (!tokenCheck.isValid) {
-                    Log.w(AUTH_TAG, "Silent sign-in returned invalid Google ID token (${tokenCheck.reason})")
+                    AppLogger.w(AUTH_TAG, "Silent sign-in returned invalid Google ID token (${tokenCheck.reason})")
                     onUnauthenticated()
                     return@launch
                 }
@@ -561,10 +561,10 @@ fun attemptAutoSignIn(
                     authResult.user ?: Firebase.auth.currentUser
                 }
                 if (signedInUser != null && signedInUser.uid.isNotBlank()) {
-                    Log.i(AUTH_TAG, "Silent Google->Firebase restore succeeded for uid=${signedInUser.uid.take(6)}...")
+                    AppLogger.i(AUTH_TAG, "Silent Google->Firebase restore succeeded for uid=${signedInUser.uid.take(6)}...")
                     onAuthSuccess(signedInUser)
                 } else {
-                    Log.w(AUTH_TAG, "Silent Firebase signInWithCredential returned null user")
+                    AppLogger.w(AUTH_TAG, "Silent Firebase signInWithCredential returned null user")
                     onUnauthenticated()
                 }
             } else {
@@ -573,7 +573,7 @@ fun attemptAutoSignIn(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.d(AUTH_TAG, "Silent auto sign-in unavailable (${e.javaClass.simpleName})")
+            AppLogger.d(AUTH_TAG, "Silent auto sign-in unavailable (${e.javaClass.simpleName})")
             onUnauthenticated()
         }
     }
@@ -618,7 +618,7 @@ fun onGoogleSignInClicked(
             exceptionClass = "MissingConfig",
             traceSummary = "Failed before Stage 1"
         )
-        Log.e(AUTH_TAG, "[Stage 1 FAIL] Auth config error: ${diag.technicalHint}")
+        AppLogger.e(AUTH_TAG, "[Stage 1 FAIL] Auth config error: ${diag.technicalHint}")
         onDiagnostic(diag)
         onAuthError(diag.localizedMessage(language))
         return
@@ -639,7 +639,7 @@ fun onGoogleSignInClicked(
             if (!completed.contains(stage)) completed.add(stage)
             onStageChanged(stage)
             val suffix = if (detail.isNotBlank()) " — $detail" else ""
-            Log.i(AUTH_TAG, "[Stage ${stage.stepNumber} OK] ${stage.code}$suffix")
+            AppLogger.i(AUTH_TAG, "[Stage ${stage.stepNumber} OK] ${stage.code}$suffix")
         }
 
         fun traceBreadcrumb(): String =
@@ -658,7 +658,7 @@ fun onGoogleSignInClicked(
                     exceptionClass = "IllegalStateException",
                     traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "[Stage 1 FAIL] Host Activity resolution failed")
+                AppLogger.e(AUTH_TAG, "[Stage 1 FAIL] Host Activity resolution failed")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
                 return@launch
@@ -680,7 +680,7 @@ fun onGoogleSignInClicked(
                 activeCredentialManager.getCredential(activity, primaryRequest)
             } catch (primaryErr: GetCredentialException) {
                 if (primaryErr is NoCredentialException || primaryErr is GetCredentialUnsupportedException) {
-                    Log.w(
+                    AppLogger.w(
                         AUTH_TAG,
                         "[Stage 2 RETRY] $optionUsed threw ${primaryErr.javaClass.simpleName}; retrying with single-option GetGoogleIdOption(filterByAuthorizedAccounts=false)"
                     )
@@ -724,7 +724,7 @@ fun onGoogleSignInClicked(
                     exceptionClass = "UnexpectedCredentialType",
                     traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "[Stage 3 FAIL] Unexpected credential type=${cred.type}")
+                AppLogger.e(AUTH_TAG, "[Stage 3 FAIL] Unexpected credential type=${cred.type}")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
                 return@launch
@@ -745,7 +745,7 @@ fun onGoogleSignInClicked(
                     exceptionClass = "InvalidIdToken",
                     traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "[Stage 4 FAIL] Google ID token invalid: ${tokenValidation.reason}")
+                AppLogger.e(AUTH_TAG, "[Stage 4 FAIL] Google ID token invalid: ${tokenValidation.reason}")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
                 return@launch
@@ -791,14 +791,14 @@ fun onGoogleSignInClicked(
                     exceptionClass = "EmptyFirebaseSession",
                     traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "[Stage 8 FAIL] Firebase user session was null/blank")
+                AppLogger.e(AUTH_TAG, "[Stage 8 FAIL] Firebase user session was null/blank")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
             }
         } catch (e: GetCredentialCancellationException) {
             val elapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
             val safeRaw = sanitizeDiagnosticText(e.message.orEmpty())
-            Log.w(
+            AppLogger.w(
                 AUTH_TAG,
                 "[Stage ${activeStage.stepNumber} CANCELLED] GetCredentialCancellationException after ${elapsedMs}ms (type=${e.type}, build=${runtimeInfo.buildType}, msg=$safeRaw)"
             )
@@ -835,7 +835,7 @@ fun onGoogleSignInClicked(
                 elapsedMs = elapsedMs,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] NoCredentialException: ${diag.technicalHint}")
+            AppLogger.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] NoCredentialException: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GetCredentialProviderConfigurationException) {
@@ -853,7 +853,7 @@ fun onGoogleSignInClicked(
                 elapsedMs = elapsedMs,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] Provider config error: ${diag.technicalHint}")
+            AppLogger.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] Provider config error: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GetCredentialUnsupportedException) {
@@ -871,7 +871,7 @@ fun onGoogleSignInClicked(
                 elapsedMs = elapsedMs,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] Credential Manager unsupported: ${diag.technicalHint}")
+            AppLogger.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] Credential Manager unsupported: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GetCredentialException) {
@@ -889,7 +889,7 @@ fun onGoogleSignInClicked(
                 elapsedMs = elapsedMs,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] GetCredentialException (type=${e.type}): ${diag.technicalHint}")
+            AppLogger.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] GetCredentialException (type=${e.type}): ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GoogleIdTokenParsingException) {
@@ -905,7 +905,7 @@ fun onGoogleSignInClicked(
                 runtimeSha1 = runtimeInfo.sha1ColonHex,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage 4 FAIL] GoogleIdTokenParsingException")
+            AppLogger.e(AUTH_TAG, "[Stage 4 FAIL] GoogleIdTokenParsingException")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: FirebaseAuthException) {
@@ -921,7 +921,7 @@ fun onGoogleSignInClicked(
                 runtimeSha1 = runtimeInfo.sha1ColonHex,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage 7 FAIL] FirebaseAuthException (code=${e.errorCode}): ${diag.technicalHint}")
+            AppLogger.e(AUTH_TAG, "[Stage 7 FAIL] FirebaseAuthException (code=${e.errorCode}): ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: FirebaseNetworkException) {
@@ -937,11 +937,11 @@ fun onGoogleSignInClicked(
                 runtimeSha1 = runtimeInfo.sha1ColonHex,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage 7 FAIL] FirebaseNetworkException")
+            AppLogger.e(AUTH_TAG, "[Stage 7 FAIL] FirebaseNetworkException")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: CancellationException) {
-            Log.w(AUTH_TAG, "[Stage ${activeStage.stepNumber} ABORTED] Coroutine cancelled mid-auth")
+            AppLogger.w(AUTH_TAG, "[Stage ${activeStage.stepNumber} ABORTED] Coroutine cancelled mid-auth")
             throw e
         } catch (e: Exception) {
             val diag = classifyAuthFailure(
@@ -958,7 +958,7 @@ fun onGoogleSignInClicked(
                 runtimeSha1 = runtimeInfo.sha1ColonHex,
                 traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] ${e.javaClass.simpleName}: ${diag.technicalHint}")
+            AppLogger.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] ${e.javaClass.simpleName}: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         }
@@ -981,15 +981,15 @@ fun signOutUser(
             try {
                 onBeforeFirebaseSignOut()
             } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Pre-sign-out hook warning: ${e.javaClass.simpleName}")
+                AppLogger.w(AUTH_TAG, "Pre-sign-out hook warning: ${e.javaClass.simpleName}")
             }
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.javaClass.simpleName}")
+                AppLogger.w(AUTH_TAG, "Failed to clear credential state: ${e.javaClass.simpleName}")
             } finally {
                 runCatching { Firebase.auth.signOut() }
-                Log.i(AUTH_TAG, "Signed out Firebase user cleanly; local study data preserved.")
+                AppLogger.i(AUTH_TAG, "Signed out Firebase user cleanly; local study data preserved.")
                 onSignOutComplete()
             }
         }

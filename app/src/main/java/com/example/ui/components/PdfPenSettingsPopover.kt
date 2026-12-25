@@ -39,6 +39,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -848,14 +850,21 @@ fun PdfPenSettingsPopover(
                                         maxLines = 1
                                     )
                                     if (customPenPresets.size > 1) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = if (isAr) "حذف القالب" else "Delete preset",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        Box(
                                             modifier = Modifier
-                                                .size(14.dp)
-                                                .clickable { onDeleteCustomPenPreset(preset.id) }
-                                        )
+                                                .minimumInteractiveComponentSize()
+                                                .clickable(role = Role.Button) {
+                                                    onDeleteCustomPenPreset(preset.id)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = if (isAr) "حذف القالب" else "Delete preset",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

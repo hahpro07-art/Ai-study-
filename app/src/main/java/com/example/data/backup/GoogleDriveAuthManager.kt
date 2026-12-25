@@ -3,7 +3,7 @@ package com.example.data.backup
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
-import android.util.Log
+import com.example.core.AppLogger
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
@@ -45,7 +45,7 @@ object GoogleDriveAuthManager {
     fun clearCachedToken() {
         cachedAccessToken = null
         tokenAcquiredAtMillis = 0L
-        Log.i(TAG, "Cleared in-memory Google Drive access token cache.")
+        AppLogger.i(TAG, "Cleared in-memory Google Drive access token cache.")
     }
 
     /**
@@ -64,7 +64,7 @@ object GoogleDriveAuthManager {
             if (result.hasResolution()) {
                 val sender = result.pendingIntent?.intentSender
                 if (sender != null) {
-                    Log.i(TAG, "Google Drive authorization requires user consent dialog.")
+                    AppLogger.i(TAG, "Google Drive authorization requires user consent dialog.")
                     return@withContext DriveAuthOutcome.NeedsUserConsent(sender)
                 }
             }
@@ -73,10 +73,10 @@ object GoogleDriveAuthManager {
             if (!token.isNullOrBlank()) {
                 cachedAccessToken = token
                 tokenAcquiredAtMillis = System.currentTimeMillis()
-                Log.i(TAG, "Google Drive drive.file scope authorized successfully.")
+                AppLogger.i(TAG, "Google Drive drive.file scope authorized successfully.")
                 DriveAuthOutcome.Authorized(token)
             } else {
-                Log.w(TAG, "Google Drive authorization returned empty access token.")
+                AppLogger.w(TAG, "Google Drive authorization returned empty access token.")
                 DriveAuthOutcome.Failed(
                     errorMessageAr = "لم يتم منح صلاحية Google Drive. يرجى المحاولة مرة أخرى.",
                     errorMessageEn = "Google Drive authorization did not return an access token. Please retry."
@@ -85,7 +85,7 @@ object GoogleDriveAuthManager {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Google Drive authorization error: ${e.javaClass.simpleName}")
+            AppLogger.e(TAG, "Google Drive authorization error: ${e.javaClass.simpleName}")
             val msg = e.localizedMessage.orEmpty().take(160)
             DriveAuthOutcome.Failed(
                 errorMessageAr = "تعذّر ربط Google Drive ($msg). تأكد من تفعيل Google Drive API ومطابقة بصمة SHA-1.",
@@ -111,7 +111,7 @@ object GoogleDriveAuthManager {
             if (!token.isNullOrBlank()) {
                 cachedAccessToken = token
                 tokenAcquiredAtMillis = System.currentTimeMillis()
-                Log.i(TAG, "Google Drive interactive consent granted.")
+                AppLogger.i(TAG, "Google Drive interactive consent granted.")
                 DriveAuthOutcome.Authorized(token)
             } else {
                 DriveAuthOutcome.Failed(
@@ -120,7 +120,7 @@ object GoogleDriveAuthManager {
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed parsing Google Drive consent intent: ${e.javaClass.simpleName}")
+            AppLogger.e(TAG, "Failed parsing Google Drive consent intent: ${e.javaClass.simpleName}")
             DriveAuthOutcome.Failed(
                 errorMessageAr = "تعذّر إكمال ربط Google Drive: ${e.localizedMessage ?: "خطأ غير معروف"}",
                 errorMessageEn = "Could not complete Google Drive authorization: ${e.localizedMessage ?: "Unknown error"}"
@@ -148,7 +148,7 @@ object GoogleDriveAuthManager {
                 .await()
             if (result.hasResolution()) {
                 cachedAccessToken = null
-                Log.w(TAG, "Silent Drive token refresh requires interactive user re-consent.")
+                AppLogger.w(TAG, "Silent Drive token refresh requires interactive user re-consent.")
                 return@withContext null
             }
             val token = result.accessToken?.takeIf { it.isNotBlank() }
@@ -160,7 +160,7 @@ object GoogleDriveAuthManager {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Silent Drive token acquisition failed: ${e.javaClass.simpleName}")
+            AppLogger.w(TAG, "Silent Drive token acquisition failed: ${e.javaClass.simpleName}")
             null
         }
     }

@@ -1,7 +1,7 @@
 package com.example.data.ai
 
 import android.graphics.Bitmap
-import android.util.Log
+import com.example.core.AppLogger
 import com.example.core.AiFallbackPolicy
 import com.example.core.AppLanguage
 import com.example.core.StudyErrorFormatter
@@ -285,7 +285,7 @@ class StudyAiService(
         val cached = meta?.cachedContentTokenCount ?: 0
         val total = meta?.totalTokenCount ?: (prompt + output + thoughts)
         if (thoughts > 0 || status != "SUCCESS") {
-            Log.d(AI_TAG, "$taskLabel ($modelId) [$status/$thinkingConfigLabel]: in=$prompt, out=$output, thoughts=$thoughts, cached=$cached, total=$total (${durationMs}ms)")
+            AppLogger.d(AI_TAG, "$taskLabel ($modelId) [$status/$thinkingConfigLabel]: in=$prompt, out=$output, thoughts=$thoughts, cached=$cached, total=$total (${durationMs}ms)")
         }
         emitUsageValues(
             modelId = modelId,
@@ -959,7 +959,7 @@ class StudyAiService(
                     payloadHash = payloadHash,
                     auditContext = auditContext
                 )
-                Log.w(AI_TAG, "$taskLabel timed out via custom API key; checking compact fallback", e)
+                AppLogger.w(AI_TAG, "$taskLabel timed out via custom API key; checking compact fallback", e)
             } catch (e: GeminiApiHttpException) {
                 val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
                     e.message.contains("API key not valid", ignoreCase = true) ||
@@ -970,7 +970,7 @@ class StudyAiService(
                 customKeyError = e
                 retried = true
                 retryReason = "HTTP ${e.statusCode}"
-                Log.w(AI_TAG, "$taskLabel custom key exhausted REST candidates (${e.message})")
+                AppLogger.w(AI_TAG, "$taskLabel custom key exhausted REST candidates (${e.message})")
             } catch (e: java.io.IOException) {
                 if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
                     throw e
@@ -1133,7 +1133,7 @@ class StudyAiService(
             } catch (e: MaxTokensTruncatedException) {
                 throw e
             } catch (e: TimeoutCancellationException) {
-                Log.w(AI_TAG, "$taskLabel timed out on $modelId; cascading", e)
+                AppLogger.w(AI_TAG, "$taskLabel timed out on $modelId; cascading", e)
                 emitUsage(
                     modelId = modelId,
                     taskLabel = taskLabel,
@@ -1158,7 +1158,7 @@ class StudyAiService(
             } catch (e: com.google.firebase.ai.type.ResponseStoppedException) {
                 val stoppedReason = e.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 val partialText = runCatching { e.response.text?.trim().orEmpty() }.getOrDefault("")
-                Log.w(AI_TAG, "$taskLabel stopped early on $modelId ($stoppedReason, ${partialText.length} chars)", e)
+                AppLogger.w(AI_TAG, "$taskLabel stopped early on $modelId ($stoppedReason, ${partialText.length} chars)", e)
                 emitUsage(
                     modelId = modelId,
                     taskLabel = taskLabel,
@@ -1217,7 +1217,7 @@ class StudyAiService(
                     break
                 }
             } catch (e: Exception) {
-                Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); checking quota/cascade", e)
+                AppLogger.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); checking quota/cascade", e)
                 emitUsage(
                     modelId = modelId,
                     taskLabel = taskLabel,
@@ -1847,7 +1847,7 @@ class StudyAiService(
                     }
                     state.captureBestPartial(attemptBuffer, attemptMeta, modelId, truncReason)
                     state.accumulated.clear()
-                    Log.w(AI_TAG, "Streaming ${ctx.taskLabel} ended incomplete early ($truncReason, ${attemptBuffer.length} chars) on $modelId; cascading")
+                    AppLogger.w(AI_TAG, "Streaming ${ctx.taskLabel} ended incomplete early ($truncReason, ${attemptBuffer.length} chars) on $modelId; cascading")
                 }
             } catch (e: com.google.firebase.ai.type.ResponseStoppedException) {
                 state.lastError = e
@@ -1880,7 +1880,7 @@ class StudyAiService(
                     state.midStreamInterrupted = true
                     break
                 }
-                Log.w(AI_TAG, "Streaming ${ctx.taskLabel} stopped ($attemptFinishReason, ${attemptBuffer.length} chars) on $modelId; cascading", e)
+                AppLogger.w(AI_TAG, "Streaming ${ctx.taskLabel} stopped ($attemptFinishReason, ${attemptBuffer.length} chars) on $modelId; cascading", e)
             } catch (e: TimeoutCancellationException) {
                 state.lastError = e
                 state.addMeta(attemptMeta)
@@ -1895,7 +1895,7 @@ class StudyAiService(
                     state.midStreamInterrupted = true
                     break
                 }
-                Log.w(AI_TAG, "Streaming ${ctx.taskLabel} stalled early on $modelId (${attemptBuffer.length} chars); cascading", e)
+                AppLogger.w(AI_TAG, "Streaming ${ctx.taskLabel} stalled early on $modelId (${attemptBuffer.length} chars); cascading", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1911,7 +1911,7 @@ class StudyAiService(
                     ctx.retryReason = "StreamInterrupted"
                     break
                 }
-                Log.w(AI_TAG, "Streaming ${ctx.taskLabel} failed on $modelId (${e.message}); cascading", e)
+                AppLogger.w(AI_TAG, "Streaming ${ctx.taskLabel} failed on $modelId (${e.message}); cascading", e)
                 val errCat = AiRequestRetryPolicy.classifyError(e)
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
                     com.example.core.markAppCheckFallbackRejected()
@@ -2461,23 +2461,23 @@ class StudyAiService(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 firstError = e
-                Log.w(AI_TAG, "Custom API Vision OCR timed out for $fileName p.$pageNumber; checking compact image retry", e)
+                AppLogger.w(AI_TAG, "Custom API Vision OCR timed out for $fileName p.$pageNumber; checking compact image retry", e)
             } catch (e: GeminiApiHttpException) {
                 val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
                     e.message.contains("API key not valid", ignoreCase = true) ||
                     e.message.contains("API_KEY_INVALID", ignoreCase = true)
                 if (isBadKey) {
-                    Log.e(AI_TAG, "Custom API Vision OCR auth error (${e.statusCode}) for $fileName p.$pageNumber", e)
+                    AppLogger.e(AI_TAG, "Custom API Vision OCR auth error (${e.statusCode}) for $fileName p.$pageNumber", e)
                     throw e
                 }
                 firstError = e
-                Log.w(AI_TAG, "Custom API Vision OCR HTTP ${e.statusCode} for $fileName p.$pageNumber; checking compact image retry", e)
+                AppLogger.w(AI_TAG, "Custom API Vision OCR HTTP ${e.statusCode} for $fileName p.$pageNumber; checking compact image retry", e)
             } catch (e: Exception) {
                 if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
                     throw e
                 }
                 firstError = e
-                Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; checking compact image retry", e)
+                AppLogger.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; checking compact image retry", e)
             }
             customKeyPrimaryError = firstError
 
@@ -2548,7 +2548,7 @@ class StudyAiService(
                     null
                 } catch (e: Exception) {
                     customKeyPrimaryError = e
-                    Log.w(AI_TAG, "Custom API Vision OCR compact/PNG retry failed for $fileName p.$pageNumber", e)
+                    AppLogger.w(AI_TAG, "Custom API Vision OCR compact/PNG retry failed for $fileName p.$pageNumber", e)
                     null
                 }
             } else null
@@ -2677,7 +2677,7 @@ class StudyAiService(
                     ) {
                         GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(ocrModelId)
                         retriedWithoutThinking = true
-                        Log.w(AI_TAG, "Firebase SDK Vision OCR HTTP 400 with thinkingBudget on $ocrModelId; retrying immediately without thinkingConfig")
+                        AppLogger.w(AI_TAG, "Firebase SDK Vision OCR HTTP 400 with thinkingBudget on $ocrModelId; retrying immediately without thinkingConfig")
                         continue
                     }
                     // When the user configured a custom API key, keep the real custom-API error instead of
@@ -2687,7 +2687,7 @@ class StudyAiService(
                     } else {
                         e
                     }
-                    Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
+                    AppLogger.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
                     emitUsage(
                         modelId = ocrModelId,
                         taskLabel = ocrTaskLabel,

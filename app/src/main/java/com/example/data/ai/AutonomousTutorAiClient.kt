@@ -2,7 +2,7 @@ package com.example.data.ai
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.Log
+import com.example.core.AppLogger
 import com.example.core.AiFallbackPolicy
 import com.example.core.AppLanguage
 import com.example.core.StudyErrorFormatter
@@ -343,7 +343,7 @@ class AutonomousTutorAiClient(
                 cat == AiErrorCategory.INVALID_REQUEST ||
                 !isOnlineProvider()
             ) throw e
-            Log.w(AUTO_AI_TAG, "Full syllabus call failed ($cat: ${e.message}); retrying compact digest across remaining Gemini cascade...")
+            AppLogger.w(AUTO_AI_TAG, "Full syllabus call failed ($cat: ${e.message}); retrying compact digest across remaining Gemini cascade...")
             callJsonTextModel(
                 requestSignature = "${sig}:compact",
                 prompt = buildSyllabusPrompt(maxBudget = 5_000),
@@ -1062,7 +1062,7 @@ class AutonomousTutorAiClient(
                 }
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
-                Log.e(AUTO_AI_TAG, "$transportLabel TTS timed out after 22s", e)
+                AppLogger.e(AUTO_AI_TAG, "$transportLabel TTS timed out after 22s", e)
                 GeminiDirectRestClient.RestBinaryOutcome.Failure(
                     reason = "$transportLabel TTS timed out after 22s",
                     httpStatusCode = 408,
@@ -1073,7 +1073,7 @@ class AutonomousTutorAiClient(
             when (restOutcome) {
                 is GeminiDirectRestClient.RestBinaryOutcome.Success -> {
                     val mime = restOutcome.result.mimeType.ifBlank { "audio/wav" }
-                    Log.i(
+                    AppLogger.i(
                         AUTO_AI_TAG,
                         "$transportLabel TTS succeeded (model=${restOutcome.result.modelUsed}, mime=$mime, bytes=${restOutcome.result.bytes.size})"
                     )
@@ -1087,7 +1087,7 @@ class AutonomousTutorAiClient(
                     )
                 }
                 is GeminiDirectRestClient.RestBinaryOutcome.Failure -> {
-                    Log.e(
+                    AppLogger.e(
                         AUTO_AI_TAG,
                         "$transportLabel TTS failed (model=${restOutcome.modelAttempted}, http=${restOutcome.httpStatusCode}): ${restOutcome.reason}"
                     )
@@ -1139,7 +1139,7 @@ class AutonomousTutorAiClient(
 
                 if (inlineAudio != null && inlineAudio.inlineData.isNotEmpty()) {
                     val mime = inlineAudio.mimeType.ifBlank { "audio/wav" }
-                    Log.i(
+                    AppLogger.i(
                         AUTO_AI_TAG,
                         "Firebase AI Logic TTS succeeded (model=$modelId, lang=$bcp47Lang, mime=$mime, bytes=${inlineAudio.inlineData.size})"
                     )
@@ -1153,7 +1153,7 @@ class AutonomousTutorAiClient(
                     )
                 } else {
                     val emptyReason = "Firebase AI Logic ($modelId) returned no inline audio data (parts=${parts.size})"
-                    Log.e(AUTO_AI_TAG, emptyReason)
+                    AppLogger.e(AUTO_AI_TAG, emptyReason)
                     lastFailure = CloudTtsResult.Failure(
                         reason = emptyReason,
                         httpStatusCode = 200,
@@ -1164,7 +1164,7 @@ class AutonomousTutorAiClient(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 val timeoutMsg = "Firebase AI Logic ($modelId) TTS timed out after 22s"
-                Log.e(AUTO_AI_TAG, timeoutMsg, e)
+                AppLogger.e(AUTO_AI_TAG, timeoutMsg, e)
                 lastFailure = CloudTtsResult.Failure(
                     reason = timeoutMsg,
                     httpStatusCode = 408,
@@ -1174,7 +1174,7 @@ class AutonomousTutorAiClient(
             } catch (e: Exception) {
                 val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "unknown Firebase AI error"}"
                 val extractedCode = extractHttpCodeFromError(msg)
-                Log.e(AUTO_AI_TAG, "Firebase AI Logic TTS failed on $modelId (http=$extractedCode): $msg", e)
+                AppLogger.e(AUTO_AI_TAG, "Firebase AI Logic TTS failed on $modelId (http=$extractedCode): $msg", e)
                 if (StudyErrorFormatter.isAppCheckError(e) && customKeyFailure != null) {
                     // Never mask a real custom API key error with a Huawei/non-GMS Firebase App Check failure
                     return@withContext customKeyFailure
@@ -1219,7 +1219,7 @@ class AutonomousTutorAiClient(
     ): String {
         val existing = inFlightTextRequests[requestSignature]
         if (existing != null) {
-            Log.i(AUTO_AI_TAG, "Coalescing duplicate in-flight AI request: $requestSignature")
+            AppLogger.i(AUTO_AI_TAG, "Coalescing duplicate in-flight AI request: $requestSignature")
             return existing.await()
         }
 
@@ -1308,7 +1308,7 @@ class AutonomousTutorAiClient(
                         val formatErr = IllegalStateException("Invalid JSON returned by custom REST endpoint")
                         customKeyError = formatErr
                         if (formatAttempt == 0 && remainingTutorBudgetMs() >= 15_000L) {
-                            Log.w(AUTO_AI_TAG, "$taskLabel returned non-JSON from ${res.modelUsed}; retrying once on next candidate")
+                            AppLogger.w(AUTO_AI_TAG, "$taskLabel returned non-JSON from ${res.modelUsed}; retrying once on next candidate")
                             continue
                         }
                         throw formatErr
@@ -1333,18 +1333,18 @@ class AutonomousTutorAiClient(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key", e)
+                AppLogger.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key", e)
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 413) throw e
                 customKeyError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key", e)
+                AppLogger.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key", e)
             } catch (e: Exception) {
                 val cat = AiRequestRetryPolicy.classifyError(e)
                 if (cat == AiErrorCategory.NETWORK_ERROR || cat == AiErrorCategory.INVALID_REQUEST || !isOnlineProvider()) {
                     throw e
                 }
                 customKeyError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message})", e)
+                AppLogger.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message})", e)
             }
             if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
                 throw customKeyError ?: IllegalStateException("$taskLabel failed across all Gemini REST models.")
@@ -1408,11 +1408,11 @@ class AutonomousTutorAiClient(
                 lastError = e
                 retried = true
                 retryReason = "Timeout"
-                Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; falling back to next Gemini version...")
+                AppLogger.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; falling back to next Gemini version...")
             } catch (e: Exception) {
                 lastError = e
                 val cat = AiRequestRetryPolicy.classifyError(e)
-                Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next Gemini version...")
+                AppLogger.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next Gemini version...")
                 if (cat == AiErrorCategory.AUTHENTICATION_ERROR ||
                     cat == AiErrorCategory.APP_CHECK_ERROR ||
                     cat == AiErrorCategory.INVALID_REQUEST ||

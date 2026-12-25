@@ -321,7 +321,12 @@ fun WebGL3DViewport(
                         detail: android.webkit.RenderProcessGoneDetail?
                     ): Boolean {
                         com.example.core.AppLogger.w("WebGL3DViewport", "3D WebView renderer exited; falling back gracefully")
+                        engineReady = false
                         webViewRef = null
+                        if (view != null) {
+                            runCatching { view.removeJavascriptInterface("Scholar3DBridge") }
+                            runCatching { view.destroy() }
+                        }
                         post { latestUnavailable() }
                         return true
                     }

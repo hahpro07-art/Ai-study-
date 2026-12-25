@@ -30,11 +30,11 @@ service cloud.firestore {
     }
 
     function isBoundedStringList(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[arr.size() - 1] is string));
     }
 
     function isBoundedIntList(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is int);
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is int && arr[arr.size() - 1] is int));
     }
 
     // --- ENTITY VALIDATION HELPERS ---

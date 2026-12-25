@@ -15,7 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.util.Log
+import com.example.core.AppLogger
 import com.example.core.AppLanguage
 import com.example.data.ai.SpokenBoardSegment
 import com.example.domain.language.LanguageQualityControlEngine
@@ -45,18 +45,18 @@ import kotlin.math.abs
 private const val HYBRID_AUDIO_TAG = "HybridProfAudio"
 
 private fun safeLogI(msg: String) {
-    runCatching { Log.i(HYBRID_AUDIO_TAG, msg) }
+    runCatching { AppLogger.i(HYBRID_AUDIO_TAG, msg) }
 }
 
 private fun safeLogW(msg: String, tr: Throwable? = null) {
     runCatching {
-        if (tr != null) Log.w(HYBRID_AUDIO_TAG, msg, tr) else Log.w(HYBRID_AUDIO_TAG, msg)
+        if (tr != null) AppLogger.w(HYBRID_AUDIO_TAG, msg, tr) else AppLogger.w(HYBRID_AUDIO_TAG, msg)
     }
 }
 
 private fun safeLogE(msg: String, tr: Throwable? = null) {
     runCatching {
-        if (tr != null) Log.e(HYBRID_AUDIO_TAG, msg, tr) else Log.e(HYBRID_AUDIO_TAG, msg)
+        if (tr != null) AppLogger.e(HYBRID_AUDIO_TAG, msg, tr) else AppLogger.e(HYBRID_AUDIO_TAG, msg)
     }
 }
 
@@ -1113,7 +1113,7 @@ private class AndroidProfessorAudioDriver(
         )
         if (minBuf <= 0) {
             val msg = "AudioTrack.getMinBufferSize failed (code=$minBuf, rate=$sampleRate)"
-            Log.e(HYBRID_AUDIO_TAG, msg)
+            AppLogger.e(HYBRID_AUDIO_TAG, msg)
             return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
         }
 
@@ -1133,13 +1133,13 @@ private class AndroidProfessorAudioDriver(
                 .build()
         } catch (e: Exception) {
             val msg = "AudioTrack build failed: ${e.localizedMessage}"
-            Log.e(HYBRID_AUDIO_TAG, msg, e)
+            AppLogger.e(HYBRID_AUDIO_TAG, msg, e)
             return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
         }
 
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             val msg = "AudioTrack failed to initialize (state=${track.state}, rate=$sampleRate, bytes=${payload.bytes.size})"
-            Log.e(HYBRID_AUDIO_TAG, msg)
+            AppLogger.e(HYBRID_AUDIO_TAG, msg)
             runCatching { track.release() }
             return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
         }
@@ -1156,7 +1156,7 @@ private class AndroidProfessorAudioDriver(
                 )
                 if (written < 0) {
                     val msg = "AudioTrack.write failed with code $written after $totalWritten/${payload.bytes.size} bytes"
-                    Log.e(HYBRID_AUDIO_TAG, msg)
+                    AppLogger.e(HYBRID_AUDIO_TAG, msg)
                     return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
                 }
                 if (written == 0) break
@@ -1164,7 +1164,7 @@ private class AndroidProfessorAudioDriver(
             }
             if (totalWritten <= 0) {
                 val msg = "AudioTrack.write wrote 0 bytes (expected=${payload.bytes.size})"
-                Log.e(HYBRID_AUDIO_TAG, msg)
+                AppLogger.e(HYBRID_AUDIO_TAG, msg)
                 return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
             }
 
@@ -1172,14 +1172,14 @@ private class AndroidProfessorAudioDriver(
                 runCatching {
                     track.playbackParams = PlaybackParams().setSpeed(speechRate)
                 }.onFailure { err ->
-                    Log.w(HYBRID_AUDIO_TAG, "AudioTrack setSpeed($speechRate) ignored: ${err.message}")
+                    AppLogger.w(HYBRID_AUDIO_TAG, "AudioTrack setSpeed($speechRate) ignored: ${err.message}")
                 }
             }
 
             track.play()
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 val msg = "AudioTrack.play() did not enter PLAYSTATE_PLAYING (playState=${track.playState})"
-                Log.e(HYBRID_AUDIO_TAG, msg)
+                AppLogger.e(HYBRID_AUDIO_TAG, msg)
                 return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
             }
 
@@ -1193,7 +1193,7 @@ private class AndroidProfessorAudioDriver(
                 bucketDurationMs = 50
             )
             val initStatus = "AudioTrack (raw PCM ${sampleRate}Hz) initialized, wrote $totalWritten/${payload.bytes.size}B, playing"
-            Log.i(HYBRID_AUDIO_TAG, initStatus)
+            AppLogger.i(HYBRID_AUDIO_TAG, initStatus)
             onPlaybackStarted(initStatus)
 
             // Wait until playback head genuinely reaches the end of the written frames (with safety timeout)
@@ -1216,7 +1216,7 @@ private class AndroidProfessorAudioDriver(
             throw e
         } catch (e: Exception) {
             val msg = "AudioTrack playback error: ${e.localizedMessage}"
-            Log.e(HYBRID_AUDIO_TAG, msg, e)
+            AppLogger.e(HYBRID_AUDIO_TAG, msg, e)
             return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
         } finally {
             runCatching {

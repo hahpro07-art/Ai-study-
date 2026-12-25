@@ -3,9 +3,9 @@ package com.example.ui.viewmodel
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppLogger
 import com.example.core.AppLanguage
 import com.example.core.AppPreferences
 import com.example.core.FileNameUtils
@@ -1966,7 +1966,7 @@ class StudyAppViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(VM_TAG, "Global unified search failed", e)
+                AppLogger.w(VM_TAG, "Global unified search failed", e)
                 _globalSearchResults.value = null
             } finally {
                 _isGlobalSearching.value = false
@@ -2100,18 +2100,10 @@ class StudyAppViewModel(
         val baseDir = examSessionsDir() ?: return
         val filterSubject = targetSubjectId?.takeIf { it.isNotBlank() }
         viewModelScope.launch(Dispatchers.IO) {
-            val dir = java.io.File(baseDir, "interactive_exams")
-            val loadedAll = if (dir.exists()) {
-                dir.listFiles { f -> f.extension == "json" }
-                    .orEmpty()
-                    .mapNotNull { BatchedInteractiveExamEngine.loadSessionFromFile(it) }
-                    .sortedByDescending { it.updatedAtMillis }
-            } else emptyList()
-            val isolated = if (filterSubject != null) {
-                BatchedInteractiveExamEngine.filterSessionsForSubject(loadedAll, filterSubject).take(24)
-            } else {
-                emptyList()
-            }
+            val isolated = com.example.domain.exam.BatchedExamStore.loadSessionsForSubject(
+                baseDir = baseDir,
+                subjectId = filterSubject
+            )
             _workspace.update { prev ->
                 val currentSubject = prev.activeSubjectId
                 val shouldApply = filterSubject == null || currentSubject == null || currentSubject == filterSubject
@@ -2133,7 +2125,8 @@ class StudyAppViewModel(
     private fun persistBatchedExamAsync(session: InteractiveExamSession) {
         val baseDir = examSessionsDir() ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session) }
+            runCatching { com.example.domain.exam.BatchedExamStore.saveSession(baseDir, session) }
+                .onFailure { err -> AppLogger.w(VM_TAG, "Failed persisting batched exam session", err) }
         }
     }
 
@@ -2153,7 +2146,7 @@ class StudyAppViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val match = _workspace.value.savedBatchedExams.firstOrNull { it.blueprint.examId == examId }
             if (match != null && activeSubject != null && match.blueprint.subjectId != activeSubject) return@launch
-            BatchedInteractiveExamEngine.deleteSessionFromFile(baseDir, examId)
+            com.example.domain.exam.BatchedExamStore.deleteSession(baseDir, examId)
             _workspace.update { prev ->
                 prev.copy(
                     savedBatchedExams = prev.savedBatchedExams.filterNot { it.blueprint.examId == examId },
@@ -2537,7 +2530,7 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(isGeneratingExamBatch = false) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Batched exam generation failed", e)
+                AppLogger.e(VM_TAG, "Batched exam generation failed", e)
                 _workspace.update {
                     it.copy(
                         isGeneratingExamBatch = false,
@@ -3621,7 +3614,7 @@ class StudyAppViewModel(
                     it.copy(isRunningPageOcr = false, currentPageEntity = updatedPage)
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(VM_TAG, "Single page OCR timed out", e)
+                AppLogger.e(VM_TAG, "Single page OCR timed out", e)
                 _workspace.update {
                     it.copy(
                         isRunningPageOcr = false,
@@ -3634,7 +3627,7 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(isRunningPageOcr = false) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Single page OCR failed", e)
+                AppLogger.e(VM_TAG, "Single page OCR failed", e)
                 _workspace.update {
                     it.copy(
                         isRunningPageOcr = false,
@@ -3839,7 +3832,7 @@ class StudyAppViewModel(
                 }
                 _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
             } catch (e: TimeoutCancellationException) {
-                Log.e(VM_TAG, "Knowledge Base timed out", e)
+                AppLogger.e(VM_TAG, "Knowledge Base timed out", e)
                 _workspace.update {
                     it.copy(
                         isBuildingKnowledgeBase = false,
@@ -3852,7 +3845,7 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Knowledge Base generation failed", e)
+                AppLogger.e(VM_TAG, "Knowledge Base generation failed", e)
                 _workspace.update {
                     it.copy(
                         isBuildingKnowledgeBase = false,
@@ -4669,7 +4662,7 @@ class StudyAppViewModel(
                     clearError = true
                 )
             } catch (e: IncompleteStreamException) {
-                Log.w(VM_TAG, "Study stream interrupted before completion (${e.reason})", e)
+                AppLogger.w(VM_TAG, "Study stream interrupted before completion (${e.reason})", e)
                 updateModeGenerationState(
                     subjectId = subjectId,
                     mode = mode,
@@ -4682,7 +4675,7 @@ class StudyAppViewModel(
                         "Response was interrupted before completing (${e.reason}). Partial output was kept on screen without saving — tap Retry to generate a complete response."
                 )
             } catch (e: TimeoutCancellationException) {
-                Log.e(VM_TAG, "Study generation timed out", e)
+                AppLogger.e(VM_TAG, "Study generation timed out", e)
                 updateModeGenerationState(
                     subjectId = subjectId,
                     mode = mode,
@@ -4695,7 +4688,7 @@ class StudyAppViewModel(
                 updateModeGenerationState(subjectId = subjectId, mode = mode, isGenerating = false)
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Study generation failed", e)
+                AppLogger.e(VM_TAG, "Study generation failed", e)
                 updateModeGenerationState(
                     subjectId = subjectId,
                     mode = mode,
@@ -4802,7 +4795,7 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(isProfessorEvaluating = false) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Whiteboard professor evaluation failed", e)
+                AppLogger.e(VM_TAG, "Whiteboard professor evaluation failed", e)
                 _workspace.update {
                     it.copy(
                         isProfessorEvaluating = false,
@@ -5072,7 +5065,7 @@ class StudyAppViewModel(
                 _examLabState.update { it.copy(isGenerating = false) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Timed exam generation failed", e)
+                AppLogger.e(VM_TAG, "Timed exam generation failed", e)
                 _examLabState.update {
                     it.copy(
                         isGenerating = false,
@@ -5268,7 +5261,7 @@ class StudyAppViewModel(
                 _solverState.update { it.copy(isSolving = false) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Homework solver failed", e)
+                AppLogger.e(VM_TAG, "Homework solver failed", e)
                 _solverState.update {
                     it.copy(
                         isSolving = false,
@@ -5375,50 +5368,8 @@ class StudyAppViewModel(
         questions: List<QuizQuestion>,
         selectedAnswers: Map<Int, String>
     ): Pair<Int, Map<String, Pair<Int, Int>>> {
-        var correct = 0
-        val topicStats = LinkedHashMap<String, Pair<Int, Int>>()
-
-        for (q in questions) {
-            val userAns = selectedAnswers[q.id].orEmpty().trim()
-            val expected = q.correctAnswer.trim()
-            val isRight = when (q.type) {
-                QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE ->
-                    userAns.equals(expected, ignoreCase = true)
-                QuizQuestionType.FILL_BLANK -> {
-                    val normUser = RagRetriever.normalizeForSearch(userAns)
-                    val normExp = RagRetriever.normalizeForSearch(expected)
-                    normUser.isNotBlank() && (normUser == normExp || normUser.contains(normExp) || normExp.contains(normUser))
-                }
-                QuizQuestionType.SHORT_ANSWER -> {
-                    val normUser = RagRetriever.normalizeForSearch(userAns)
-                    val normExp = RagRetriever.normalizeForSearch(expected)
-                    if (normUser.isBlank()) false
-                    else {
-                        val expTokens = normExp.split(" ").filter { it.length >= 3 }.distinct()
-                        if (expTokens.isEmpty()) normUser.contains(normExp)
-                        else expTokens.count { normUser.contains(it) } >= (expTokens.size * 0.4).toInt().coerceAtLeast(1)
-                    }
-                }
-                QuizQuestionType.MATCHING -> {
-                    if (q.matchingPairs.isEmpty()) false
-                    else {
-                        val chosenMap = userAns.split(";;").mapNotNull { entry ->
-                            val parts = entry.split("=>")
-                            if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
-                        }.toMap()
-                        val matchedCount = q.matchingPairs.count { (l, r) ->
-                            chosenMap[l]?.equals(r, ignoreCase = true) == true
-                        }
-                        matchedCount >= q.matchingPairs.size
-                    }
-                }
-            }
-            if (isRight) correct++
-            val tag = q.topicTag.ifBlank { "General" }
-            val prev = topicStats[tag] ?: (0 to 0)
-            topicStats[tag] = (prev.first + if (isRight) 1 else 0) to (prev.second + 1)
-        }
-        return correct to topicStats
+        val result = com.example.domain.study.StudyQuizGrader.grade(questions, selectedAnswers)
+        return result.correctCount to result.topicAccuracyMap
     }
 
     // --- AI TUTOR & CONVERSATION HISTORY ---
@@ -5972,7 +5923,7 @@ class StudyAppViewModel(
                     )
                 }
             } catch (e: IncompleteStreamException) {
-                Log.w(VM_TAG, "AI Tutor stream interrupted before completion (${e.reason})", e)
+                AppLogger.w(VM_TAG, "AI Tutor stream interrupted before completion (${e.reason})", e)
                 _workspace.update {
                     it.copy(
                         isTutorResponding = false,
@@ -5983,7 +5934,7 @@ class StudyAppViewModel(
                     )
                 }
             } catch (e: com.example.data.ai.AiStreamingInterruptedException) {
-                Log.w(VM_TAG, "AI Tutor transport stream interrupted (${e.reason})", e)
+                AppLogger.w(VM_TAG, "AI Tutor transport stream interrupted (${e.reason})", e)
                 _workspace.update {
                     it.copy(
                         isTutorResponding = false,
@@ -5994,7 +5945,7 @@ class StudyAppViewModel(
                     )
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(VM_TAG, "AI Tutor timed out", e)
+                AppLogger.e(VM_TAG, "AI Tutor timed out", e)
                 _workspace.update {
                     it.copy(
                         isTutorResponding = false,
@@ -6008,7 +5959,7 @@ class StudyAppViewModel(
                 _workspace.update { it.copy(isTutorResponding = false, streamingTutorReply = null) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "AI Tutor failed", e)
+                AppLogger.e(VM_TAG, "AI Tutor failed", e)
                 _workspace.update {
                     it.copy(
                         isTutorResponding = false,
@@ -6300,7 +6251,7 @@ class StudyAppViewModel(
         this.map<T, DataUiState<T>> { DataUiState.Success(it) }
             .catch { error ->
                 val root = unwrapOrRethrow(error)
-                Log.w(VM_TAG, fallbackMsg, root)
+                AppLogger.w(VM_TAG, fallbackMsg, root)
                 emit(DataUiState.Error(root.message ?: fallbackMsg))
             }
             .stateIn(
@@ -6403,7 +6354,7 @@ class StudyAppViewModel(
             val report = ingestionEngine.computeExtractionReport(subjectId)
             cloudRepo.saveExtractionReport(report)
         }.onFailure { err ->
-            Log.w(VM_TAG, "Failed computing extraction report", err)
+            AppLogger.w(VM_TAG, "Failed computing extraction report", err)
         }
     }
 
@@ -6843,7 +6794,7 @@ class StudyAppViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Material processing pipeline failed at stage $activeStage", e)
+                AppLogger.e(VM_TAG, "Material processing pipeline failed at stage $activeStage", e)
                 val formattedErr = formatDetailedError(
                     e,
                     fallbackAr = if (activeStage == MaterialPipelineStage.LESSON_GENERATION) {
@@ -7234,7 +7185,7 @@ class StudyAppViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Autonomous tutor turn failed", e)
+                AppLogger.e(VM_TAG, "Autonomous tutor turn failed", e)
                 val errText = formatDetailedError(
                     e,
                     fallbackAr = "تعذّر توليد خطوة الشرح من المدرّس الذكي.",
@@ -7514,7 +7465,7 @@ class StudyAppViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                Log.w(VM_TAG, "Scientific image generation failed for $elementId", e)
+                AppLogger.w(VM_TAG, "Scientific image generation failed for $elementId", e)
                 _autonomousTutorState.update { st ->
                     st.copy(
                         generatingImageElementIds = st.generatingImageElementIds - elementId,
@@ -9143,7 +9094,7 @@ class StudyAppViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Document Knowledge Map indexing failed", e)
+                AppLogger.e(VM_TAG, "Document Knowledge Map indexing failed", e)
                 _docIntelControl.update {
                     it.copy(
                         isIndexing = false,
@@ -9354,7 +9305,7 @@ class StudyAppViewModel(
                 _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Deep Topic Teaching failed", e)
+                AppLogger.e(VM_TAG, "Deep Topic Teaching failed", e)
                 _docIntelControl.update {
                     it.copy(
                         isTeachingTopic = false,
@@ -9547,7 +9498,7 @@ class StudyAppViewModel(
                 _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
                 throw ce
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Batch Deep Topic Teaching failed", e)
+                AppLogger.e(VM_TAG, "Batch Deep Topic Teaching failed", e)
                 _docIntelControl.update {
                     it.copy(
                         isTeachingTopic = false,
@@ -9673,7 +9624,7 @@ class StudyAppViewModel(
                 _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
                 throw e
             } catch (e: Exception) {
-                Log.e(VM_TAG, "Complete Page Explanation failed", e)
+                AppLogger.e(VM_TAG, "Complete Page Explanation failed", e)
                 _docIntelControl.update {
                     it.copy(
                         isTeachingTopic = false,
@@ -10224,7 +10175,11 @@ class StudyAppViewModel(
         documentPreparationScheduler.cancelAll()
         // Flush any dirty reading positions & release open native PdfRenderer sessions cleanly
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { readingPositionRepository.flushAllPending() }
+            try {
+                runCatching { readingPositionRepository.flushAllPending() }
+            } finally {
+                readingPositionRepository.close()
+            }
             runCatching { pageRenderer.closeAllSessions() }
             runCatching { pageRenderer.renderCache.clear() }
             runCatching { com.example.domain.office.OfficeDocumentCache.clear() }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -140,6 +141,16 @@ class ReadingPositionRepository(
                 localDao.deletePdfReadingPosition(documentId)
             }
         }
+    }
+
+    /**
+     * Cancels all pending debounce jobs and closes the internal coroutine scope.
+     * Call [flushAllPending] prior to [close] when shutting down a ViewModel session.
+     */
+    fun close() {
+        debounceJobs.values.forEach { it.cancel() }
+        debounceJobs.clear()
+        scope.cancel()
     }
 
     private fun normalize(

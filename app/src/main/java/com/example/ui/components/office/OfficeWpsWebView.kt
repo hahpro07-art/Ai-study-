@@ -66,15 +66,16 @@ internal fun OfficeWpsWebView(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedKey by remember { mutableStateOf<String?>(null) }
 
-    val jsBridge = remember {
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val jsBridge = remember(mainHandler) {
         OfficeWpsJsBridge(
             onCellSelectedCallback = { r, c ->
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                mainHandler.post {
                     latestCellSelected(r, c)
                 }
             },
             onSearchResultsCallback = { total, cur ->
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                mainHandler.post {
                     latestSearchResults(total, cur)
                 }
             }
@@ -153,6 +154,8 @@ internal fun OfficeWpsWebView(
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
                                 )
+                            }.onFailure { err ->
+                                com.example.core.AppLogger.w("OfficeWpsWebView", "Failed to open external link", err)
                             }
                         }
                         return true
@@ -175,7 +178,12 @@ internal fun OfficeWpsWebView(
                         detail: android.webkit.RenderProcessGoneDetail?
                     ): Boolean {
                         com.example.core.AppLogger.w("OfficeWpsWebView", "WebView renderer process exited; preventing crash")
+                        isPageLoaded = false
                         webViewRef = null
+                        if (view != null) {
+                            runCatching { view.removeJavascriptInterface("OfficeBridge") }
+                            runCatching { view.destroy() }
+                        }
                         return true
                     }
                 }

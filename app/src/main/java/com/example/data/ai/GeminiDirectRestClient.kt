@@ -1,7 +1,7 @@
 package com.example.data.ai
 
 import android.util.Base64
-import android.util.Log
+import com.example.core.AppLogger
 import com.example.core.AiFallbackPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1209,7 +1209,7 @@ object GeminiDirectRestClient {
                 break
             }
             if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
-                Log.i(REST_TAG, "Skipping redundant compatibility-routed alias $modelId because its target backend already failed in this cascade")
+                AppLogger.i(REST_TAG, "Skipping redundant compatibility-routed alias $modelId because its target backend already failed in this cascade")
                 continue
             }
             val modelState = UnaryModelState(
@@ -1259,7 +1259,7 @@ object GeminiDirectRestClient {
                 keyInvalid || keyHitQuota -> markKeyTemporarilyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
                 keyHitOverload -> markKeyTemporarilyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
             }
-            Log.w(REST_TAG, "Exhausted candidates on API key #${keyIndex + 1}; rotating to backup key #${keyIndex + 2}/$totalKeys...")
+            AppLogger.w(REST_TAG, "Exhausted candidates on API key #${keyIndex + 1}; rotating to backup key #${keyIndex + 2}/$totalKeys...")
         }
         return null
     }
@@ -1367,7 +1367,7 @@ object GeminiDirectRestClient {
             }
             if (text.isBlank()) {
                 val diagSummary = inspection.formatDiagnosticSummary()
-                Log.w(REST_TAG, diagSummary)
+                AppLogger.w(REST_TAG, diagSummary)
                 session.onAttemptFailed?.invoke(modelId, code, diagSummary)
                 AiDiagnosticTraceLog.record(
                     AiRequestTraceEntry(
@@ -1396,7 +1396,7 @@ object GeminiDirectRestClient {
                     ) {
                         state.activeThinkingBudget = 0
                     }
-                    Log.w(REST_TAG, "Model $modelId hit ${inspection.cause.name}; retrying once with maxOutputTokens=${state.activeMaxOutputTokens}")
+                    AppLogger.w(REST_TAG, "Model $modelId hit ${inspection.cause.name}; retrying once with maxOutputTokens=${state.activeMaxOutputTokens}")
                     return UnaryAttemptOutcome.ContinueEndpoint
                 }
 
@@ -1571,7 +1571,7 @@ object GeminiDirectRestClient {
                 state.activeThinkingBudget != null &&
                 com.example.domain.ai.GeminiThinkingConfigResolver.isThinkingConfigRejection(errMsg)
             ) {
-                Log.w(REST_TAG, "Model $modelId rejected thinkingConfig (HTTP 400); retrying once without thinkingConfig")
+                AppLogger.w(REST_TAG, "Model $modelId rejected thinkingConfig (HTTP 400); retrying once without thinkingConfig")
                 com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                 state.activeThinkingBudget = null
                 state.strippedThinkingOn400 = true
@@ -1581,7 +1581,7 @@ object GeminiDirectRestClient {
                 state.useJsonMime &&
                 com.example.domain.ai.GeminiThinkingConfigResolver.isJsonMimeOrSchemaRejection(errMsg)
             ) {
-                Log.w(REST_TAG, "Model $modelId rejected responseMimeType (HTTP 400); retrying once with plain JSON prompt")
+                AppLogger.w(REST_TAG, "Model $modelId rejected responseMimeType (HTTP 400); retrying once with plain JSON prompt")
                 state.useJsonMime = false
                 state.strippedJsonOn400 = true
                 return UnaryAttemptOutcome.ContinueEndpoint
@@ -1590,7 +1590,7 @@ object GeminiDirectRestClient {
                 state.includeSafety &&
                 com.example.domain.ai.GeminiResponseInspector.isSafetySettingsRejection(errMsg)
             ) {
-                Log.w(REST_TAG, "Model $modelId rejected safetySettings (HTTP 400); retrying once without safetySettings")
+                AppLogger.w(REST_TAG, "Model $modelId rejected safetySettings (HTTP 400); retrying once without safetySettings")
                 state.includeSafety = false
                 state.strippedSafetyOn400 = true
                 return UnaryAttemptOutcome.ContinueEndpoint
@@ -1603,7 +1603,7 @@ object GeminiDirectRestClient {
         if (isInvalidApiKeyError(code, errMsg)) {
             onKeyInvalid()
             if (hasNextKey) {
-                Log.w(REST_TAG, "API key #${keyIndex + 1} rejected (HTTP $code); rotating to backup key...")
+                AppLogger.w(REST_TAG, "API key #${keyIndex + 1} rejected (HTTP $code); rotating to backup key...")
                 return UnaryAttemptOutcome.RotateKey
             }
             throw httpEx
@@ -1634,7 +1634,7 @@ object GeminiDirectRestClient {
                     isUnavailable404 = false
                 )
             }
-            Log.w(REST_TAG, "Model $modelId hit HTTP 429 on key #${keyIndex + 1}; cascading (${modelIndex + 1}/$totalModels)...")
+            AppLogger.w(REST_TAG, "Model $modelId hit HTTP 429 on key #${keyIndex + 1}; cascading (${modelIndex + 1}/$totalModels)...")
             return UnaryAttemptOutcome.NextModel
         }
 
@@ -1648,7 +1648,7 @@ object GeminiDirectRestClient {
                     isUnavailable404 = true
                 )
             }
-            Log.w(REST_TAG, "Model $modelId unavailable (HTTP 404); cascading (${modelIndex + 1}/$totalModels)...")
+            AppLogger.w(REST_TAG, "Model $modelId unavailable (HTTP 404); cascading (${modelIndex + 1}/$totalModels)...")
             return UnaryAttemptOutcome.NextModel
         }
 
@@ -1657,7 +1657,7 @@ object GeminiDirectRestClient {
             if (state.transientRetries < session.cappedTransientRetries) {
                 val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(state.transientRetries)
                 if (backoffMs + 250L < session.remainingBudgetMs()) {
-                    Log.w(REST_TAG, "Model $modelId transient HTTP $code; backoff ${backoffMs}ms (retry ${state.transientRetries + 1}/${session.cappedTransientRetries})")
+                    AppLogger.w(REST_TAG, "Model $modelId transient HTTP $code; backoff ${backoffMs}ms (retry ${state.transientRetries + 1}/${session.cappedTransientRetries})")
                     if (state.activeThinkingBudget != null &&
                         com.example.domain.ai.GeminiThinkingConfigResolver.supportsZeroThinkingBudget(modelId)
                     ) {
@@ -1670,7 +1670,7 @@ object GeminiDirectRestClient {
             }
             failedInCascade.add(modelId.lowercase())
             AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
-            Log.w(REST_TAG, "Model $modelId overloaded (HTTP $code); failing over (${modelIndex + 1}/$totalModels)...")
+            AppLogger.w(REST_TAG, "Model $modelId overloaded (HTTP $code); failing over (${modelIndex + 1}/$totalModels)...")
             return UnaryAttemptOutcome.NextModel
         }
 
@@ -1826,7 +1826,7 @@ object GeminiDirectRestClient {
                     val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
                     if (code !in 200..299) {
                         val errMsg = parseErrorMessage(body, code)
-                        Log.w(REST_TAG, "Binary modality $modelId (ep=$endpointIdx, variant=$variantIndex) returned HTTP $code: $errMsg")
+                        AppLogger.w(REST_TAG, "Binary modality $modelId (ep=$endpointIdx, variant=$variantIndex) returned HTTP $code: $errMsg")
                         lastFailure = RestBinaryOutcome.Failure(
                             reason = errMsg,
                             httpStatusCode = code,
@@ -1877,7 +1877,7 @@ object GeminiDirectRestClient {
                     val candidates = root.optJSONArray("candidates")
                     if (candidates == null || candidates.length() == 0) {
                         val msg = "Gemini REST ($modelId) returned no candidates"
-                        Log.w(REST_TAG, msg)
+                        AppLogger.w(REST_TAG, msg)
                         lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = code, modelAttempted = modelId)
                         break
                     }
@@ -1907,14 +1907,14 @@ object GeminiDirectRestClient {
                         }
                     }
                     val noPartMsg = "Gemini REST ($modelId) returned HTTP $code without inlineData audio/image bytes"
-                    Log.w(REST_TAG, noPartMsg)
+                    AppLogger.w(REST_TAG, noPartMsg)
                     lastFailure = RestBinaryOutcome.Failure(reason = noPartMsg, httpStatusCode = code, modelAttempted = modelId)
                     break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "network/IO error"}"
-                    Log.e(REST_TAG, "Binary modality $modelId error: $msg", e)
+                    AppLogger.e(REST_TAG, "Binary modality $modelId error: $msg", e)
                     lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = null, modelAttempted = modelId)
                     break
                 } finally {
@@ -2160,7 +2160,7 @@ object GeminiDirectRestClient {
                 break
             }
             if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
-                Log.i(REST_TAG, "Skipping redundant compatibility-routed streaming alias $modelId because its target backend already failed in this cascade")
+                AppLogger.i(REST_TAG, "Skipping redundant compatibility-routed streaming alias $modelId because its target backend already failed in this cascade")
                 continue
             }
             val isLastModelOnKey = modelIdx == resolvedCandidates.lastIndex
@@ -2220,7 +2220,7 @@ object GeminiDirectRestClient {
                 keyInvalid || keyHitQuota -> markKeyTemporarilyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
                 keyHitOverload -> markKeyTemporarilyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
             }
-            Log.w(REST_TAG, "Streaming candidates exhausted on API key #${keyIndex + 1}; rotating to backup key #${keyIndex + 2}/$totalKeys...")
+            AppLogger.w(REST_TAG, "Streaming candidates exhausted on API key #${keyIndex + 1}; rotating to backup key #${keyIndex + 2}/$totalKeys...")
         }
     }
 
@@ -2492,7 +2492,7 @@ object GeminiDirectRestClient {
                 usage = sseState.latestUsage.takeIf { it.usageMetadataAvailable }
             )
             val diagSummary = streamInspection.formatDiagnosticSummary()
-            Log.w(REST_TAG, diagSummary)
+            AppLogger.w(REST_TAG, diagSummary)
             session.onAttemptFailed?.invoke(modelId, code, diagSummary)
             AiDiagnosticTraceLog.record(
                 AiRequestTraceEntry(
@@ -2665,7 +2665,7 @@ object GeminiDirectRestClient {
                 modelState.activeBudget != null &&
                 com.example.domain.ai.GeminiThinkingConfigResolver.isThinkingConfigRejection(errMsg)
             ) {
-                Log.w(REST_TAG, "Streaming model $modelId rejected thinkingConfig (HTTP 400); retrying once without thinkingConfig")
+                AppLogger.w(REST_TAG, "Streaming model $modelId rejected thinkingConfig (HTTP 400); retrying once without thinkingConfig")
                 com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                 modelState.activeBudget = null
                 modelState.strippedThinkingOn400 = true
@@ -2675,7 +2675,7 @@ object GeminiDirectRestClient {
                 modelState.includeSafety &&
                 com.example.domain.ai.GeminiResponseInspector.isSafetySettingsRejection(errMsg)
             ) {
-                Log.w(REST_TAG, "Streaming model $modelId rejected safetySettings (HTTP 400); retrying once without safetySettings")
+                AppLogger.w(REST_TAG, "Streaming model $modelId rejected safetySettings (HTTP 400); retrying once without safetySettings")
                 modelState.includeSafety = false
                 modelState.strippedSafetyOn400 = true
                 return EndpointLoopOutcome.CONTINUE_ENDPOINT
@@ -2690,7 +2690,7 @@ object GeminiDirectRestClient {
         if (isInvalidApiKeyError(code, errMsg)) {
             onKeyInvalid()
             if (hasNextKey) {
-                Log.w(REST_TAG, "Streaming API key #${keyIndex + 1} rejected (HTTP $code); rotating to backup key...")
+                AppLogger.w(REST_TAG, "Streaming API key #${keyIndex + 1} rejected (HTTP $code); rotating to backup key...")
                 return EndpointLoopOutcome.BREAK_MODEL
             }
             throw httpEx
