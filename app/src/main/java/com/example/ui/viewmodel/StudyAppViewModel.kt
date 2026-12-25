@@ -712,6 +712,8 @@ class StudyAppViewModel(
 
     private val requestCoordinator = InFlightRequestCoordinator()
     private var examTimerJob: Job? = null
+    private var examGenerationJob: Job? = null
+    private var revisionPlanJob: Job? = null
     private var autonomousObserversJob: Job? = null
     private var syllabusPipelineJob: Job? = null
     private var tutorTurnJob: Job? = null
@@ -2400,10 +2402,13 @@ class StudyAppViewModel(
                             val status = latest.blueprint.parsedGenerationStatus
                             _workspace.update { prev ->
                                 val updatedActive = prev.activeBatchedExam?.let { cur ->
-                                    if (cur.blueprint.examId == latest.blueprint.examId) {
+                                    if (cur.blueprint.examId == latest.blueprint.examId &&
+                                        !cur.isSubmitted && latest.questions.size >= cur.questions.size
+                                    ) {
                                         latest.copy(
-                                            selectedAnswersByIndex = cur.selectedAnswersByIndex + latest.selectedAnswersByIndex,
-                                            flaggedIndices = cur.flaggedIndices + latest.flaggedIndices,
+                                            // Polling updates questions, never replays old user edits.
+                                            selectedAnswersByIndex = cur.selectedAnswersByIndex,
+                                            flaggedIndices = cur.flaggedIndices,
                                             currentIndex = cur.currentIndex
                                         )
                                     } else cur
@@ -4866,11 +4871,9 @@ class StudyAppViewModel(
         weakTopicsOnly: Boolean = false
     ) {
         val subject = resolveSubjectOrUnfiled(subjectId) ?: return
-        val reqKey = "exam:$subjectId"
-        if (!requestCoordinator.tryAcquire(reqKey)) return
-        examTimerJob?.cancel()
-
-        viewModelScope.launch {
+        if (examGenerationJob?.isActive == true && _examLabState.value.subjectId == subjectId) return
+        cancelExamJobs()
+        examGenerationJob = viewModelScope.launch {
             _examLabState.value = ActiveQuizUiState(
                 subjectId = subjectId,
                 difficulty = difficulty,
@@ -4920,6 +4923,7 @@ class StudyAppViewModel(
                             operationName = "TimedExam",
                             modelId = cached.modelUsed.ifBlank { activeModel.modelId }
                         )
+                        currentCoroutineContext().ensureActive()
                         _examLabState.update {
                             it.copy(
                                 quiz = parsedQuiz,
@@ -5027,6 +5031,7 @@ class StudyAppViewModel(
                         cloudRepo.saveSubjectMemory(mergedMem.toEntity())
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 _examLabState.update {
                     it.copy(
                         quiz = quiz,
@@ -5039,9 +5044,9 @@ class StudyAppViewModel(
                     startExamCountdown()
                 }
             } catch (e: CancellationException) {
-                _examLabState.update { it.copy(isGenerating = false) }
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 AppLogger.e(VM_TAG, "Timed exam generation failed", e)
                 _examLabState.update {
                     it.copy(
@@ -5053,26 +5058,32 @@ class StudyAppViewModel(
                         )
                     )
                 }
-            } finally {
-                requestCoordinator.release(reqKey)
             }
         }
     }
 
+    private fun cancelExamJobs() {
+        examTimerJob?.cancel()
+        revisionPlanJob?.cancel()
+        examGenerationJob?.cancel()
+    }
+
     private fun startExamCountdown() {
         examTimerJob?.cancel()
+        val deadline = android.os.SystemClock.elapsedRealtime() + _examLabState.value.remainingSeconds * 1000L
         examTimerJob = viewModelScope.launch {
             while (true) {
-                delay(1000L)
                 val current = _examLabState.value
                 if (current.submitted || current.quiz == null) break
-                if (current.remainingSeconds <= 1) {
+                val remainingMs = deadline - android.os.SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) {
                     _examLabState.update { it.copy(remainingSeconds = 0, timedOut = true) }
                     submitTimedExam()
                     break
-                } else {
-                    _examLabState.update { it.copy(remainingSeconds = it.remainingSeconds - 1) }
                 }
+                val seconds = ((remainingMs + 999L) / 1000L).toInt()
+                _examLabState.update { it.copy(remainingSeconds = seconds) }
+                delay((remainingMs - (seconds - 1) * 1000L).coerceAtLeast(1L))
             }
         }
     }
@@ -5115,14 +5126,15 @@ class StudyAppViewModel(
     }
 
     fun resetTimedExam() {
-        examTimerJob?.cancel()
+        cancelExamJobs()
         _examLabState.value = ActiveQuizUiState()
     }
 
     fun generateWeakTopicsRevisionPlan(subjectId: String) {
         val subject = resolveSubjectOrUnfiled(subjectId) ?: return
-        viewModelScope.launch {
-            _examLabState.update { it.copy(isGeneratingRevisionPlan = true, revisionPlanText = "") }
+        revisionPlanJob?.cancel()
+        revisionPlanJob = viewModelScope.launch {
+            _examLabState.update { it.copy(isGeneratingRevisionPlan = true, revisionPlanText = "", errorMessage = null) }
             try {
                 val weakList = allTopicMastery.value
                     .filter { it.subjectId == subjectId }
@@ -5151,9 +5163,9 @@ class StudyAppViewModel(
                 }
                 _examLabState.update { it.copy(isGeneratingRevisionPlan = false) }
             } catch (e: CancellationException) {
-                _examLabState.update { it.copy(isGeneratingRevisionPlan = false) }
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 _examLabState.update {
                     it.copy(
                         isGeneratingRevisionPlan = false,
@@ -10126,7 +10138,7 @@ class StudyAppViewModel(
         requestCoordinator.cancelAll()
         openSubjectJob?.cancel()
         batchedExamJob?.cancel()
-        examTimerJob?.cancel()
+        cancelExamJobs()
         autonomousObserversJob?.cancel()
         syllabusPipelineJob?.cancel()
         tutorTurnJob?.cancel()
