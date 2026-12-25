@@ -263,21 +263,6 @@ internal fun XlsxSpreadsheetViewer(
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث في الجدول" else "Search sheet", modifier = Modifier.size(18.dp))
                     }
-                    Surface(
-                        onClick = { useWpsWebView = !useWpsWebView },
-                        shape = RoundedCornerShape(ScholarRadius.pill),
-                        color = if (useWpsWebView) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("xlsx_wps_mode_toggle_button")
-                    ) {
-                        Text(
-                            text = if (useWpsWebView) "WPS" else if (isAr) "شبكة" else "Grid",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (useWpsWebView) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
-                    }
                     if (onToggleFullscreen != null) {
                         IconButton(
                             onClick = onToggleFullscreen,
@@ -305,6 +290,10 @@ internal fun XlsxSpreadsheetViewer(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false }
                         ) {
+                                ReaderLayoutItem(isAr, useWpsWebView, "xlsx", "شبكة", "Grid") {
+                                    useWpsWebView = !useWpsWebView
+                                    showMoreMenu = false
+                                }
                             DropdownMenuItem(
                                 text = { Text(if (isAr) "تكبير الجدول (+15%)" else "Zoom in (+15%)") },
                                 leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },

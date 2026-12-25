@@ -194,7 +194,6 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
 
         // Initialize WIP feature flags (isolated off by default; persisted only in debug builds)
-        com.example.core.FeatureFlags.init(this)
 
         // Capture background notification deep-link if launched from a task notification
         captureTaskNavigationIntentIfPresent(intent)

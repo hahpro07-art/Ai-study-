@@ -447,6 +447,7 @@ fun PdfViewerPane(
     val pageSpacingDp = 8.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
+    val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -458,6 +459,7 @@ fun PdfViewerPane(
         Column(modifier = Modifier.fillMaxSize()) {
             if (!isFullscreen) {
                 PdfViewerTopBar(
+                    hasNativeViewer = isOfficeVisualFormat,
                     documentTitle = selectedFile?.displayName,
                     hasDocument = selectedFile != null,
                     currentPageNumber = currentPageNumber,
@@ -582,7 +584,6 @@ fun PdfViewerPane(
                 )
             }
 
-            val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)

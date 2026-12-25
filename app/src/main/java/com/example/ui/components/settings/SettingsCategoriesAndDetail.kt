@@ -413,11 +413,7 @@ fun SettingsAppearanceAndLanguageCard(
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
                 title = if (isAr) "اللغات" else "Languages",
-                subtitle = if (isAr) {
-                    "الواجهة (${if (isAr) "العربية" else "English"}) • الشرح • الأسئلة • التفسير"
-                } else {
-                    "App UI • Learning • Exams • Explanations"
-                },
+                subtitle = if (isAr) "الواجهة والشرح والامتحانات" else "Interface, teaching and exams",
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )
@@ -671,13 +667,8 @@ fun SettingsUpdatesAndAboutContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(
-                        enabled = updateUiState.stage != UpdateProcessStage.CHECKING,
-                        onClick = onCheckForUpdatesClick
-                    )
                     .padding(horizontal = ScholarSpacing.md, vertical = 14.dp)
-                    .heightIn(min = ScholarSizes.minTouchTarget)
-                    .testTag("settings_check_updates_button"),
+                    .heightIn(min = ScholarSizes.minTouchTarget),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -772,6 +763,7 @@ fun SettingsUpdatesAndAboutContent(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = ScholarSizes.minTouchTarget)
+                        .testTag("settings_check_updates_button")
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -852,79 +844,6 @@ fun SettingsUpdatesAndAboutContent(
             }
         }
 
-        if (com.example.BuildConfig.DEBUG) {
-            val is3DEnabled = androidx.compose.runtime.produceState(
-                initialValue = com.example.core.FeatureFlags.is3DExplanationEnabled.value
-            ) {
-                com.example.core.FeatureFlags.is3DExplanationEnabled.collect { value = it }
-            }.value
-            val isClassroomEnabled = androidx.compose.runtime.produceState(
-                initialValue = com.example.core.FeatureFlags.isAutonomousClassroomEnabled.value
-            ) {
-                com.example.core.FeatureFlags.isAutonomousClassroomEnabled.collect { value = it }
-            }.value
-
-            SettingsGroupTitle(
-                title = if (isAr) "خيارات المطوّر (نسخة التصحيح فقط)" else "Developer Options (Debug Only)"
-            )
-            ScholarGroupedContainer {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ScholarSpacing.md, vertical = 12.dp)
-                            .heightIn(min = ScholarSizes.minTouchTarget),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isAr) "وضع الشرح ثلاثي الأبعاد (WIP)" else "3D Explanation Mode (WIP)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (isAr) "معاينة عارض WebGL ثلاثي الأبعاد قيد التطوير" else "Preview the experimental WebGL 3D explanation viewport",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = is3DEnabled,
-                            onCheckedChange = { com.example.core.FeatureFlags.set3DExplanationEnabled(it) },
-                            modifier = Modifier.testTag("dev_toggle_3d_wip")
-                        )
-                    }
-                    ScholarHairlineDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ScholarSpacing.md, vertical = 12.dp)
-                            .heightIn(min = ScholarSizes.minTouchTarget),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isAr) "الصف التفاعلي الذاتي (WIP)" else "Autonomous Classroom (WIP)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (isAr) "معاينة السبورة الذكية والأستاذ التفاعلي" else "Preview the experimental autonomous smartboard tutor",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = isClassroomEnabled,
-                            onCheckedChange = { com.example.core.FeatureFlags.setAutonomousClassroomEnabled(it) },
-                            modifier = Modifier.testTag("dev_toggle_classroom_wip")
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

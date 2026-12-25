@@ -539,11 +539,6 @@ private fun TimedExamLabPane(
                                         )
                                     }
                                 }
-                                Text(
-                                    text = if (language == AppLanguage.AR) "حفظ تلقائي واستئناف وإعادة اختبار نقاط الضعف" else "Auto-save, resume & retest weak topics",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                             FilledTonalButton(
                                 onClick = { onOpenBatchedExam(selectedSubjectId) },

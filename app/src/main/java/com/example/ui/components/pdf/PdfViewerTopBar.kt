@@ -156,7 +156,8 @@ fun PdfViewerTopBar(
     pdfNightMode: Boolean = false,
     onToggleNightMode: (() -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
-    onPrintDocument: (() -> Unit)? = null
+    onPrintDocument: (() -> Unit)? = null,
+    hasNativeViewer: Boolean = false
 ) {
     val safeTotal = totalPages.coerceAtLeast(1)
     val safePage = currentPageNumber.coerceIn(1, safeTotal)
@@ -168,174 +169,12 @@ fun PdfViewerTopBar(
     var showCreateMenu by remember { mutableStateOf(false) }
     val hasCreateOrImportActions = onCreateQuickNote != null || onImportPdfOnly != null || onImportImages != null
     val hasFileSwitcher = workspaceFiles.isNotEmpty() || onToggleFilesDrawer != null
-    val quickActionsScrollState = rememberScrollState()
-
-    val quickActionIcons: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.horizontalScroll(quickActionsScrollState),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
-            if (hasDocument) {
-                PdfTooltipIconButton(
-                    tooltip = if (isAr) "اشرح الصفحة $safePage" else "Explain Page $safePage",
-                    onClick = onExplainCurrentPage,
-                    testTag = "explain_current_pdf_page_button"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = if (isAr) "اشرح الصفحة $safePage" else "Explain Page $safePage",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                if (canAddPagesToKnowledgeBase) {
-                    val kbTip = if (missingKnowledgeBasePagesCount > 0) {
-                        if (isAr) "إضافة لقاعدة المعرفة ($missingKnowledgeBasePagesCount ناقصة)"
-                        else "Add to Knowledge Base ($missingKnowledgeBasePagesCount missing)"
-                    } else {
-                        if (isAr) "إضافة لقاعدة المعرفة" else "Add to Knowledge Base"
-                    }
-                    PdfTooltipIconButton(
-                        tooltip = kbTip,
-                        onClick = onOpenAddToKnowledgeBase,
-                        enabled = !isAddingPagesToKnowledgeBase,
-                        testTag = "pdf_add_to_knowledge_base_menu_item"
-                    ) {
-                        if (isAddingPagesToKnowledgeBase) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LibraryAdd,
-                                    contentDescription = kbTip,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                if (missingKnowledgeBasePagesCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.error)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                PdfTooltipIconButton(
-                    tooltip = if (showTextOverlay) {
-                        if (isAr) "عرض صفحات المستند" else "Show PDF Pages"
-                    } else {
-                        if (isAr) "عرض النص المستخرج" else "Extracted Text View"
-                    },
-                    onClick = onToggleTextOverlay,
-                    isActive = showTextOverlay,
-                    testTag = "toggle_pdf_text_overlay_button"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.TextFields,
-                        contentDescription = if (isAr) "عرض النص المستخرج" else "Extracted Text View",
-                        tint = if (showTextOverlay) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                PdfTooltipIconButton(
-                    tooltip = if (isOcrRunning) {
-                        if (isAr) "جارٍ فحص OCR..." else "Running OCR..."
-                    } else {
-                        if (isAr) "تحليل بصري OCR للصفحة" else "Run OCR on Page"
-                    },
-                    onClick = onRunPageOcr,
-                    enabled = !isOcrRunning,
-                    testTag = "analyze_page_ocr_button"
-                ) {
-                    if (isOcrRunning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.DocumentScanner,
-                            contentDescription = if (isAr) "تحليل بصري OCR للصفحة" else "Run OCR on Page",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-
-                val isMarkupActive = interactionMode == PdfInteractionMode.MARKUP
-                PdfTooltipIconButton(
-                    tooltip = if (isAr) "وضع التظليل والتحديد" else "Markup Mode",
-                    onClick = onToggleMarkupMode,
-                    isActive = isMarkupActive,
-                    testTag = "pdf_mode_markup"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BorderColor,
-                        contentDescription = if (isAr) "وضع التظليل والتحديد" else "Markup Mode",
-                        tint = if (isMarkupActive) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                PdfTooltipIconButton(
-                    tooltip = if (isAr) "إضافة ملاحظة لاصقة (ص $safePage)" else "Pin Sticky Note (p.$safePage)",
-                    onClick = onPinStickyNote,
-                    testTag = "pdf_menu_sticky_note"
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
-                        contentDescription = if (isAr) "إضافة ملاحظة لاصقة" else "Pin Sticky Note",
-                        tint = MaterialTheme.scholarColors.warning,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            if (onToggleKeepScreenOn != null) {
-                val awakeTip = if (keepScreenOn) {
-                    if (isAr) "إبقاء الشاشة مضاءة (مفعّل)" else "Keep Screen Awake (On)"
-                } else {
-                    if (isAr) "إبقاء الشاشة مضاءة" else "Keep Screen Awake"
-                }
-                PdfTooltipIconButton(
-                    tooltip = awakeTip,
-                    onClick = onToggleKeepScreenOn,
-                    isActive = keepScreenOn,
-                    testTag = "keep_screen_on_toggle_button"
-                ) {
-                    Icon(
-                        imageVector = if (keepScreenOn) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
-                        contentDescription = awakeTip,
-                        tint = if (keepScreenOn) MaterialTheme.colorScheme.onSecondaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-        }
-    }
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .testTag("pdf_main_header_bar")
     ) {
-        val showInlineQuickIcons = maxWidth >= 560.dp
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -365,11 +204,7 @@ fun PdfViewerTopBar(
 
             // Integrated Subject + Document Switcher + Progress badge
             Box(
-                modifier = if (showInlineQuickIcons) {
-                    Modifier.widthIn(min = 120.dp, max = 230.dp)
-                } else {
-                    Modifier.weight(1f)
-                }
+                modifier = Modifier.weight(1f)
             ) {
                 Column(
                     modifier = Modifier
@@ -588,20 +423,9 @@ fun PdfViewerTopBar(
                 }
             }
 
-            if (showInlineQuickIcons) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    quickActionIcons()
-                }
-            }
-
             if (hasCreateOrImportActions) {
                 Box {
-                    IconButton(
+                    if (!hasDocument) IconButton(
                         onClick = { showCreateMenu = true },
                         modifier = Modifier.testTag("workspace_plus_create_button")
                     ) {
@@ -636,7 +460,19 @@ fun PdfViewerTopBar(
             }
 
             if (hasDocument) {
-                // Single canonical Pen / Annotate toggle (48dp touch target)
+                PdfTooltipIconButton(
+                    tooltip = if (isAr) "اشرح الصفحة $safePage" else "Explain Page $safePage",
+                    onClick = onExplainCurrentPage,
+                    testTag = "explain_current_pdf_page_button"
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = if (isAr) "اشرح الصفحة $safePage" else "Explain Page $safePage",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                if (!hasNativeViewer) {
                 IconButton(
                     onClick = onTogglePenMode,
                     modifier = Modifier.testTag(if (isPenActive) "pdf_mode_read" else "pdf_mode_pen")
@@ -681,7 +517,7 @@ fun PdfViewerTopBar(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-
+                }
                 // Single grouped Document Actions Menu (48dp touch target)
                 Box {
                     IconButton(
@@ -697,6 +533,43 @@ fun PdfViewerTopBar(
                     }
 
                     PdfDocumentActionsMenu(
+                    hasNativeViewer = hasNativeViewer,
+                    pageActions = {
+                        @Composable
+                        fun action(title: String, tag: String, enabled: Boolean = true, run: () -> Unit) {
+                            DropdownMenuItem(
+                                text = { Text(title) }, enabled = enabled,
+                                modifier = Modifier.testTag(tag),
+                                onClick = { onSetShowToolsMenu(false); run() }
+                            )
+                        }
+                        if (hasCreateOrImportActions) action(
+                            if (isAr) "إنشاء أو استيراد" else "Create or import",
+                            "workspace_plus_create_button"
+                        ) { showCreateMenu = true }
+                        if (canAddPagesToKnowledgeBase) {
+                            val label = when {
+                                isAddingPagesToKnowledgeBase -> if (isAr) "جارٍ الفهرسة…" else "Indexing…"
+                                missingKnowledgeBasePagesCount > 0 -> if (isAr) "فهرسة الصفحات المتبقية ($missingKnowledgeBasePagesCount)" else "Index remaining pages ($missingKnowledgeBasePagesCount)"
+                                else -> if (isAr) "إضافة للمعرفة" else "Add to knowledge base"
+                            }
+                            action(label, "pdf_add_to_knowledge_base_menu_item", !isAddingPagesToKnowledgeBase, onOpenAddToKnowledgeBase)
+                        }
+                        action(
+                            if (showTextOverlay) (if (isAr) "عرض الملف" else "Show document")
+                            else (if (isAr) "النص المستخرج" else "Extracted text"),
+                            "toggle_pdf_text_overlay_button", run = onToggleTextOverlay
+                        )
+                        if (!hasNativeViewer) {
+                            action(if (isAr) "استخراج نص الصفحة (OCR)" else "Scan page (OCR)", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
+                            action(if (isAr) "تظليل وتحديد" else "Highlight and select", "pdf_mode_markup", run = onToggleMarkupMode)
+                            action(if (isAr) "إضافة ملاحظة" else "Add note", "pdf_menu_sticky_note", run = onPinStickyNote)
+                        }
+                        if (onToggleKeepScreenOn != null) action(
+                            (if (keepScreenOn) "✓ " else "") + (if (isAr) "إبقاء الشاشة مضاءة" else "Keep screen awake"),
+                            "keep_screen_on_toggle_button", run = onToggleKeepScreenOn
+                        )
+                    },
                         expanded = showToolsMenu,
                         isAr = isAr,
                         currentPageNumber = safePage,
@@ -716,26 +589,9 @@ fun PdfViewerTopBar(
                         onToggleNightMode = onToggleNightMode,
                         onShareDocument = onShareDocument,
                         onPrintDocument = onPrintDocument,
-                        onExportAnnotatedPdf = onExportAnnotatedPdf
+                    onExportAnnotatedPdf = if (hasNativeViewer) null else onExportAnnotatedPdf
                     )
                 }
-            }
-        }
-
-        // Compact scrollable icon-only quick bar when pane is narrow (< 560.dp)
-        if (!showInlineQuickIcons && (hasDocument || onToggleKeepScreenOn != null)) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.6f)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                quickActionIcons()
             }
         }
 
@@ -806,6 +662,8 @@ private fun PdfTooltipIconButton(
 
 @Composable
 private fun PdfDocumentActionsMenu(
+    hasNativeViewer: Boolean,
+    pageActions: @Composable () -> Unit,
     expanded: Boolean,
     isAr: Boolean,
     currentPageNumber: Int,
@@ -827,12 +685,25 @@ private fun PdfDocumentActionsMenu(
     onPrintDocument: (() -> Unit)? = null,
     onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
+    var readingOptions by remember(expanded) { mutableStateOf(false) }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss
     ) {
-        if (onSelectReadingMode != null || onToggleNightMode != null) {
-            MenuSectionLabel(if (isAr) "وضع القراءة" else "Reading Mode")
+        if (!readingOptions) {
+            pageActions()
+            if (!hasNativeViewer && (onSelectReadingMode != null || onToggleNightMode != null || onSelectZoomPreset != null)) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "خيارات القراءة…" else "Reading options…") },
+                    onClick = { readingOptions = true },
+                    modifier = Modifier.testTag("pdf_reading_options")
+                )
+            }
+        } else {
+            DropdownMenuItem(
+                text = { Text(if (isAr) "رجوع" else "Back") },
+                onClick = { readingOptions = false }
+            )
             if (onSelectReadingMode != null) {
                 com.example.domain.ecosystem.PdfReadingMode.entries.forEach { mode ->
                     val selected = pdfReadingMode == mode
@@ -899,116 +770,120 @@ private fun PdfDocumentActionsMenu(
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         }
 
-        if (onShareDocument != null || onPrintDocument != null) {
-            MenuSectionLabel(if (isAr) "المستند" else "Document")
-            if (onShareDocument != null) {
-                DropdownMenuItem(
-                    text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        onDismiss()
-                        onShareDocument()
-                    },
-                    modifier = Modifier.testTag("pdf_menu_share_file")
-                )
-            }
-            if (onExportAnnotatedPdf != null) {
-                DropdownMenuItem(
-                    text = { Text(if (isAr) "تصدير مع الملاحظات" else "Export Annotated PDF") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        onDismiss()
-                        onExportAnnotatedPdf()
-                    },
-                    modifier = Modifier.testTag("pdf_menu_export_annotated")
-                )
-            }
-            if (onPrintDocument != null) {
-                DropdownMenuItem(
-                    text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        onDismiss()
-                        onPrintDocument()
-                    },
-                    modifier = Modifier.testTag("pdf_menu_print_pdf")
-                )
-            }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-        }
-
-        if (showWorkspaceSplitControls && onSelectSplitMode != null) {
-            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
-                            if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
-                        } else {
-                            if (isAr) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + AI)"
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
-                }
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-        }
-
-        DropdownMenuItem(
-            text = {
-                Column {
-                    Text(if (isAr) "إعدادات القلم والستيلس" else "Stylus & Pen Settings")
-                    Text(
-                        text = if (isAr) {
-                            "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
-                        } else {
-                            "Double Tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
+        if (!readingOptions) {
+            if (onShareDocument != null || onPrintDocument != null) {
+                MenuSectionLabel(if (isAr) "المستند" else "Document")
+                if (onShareDocument != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                         },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        onClick = {
+                            onDismiss()
+                            onShareDocument()
+                        },
+                        modifier = Modifier.testTag("pdf_menu_share_file")
                     )
                 }
-            },
-            leadingIcon = {
-                Icon(Icons.Rounded.Gesture, contentDescription = null, modifier = Modifier.size(18.dp))
-            },
-            onClick = {
-                onDismiss()
-                onOpenStylusSettings()
-            },
-            modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
-        )
-        DropdownMenuItem(
-            text = {
-                Text(
-                    text = if (isAr) "مسح شروح الصفحة $currentPageNumber" else "Clear Page $currentPageNumber Annotations",
-                    color = MaterialTheme.colorScheme.error
+                if (onExportAnnotatedPdf != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (isAr) "تصدير مع الملاحظات" else "Export Annotated PDF") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        onClick = {
+                            onDismiss()
+                            onExportAnnotatedPdf()
+                        },
+                        modifier = Modifier.testTag("pdf_menu_export_annotated")
+                    )
+                }
+                if (onPrintDocument != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        onClick = {
+                            onDismiss()
+                            onPrintDocument()
+                        },
+                        modifier = Modifier.testTag("pdf_menu_print_pdf")
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            }
+
+            if (showWorkspaceSplitControls && onSelectSplitMode != null) {
+                val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
+                                if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                            } else {
+                                if (isAr) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + AI)"
+                            }
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        onDismiss()
+                        onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
+                    }
                 )
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Rounded.DeleteSweep,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(18.dp)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            }
+
+            if (!hasNativeViewer) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(if (isAr) "إعدادات القلم والستيلس" else "Stylus & Pen Settings")
+                            Text(
+                                text = if (isAr) {
+                                    "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
+                                } else {
+                                    "Double Tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Gesture, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    onClick = {
+                        onDismiss()
+                        onOpenStylusSettings()
+                    },
+                    modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
                 )
-            },
-            onClick = {
-                onDismiss()
-                onRequestClearPageAnnotations()
-            },
-            modifier = Modifier.testTag("pdf_menu_clear_page_annotations")
-        )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (isAr) "مسح شروح الصفحة $currentPageNumber" else "Clear Page $currentPageNumber Annotations",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = {
+                        onDismiss()
+                        onRequestClearPageAnnotations()
+                    },
+                    modifier = Modifier.testTag("pdf_menu_clear_page_annotations")
+                )
+            }
+        }
     }
 }
 

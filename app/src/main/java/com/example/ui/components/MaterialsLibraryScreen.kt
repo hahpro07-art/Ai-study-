@@ -655,7 +655,7 @@ fun MaterialsLibraryScreen(
                     }
 
                     // Library Real Overview Metrics Strip (shown only in All Documents mode to keep folder views focused)
-                    if (filterMode == LibraryFilterMode.ALL_DOCUMENTS) {
+                    if (showFilterSortBar && filterMode == LibraryFilterMode.ALL_DOCUMENTS) {
                         LibraryOverviewStrip(
                             stats = libraryStats,
                             language = language
@@ -775,9 +775,9 @@ fun MaterialsLibraryScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (activeFilterCount > 0) {
-                                    if (isAr) "فرز ($activeFilterCount)" else "Filter ($activeFilterCount)"
+                                    if (isAr) "تصفية ($activeFilterCount)" else "Filter ($activeFilterCount)"
                                 } else {
-                                    if (isAr) "فرز" else "Sort"
+                                    if (isAr) "تصفية" else "Filter"
                                 },
                                 maxLines = 1
                             )
@@ -857,82 +857,93 @@ fun MaterialsLibraryScreen(
                         }
                     }
 
-                    // Document Kind Quick Filter Chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("library_doc_type_filter_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LibraryDocTypeFilter.entries.forEach { typeOption ->
-                            val label = when (typeOption) {
-                                LibraryDocTypeFilter.ALL -> if (isAr) "كل الأنواع" else "All Types"
-                                LibraryDocTypeFilter.PDF -> "PDF"
-                                LibraryDocTypeFilter.NOTES_AND_BOARDS -> if (isAr) "دفاتر وسبورات" else "Notes & Boards"
-                                LibraryDocTypeFilter.OFFICE_AND_EPUB -> if (isAr) "Office و EPUB" else "Office & EPUB"
-                                LibraryDocTypeFilter.IMAGES -> if (isAr) "صور" else "Images"
-                            }
-                            FilterChip(
-                                selected = docTypeFilter == typeOption,
-                                onClick = { docTypeFilter = typeOption },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier
-                                    .heightIn(min = ScholarSizes.minTouchTarget)
-                                    .testTag("library_type_${typeOption.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    // Expandable Health & Sort Bar
                     AnimatedVisibility(visible = showFilterSortBar) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("library_health_sort_bar"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (filterMode != LibraryFilterMode.TRASH) {
-                                LibraryDocHealthFilter.entries.forEach { option ->
-                                    val label = when (option) {
-                                        LibraryDocHealthFilter.ALL -> if (isAr) "كل الحالات" else "All Status"
-                                        LibraryDocHealthFilter.READY -> if (isAr) "جاهز" else "Ready"
-                                        LibraryDocHealthFilter.PROCESSING -> if (isAr) "قيد التجهيز" else "Processing"
-                                        LibraryDocHealthFilter.NEEDS_ATTENTION -> if (isAr) "يحتاج مراجعة" else "Attention"
+                        Column {
+                            // Document Kind Quick Filter Chips
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("library_doc_type_filter_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LibraryDocTypeFilter.entries.forEach { typeOption ->
+                                    val label = when (typeOption) {
+                                        LibraryDocTypeFilter.ALL -> if (isAr) "كل الأنواع" else "All Types"
+                                        LibraryDocTypeFilter.PDF -> "PDF"
+                                        LibraryDocTypeFilter.NOTES_AND_BOARDS -> if (isAr) "دفاتر وسبورات" else "Notes & Boards"
+                                        LibraryDocTypeFilter.OFFICE_AND_EPUB -> if (isAr) "Office و EPUB" else "Office & EPUB"
+                                        LibraryDocTypeFilter.IMAGES -> if (isAr) "صور" else "Images"
                                     }
                                     FilterChip(
-                                        selected = healthFilter == option,
-                                        onClick = { healthFilter = option },
+                                        selected = docTypeFilter == typeOption,
+                                        onClick = { docTypeFilter = typeOption },
                                         label = { Text(label, maxLines = 1) },
                                         modifier = Modifier
                                             .heightIn(min = ScholarSizes.minTouchTarget)
-                                            .testTag("library_health_${option.name.lowercase()}")
+                                            .testTag("library_type_${typeOption.name.lowercase()}")
                                     )
                                 }
                             }
-                            LibraryDocSortOrder.entries.forEach { option ->
-                                val label = when (option) {
-                                    LibraryDocSortOrder.RECENT -> if (isAr) "الأحدث" else "Recent"
-                                    LibraryDocSortOrder.NAME -> if (isAr) "الاسم" else "Name"
-                                    LibraryDocSortOrder.PAGES -> if (isAr) "الصفحات" else "Pages"
-                                }
-                                FilterChip(
-                                    selected = sortOrder == option,
-                                    onClick = { sortOrder = option },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.Sort,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("library_health_sort_bar"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (filterMode != LibraryFilterMode.TRASH) {
+                                    LibraryDocHealthFilter.entries.forEach { option ->
+                                        val label = when (option) {
+                                            LibraryDocHealthFilter.ALL -> if (isAr) "كل الحالات" else "All Status"
+                                            LibraryDocHealthFilter.READY -> if (isAr) "جاهز" else "Ready"
+                                            LibraryDocHealthFilter.PROCESSING -> if (isAr) "قيد التجهيز" else "Processing"
+                                            LibraryDocHealthFilter.NEEDS_ATTENTION -> if (isAr) "يحتاج مراجعة" else "Attention"
+                                        }
+                                        FilterChip(
+                                            selected = healthFilter == option,
+                                            onClick = { healthFilter = option },
+                                            label = { Text(label, maxLines = 1) },
+                                            modifier = Modifier
+                                                .heightIn(min = ScholarSizes.minTouchTarget)
+                                                .testTag("library_health_${option.name.lowercase()}")
                                         )
+                                    }
+                                }
+                                LibraryDocSortOrder.entries.forEach { option ->
+                                    val label = when (option) {
+                                        LibraryDocSortOrder.RECENT -> if (isAr) "الأحدث" else "Recent"
+                                        LibraryDocSortOrder.NAME -> if (isAr) "الاسم" else "Name"
+                                        LibraryDocSortOrder.PAGES -> if (isAr) "الصفحات" else "Pages"
+                                    }
+                                    FilterChip(
+                                        selected = sortOrder == option,
+                                        onClick = { sortOrder = option },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Sort,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text(label, maxLines = 1) },
+                                        modifier = Modifier
+                                            .heightIn(min = ScholarSizes.minTouchTarget)
+                                            .testTag("library_sort_${option.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            if (activeFilterCount > 0 || sortOrder != LibraryDocSortOrder.RECENT) {
+                                TextButton(
+                                    onClick = {
+                                        docTypeFilter = LibraryDocTypeFilter.ALL
+                                        healthFilter = LibraryDocHealthFilter.ALL
+                                        sortOrder = LibraryDocSortOrder.RECENT
+                                        showFilterSortBar = false
                                     },
-                                    label = { Text(label, maxLines = 1) },
-                                    modifier = Modifier
-                                        .heightIn(min = ScholarSizes.minTouchTarget)
-                                        .testTag("library_sort_${option.name.lowercase()}")
-                                )
+                                    modifier = Modifier.testTag("library_reset_filters")
+                                ) { Text(if (isAr) "إعادة ضبط التصفية" else "Reset filters") }
                             }
                         }
                     }
