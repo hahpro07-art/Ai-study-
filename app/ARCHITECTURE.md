@@ -16,8 +16,8 @@ It exists to make navigation, debugging, and incremental refactoring fast for bo
 
 ## 2. Key Architectural Hubs
 
-- **State & Orchestration**: `ui/viewmodel/StudyAppViewModel.kt` exposes immutable `StateFlow` snapshots defined in `ui/viewmodel/StudyAppUiState.kt` (alongside `DocumentIntelligenceUiState.kt`). `KnowraDomainCoordinators.kt` currently scopes library files and resolves unfiled PDFs. Most feature orchestration remains in the ViewModel.
-- **AI requests**: `data/ai/StudyAiService.kt` uses Gemini REST with a user key or Firebase AI Logic. The legacy gateway client lives only under `src/test`. The Worker supports other providers for clients that opt in. Android selects Gemini only.
+- **State & Orchestration**: `ui/viewmodel/StudyAppViewModel.kt` exposes immutable `StateFlow` snapshots defined in `ui/viewmodel/StudyAppUiState.kt` (alongside `DocumentIntelligenceUiState.kt`). `KnowraDomainCoordinators.kt` currently scopes library files and resolves unfiled PDFs. The ViewModel owns one internal StudySession and delegates commands to feature functions in ui/viewmodel. The session owns the jobs and shared state. ReaderActions, DocumentImport, InteractiveExams, TutorConversations and KnowledgeTeaching implement their respective workflows.
+- **AI requests**: `data/ai/StudyAiService.kt` uses Gemini REST with a user key or Firebase AI Logic. StudyMaterialRequests, DocumentTeachingRequests and PageVisionRequests share the service transport and StudyResponseSchemas. The legacy gateway client lives only under `src/test`. The Worker supports other providers for clients that opt in. Android selects Gemini only.
 - **Course material** — `domain/intelligence/SubjectKnowledge.kt` reads active chunks, extracted blocks and OCR text with document and page anchors. `ui/viewmodel/DocumentIntelligenceFlows.kt` combines Room observations, language preferences, and teaching progress.
 - **Quizzes** — `data/ai/QuizBatchCollector.kt` requests up to ten questions at a time, excludes prior stems and limits retries. Fresh and cached JSON use `data/ai/QuizModels.kt`. Practice and timed exams share `domain/study/StudyQuizGrader.kt`. Foreground and background batches share `domain/exam/ExamQuestionMapper.kt` and `BatchedInteractiveExamEngine.kt`.
 - **Rendering**: `domain/text/MathExpressionParser.kt` produces math nodes consumed by Compose and text formatting. `domain/pdf/PdfNoteRenderer.kt` draws notes for both the viewer and PDF export. Avoid importing UI implementation classes into core, data or domain.
@@ -43,11 +43,9 @@ It exists to make navigation, debugging, and incremental refactoring fast for bo
 - **External URIs**: Always read via `ContentResolver`, validated by magic bytes, and staged strictly inside `cacheDir/incoming_docs` exposed via `FileProvider`.
 - **Build & CI**: Preserve `applicationId`, `namespace`, `signingConfigs`, `debug.keystore`, local `app/google-services.json`, and `.github/workflows/`.
 
-## 4. Recommended Future Refactoring Targets (Incremental)
+## 4. Where to make changes
 
-1. `ui/viewmodel/StudyAppViewModel.kt` — continue migrating feature workflows (Batched Exam, Autonomous Tutor, Knowledge Base, Study Modes, Annotations) into feature-specific coordinators with dedicated state and lifecycle tests.
-2. `data/ai/StudyAiService.kt` — route additional prompt-building, response-parsing, and transport decisions through `AiPipelineHelpers.kt`.
-3. `ui/components/` — gradually move flat feature-specific composables into their existing `home/`, `materials/`, `pdf/`, `tutor/`, `study/`, and `settings/` subpackages.
-4. `ui/components/DocumentIntelligenceUi.kt` — split `InteractiveKnowledgeMapSection`, `DocumentCoverageDashboardSection`, and `DeepTopicExplanationReaderView` into sibling files sharing `internal` JSON decoding helpers.
-5. `MainActivity.kt` — extract remaining top-level Compose shell hosts (`StudyAppShell`, `ActiveSubjectWorkspaceHost`) into `ui/app/`.
-6. Evaluate `android:largeHeap="true"` in `AndroidManifest.xml` using real-device memory profiling on large PDFs/PPTX before considering removal.
+- Interface and academic language types belong in core/AcademicLanguagePreferences.kt. Save the three academic options together through PreferencesRepository.setAcademicLanguageConfig.
+- The knowledge map, coverage dashboard and explanation reader are sibling components. StudyWorkspaceHosts in ui/app connects global dialogs and the active workspace to the ViewModel.
+- Gateway routing, authentication and updates live in index.js. providers.mjs builds upstream requests for both modes and stream.mjs adapts streamed responses.
+- Keep shared state in StudySession private when possible. Add feature logic alongside related commands and expose only actions and read-only state needed by screens through StudyAppViewModel.

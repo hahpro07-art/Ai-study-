@@ -316,7 +316,8 @@ class FullIntegrationAndWiringTest {
         assertTrue(workspaceText.contains("onCompareSelectedSnippet = {"))
         assertTrue(homeText.contains("global_search_results_card"))
         assertTrue(toolsText.contains("tools_launch_batched_exam_button"))
-        assertTrue(mainText.contains("viewModel.compareSelectedPdfSnippet("))
+        assertTrue(mainText.contains("ActiveSubjectWorkspaceHost("))
+        assertTrue(File(root, "ui/app/StudyWorkspaceHosts.kt").readText().contains("viewModel.compareSelectedPdfSnippet("))
         assertTrue(mainText.contains("viewModel.runGlobalUnifiedSearch("))
         assertTrue(mainText.contains("viewModel.openBatchedExamSheet()"))
     }
