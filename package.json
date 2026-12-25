@@ -1,0 +1,15 @@
+{
+  "name": "knowra-backend-checks",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "npm run test:gateway && npm run test:firestore",
+    "test:gateway": "node --test gateway/cloudflare-worker/worker.test.mjs",
+    "test:firestore": "firebase emulators:exec --project demo-no-project --only firestore \"node --test firestore.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "12.19.0",
+    "firebase-tools": "15.40.0"
+  }
+}
