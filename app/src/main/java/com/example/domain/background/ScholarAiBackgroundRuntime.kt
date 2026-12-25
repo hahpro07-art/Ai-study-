@@ -53,7 +53,7 @@ class ScholarAiBackgroundRuntime private constructor(
 
     val hybridRepo: HybridStudyRepository = run {
         val databaseId = appContext.getString(R.string.firestore_database_id)
-        val firestore = FirebaseFirestore.getInstance(databaseId)
+        val firestore = runCatching { FirebaseFirestore.getInstance(databaseId) }.getOrNull()
         val cloudRepo = StudyCloudRepository(firestore)
         HybridStudyRepository(
             cloudRepo = cloudRepo,

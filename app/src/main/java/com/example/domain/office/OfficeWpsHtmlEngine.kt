@@ -662,7 +662,7 @@ function wpsScrollToSlide(slideNum) {
                 val rotCss = if (transformParts.isNotEmpty()) "transform:$transformParts;transform-origin:center center;" else ""
                 val sb = StringBuilder()
                 sb.append("""<div style="$boxPos$rotCss">""")
-                sb.append(renderPptxShapeSvg(el, "grad_${slideNum}_$elIdx", baseW, baseH))
+                sb.append(renderPptxShapeSvg(el, "grad_${slideNum}_$elIdx"))
                 if (el.paragraphs.isNotEmpty()) {
                     val vAlign = when (el.verticalAlign) {
                         "ctr" -> "justify-content:center;"
@@ -674,7 +674,7 @@ function wpsScrollToSlide(slideNum) {
                     val padB = String.format(Locale.US, "%.1f", (el.insetBottomPt * ptToCanvasPx).coerceIn(0f, 36f))
                     val padL = String.format(Locale.US, "%.1f", (el.insetLeftPt * ptToCanvasPx).coerceIn(0f, 48f))
                     val wrapCss = if (el.wrapText) "white-space:normal;overflow-wrap:break-word;word-break:break-word;" else "white-space:nowrap;"
-                    sb.append("""<div style="position:absolute;inset:0;padding:${padT}px ${padR}px ${padB}px ${padL}px;display:flex;flex-direction:column;$vAlign $wrapCss overflow:hidden;">""")
+                    sb.append("""<div style="position:absolute;inset:0;padding:${padT}px ${padR}px ${padB}px ${padL}px;display:flex;flex-direction:column;$vAlign $wrapCss overflow:visible;">""")
                     for (p in el.paragraphs) {
                         sb.append(
                             renderPptxParagraphHtml(
@@ -715,23 +715,17 @@ function wpsScrollToSlide(slideNum) {
                     sb.append("<tr>")
                     row.forEach { cell ->
                         if (cell.isMergedContinuation) return@forEach
-                        val isHeaderRow = el.firstRowHeader && rIdx == 0
                         val bg = cell.fillColorArgb?.let { toCssHex(it) }
-                            ?: when {
-                                isHeaderRow -> "#E2E8F0"
-                                el.bandedRows && rIdx % 2 == 1 -> "#F8FAFC"
-                                else -> "#FFFFFF"
-                            }
+                            ?: if (rIdx == 0) "#E2E8F0" else "#FFFFFF"
                         val border = cell.borderColorArgb?.let { toCssHex(it) } ?: "#CBD5E1"
                         val vAlign = when (cell.verticalAlign) {
                             "t" -> "top"
                             "b" -> "bottom"
                             else -> "middle"
                         }
-                        val headerWeight = if (isHeaderRow) "font-weight:600;" else ""
                         val colSpanAttr = if (cell.colSpan > 1) """ colspan="${cell.colSpan}"""" else ""
                         val rowSpanAttr = if (cell.rowSpan > 1) """ rowspan="${cell.rowSpan}"""" else ""
-                        sb.append("""<td$colSpanAttr$rowSpanAttr style="background:$bg;border:1px solid $border;padding:${String.format(Locale.US, "%.1f", 4f * ptToCanvasPx)}px ${String.format(Locale.US, "%.1f", 6f * ptToCanvasPx)}px;vertical-align:$vAlign;${headerWeight}overflow-wrap:break-word;word-break:break-word;">""")
+                        sb.append("""<td$colSpanAttr$rowSpanAttr style="background:$bg;border:1px solid $border;padding:${String.format(Locale.US, "%.1f", 4f * ptToCanvasPx)}px ${String.format(Locale.US, "%.1f", 6f * ptToCanvasPx)}px;vertical-align:$vAlign;overflow-wrap:break-word;word-break:break-word;">""")
                         cell.paragraphs.forEach { p ->
                             sb.append(renderPptxParagraphHtml(p, ptToCanvasPx = ptToCanvasPx))
                         }
@@ -746,12 +740,7 @@ function wpsScrollToSlide(slideNum) {
         }
     }
 
-    private fun renderPptxShapeSvg(
-        shape: PptxSlideElement.Shape,
-        gradId: String,
-        baseW: Float = 960f,
-        baseH: Float = 540f
-    ): String {
+    private fun renderPptxShapeSvg(shape: PptxSlideElement.Shape, gradId: String): String {
         val fillAttr = when {
             shape.fillColorArgb != null && shape.gradientEndColorArgb != null -> "url(#$gradId)"
             shape.fillColorArgb != null -> toCssHex(shape.fillColorArgb)
@@ -783,14 +772,7 @@ function wpsScrollToSlide(slideNum) {
             PptxShapeKind.LINE -> {
                 val headAttr = if (shape.hasHeadArrow) """ marker-start="url(#$arrowMarkerId)"""" else ""
                 val tailAttr = if (shape.hasTailArrow) """ marker-end="url(#$arrowMarkerId)"""" else ""
-                val pxW = (shape.bounds.w * baseW).coerceAtLeast(1f)
-                val pxH = (shape.bounds.h * baseH).coerceAtLeast(1f)
-                val (lx1, ly1, lx2, ly2) = when {
-                    pxH <= pxW * 0.08f || pxH <= 4f -> listOf(1, 50, 99, 50)
-                    pxW <= pxH * 0.08f || pxW <= 4f -> listOf(50, 1, 50, 99)
-                    else -> listOf(1, 1, 99, 99)
-                }
-                """<line x1="$lx1" y1="$ly1" x2="$lx2" y2="$ly2" stroke="$markerColor" stroke-width="${max(strokeW, 1.5f)}" vector-effect="non-scaling-stroke" stroke-linecap="round"$headAttr$tailAttr/>"""
+                """<line x1="2" y1="50" x2="98" y2="50" stroke="$markerColor" stroke-width="${max(strokeW, 2f)}" stroke-linecap="round"$headAttr$tailAttr/>"""
             }
             PptxShapeKind.ELLIPSE ->
                 """<ellipse cx="50" cy="50" rx="49" ry="49" fill="$fillAttr" stroke="$strokeAttr" stroke-width="$strokeW"/>"""
@@ -846,7 +828,7 @@ function wpsScrollToSlide(slideNum) {
         val effectiveLineHeight = (para.lineSpacingMultiplier - lineSpacingReduction).coerceIn(0.95f, 2.5f)
         val sb = StringBuilder()
         sb.append(
-            """<p dir="$dir" style="unicode-bidi:plaintext;margin:${String.format(Locale.US, "%.1f", marginTopPx)}px 0 ${String.format(Locale.US, "%.1f", marginBottomPx)}px 0;text-align:$textAlign;padding-inline-start:${String.format(Locale.US, "%.1f", effectivePadStartPx)}px;text-indent:${String.format(Locale.US, "%.1f", textIndentPx)}px;line-height:${String.format(Locale.US, "%.2f", effectiveLineHeight)};">"""
+            """<p dir="$dir" style="margin:${String.format(Locale.US, "%.1f", marginTopPx)}px 0 ${String.format(Locale.US, "%.1f", marginBottomPx)}px 0;text-align:$textAlign;padding-inline-start:${String.format(Locale.US, "%.1f", effectivePadStartPx)}px;text-indent:${String.format(Locale.US, "%.1f", textIndentPx)}px;line-height:${String.format(Locale.US, "%.2f", effectiveLineHeight)};">"""
         )
         if (!para.bullet.isNullOrBlank()) {
             val leadRun = para.runs.firstOrNull()
@@ -869,16 +851,8 @@ function wpsScrollToSlide(slideNum) {
                 val sanitized = escapeHtml(raw.replace("'", "").replace("\"", "").trim())
                 "font-family:'$sanitized','Noto Sans Arabic','Noto Sans',sans-serif;"
             } ?: ""
-            val escaped = escapeHtml(run.text).replace("\n", "<br/>")
-            val hasArabic = run.text.any { it in '\u0600'..'\u06FF' }
-            val hasLatinOrDigit = run.text.any { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
-            val renderedText = if (para.isRtl && !hasArabic && hasLatinOrDigit) {
-                """<bdi dir="ltr">$escaped</bdi>"""
-            } else {
-                escaped
-            }
             sb.append(
-                """<span style="${fontFamilyCss}font-weight:$fw;font-style:$fs;text-decoration:$decorations;font-size:${String.format(Locale.US, "%.1f", sz)}px;color:${toCssHex(run.colorArgb)};">$renderedText</span>"""
+                """<span style="${fontFamilyCss}font-weight:$fw;font-style:$fs;text-decoration:$decorations;font-size:${String.format(Locale.US, "%.1f", sz)}px;color:${toCssHex(run.colorArgb)};">${escapeHtml(run.text).replace("\n", "<br/>")}</span>"""
             )
         }
         sb.append("</p>")

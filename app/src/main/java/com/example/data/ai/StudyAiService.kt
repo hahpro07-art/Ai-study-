@@ -3065,10 +3065,13 @@ class StudyAiService(
     ): GeneratedQuiz {
         val safeCount = questionCount.coerceIn(4, 15)
         val sources = formatOptionalSources(chunks, pdfSources)
-        val effectiveExamLang = examLanguage ?: com.example.core.AcademicLanguageRuntime.currentExamLanguage
-        val effectiveExplainLang = examExplanationLanguage ?: com.example.core.AcademicLanguageRuntime.currentExamExplanationLanguage
+        val effectiveExamLang = examLanguage ?: if (language == AppLanguage.AR) {
+            com.example.core.ExamLanguage.AR
+        } else {
+            com.example.core.ExamLanguage.EN
+        }
+        val effectiveExplainLang = examExplanationLanguage ?: com.example.core.ExamExplanationLanguage.MATCH_EXAM
         val examLangConfig = com.example.core.AcademicLanguageConfig(
-            learningLanguage = com.example.core.AcademicLanguageRuntime.currentLearningLanguage,
             examLanguage = effectiveExamLang,
             examExplanationLanguage = effectiveExplainLang
         )
@@ -3085,7 +3088,11 @@ class StudyAiService(
             ExamDifficulty.MEDIUM -> "Difficulty: MEDIUM — mix conceptual understanding, application, and standard university exam questions."
             ExamDifficulty.HARD -> "Difficulty: HARD — include challenging analytical, multi-step, clinical/problem-solving, and subtle exam-trap questions."
         }
-        val langDirective = examLangConfig.buildExamPromptDirective()
+        val langDirective = if (examLanguage != null || examExplanationLanguage != null) {
+            examLangConfig.buildExamPromptDirective()
+        } else {
+            languagePrompt(language, forStructuredJson = true)
+        }
         val prompt = """
             Subject: $subjectTitle
             $langDirective

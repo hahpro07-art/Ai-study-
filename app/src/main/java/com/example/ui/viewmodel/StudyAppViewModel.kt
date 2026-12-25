@@ -2427,7 +2427,6 @@ class StudyAppViewModel(
                         else -> ExamDifficulty.HARD
                     }
                 }
-                val examLangConfig = preferences.value.academicLanguageConfig
                 val generated = aiService.generateQuiz(
                     subjectTitle = subject.title,
                     pdfSources = emptyList(),
@@ -2437,16 +2436,14 @@ class StudyAppViewModel(
                     language = preferences.value.language,
                     selectedModel = preferences.value.selectedModel,
                     difficulty = difficulty,
-                    weakTopicsFocus = weakTopicsFocus,
-                    examLanguage = examLangConfig.examLanguage,
-                    examExplanationLanguage = examLangConfig.examExplanationLanguage
+                    weakTopicsFocus = weakTopicsFocus
                 )
                 val allowedTypes = session.blueprint.allowedQuestionTypes.toSet()
                 val mappedQuestions = generated.questions.mapIndexedNotNull { idx, q ->
                     if (allowedTypes.isNotEmpty() && q.type.name !in allowedTypes) return@mapIndexedNotNull null
                     val options = when (q.type) {
                         QuizQuestionType.TRUE_FALSE -> q.options.ifEmpty {
-                            if (examLangConfig.examLanguage == com.example.core.ExamLanguage.AR) listOf("صحيح", "خطأ") else listOf("True", "False")
+                            if (isAr) listOf("صحيح", "خطأ") else listOf("True", "False")
                         }
                         QuizQuestionType.MCQ -> q.options
                         else -> return@mapIndexedNotNull null
@@ -4465,7 +4462,6 @@ class StudyAppViewModel(
                     }
 
                     StudyMode.QUIZ -> {
-                        val examLangConfig = preferences.value.academicLanguageConfig
                         val quiz = aiService.generateQuiz(
                             subjectTitle = subject.title,
                             pdfSources = pdfSources,
@@ -4473,9 +4469,7 @@ class StudyAppViewModel(
                             chunks = selectedChunks,
                             questionCount = quizQuestionCount,
                             language = lang,
-                            selectedModel = activeModel,
-                            examLanguage = examLangConfig.examLanguage,
-                            examExplanationLanguage = examLangConfig.examExplanationLanguage
+                            selectedModel = activeModel
                         )
                         val quizJson = quiz.toJsonString()
                         val title = quiz.quizTitle.ifBlank { "Quiz - $scopeLabel" }
@@ -4912,7 +4906,6 @@ class StudyAppViewModel(
                     return@launch
                 }
 
-                val examLangConfig = preferences.value.academicLanguageConfig
                 val quiz = aiService.generateQuiz(
                     subjectTitle = subject.title,
                     pdfSources = pdfSources,
@@ -4922,9 +4915,7 @@ class StudyAppViewModel(
                     language = lang,
                     selectedModel = activeModel,
                     difficulty = difficulty,
-                    weakTopicsFocus = weakTopics,
-                    examLanguage = examLangConfig.examLanguage,
-                    examExplanationLanguage = examLangConfig.examExplanationLanguage
+                    weakTopicsFocus = weakTopics
                 )
                 if (!weakTopicsOnly && materialHash.isNotBlank() && quiz.questions.isNotEmpty()) {
                     val quizJson = quiz.toJsonString()

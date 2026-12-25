@@ -18,7 +18,7 @@ data class ExtractedCitationRef(
 sealed interface AcademicBlock {
     data class Heading(val level: Int, val text: String) : AcademicBlock
     data class Paragraph(val text: String) : AcademicBlock
-    data class BulletItem(val text: String, val number: Int? = null, val indentLevel: Int = 0) : AcademicBlock
+    data class BulletItem(val text: String, val number: Int? = null) : AcademicBlock
     data class Equation(val expression: String) : AcademicBlock
     data class Callout(val kind: CalloutKind, val title: String, val body: String) : AcademicBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : AcademicBlock
@@ -28,7 +28,6 @@ sealed interface AcademicBlock {
 enum class CalloutKind {
     DEFINITION,
     EXAM_TIP,
-    EXAMPLE,
     EXTERNAL_CONTEXT,
     KEY_TAKEAWAY
 }
@@ -42,13 +41,8 @@ data class FormattedAcademicResponse(
 object AcademicResponseFormatter {
 
     private val thinkBlockRegex = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
-    private val unclosedThinkBlockRegex = Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE)
     private val internalBlockRegex = Regex(
         """<\s*(system|prompt|instruction|internal|tool_call|analysis|meta)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>""",
-        RegexOption.IGNORE_CASE
-    )
-    private val unclosedInternalBlockRegex = Regex(
-        """<\s*(system|prompt|instruction|internal|tool_call|analysis|meta)\b[^>]*>[\s\S]*$""",
         RegexOption.IGNORE_CASE
     )
     private val systemTagRegex = Regex(
@@ -63,7 +57,6 @@ object AcademicResponseFormatter {
         """\b(?:chunk_id|doc_id|file_id|topic_id|node_id|request_id)\s*[:=]\s*["']?[A-Za-z0-9_\-:.]+["']?""",
         RegexOption.IGNORE_CASE
     )
-    private val protectedSpanRegex = Regex("""\$\$[\s\S]*?\$\$|`[^`\n]+`""")
     private val outerFenceRegex = Regex("""^```(?:markdown|md|text)?\s*\n([\s\S]*?)\n```\s*$""", RegexOption.IGNORE_CASE)
     private val inlineCitationRegex = Regex(
         """\[\s*([^\[\]\n]{2,120}?)\s*(?:[-–—,|•]\s*(?:ص\.?|صفحة|p\.?|pp\.?|page|slide|شريحة)\s*(\d+)(?:\s*[-–]\s*\d+)?)\s*]""",
@@ -96,22 +89,12 @@ object AcademicResponseFormatter {
             text = m.groupValues[1].trim()
         }
         text = text.replace(thinkBlockRegex, "")
-            .replace(unclosedThinkBlockRegex, "")
             .replace(internalBlockRegex, "")
-            .replace(unclosedInternalBlockRegex, "")
             .replace(systemTagRegex, "")
             .replace(internalBracketArtifactRegex, "")
             .replace(technicalIdInlineRegex, "")
 
-        // 2. Protect equations & inline code spans so bracket citation regex never alters them
-        val protectedTokens = mutableListOf<String>()
-        text = protectedSpanRegex.replace(text) { m ->
-            val token = "\u0000PROT_${protectedTokens.size}\u0000"
-            protectedTokens.add(m.value)
-            token
-        }
-
-        // 3. Extract inline citations cleanly so body prose reads like a university lecture
+        // 2. Extract inline citations cleanly so body prose reads like a university lecture
         val refs = LinkedHashMap<String, ExtractedCitationRef>()
         text = inlineCitationRegex.replace(text) { m ->
             val file = m.groupValues[1].trim().trim('"', '\'', '`')
@@ -143,26 +126,13 @@ object AcademicResponseFormatter {
             ""
         }
 
-        // Clean stray spaces/empty brackets/double punctuation left by stripped tags
-        // while preserving leading indentation for nested bullet/numbered lists.
+        // Clean stray spaces/empty brackets left by stripped tags
         text = text.lines().joinToString("\n") { line ->
-            val indentLen = line.indexOfFirst { it != ' ' && it != '\t' }.let { if (it < 0) line.length else it }
-            val leadingIndent = line.substring(0, indentLen)
-            val content = line.substring(indentLen)
-                .replace(orphanEmptyParensRegex, "")
-                .replace(Regex("""([،,])\s*([.。])"""), "$2")
-                .replace(Regex("""\.{2}(?!\.)"""), ".")
-                .replace(Regex("""([،,؛;])\s*\1+"""), "$1")
+            line.replace(orphanEmptyParensRegex, "")
                 .replace(multiSpaceRegex, " ")
                 .replace(Regex("""\s+([.,;:،؛؟!])"""), "$1")
                 .trimEnd()
-            if (content.isEmpty()) "" else leadingIndent + content
         }.trim()
-
-        // Restore protected equations & code spans
-        protectedTokens.forEachIndexed { idx, original ->
-            text = text.replace("\u0000PROT_${idx}\u0000", original)
-        }
 
         // 3. Parse structured lecture blocks
         val lines = text.lines()
@@ -263,15 +233,7 @@ object AcademicResponseFormatter {
                     i++
                 }
                 if (headers.isNotEmpty()) {
-                    val colCount = headers.size
-                    val normalizedRows = rows.map { row ->
-                        when {
-                            row.size < colCount -> row + List(colCount - row.size) { "" }
-                            row.size > colCount -> row.take(colCount)
-                            else -> row
-                        }
-                    }
-                    blocks.add(AcademicBlock.Table(headers = headers, rows = normalizedRows))
+                    blocks.add(AcademicBlock.Table(headers = headers, rows = rows))
                 }
                 continue
             }
@@ -310,24 +272,21 @@ object AcademicResponseFormatter {
                 continue
             }
 
-            // Bullet list item (preserving nesting level from leading tabs/spaces)
+            // Bullet list item
             bulletLineRegex.matchEntire(trimmed)?.let { m ->
                 flushParagraph()
-                val indent = computeIndentLevel(rawLine)
-                blocks.add(AcademicBlock.BulletItem(text = m.groupValues[1].trim(), number = null, indentLevel = indent))
+                blocks.add(AcademicBlock.BulletItem(text = m.groupValues[1].trim(), number = null))
                 i++
                 continue
             }
 
-            // Numbered list item (preserving nesting level from leading tabs/spaces)
+            // Numbered list item
             numberedLineRegex.matchEntire(trimmed)?.let { m ->
                 flushParagraph()
-                val indent = computeIndentLevel(rawLine)
                 blocks.add(
                     AcademicBlock.BulletItem(
                         text = m.groupValues[2].trim(),
-                        number = m.groupValues[1].toIntOrNull(),
-                        indentLevel = indent
+                        number = m.groupValues[1].toIntOrNull()
                     )
                 )
                 i++
@@ -366,121 +325,31 @@ object AcademicResponseFormatter {
             .map { it.trim() }
             .filterIndexed { idx, cell -> !(idx == 0 && cell.isEmpty()) }
 
-    private fun computeIndentLevel(rawLine: String): Int {
-        var spaces = 0
-        for (ch in rawLine) {
-            when (ch) {
-                ' ' -> spaces++
-                '\t' -> spaces += 2
-                else -> break
-            }
-        }
-        return (spaces / 2).coerceIn(0, 4)
-    }
-
-    /**
-     * Strips recognized interactive MCQ question/option/answer/explanation blocks from Markdown
-     * while preserving surrounding intro explanations, headings, callouts, tables, and summaries.
-     */
-    fun stripInteractiveMcqBlocks(rawMarkdown: String): String {
-        if (rawMarkdown.isBlank()) return ""
-        val qRegex = Regex("""^(?:س\d*|سؤال\s*\d*|Q\d*|Question\s*\d*)[:.)\-]\s*(.+)$""", RegexOption.IGNORE_CASE)
-        val optRegex = Regex("""^([A-Da-dأبجدهـ])[\).:\-]\s*(.+)$""")
-        val ansRegex = Regex("""^(?:Answer|Correct(?:\s+Answer)?|الإجابة(?:\s+الصحيحة)?|الجواب)[:.\-\s]+([A-Da-dأبجد]).*$""", RegexOption.IGNORE_CASE)
-        val expRegex = Regex("""^(?:Explanation|Why|Reason|التفسير|السبب|الشرح)[:.\-]\s*(.+)$""", RegexOption.IGNORE_CASE)
-        val headingOrSectionRegex = Regex("""^(?:#{1,4}\s+|---|===|\*\*\*+)""")
-
-        val lines = rawMarkdown.replace("\r\n", "\n").lines()
-        val kept = mutableListOf<String>()
-        var inMcqBlock = false
-        for (i in lines.indices) {
-            val raw = lines[i]
-            val probe = raw.trim().replace("**", "")
-            val isMcqPart = optRegex.matches(probe) || ansRegex.matches(probe) || expRegex.matches(probe)
-            when {
-                qRegex.matches(probe) -> {
-                    inMcqBlock = true
-                }
-                inMcqBlock && isMcqPart -> {
-                    // Skip MCQ body line
-                }
-                inMcqBlock && probe.isBlank() -> {
-                    val nextNonBlank = lines.drop(i + 1).firstOrNull { it.isNotBlank() }?.trim()?.replace("**", "")
-                    val nextContinuesMcq = nextNonBlank != null && (
-                        optRegex.matches(nextNonBlank) ||
-                            ansRegex.matches(nextNonBlank) ||
-                            expRegex.matches(nextNonBlank)
-                        )
-                    if (!nextContinuesMcq) {
-                        inMcqBlock = false
-                        kept.add("")
-                    }
-                }
-                inMcqBlock && headingOrSectionRegex.containsMatchIn(raw.trim()) -> {
-                    inMcqBlock = false
-                    kept.add(raw)
-                }
-                inMcqBlock -> {
-                    // Continuation of MCQ answer/explanation line; drop it
-                }
-                else -> kept.add(raw)
-            }
-        }
-        return kept.joinToString("\n").trim()
-    }
-
     private fun classifyCallout(text: String, isArabic: Boolean): AcademicBlock.Callout? {
         val clean = text.trim()
-        val unbold = clean.removePrefix("**").trim()
         return when {
-            unbold.startsWith("التعريف") || unbold.startsWith("قاعدة:") || unbold.startsWith("القانون:") ||
-                unbold.startsWith("Definition", ignoreCase = true) ||
-                unbold.startsWith("Rule:", ignoreCase = true) ||
-                unbold.startsWith("Formula:", ignoreCase = true) -> {
-                val title = when {
-                    unbold.startsWith("قاعدة:") || unbold.startsWith("Rule:", ignoreCase = true) ->
-                        if (isArabic) "قاعدة أساسية" else "Rule"
-                    unbold.startsWith("Formula:", ignoreCase = true) || unbold.startsWith("القانون:") ->
-                        if (isArabic) "قانون أساسي" else "Formula"
-                    else -> if (isArabic) "تعريف أساسي" else "Definition"
-                }
+            clean.startsWith("**التعريف") || clean.startsWith("التعريف:") ||
+                clean.startsWith("**Definition", ignoreCase = true) ||
+                clean.startsWith("Definition:", ignoreCase = true) -> {
                 AcademicBlock.Callout(
                     kind = CalloutKind.DEFINITION,
-                    title = title,
+                    title = if (isArabic) "تعريف أساسي" else "Definition",
                     body = stripPrefixLabel(clean)
                 )
             }
-            unbold.startsWith("ملاحظة امتحانية") || unbold.startsWith("فخ امتحاني:") ||
-                unbold.startsWith("خطأ شائع:") || unbold.startsWith("تنبيه:") ||
-                unbold.startsWith("ملاحظة مهمة:") ||
-                unbold.startsWith("Exam Tip", ignoreCase = true) ||
-                unbold.startsWith("Common Trap", ignoreCase = true) ||
-                unbold.startsWith("Warning:", ignoreCase = true) ||
-                unbold.startsWith("Note:", ignoreCase = true) -> {
-                val title = when {
-                    unbold.startsWith("ملاحظة مهمة:") || unbold.startsWith("Note:", ignoreCase = true) ->
-                        if (isArabic) "ملاحظة مهمة" else "Important Note"
-                    unbold.startsWith("تنبيه:") || unbold.startsWith("Warning:", ignoreCase = true) ->
-                        if (isArabic) "تنبيه" else "Warning"
-                    unbold.startsWith("خطأ شائع:") || unbold.startsWith("Common Trap", ignoreCase = true) ->
-                        if (isArabic) "خطأ شائع" else "Common Trap"
-                    else -> if (isArabic) "تنبيه امتحاني" else "Exam Tip"
-                }
+            clean.startsWith("**ملاحظة امتحانية") || clean.startsWith("فخ امتحاني:") ||
+                clean.startsWith("**Exam Tip", ignoreCase = true) ||
+                clean.startsWith("Exam Tip:", ignoreCase = true) ||
+                clean.startsWith("**Common Trap", ignoreCase = true) -> {
                 AcademicBlock.Callout(
                     kind = CalloutKind.EXAM_TIP,
-                    title = title,
+                    title = if (isArabic) "تنبيه امتحاني" else "Exam Tip",
                     body = stripPrefixLabel(clean)
                 )
             }
-            unbold.startsWith("مثال تطبيقي:") || unbold.startsWith("مثال:") ||
-                unbold.startsWith("Example:", ignoreCase = true) -> {
-                AcademicBlock.Callout(
-                    kind = CalloutKind.EXAMPLE,
-                    title = if (isArabic) "مثال تطبيقي" else "Example",
-                    body = stripPrefixLabel(clean)
-                )
-            }
-            unbold.startsWith("الخلاصة") || unbold.startsWith("Key Takeaway", ignoreCase = true) -> {
+            clean.startsWith("**الخلاصة") || clean.startsWith("الخلاصة:") ||
+                clean.startsWith("**Key Takeaway", ignoreCase = true) ||
+                clean.startsWith("Key Takeaway:", ignoreCase = true) -> {
                 AcademicBlock.Callout(
                     kind = CalloutKind.KEY_TAKEAWAY,
                     title = if (isArabic) "الخلاصة" else "Key Takeaway",

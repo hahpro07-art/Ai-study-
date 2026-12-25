@@ -58,7 +58,7 @@ import java.util.UUID
 class HybridStudyRepository(
     private val cloudRepo: StudyCloudRepository,
     private val localWorkspaceDao: StudyWorkspaceLocalDao,
-    private val auth: FirebaseAuth = Firebase.auth,
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull(),
     private val docIntelligenceDao: DocumentIntelligenceDao? = null
 ) {
     private val deletedSubjectIds = ConcurrentHashMap.newKeySet<String>()
@@ -72,7 +72,7 @@ class HybridStudyRepository(
     }
 
     private fun activeCloudUid(expectedUserId: String? = null): String? {
-        val current = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return null
+        val current = auth?.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return null
         if (expectedUserId != null && expectedUserId != current) return null
         return current
     }

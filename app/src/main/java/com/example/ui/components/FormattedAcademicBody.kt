@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,20 +26,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.assistant.AcademicBlock
@@ -118,11 +114,10 @@ fun FormattedAcademicBody(
                 }
 
                 is AcademicBlock.BulletItem -> {
-                    val startPad = (4 + block.indentLevel * 16).dp
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = startPad),
+                            .padding(start = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.Top
                     ) {
@@ -147,12 +142,9 @@ fun FormattedAcademicBody(
                             Box(
                                 modifier = Modifier
                                     .padding(top = 9.dp)
-                                    .size(if (block.indentLevel > 0) 5.dp else 6.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (block.indentLevel > 0) colorScheme.secondary
-                                        else colorScheme.primary
-                                    )
+                                    .background(colorScheme.primary)
                             )
                         }
                         Text(
@@ -169,37 +161,35 @@ fun FormattedAcademicBody(
                 }
 
                 is AcademicBlock.Equation -> {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Surface(
-                            shape = RoundedCornerShape(ScholarRadius.md),
-                            color = colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.28f)),
-                            modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        color = colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Functions,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = block.expression,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        lineHeight = 21.sp
-                                    ),
-                                    color = colorScheme.onSurface
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Functions,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = block.expression,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 21.sp
+                                ),
+                                color = colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -215,11 +205,6 @@ fun FormattedAcademicBody(
                             scholarColors.warningContainer.copy(alpha = 0.7f),
                             scholarColors.warning,
                             Icons.Rounded.WarningAmber
-                        )
-                        CalloutKind.EXAMPLE -> Triple(
-                            colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            colorScheme.secondary,
-                            Icons.Rounded.Functions
                         )
                         CalloutKind.EXTERNAL_CONTEXT -> Triple(
                             colorScheme.tertiaryContainer.copy(alpha = 0.55f),
@@ -273,9 +258,6 @@ fun FormattedAcademicBody(
                 }
 
                 is AcademicBlock.Table -> {
-                    val colWidths = remember(block.headers, block.rows) {
-                        computeAcademicTableColumnWidthsDp(block.headers, block.rows)
-                    }
                     Surface(
                         shape = RoundedCornerShape(ScholarRadius.md),
                         color = colorScheme.surfaceContainerLowest,
@@ -289,7 +271,7 @@ fun FormattedAcademicBody(
                                     .padding(vertical = 8.dp, horizontal = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                block.headers.forEachIndexed { cIdx, header ->
+                                block.headers.forEach { header ->
                                     Text(
                                         text = buildInlineStyledText(
                                             text = header,
@@ -299,7 +281,7 @@ fun FormattedAcademicBody(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = colorScheme.onSurface,
-                                        modifier = Modifier.width(colWidths.getOrElse(cIdx) { 128.dp })
+                                        modifier = Modifier.width(128.dp)
                                     )
                                 }
                             }
@@ -314,8 +296,7 @@ fun FormattedAcademicBody(
                                         .padding(vertical = 8.dp, horizontal = 10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    block.headers.indices.forEach { cIdx ->
-                                        val cell = row.getOrNull(cIdx).orEmpty()
+                                    row.forEach { cell ->
                                         Text(
                                             text = buildInlineStyledText(
                                                 text = cell,
@@ -324,7 +305,7 @@ fun FormattedAcademicBody(
                                             ),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                             color = colorScheme.onSurface,
-                                            modifier = Modifier.width(colWidths.getOrElse(cIdx) { 128.dp })
+                                            modifier = Modifier.width(128.dp)
                                         )
                                     }
                                 }
@@ -389,10 +370,7 @@ internal fun parseInlineAcademicMarkdown(
                             background = codeBgColor
                         )
                     )
-                    // Unicode LRI/PDI isolates keep inline code/units LTR inside Arabic RTL prose
-                    append('\u2066')
                     append(input.substring(i + 1, end))
-                    append('\u2069')
                     pop()
                     i = end + 1
                 } else {
@@ -410,10 +388,7 @@ internal fun parseInlineAcademicMarkdown(
                             color = termHighlightColor
                         )
                     )
-                    // Unicode LRI/PDI isolates keep inline formulas/equations LTR inside Arabic RTL prose
-                    append('\u2066')
                     append(input.substring(i + 1, end))
-                    append('\u2069')
                     pop()
                     i = end + 1
                 } else {
@@ -439,19 +414,4 @@ internal fun parseInlineAcademicMarkdown(
             }
         }
     }
-}
-
-/**
- * Computes content-aware column widths for academic comparison tables so short columns stay
- * compact and long Arabic/English headers remain readable without truncation.
- */
-internal fun computeAcademicTableColumnWidthsDp(
-    headers: List<String>,
-    rows: List<List<String>>
-): List<Dp> = headers.mapIndexed { colIdx, header ->
-    val maxLen = maxOf(
-        header.length,
-        rows.maxOfOrNull { it.getOrNull(colIdx)?.length ?: 0 } ?: 0
-    )
-    (76 + maxLen * 4.5f).coerceIn(88f, 220f).dp
 }

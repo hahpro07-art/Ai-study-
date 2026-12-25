@@ -41,23 +41,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.core.AcademicLanguageConfig
 import com.example.core.AppLanguage
-import com.example.core.PreferencesRepository
 import com.example.core.StudyStrings
 import com.example.data.backup.BackupFrequency
 import com.example.data.backup.BackupSnapshotEntry
@@ -146,25 +141,6 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    val context = LocalContext.current
-    val prefsRepo = remember(context) { PreferencesRepository(context.applicationContext) }
-    var academicLangConfig by remember { mutableStateOf(AcademicLanguageConfig()) }
-    var academicLangRefreshTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(prefsRepo, academicLangRefreshTick) {
-        academicLangConfig = runCatching { prefsRepo.getAcademicLanguageConfigNow() }
-            .getOrDefault(AcademicLanguageConfig())
-    }
-    val unifiedLanguageSummary = remember(language, academicLangConfig) {
-        val uiLabel = if (isAr) "العربية" else "English"
-        val learning = academicLangConfig.learningLanguage.shortLabel(isAr)
-        val exam = academicLangConfig.examLanguage.shortLabel(isAr)
-        val explain = academicLangConfig.effectiveExplanationLanguage.shortLabel(isAr)
-        if (isAr) {
-            "الواجهة: $uiLabel • الشرح: $learning • الأسئلة: $exam • شرح الإجابة: $explain"
-        } else {
-            "UI: $uiLabel • Study: $learning • Exam: $exam • Answers: $explain"
-        }
-    }
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
     var showUpdateEndpointDialog by remember { mutableStateOf(false) }
@@ -197,14 +173,6 @@ fun SettingsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         val isWideTablet = maxWidth >= 840.dp
-
-        LaunchedEffect(isWideTablet) {
-            val pendingSubpage = activePhoneSubpage
-            if (isWideTablet && pendingSubpage != null) {
-                selectedTabletCategory = pendingSubpage
-                activePhoneSubpage = null
-            }
-        }
 
         if (isWideTablet) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -254,8 +222,8 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            title = if (isAr) "المظهر واللغات" else "Appearance & Languages",
-                            valueSummary = "$themeSummaryLabel • ${if (isAr) "إعدادات اللغات" else "Languages"}",
+                            title = if (isAr) "المظهر واللغة" else "Appearance & Language",
+                            valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
                             selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
                             onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
                             testTag = "settings_nav_appearance"
@@ -343,8 +311,7 @@ fun SettingsScreen(
                                 keepScreenOn = keepScreenOn,
                                 onSelectTheme = onSelectTheme,
                                 onOpenLanguageSheet = { showLanguageSheet = true },
-                                onToggleKeepScreenOn = onToggleKeepScreenOn,
-                                languageSummary = unifiedLanguageSummary
+                                onToggleKeepScreenOn = onToggleKeepScreenOn
                             )
                             SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
                                 language = language,
@@ -364,8 +331,7 @@ fun SettingsScreen(
                                 language = language,
                                 settings = handwritingSettings,
                                 onUpdateSettings = onUpdateHandwritingSettings,
-                                onBack = null,
-                                useInternalScroll = false
+                                onBack = null
                             )
                             SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
                                 strings = strings,
@@ -638,8 +604,7 @@ fun SettingsScreen(
                     keepScreenOn = keepScreenOn,
                     onSelectTheme = onSelectTheme,
                     onOpenLanguageSheet = { showLanguageSheet = true },
-                    onToggleKeepScreenOn = onToggleKeepScreenOn,
-                    languageSummary = unifiedLanguageSummary
+                    onToggleKeepScreenOn = onToggleKeepScreenOn
                 )
 
                 // 3. Organized Category Drilldowns
@@ -730,12 +695,7 @@ fun SettingsScreen(
     if (showLanguageSheet) {
         LanguageSelectionBottomSheet(
             currentLanguage = language,
-            initialAcademicConfig = academicLangConfig,
             onSaveLanguage = onSetLanguage,
-            onSaveAcademicConfig = { updated ->
-                academicLangConfig = updated
-                academicLangRefreshTick++
-            },
             onDismiss = { showLanguageSheet = false }
         )
     }

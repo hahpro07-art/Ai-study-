@@ -752,14 +752,14 @@ private fun StudyCompanionRoot() {
     }
     val layoutDirection = if (prefs.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    val auth = remember { Firebase.auth }
+    val auth = remember { runCatching { Firebase.auth }.getOrNull() }
     val rootNetworkMonitor = remember(context) { NetworkMonitor(context) }
     val geminiAccessManager = remember(context, rootNetworkMonitor) {
         com.example.data.ai.GeminiAccessManager.getInstance(context) {
             rootNetworkMonitor.isCurrentlyOnline()
         }
     }
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    var currentUser by remember { mutableStateOf(auth?.currentUser) }
     val rootCredentialManager = remember(activity, context) {
         CredentialManager.create(activity ?: context)
     }
@@ -786,8 +786,8 @@ private fun StudyCompanionRoot() {
                 }
             }
         }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+        auth?.addAuthStateListener(listener)
+        onDispose { auth?.removeAuthStateListener(listener) }
     }
 
     // Persistent Google session restoration on cold startup ONLY if user was previously signed in
@@ -807,7 +807,7 @@ private fun StudyCompanionRoot() {
                 context = activity ?: context,
                 credentialManager = rootCredentialManager,
                 onAuthSuccess = { restoredUser ->
-                    val confirmed = restoredUser ?: auth.currentUser
+                    val confirmed = restoredUser ?: auth?.currentUser
                     currentUser = confirmed
                     logAuthStage9Propagated(confirmed)
                     if (confirmed != null && confirmed.uid.isNotBlank()) {
@@ -832,7 +832,7 @@ private fun StudyCompanionRoot() {
                 context = activity ?: context,
                 credentialManager = rootCredentialManager,
                 onAuthSuccess = { signedInUser ->
-                    val confirmed = signedInUser ?: auth.currentUser
+                    val confirmed = signedInUser ?: auth?.currentUser
                     currentUser = confirmed
                     logAuthStage9Propagated(confirmed)
                     if (confirmed != null && confirmed.uid.isNotBlank()) {
@@ -958,7 +958,7 @@ private fun StudyAppShell(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(databaseId)
+                val firestore = runCatching { FirebaseFirestore.getInstance(databaseId) }.getOrNull()
                 val cloudRepo = StudyCloudRepository(firestore)
                 val localDb = StudyLocalDatabase.getInstance(app)
                 val localDao = localDb.studyLocalDao()

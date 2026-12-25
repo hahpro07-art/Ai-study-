@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -83,37 +82,27 @@ fun HandwritingToolSettingsDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
+        Surface(
+            shape = RoundedCornerShape(ScholarRadius.xl),
+            color = MaterialTheme.colorScheme.surface,
+            border = studioHairlineBorder(0.85f),
+            tonalElevation = 2.dp,
             modifier = Modifier
-                .safeDrawingPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 580.dp)
+                .heightIn(max = 760.dp)
+                .testTag("handwriting_tool_settings_dialog")
         ) {
-            Surface(
-                shape = RoundedCornerShape(ScholarRadius.xl),
-                color = MaterialTheme.colorScheme.surface,
-                border = studioHairlineBorder(0.85f),
-                tonalElevation = 2.dp,
-                modifier = Modifier
-                    .fillMaxWidth(0.94f)
-                    .widthIn(max = 580.dp)
-                    .heightIn(max = 760.dp)
-                    .testTag("handwriting_tool_settings_dialog")
-            ) {
-                HandwritingToolSettingsContent(
-                    settings = settings,
-                    language = language,
-                    onUpdateSettings = onUpdateSettings,
-                    onDismiss = onDismiss,
-                    embedded = false,
-                    showHeader = true
-                )
-            }
+            HandwritingToolSettingsContent(
+                settings = settings,
+                language = language,
+                onUpdateSettings = onUpdateSettings,
+                onDismiss = onDismiss,
+                embedded = false,
+                showHeader = true
+            )
         }
     }
 }
@@ -183,7 +172,6 @@ fun HandwritingToolSettingsContent(
         } else {
             Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         }
 

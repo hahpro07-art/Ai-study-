@@ -28,15 +28,21 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 
 class StudyCloudRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth,
+    private val dbOrNull: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull(),
     private val migrationPrefs: SharedPreferences? = null
 ) {
+    private val db: FirebaseFirestore
+        get() = dbOrNull
+            ?: throw IllegalStateException("Firebase Firestore is unavailable (missing google-services.json).")
+
     constructor(context: Context) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
-        auth = Firebase.auth,
+        dbOrNull = runCatching {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        }.getOrNull(),
+        auth = runCatching { Firebase.auth }.getOrNull(),
         migrationPrefs = context.applicationContext.getSharedPreferences(
             "scholarai_cloud_sync_meta",
             Context.MODE_PRIVATE
@@ -44,7 +50,7 @@ class StudyCloudRepository(
     )
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
@@ -109,7 +115,7 @@ class StudyCloudRepository(
         val path = "users/$userId/subjects"
         // Proactively refresh the Firebase Auth ID token once when attaching listener
         // in case the app was just switched between Firebase projects.
-        runCatching { auth.currentUser?.getIdToken(false)?.await() }
+        runCatching { auth?.currentUser?.getIdToken(false)?.await() }
         var attemptedLegacyMigration = false
         emitAll(
             userRoot(userId).collection("subjects")
@@ -131,7 +137,7 @@ class StudyCloudRepository(
                 .catch { error ->
                     // If PERMISSION_DENIED occurs due to a cached ID token from an older project,
                     // force-refresh the ID token once before propagating or falling back.
-                    runCatching { auth.currentUser?.getIdToken(true)?.await() }
+                    runCatching { auth?.currentUser?.getIdToken(true)?.await() }
                     logStreamError(error, userId, path)
                     throw error
                 }
@@ -149,7 +155,7 @@ class StudyCloudRepository(
         if (trimmedTitle.isEmpty()) {
             return Result.failure(IllegalArgumentException("Subject title cannot be empty."))
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/subjects"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("subjects").document()
@@ -199,7 +205,7 @@ class StudyCloudRepository(
     ): Result<Unit> {
         val safeId = sanitizeFirestoreId(subjectId, "subj")
         val trimmedTitle = title.trim().take(120).ifBlank { "Untitled Subject" }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/subjects/$safeId"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("subjects").document(safeId)
@@ -243,7 +249,7 @@ class StudyCloudRepository(
         if (trimmedTitle.isEmpty() || subjectId.isBlank()) {
             return Result.failure(IllegalArgumentException("Invalid subject fields."))
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("subjects").document(subjectId)
@@ -276,7 +282,7 @@ class StudyCloudRepository(
         knowledgeSummary: String? = null
     ): Result<Unit> {
         if (subjectId.isBlank()) return Result.failure(IllegalArgumentException("Blank subjectId"))
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("subjects").document(subjectId)
@@ -302,7 +308,7 @@ class StudyCloudRepository(
 
     suspend fun deleteSubject(subjectId: String): Result<Unit> {
         if (subjectId.isBlank()) return Result.success(Unit)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
         return try {
             val uid = requireUserId()
             val root = userRoot(uid)
@@ -400,7 +406,7 @@ class StudyCloudRepository(
         if (subjectId.isBlank() || cleanContent.isEmpty()) {
             return Result.failure(IllegalArgumentException("Artifact content cannot be empty."))
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/artifacts"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/artifacts"
         return try {
             val uid = requireUserId()
             val col = userRoot(uid).collection("artifacts")
@@ -466,7 +472,7 @@ class StudyCloudRepository(
         subjectId: String,
         cards: List<LocalFlashcardEntity>
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/flashcards"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/flashcards"
         return try {
             val uid = requireUserId()
             val col = userRoot(uid).collection("flashcards")
@@ -536,7 +542,7 @@ class StudyCloudRepository(
         mastered: Boolean,
         reviewCount: Int
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/flashcards/$cardId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/flashcards/$cardId"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("flashcards").document(cardId)
@@ -589,7 +595,7 @@ class StudyCloudRepository(
         val safeTotal = totalQuestions.coerceIn(1, 200)
         val safeScore = score.coerceIn(0, safeTotal)
         val pct = ((safeScore * 100f) / safeTotal).toInt().coerceIn(0, 100)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/quizResults"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/quizResults"
         return try {
             val uid = requireUserId()
             val col = userRoot(uid).collection("quizResults")
@@ -652,7 +658,7 @@ class StudyCloudRepository(
         if (cleanContent.isEmpty() || subjectId.isBlank()) {
             return Result.failure(IllegalArgumentException("Message content cannot be empty."))
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/chatMessages"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/chatMessages"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("chatMessages").document()
@@ -679,7 +685,7 @@ class StudyCloudRepository(
 
     suspend fun clearChatMessages(subjectId: String): Result<Unit> {
         if (subjectId.isBlank()) return Result.success(Unit)
-        var path = "users/${auth.currentUser?.uid ?: "unauth"}/chatMessages"
+        var path = "users/${auth?.currentUser?.uid ?: "unauth"}/chatMessages"
         return try {
             val uid = requireUserId()
             path = "users/$uid/chatMessages"
@@ -742,7 +748,7 @@ class StudyCloudRepository(
             "TUTOR", "READ", "AUTONOMOUS_SYLLABUS", "EXAM"
         )
         val safeType = if (activityType in allowedTypes) activityType else "STUDY_MODE"
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/activities"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/activities"
         return try {
             val uid = requireUserId()
             val ref = userRoot(uid).collection("activities").document()
@@ -810,7 +816,7 @@ class StudyCloudRepository(
         topics: List<KnowledgeTopicEntity>,
         coverage: DocumentCoverageEntity
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/knowledgeMaps"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/knowledgeMaps"
         return try {
             val uid = requireUserId()
             val root = userRoot(uid)
@@ -1028,7 +1034,7 @@ class StudyCloudRepository(
     }
 
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/topicExplanations"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/topicExplanations"
         return try {
             val uid = requireUserId()
             val safeExpId = sanitizeFirestoreId(explanation.explanationId, "texp")
@@ -1103,7 +1109,7 @@ class StudyCloudRepository(
                 CloudDocumentIntelligenceSnapshot(emptyList(), emptyList(), emptyList(), emptyList())
             )
         }
-        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/knowledgeMaps"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/knowledgeMaps"
         return try {
             val uid = requireUserId()
             val root = userRoot(uid)
@@ -1252,7 +1258,7 @@ class StudyCloudRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) return
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, OperationType.LIST, path)
         }
     }

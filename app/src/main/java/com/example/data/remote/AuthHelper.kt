@@ -201,6 +201,16 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (resId == 0) return null
+    return runCatching { context.getString(resId).trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
@@ -220,9 +230,7 @@ fun inspectRuntimeSigningAndGms(context: Context): RuntimeSigningInfo {
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext)
     }.getOrDefault(ConnectionResult.SERVICE_MISSING)
 
-    val hasWebClient = runCatching {
-        appContext.getString(R.string.default_web_client_id).isNotBlank()
-    }.getOrDefault(false)
+    val hasWebClient = resolveDefaultWebClientId(appContext) != null
 
     var sha1 = ""
     var sha256 = ""
@@ -507,14 +515,14 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    Firebase.auth.currentUser?.let { existingUser ->
+    runCatching { Firebase.auth.currentUser }.getOrNull()?.let { existingUser ->
         if (existingUser.uid.isNotBlank()) {
             Log.i(AUTH_TAG, "Restored persistent Firebase session for uid=${existingUser.uid.take(6)}...")
             onAuthSuccess(existingUser)
             return
         }
     }
-    val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId.isNullOrBlank()) {
         Log.w(AUTH_TAG, "Silent auto sign-in skipped: default_web_client_id unavailable")
         onUnauthenticated()
@@ -598,7 +606,7 @@ fun onGoogleSignInClicked(
     onStageChanged: (AuthTraceStage) -> Unit = {}
 ) {
     val runtimeInfo = inspectRuntimeSigningAndGms(context)
-    val clientId = runCatching { context.getString(R.string.default_web_client_id).trim() }.getOrNull()
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId.isNullOrBlank()) {
         val diag = AuthFailureDiagnostic(
             reason = AuthFailureReason.MISSING_WEB_CLIENT_ID,
@@ -980,7 +988,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.javaClass.simpleName}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 Log.i(AUTH_TAG, "Signed out Firebase user cleanly; local study data preserved.")
                 onSignOutComplete()
             }

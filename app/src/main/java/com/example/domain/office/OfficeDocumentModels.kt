@@ -184,9 +184,7 @@ sealed interface PptxSlideElement {
     data class Table(
         override val bounds: PptxRectNorm,
         val rows: List<List<PptxTableCell>>,
-        val columnWeights: List<Float> = emptyList(),
-        val firstRowHeader: Boolean = true,
-        val bandedRows: Boolean = false
+        val columnWeights: List<Float> = emptyList()
     ) : PptxSlideElement
 
     data class Chart(
