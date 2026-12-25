@@ -181,7 +181,7 @@ test("Gemini /v1/stream emits incremental SSE chunks from upstream stream", asyn
     const stream = new ReadableStream({
       start(controller) {
         controller.enqueue(enc.encode('data: {"candidates":[{"content":{"parts":[{"text":"Part 1 "}]}}]}\n\n'));
-        controller.enqueue(enc.encode('data: {"candidates":[{"content":{"parts":[{"text":"Part 2"}]}}]}\n\n'));
+        controller.enqueue(enc.encode('data: {"candidates":[{"content":{"parts":[{"text":"Part 2"}]},"finishReason":"STOP"}]}\n\n'));
         controller.close();
       }
     });
@@ -252,4 +252,94 @@ test("verifyFirebaseIdToken verifies valid RS256 JWT and rejects wrong audience"
 
   const badAud = await verifyFirebaseIdToken(jwt, "wrong-project", { jwks: [publicJwk] });
   assert.equal(badAud.ok, false);
+});
+
+function requestAi(t, path, fetchImpl, fields = {}) {
+  resetWorkerCachesForTest();
+  t.mock.method(globalThis, "fetch", fetchImpl);
+  return worker.fetch(new Request("https://worker.example.com/v1/" + path, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-client" },
+    body: JSON.stringify({ prompt: "Explain", ...fields })
+  }), {
+    GATEWAY_CLIENT_TOKEN: "test-client",
+    GEMINI_API_KEY: "test-primary",
+    GROQ_API_KEY: "test-secondary"
+  });
+}
+
+test("SSE keeps split Arabic UTF-8, whitespace, and an unterminated final frame", async t => {
+  const frame = 'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden"},{"text":"مرحبا"}]}}]}\r\n\r\n' +
+    'data: {"candidates":[{"content":{"parts":[{"text":" "}]},"finishReason":"STOP"}]}';
+  const bytes = new TextEncoder().encode(frame);
+  let config;
+  const response = await requestAi(t, "stream", async (_, init) => {
+    config = JSON.parse(init.body).generationConfig;
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      }
+    }));
+  }, { expectJson: true });
+  const text = await response.text();
+  assert.equal(config.responseMimeType, "application/json");
+  assert.match(text, /"delta":"مرحبا"/);
+  assert.match(text, /"delta":" "/);
+  assert.doesNotMatch(text, /hidden/);
+  assert.equal(text.match(/\[DONE\]/g).length, 1);
+});
+
+test("interrupted SSE keeps partial text without manufacturing success", async t => {
+  const response = await requestAi(t, "stream", async () =>
+    new Response('data: {"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}\n\n'));
+  const text = await response.text();
+  assert.match(text, /partial/);
+  assert.match(text, /"error"/);
+  assert.doesNotMatch(text, /STOP|\[DONE\]/);
+});
+
+test("upstream errors cannot be hidden by a later done marker", async t => {
+  const response = await requestAi(t, "stream", async () =>
+    new Response('data: {"error":{"message":"provider details"}}\n\ndata: [DONE]\n\n'));
+  const text = await response.text();
+  assert.match(text, /"error"/);
+  assert.doesNotMatch(text, /provider details|\[DONE\]/);
+});
+
+test("OpenAI-compatible stream preserves length limit and final model", async t => {
+  const response = await requestAi(t, "stream", async () =>
+    new Response('data: {"model":"actual","choices":[{"delta":{"content":"start"},"finish_reason":"length"}]}\n\ndata: [DONE]'),
+    { provider: "GROQ", model: "example" });
+  const text = await response.text();
+  assert.match(text, /"finishReason":"LENGTH"/);
+  assert.doesNotMatch(text, /STOP|"model":"example"/);
+});
+
+test("a thought-only unary response is not a successful answer", async t => {
+  const response = await requestAi(t, "generate", async () =>
+    Response.json({ candidates: [{ content: { parts: [{ thought: true, text: "hidden" }] } }] }));
+  assert.equal(response.status, 502);
+  assert.doesNotMatch(await response.text(), /hidden/);
+});
+
+test("transport failure can fall back only when requested", async t => {
+  const response = await requestAi(t, "generate", async url => {
+    if (url.includes("googleapis")) throw new Error("offline");
+    return Response.json({ choices: [{ message: { content: "alternative" } }] });
+  }, { allowFallback: true });
+  const answer = await response.json();
+  assert.equal(answer.provider, "GROQ");
+  assert.equal(answer.wasFallback, true);
+  assert.equal(answer.text, "alternative");
+});
+
+test("a string false cannot opt in to another provider", async t => {
+  let calls = 0;
+  const response = await requestAi(t, "generate", async () => {
+    calls++;
+    return new Response("offline", { status: 503 });
+  }, { allowFallback: "false" });
+  assert.equal(response.status, 503);
+  assert.equal(calls, 1);
 });

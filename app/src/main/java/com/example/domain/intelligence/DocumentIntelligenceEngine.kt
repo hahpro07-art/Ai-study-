@@ -386,7 +386,7 @@ class DocumentIntelligenceEngine(
             return KnowledgeMapBuildResult(emptyMap, preservedTopics, structure.initialCoverage)
         }
 
-        val startBatchIndex = if (canExactResume) existingMap!!.lastCompletedBatchIndex + 1 else 0
+        val startBatchIndex = if (canExactResume) existingMap.lastCompletedBatchIndex + 1 else 0
         if (!preserveExistingTopics) {
             dao.deleteTopicsForMap(mapId)
             if (forceRebuild) {
@@ -416,7 +416,7 @@ class DocumentIntelligenceEngine(
             completedBatches = startBatchIndex.coerceIn(0, totalBatches),
             lastCompletedBatchIndex = (startBatchIndex - 1).coerceAtLeast(-1),
             lastError = "",
-            overview = if (preserveExistingTopics) existingMap?.overview.orEmpty() else "",
+            overview = if (preserveExistingTopics) existingMap.overview else "",
             totalTopics = if (preserveExistingTopics) existingTopics.size else 0,
             updatedAtMillis = System.currentTimeMillis()
         )

@@ -37,31 +37,8 @@ data class UpdateManifest(
         return "v1|versionCode=$versionCode|versionName=$versionName|apkFileId=$apkFileId|apkFileName=$apkFileName|sha256=${sha256.lowercase()}|fileSizeBytes=$fileSizeBytes|mandatory=$mandatory|minimumSupportedVersion=$minimumSupportedVersion|publishedAt=$publishedAt"
     }
 
-    /**
-     * Resolves the controlled download URL for the APK.
-     * Priority:
-     * 1. If the manifest was fetched from a Cloudflare Worker `/v1/update/manifest` endpoint (or an explicit gateway base URL is provided),
-     *    routes the download through `/v1/update/download?fileId=<apkFileId>` on that worker so private Google Drive files work seamlessly.
-     * 2. Explicit HTTPS `downloadUrl` in the manifest.
-     * 3. Direct Google Drive usercontent download URL constructed from `apkFileId`.
-     */
+    /** Prefer the signed explicit URL, otherwise use Drive directly. */
     fun resolveDownloadUrl(configuredManifestOrGatewayUrl: String = ""): String {
-        val cleanConfigured = configuredManifestOrGatewayUrl.trim()
-        if (cleanConfigured.startsWith("https://", ignoreCase = true) && apkFileId.isNotBlank()) {
-            if (cleanConfigured.contains("/v1/update/manifest", ignoreCase = true)) {
-                val gatewayOrigin = cleanConfigured.substringBefore("/v1/update/manifest").trimEnd('/')
-                return "$gatewayOrigin/v1/update/download?fileId=${apkFileId.trim()}"
-            }
-            val looksLikeDirectFileOrDriveUrl = cleanConfigured.contains("?") ||
-                cleanConfigured.endsWith(".json", ignoreCase = true) ||
-                cleanConfigured.contains("google.com", ignoreCase = true) ||
-                cleanConfigured.contains("googleusercontent.com", ignoreCase = true) ||
-                cleanConfigured.contains("github.com", ignoreCase = true) ||
-                cleanConfigured.contains("githubusercontent.com", ignoreCase = true)
-            if (!looksLikeDirectFileOrDriveUrl) {
-                return "${cleanConfigured.trimEnd('/')}/v1/update/download?fileId=${apkFileId.trim()}"
-            }
-        }
         val explicitUrl = downloadUrl.trim()
         if (explicitUrl.startsWith("https://", ignoreCase = true)) {
             return explicitUrl

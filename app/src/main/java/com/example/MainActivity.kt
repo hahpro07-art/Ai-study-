@@ -329,6 +329,8 @@ class MainActivity : ComponentActivity() {
         val aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        // Older devices still send the fine-grained running levels.
+        @Suppress("DEPRECATION")
         val shouldTrim = aggressive ||
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
@@ -1981,6 +1983,7 @@ private fun StudyAppShell(
                                     onDisconnectGoogleDrive = { backupManager.disconnectGoogleDrive() },
                                     onBackupNow = { backupManager.runManualBackupNow() },
                                     onRefreshBackupHistory = { backupManager.refreshBackupHistory() },
+                                    onEditSnapshot = backupManager::editSnapshot,
                                     onRestoreSnapshot = { snap, strategy ->
                                         backupManager.restoreSnapshot(snap, strategy)
                                     },

@@ -30,7 +30,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -185,7 +185,7 @@ fun CreationPlusDropdownMenu(
                 }
             },
             leadingIcon = {
-                Icon(Icons.Rounded.NoteAdd, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
             },
             onClick = {
                 onDismiss()

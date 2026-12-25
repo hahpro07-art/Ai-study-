@@ -21,7 +21,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
@@ -109,7 +109,7 @@ fun HomeRecentDocumentsShelf(
                         "PDF" -> Icons.Rounded.PictureAsPdf
                         "PPTX" -> Icons.Rounded.Slideshow
                         "XLSX" -> Icons.Rounded.TableChart
-                        "EPUB" -> Icons.Rounded.MenuBook
+                        "EPUB" -> Icons.AutoMirrored.Rounded.MenuBook
                         else -> Icons.Rounded.Description
                     }
                 }

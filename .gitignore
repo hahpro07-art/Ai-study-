@@ -32,3 +32,11 @@ public/assets/aistudio/
 !.env.example
 *.log
 *-debug.log
+
+# Backend tests and local Cloudflare development
+node_modules/
+.firebase/
+.wrangler/
+.dev.vars
+.dev.vars.*
+google-services_*.json

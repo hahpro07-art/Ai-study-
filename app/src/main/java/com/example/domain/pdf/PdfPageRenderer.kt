@@ -590,12 +590,12 @@ class PdfPageRenderer(
                 val aspect = rawH.toFloat() / rawW.toFloat()
                 val height = (clampedWidth * aspect).toInt().coerceIn(120, 560)
                 scratch = Bitmap.createBitmap(clampedWidth, height, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(scratch!!)
+                val canvas = Canvas(scratch)
                 canvas.drawColor(Color.WHITE)
-                page.render(scratch!!, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                page.render(scratch, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 runCatching {
-                    scratch!!.copy(Bitmap.Config.RGB_565, false)
-                }.getOrNull() ?: scratch!!.copy(Bitmap.Config.ARGB_8888, false)
+                    scratch.copy(Bitmap.Config.RGB_565, false)
+                }.getOrNull() ?: scratch.copy(Bitmap.Config.ARGB_8888, false)
             }
         } catch (_: Exception) {
             null

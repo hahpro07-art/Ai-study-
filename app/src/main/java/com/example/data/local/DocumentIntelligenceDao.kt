@@ -8,6 +8,18 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DocumentIntelligenceDao {
+    /** Recover extracted material when a page has no searchable chunk yet. */
+    @Query("""
+        SELECT b.* FROM document_blocks b
+        INNER JOIN pdf_files f ON f.id = b.documentId AND f.subjectId = b.subjectId
+        WHERE b.subjectId = :subjectId AND f.isTrashed = 0 AND b.extractionStatus = 'COMPLETED'
+        AND b.blockType NOT IN ('OCR_PENDING', 'EXTRACTION_FAILED') AND trim(b.content) != ''
+        AND NOT EXISTS (SELECT 1 FROM pdf_chunks c WHERE c.pdfFileId = b.documentId
+            AND c.pageNumber = b.pageNumber AND trim(c.text) != '')
+        ORDER BY b.documentId, b.pageNumber, b.readingOrder
+    """)
+    suspend fun getUnchunkedActiveBlocks(subjectId: String): List<DocumentBlockEntity>
+
 
     // --- DOCUMENT BLOCKS ---
     @Query("SELECT * FROM document_blocks WHERE documentId = :documentId ORDER BY pageNumber ASC, readingOrder ASC")

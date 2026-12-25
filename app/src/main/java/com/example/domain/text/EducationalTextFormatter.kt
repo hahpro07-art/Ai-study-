@@ -303,22 +303,22 @@ object EducationalTextFormatter {
         var cleaned = input
         if (cleaned.contains("$$")) {
             cleaned = inlineDisplayDoubleDollarRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
             }
         }
         if (cleaned.contains("\\[")) {
             cleaned = inlineBracketLatexRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
             }
         }
         if (cleaned.contains("\\(")) {
             cleaned = inlineParenLatexRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
             }
         }
         if (cleaned.contains('$')) {
             cleaned = inlineDollarMathRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
             }
             // Strip any stray unmatched $$ left on a prose line
             if (cleaned.contains("$$")) {
@@ -336,16 +336,16 @@ object EducationalTextFormatter {
             guard = 0
             while (inlineFracLatexRegex.containsMatchIn(cleaned) && guard < 4) {
                 cleaned = inlineFracLatexRegex.replace(cleaned) { m ->
-                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.value)
+                    MathExpressionParser.toPlainReadableUnicode(m.value)
                 }
                 guard++
             }
             if (cleaned.contains("\\sqrt")) {
                 cleaned = inlineSqrtDegreeLatexRegex.replace(cleaned) { m ->
-                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.value)
+                    MathExpressionParser.toPlainReadableUnicode(m.value)
                 }
                 cleaned = inlineSqrtLatexRegex.replace(cleaned) { m ->
-                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.value)
+                    MathExpressionParser.toPlainReadableUnicode(m.value)
                 }
             }
             for ((pattern, replacement) in bareLatexReplacements) {
@@ -358,20 +358,20 @@ object EducationalTextFormatter {
         // Convert bare superscripts (e.g., Na^+, K^+, Ca^{2+}, Cl^-, 10^{-3}, x^2) into clean Unicode
         if (cleaned.contains('^')) {
             cleaned = inlineBracedSuperscriptRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toSuperscriptUnicode(m.groupValues[1])
+                MathExpressionParser.toSuperscriptUnicode(m.groupValues[1])
             }
             cleaned = inlineSimpleSuperscriptRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toSuperscriptUnicode(m.groupValues[1])
+                MathExpressionParser.toSuperscriptUnicode(m.groupValues[1])
             }
         }
 
         // Convert bare subscripts (e.g., H_2O, CO_2, HCO_3, V_{rest}) into clean Unicode without touching SRC_DOT
         if (cleaned.contains('_')) {
             cleaned = inlineBracedSubscriptRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toSubscriptUnicode(m.groupValues[1])
+                MathExpressionParser.toSubscriptUnicode(m.groupValues[1])
             }
             cleaned = inlineSimpleSubscriptRegex.replace(cleaned) { m ->
-                com.example.ui.components.MathExpressionParser.toSubscriptUnicode(m.groupValues[1])
+                MathExpressionParser.toSubscriptUnicode(m.groupValues[1])
             }
         }
 
@@ -458,7 +458,7 @@ object EducationalTextFormatter {
                     i++
                 }
                 i++ // skip closing fence
-                val formula = com.example.ui.components.MathExpressionParser.normalizeForMathAst(eqLines.joinToString("\n").trim())
+                val formula = MathExpressionParser.normalizeForMathAst(eqLines.joinToString("\n").trim())
                 if (formula.isNotBlank()) {
                     blocks.add(EducationalBlock.EquationBlock(formula))
                 }
@@ -469,7 +469,7 @@ object EducationalTextFormatter {
             val displayMathMatch = displayMathFenceRegex.matchEntire(trimmed)
             if (displayMathMatch != null) {
                 flushParagraph()
-                val formula = com.example.ui.components.MathExpressionParser.normalizeForMathAst(displayMathMatch.groupValues[1].trim())
+                val formula = MathExpressionParser.normalizeForMathAst(displayMathMatch.groupValues[1].trim())
                 if (formula.isNotBlank()) {
                     blocks.add(EducationalBlock.EquationBlock(formula))
                 }
@@ -536,7 +536,7 @@ object EducationalTextFormatter {
                 val strippedLine = inlineSrcDotTokenRegex.replace(trimmed, "").trim()
                 blocks.add(
                     EducationalBlock.EquationBlock(
-                        com.example.ui.components.MathExpressionParser.normalizeForMathAst(strippedLine)
+                        MathExpressionParser.normalizeForMathAst(strippedLine)
                     )
                 )
                 i++

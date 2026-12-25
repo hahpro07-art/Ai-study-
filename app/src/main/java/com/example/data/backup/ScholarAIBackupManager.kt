@@ -456,7 +456,41 @@ class ScholarAIBackupManager private constructor(
 
     fun refreshBackupHistory() {
         scope.launch {
-            refreshBackupHistoryInternal()
+            operationMutex.withLock { refreshBackupHistoryInternal() }
+        }
+    }
+
+    fun editSnapshot(id: String, label: String?, done: (Boolean) -> Unit) {
+        scope.launch {
+            val success = try {
+                operationMutex.withLock {
+                    val uid = requireNotNull(Firebase.auth.currentUser?.uid)
+                    val cb = prefsRepo.getPreferencesNow().cloudBackup
+                    check(cb.googleDriveConnected)
+                    val folders = googleDriveProvider.ensureBackupFolderStructure(cb.toRemoteFolderIds()).getOrThrow()
+                    val manifest = requireNotNull(googleDriveProvider.readManifest(folders).getOrThrow())
+                    check(manifest.firebaseUid == uid)
+                    val updated = manifest.editSnapshot(id, label)
+                    val archive = manifest.allAvailableSnapshots().first { it.snapshotId == id }.archiveRemoteFileId
+                    check(Firebase.auth.currentUser?.uid == uid)
+                    googleDriveProvider.writeManifest(folders, updated).getOrThrow()
+                    liveSnapshots.value = updated.allAvailableSnapshots()
+                    if (label == null && archive.isNotBlank() &&
+                        updated.allAvailableSnapshots().none { it.archiveRemoteFileId == archive } &&
+                        updated.assetIndex.values.none { it.remoteFileId == archive } &&
+                        archive != folders.manifestFileId
+                    ) {
+                        googleDriveProvider.deleteFile(archive).getOrThrow()
+                    }
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is DriveAuthorizationRequiredException) liveNeedsDriveReauth.value = true
+                false
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) { done(success) }
         }
     }
 

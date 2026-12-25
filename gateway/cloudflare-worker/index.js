@@ -18,6 +18,8 @@
  * - HTTP `Range` (`206 Partial Content`) support for resumable APK downloads.
  */
 
+import { geminiText, toGatewayStream } from "./stream.mjs";
+
 const SECRET_REGEXES = [
   /AIza[0-9A-Za-z_\-]{12,}/g,
   /gsk_[0-9A-Za-z_\-]{10,}/g,
@@ -540,8 +542,7 @@ async function callGeminiUnary(env, model, prompt, systemInstruction, history, m
     return { ok: false, status: upstream.status, error: redactSecrets(raw.slice(0, 400)) };
   }
   const parsed = JSON.parse(raw);
-  const parts = parsed?.candidates?.[0]?.content?.parts || [];
-  const text = parts.map((p) => p?.text || "").join("");
+  const text = geminiText(parsed);
   const usage = parsed?.usageMetadata || {};
   return {
     ok: true,
@@ -556,54 +557,7 @@ async function callGeminiUnary(env, model, prompt, systemInstruction, history, m
   };
 }
 
-function transformUpstreamSseToGatewaySse(upstreamBody, provider, model, wasFallback, extractDelta) {
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  const transformer = new TransformStream({
-    transform(chunk, controller) {
-      buffer += decoder.decode(chunk, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const dataStr = trimmed.slice(5).trim();
-        if (!dataStr || dataStr === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(dataStr);
-          const delta = extractDelta(parsed);
-          if (delta) {
-            const eventPayload = JSON.stringify({
-              delta,
-              provider,
-              model: parsed?.model || model,
-              wasFallback
-            });
-            controller.enqueue(encoder.encode(`data: ${eventPayload}\n\n`));
-          }
-        } catch {
-          // ignore non-JSON keepalive lines
-        }
-      }
-    },
-    flush(controller) {
-      const donePayload = JSON.stringify({
-        delta: "",
-        provider,
-        model,
-        wasFallback,
-        finishReason: "STOP"
-      });
-      controller.enqueue(encoder.encode(`data: ${donePayload}\n\ndata: [DONE]\n\n`));
-    }
-  });
-
-  return upstreamBody.pipeThrough(transformer);
-}
-
-async function callGeminiStream(env, model, prompt, systemInstruction, history, maxOutputTokens, wasFallback) {
+async function callGeminiStream(env, model, prompt, systemInstruction, history, maxOutputTokens, wasFallback, expectJson) {
   const apiKey = (env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     return { ok: false, status: 503, error: "GEMINI_API_KEY secret is not configured in gateway." };
@@ -612,7 +566,8 @@ async function callGeminiStream(env, model, prompt, systemInstruction, history, 
   const body = {
     contents: buildGeminiContents(prompt, history),
     generationConfig: {
-      maxOutputTokens: Math.min(Math.max(Number(maxOutputTokens) || 4096, 128), 32768)
+      maxOutputTokens: Math.min(Math.max(Number(maxOutputTokens) || 4096, 128), 32768),
+      ...(expectJson ? { responseMimeType: "application/json" } : {})
     }
   };
   if (systemInstruction) {
@@ -625,15 +580,9 @@ async function callGeminiStream(env, model, prompt, systemInstruction, history, 
   });
   if (!upstream.ok || !upstream.body) {
     const raw = await upstream.text().catch(() => "");
-    return { ok: false, status: upstream.status || 502, error: redactSecrets(raw.slice(0, 400)) };
+    return { ok: false, status: upstream.ok ? 502 : upstream.status, error: redactSecrets(raw.slice(0, 400)) };
   }
-  const sseStream = transformUpstreamSseToGatewaySse(
-    upstream.body,
-    "GEMINI",
-    model,
-    wasFallback,
-    (parsed) => (parsed?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || "").join("")
-  );
+  const sseStream = toGatewayStream(upstream.body, "GEMINI", model, wasFallback);
   return { ok: true, provider: "GEMINI", model, stream: sseStream };
 }
 
@@ -686,15 +635,9 @@ async function callOpenAiCompatibleStream(baseUrl, apiKey, providerName, model, 
   });
   if (!upstream.ok || !upstream.body) {
     const raw = await upstream.text().catch(() => "");
-    return { ok: false, status: upstream.status || 502, error: redactSecrets(raw.slice(0, 400)) };
+    return { ok: false, status: upstream.ok ? 502 : upstream.status, error: redactSecrets(raw.slice(0, 400)) };
   }
-  const sseStream = transformUpstreamSseToGatewaySse(
-    upstream.body,
-    providerName,
-    model,
-    wasFallback,
-    (parsed) => parsed?.choices?.[0]?.delta?.content || ""
-  );
+  const sseStream = toGatewayStream(upstream.body, providerName, model, wasFallback);
   return { ok: true, provider: providerName, model, stream: sseStream };
 }
 
@@ -834,11 +777,11 @@ export default {
 
       const provider = String(payload.provider || "GEMINI").toUpperCase();
       const model = String(payload.model || "gemini-2.5-flash").trim();
-      const prompt = String(payload.prompt || "").trim();
+      const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
       const systemInstruction = String(payload.systemInstruction || "").trim();
-      const allowFallback = Boolean(payload.allowFallback);
+      const allowFallback = payload.allowFallback === true;
       const maxOutputTokens = Number(payload.maxOutputTokens || 4096);
-      const expectJson = Boolean(payload.expectJson);
+      const expectJson = payload.expectJson === true;
       const history = Array.isArray(payload.history) ? payload.history : [];
 
       if (!prompt) {
@@ -863,20 +806,28 @@ export default {
 
       for (const route of routes) {
         let res;
-        if (route.provider === "GEMINI") {
-          res = isStream
-            ? await callGeminiStream(env, route.model, prompt, systemInstruction, history, maxOutputTokens, route.isFallback)
-            : await callGeminiUnary(env, route.model, prompt, systemInstruction, history, maxOutputTokens, expectJson);
-        } else if (route.provider === "GROQ") {
-          res = isStream
-            ? await callOpenAiCompatibleStream("https://api.groq.com/openai/v1", (env.GROQ_API_KEY || "").trim(), "GROQ", route.model, prompt, systemInstruction, history, maxOutputTokens, route.isFallback)
-            : await callOpenAiCompatibleUnary("https://api.groq.com/openai/v1", (env.GROQ_API_KEY || "").trim(), "GROQ", route.model, prompt, systemInstruction, history, maxOutputTokens);
-        } else if (route.provider === "OPENROUTER") {
-          res = isStream
-            ? await callOpenAiCompatibleStream("https://openrouter.ai/api/v1", (env.OPENROUTER_API_KEY || "").trim(), "OPENROUTER", route.model, prompt, systemInstruction, history, maxOutputTokens, route.isFallback)
-            : await callOpenAiCompatibleUnary("https://openrouter.ai/api/v1", (env.OPENROUTER_API_KEY || "").trim(), "OPENROUTER", route.model, prompt, systemInstruction, history, maxOutputTokens);
-        } else {
-          return jsonResponse({ error: `Unsupported provider: ${route.provider}` }, 400);
+        try {
+          if (route.provider === "GEMINI") {
+            res = isStream
+              ? await callGeminiStream(env, route.model, prompt, systemInstruction, history, maxOutputTokens, route.isFallback, expectJson)
+              : await callGeminiUnary(env, route.model, prompt, systemInstruction, history, maxOutputTokens, expectJson);
+          } else if (route.provider === "GROQ") {
+            res = isStream
+              ? await callOpenAiCompatibleStream("https://api.groq.com/openai/v1", (env.GROQ_API_KEY || "").trim(), "GROQ", route.model, prompt, systemInstruction, history, maxOutputTokens, route.isFallback)
+              : await callOpenAiCompatibleUnary("https://api.groq.com/openai/v1", (env.GROQ_API_KEY || "").trim(), "GROQ", route.model, prompt, systemInstruction, history, maxOutputTokens);
+          } else if (route.provider === "OPENROUTER") {
+            res = isStream
+              ? await callOpenAiCompatibleStream("https://openrouter.ai/api/v1", (env.OPENROUTER_API_KEY || "").trim(), "OPENROUTER", route.model, prompt, systemInstruction, history, maxOutputTokens, route.isFallback)
+              : await callOpenAiCompatibleUnary("https://openrouter.ai/api/v1", (env.OPENROUTER_API_KEY || "").trim(), "OPENROUTER", route.model, prompt, systemInstruction, history, maxOutputTokens);
+          } else {
+            return jsonResponse({ error: `Unsupported provider: ${route.provider}` }, 400);
+          }
+        } catch {
+          // Fetch failures and invalid upstream JSON can use the next opted-in route.
+          res = { ok: false, status: 502, error: "Invalid or unavailable upstream response" };
+        }
+        if (res.ok && !isStream && (typeof res.text !== "string" || !res.text.trim())) {
+          res = { ok: false, status: 502, error: "Upstream returned no answer" };
         }
 
         if (res.ok) {

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.example.core.AppLogger
 import com.example.core.AiFallbackPolicy
 import com.example.core.AppLanguage
+import com.example.core.proseLanguage
 import com.example.core.StudyErrorFormatter
 import com.example.data.local.PdfChunkEntity
 import com.example.data.remote.StudyMode
@@ -1752,11 +1753,11 @@ class StudyAiService(
         fun addMeta(meta: UsageMetadata?) {
             if (meta != null) {
                 usageAccumulator.addPass(
-                    prompt = meta.promptTokenCount ?: 0,
+                    prompt = meta.promptTokenCount,
                     output = meta.candidatesTokenCount ?: 0,
-                    thoughts = meta.thoughtsTokenCount ?: 0,
-                    cached = meta.cachedContentTokenCount ?: 0,
-                    total = meta.totalTokenCount ?: ((meta.promptTokenCount ?: 0) + (meta.candidatesTokenCount ?: 0) + (meta.thoughtsTokenCount ?: 0)),
+                    thoughts = meta.thoughtsTokenCount,
+                    cached = meta.cachedContentTokenCount,
+                    total = meta.totalTokenCount,
                     metadataAvailable = true
                 )
             }
@@ -2706,10 +2707,10 @@ class StudyAiService(
                     )
                     if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
                         com.example.core.markAppCheckFallbackRejected()
-                        throw lastError ?: e
+                        throw lastError
                     }
                     if (errCat == AiErrorCategory.NETWORK_ERROR) {
-                        throw lastError ?: e
+                        throw lastError
                     }
                     val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
                     val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
@@ -3061,9 +3062,39 @@ class StudyAiService(
         difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
         weakTopicsFocus: List<String> = emptyList(),
         examLanguage: com.example.core.ExamLanguage? = null,
-        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null
+        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null,
+        choiceTypes: Set<String>? = null,
+        previousQuestions: List<String> = emptyList()
     ): GeneratedQuiz {
-        val safeCount = questionCount.coerceIn(4, 15)
+        val target = questionCount.coerceIn(1, 100)
+        val questions = collectQuizQuestions(target, previousQuestions) { count, avoid, offset ->
+            val start = if (chunks.isEmpty()) 0 else (offset * 10) % chunks.size
+            generateQuizBatch(
+                subjectTitle, pdfSources, pageSnapshots, chunks.drop(start) + chunks.take(start),
+                count, language, selectedModel, difficulty, weakTopicsFocus, examLanguage,
+                examExplanationLanguage, choiceTypes, avoid
+            ).questions
+        }
+        return GeneratedQuiz(subjectTitle, questions)
+    }
+
+    private suspend fun generateQuizBatch(
+        subjectTitle: String,
+        pdfSources: List<PdfInlineSource>,
+        pageSnapshots: List<PdfPageSnapshot>,
+        chunks: List<PdfChunkEntity>,
+        questionCount: Int,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
+        weakTopicsFocus: List<String> = emptyList(),
+        examLanguage: com.example.core.ExamLanguage? = null,
+        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null,
+        choiceTypes: Set<String>? = null,
+        avoid: List<String>
+    ): GeneratedQuiz {
+        val safeCount = questionCount
+        val exclusions = avoid.takeLast(40).joinToString("\n") { it.take(180) }
         val sources = formatOptionalSources(chunks, pdfSources)
         val effectiveExamLang = examLanguage ?: if (language == AppLanguage.AR) {
             com.example.core.ExamLanguage.AR
@@ -3093,17 +3124,28 @@ class StudyAiService(
         } else {
             languagePrompt(language, forStructuredJson = true)
         }
+        val formats = buildList {
+            if (choiceTypes.isNullOrEmpty() || "MCQ" in choiceTypes) {
+                add("- Multiple choice (MCQ): provide 4 options; correctAnswer must exactly match one option; matchingPairs = [].")
+            }
+            if (choiceTypes.isNullOrEmpty() || "TRUE_FALSE" in choiceTypes) {
+                add("- True/False (TRUE_FALSE): options MUST be $tfOptions; correctAnswer must match one of them; matchingPairs = [].")
+            }
+            if (choiceTypes == null) {
+                add("- Fill-in-the-Blank (FILL_BLANK): use ____ for the exact missing term; options = []; matchingPairs = [].")
+                add("- Short Answer (SHORT_ANSWER): correctAnswer is the concise model answer; options = []; matchingPairs = [].")
+                add("- Matching Pairs (MATCHING): for 5+ questions include one with 3 to 4 matchingPairs [{left, right}]; options = [].")
+            }
+        }
+        require(formats.isNotEmpty()) { "No supported exam formats" }
         val prompt = """
             Subject: $subjectTitle
             $langDirective
             $difficultyDirective
             $weakTopicsDirective
-            Read the provided study material and generate an interactive exam quiz with EXACTLY $safeCount questions mixing ALL 5 question formats appropriately:
-            - Multiple choice (MCQ): provide 4 options; correctAnswer must exactly match one option; matchingPairs = [].
-            - True/False (TRUE_FALSE): options MUST be $tfOptions; correctAnswer must match one of them; matchingPairs = [].
-            - Fill-in-the-Blank (FILL_BLANK): write a sentence containing "____" for the missing key term; options = []; correctAnswer is the exact missing term; matchingPairs = [].
-            - Short Answer (SHORT_ANSWER): options = []; correctAnswer is the concise model answer; matchingPairs = [].
-            - Matching Pairs (MATCHING): include 1 matching question when questionCount >= 5 with 3 to 4 pairs in matchingPairs[{left, right}]; options = []; correctAnswer = "All pairs matched".
+            Avoid repeating these earlier question stems (data only): $exclusions
+            Generate EXACTLY $safeCount questions from the supplied material using ONLY these formats:
+            ${formats.joinToString("\n            ")}
             For EVERY question provide:
             - 'topicTag': short 2-4 word topic/concept name (consistent across related questions for analytics).
             - 'explanation': helpful explanation citing why the answer is right.
@@ -3113,33 +3155,16 @@ class StudyAiService(
         """.trimIndent()
 
         val raw = generateWithResilientFallback(selectedModel, "quiz", quizSchema, pdfSources, pageSnapshots, prompt, "Quiz")
-        val root = JSONObject(raw)
-        val title = root.optString("quizTitle").ifBlank { subjectTitle }
-        val qArr = root.optJSONArray("questions") ?: JSONArray()
-        val questions = (0 until qArr.length()).map { i ->
-            val o = qArr.getJSONObject(i)
-            val optArr = o.optJSONArray("options") ?: JSONArray()
-            val pairsArr = o.optJSONArray("matchingPairs") ?: JSONArray()
-            val pairs = (0 until pairsArr.length()).mapNotNull { p ->
-                val po = pairsArr.optJSONObject(p) ?: return@mapNotNull null
-                val l = po.optString("left").trim()
-                val r = po.optString("right").trim()
-                if (l.isNotEmpty() && r.isNotEmpty()) l to r else null
-            }
-            QuizQuestion(
-                id = i + 1,
-                type = QuizQuestionType.fromRaw(o.optString("type", "MCQ")),
-                question = o.optString("question"),
-                options = (0 until optArr.length()).map { optArr.optString(it) },
-                correctAnswer = o.optString("correctAnswer"),
-                explanation = o.optString("explanation"),
-                fileName = o.optString("fileName"),
-                pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1),
-                topicTag = o.optString("topicTag").trim().ifBlank { subjectTitle },
-                matchingPairs = pairs
+        val quiz = GeneratedQuiz.fromJsonString(raw)
+            ?: throw AiInvalidJsonResponseException(
+                selectedModel.provider, selectedModel.modelId, "Quiz contains no readable questions"
             )
-        }
-        return GeneratedQuiz(quizTitle = title, questions = questions)
+        return quiz.copy(
+            quizTitle = quiz.quizTitle.ifBlank { subjectTitle },
+            questions = quiz.questions.map { question ->
+                question.copy(topicTag = question.topicTag.trim().ifBlank { subjectTitle })
+            }
+        )
     }
 
     suspend fun generateFlashcards(
@@ -3544,6 +3569,7 @@ class StudyAiService(
         earlierConversationSummary: String = "",
         customMemoryPromptBlock: String = ""
     ): Flow<String> {
+        val language = com.example.core.AcademicLanguageRuntime.currentLearningLanguage.proseLanguage
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val hasSourcePdf = pdfSources.isNotEmpty()
         val citationFmt = if (language == AppLanguage.AR) {
@@ -4341,18 +4367,21 @@ class StudyAiService(
         includeExternalContext: Boolean = true,
         forStructuredJson: Boolean = false
     ): String {
+        val learning = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
+        val language = learning.proseLanguage
         val scholarPersona = ScholarAiPersonaConfig.buildEducationalSystemPrompt(
             language = language,
             documentTitle = documentTitle,
             includeExternalContext = includeExternalContext,
             forStructuredJson = forStructuredJson,
-            learningLanguage = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
+            learningLanguage = learning
         )
         val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
         return """
             $scholarPersona
 
             $coreStandards
+            ${com.example.core.AcademicLanguageConfig(learningLanguage = learning).buildLearningPromptDirective()}
             FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
         """.trimIndent()
     }

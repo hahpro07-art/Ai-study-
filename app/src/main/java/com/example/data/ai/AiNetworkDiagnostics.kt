@@ -254,7 +254,7 @@ object AiErrorDiagnostics {
         val interruptedEx = chain.filterIsInstance<AiStreamingInterruptedException>().firstOrNull()
         val invalidJsonEx = chain.filterIsInstance<AiInvalidJsonResponseException>().firstOrNull()
         val resolvedProvider = provider
-            ?: if (emptyRespEx != null) AiProvider.GEMINI else null
+            ?: emptyRespEx?.let { AiProvider.GEMINI }
             ?: interruptedEx?.provider
             ?: invalidJsonEx?.provider
         val resolvedModel = modelId.ifBlank {

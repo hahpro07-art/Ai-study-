@@ -50,7 +50,7 @@ interface UpdateNetworkTransport {
 
 /**
  * Production HTTP/HTTPS transport for fetching `update.json` and streaming APK files from
- * a controlled gateway endpoint or Google Drive file ID.
+ * an HTTPS manifest or Google Drive file ID.
  *
  * Features:
  * - Handles Google Drive large-file confirmation HTML pages (`drive.usercontent.google.com/download`).
@@ -126,7 +126,7 @@ class DefaultHttpUpdateNetworkTransport(
                         body.contains("تسجيل الدخول", ignoreCase = true)
 
                     val diagnosticMsg = if (isGoogleLoginPage) {
-                        "ملف update.json على Google Drive خاص ويتطلب تسجيل الدخول. افتح إعدادات مشاركة الملف في Drive واجعله «أي شخص لديه الرابط ← عارض» (Anyone with the link - Viewer)، أو استخدم رابط Cloudflare Worker. / Google Drive file is private (returned sign-in page)."
+                        "ملف update.json على Google Drive خاص ويتطلب تسجيل الدخول. افتح إعدادات مشاركة الملف في Drive واجعله «أي شخص لديه الرابط ← عارض» (Anyone with the link - Viewer). / Google Drive file is private (returned sign-in page)."
                     } else {
                         "الرابط أعاد صفحة ويب HTML بدلاً من ملف update.json الخام. تأكد من لصق رابط ملف update.json نفسه (وليس رابط المجلد) ومن مشاركته كـ «أي شخص لديه الرابط». / Endpoint returned an HTML page instead of raw JSON."
                     }
@@ -367,7 +367,7 @@ class DefaultHttpUpdateNetworkTransport(
                 conn.disconnect()
                 conn = null
                 if (allowDriveConfirmationRetry) {
-                    val confirmedUrl = extractGoogleDriveConfirmedDownloadUrl(htmlFallbackBody!!, targetUrl)
+                    val confirmedUrl = extractGoogleDriveConfirmedDownloadUrl(htmlFallbackBody, targetUrl)
                     if (!confirmedUrl.isNullOrBlank() && confirmedUrl != targetUrl) {
                         return executeDownloadWithDriveConfirmSupport(
                             targetUrl = confirmedUrl,
@@ -392,7 +392,7 @@ class DefaultHttpUpdateNetworkTransport(
                 destinationFile.delete()
                 return ApkDownloadTransportResult.Failure(
                     category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
-                    message = nonZipDiagnostic!!,
+                    message = nonZipDiagnostic,
                     bytesWrittenBeforeFailure = 0L,
                     httpStatusCode = code
                 )

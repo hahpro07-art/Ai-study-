@@ -2198,7 +2198,7 @@ fun DeepTopicExplanationReaderView(
 
     val formattedTimestamp = remember(explanation.updatedAtMillis, isAr) {
         runCatching {
-            val locale = if (isAr) Locale("ar") else Locale.US
+            val locale = if (isAr) Locale.forLanguageTag("ar") else Locale.US
             SimpleDateFormat("dd MMM • HH:mm", locale).format(Date(explanation.updatedAtMillis))
         }.getOrDefault("")
     }
@@ -2512,7 +2512,7 @@ fun DeepTopicExplanationReaderView(
                             val isSelected = ver.versionNumber == activeVerNum
                             val isLatest = ver.versionNumber == latestVerNum
                             val verDate = runCatching {
-                                val locale = if (isAr) Locale("ar") else Locale.US
+                                val locale = if (isAr) Locale.forLanguageTag("ar") else Locale.US
                                 SimpleDateFormat("dd/MM HH:mm", locale).format(Date(ver.createdAtMillis))
                             }.getOrDefault("")
                             FilterChip(
@@ -2540,7 +2540,7 @@ fun DeepTopicExplanationReaderView(
         }
 
         // 1. Optional "Continue Where You Left Off" / "أكمل من حيث توقفت" Banner
-        if (hasResumeBanner && learningProgress != null) {
+        if (hasResumeBanner) {
             item(key = "deep_exp_resume_banner") {
                 DeepTopicResumeBanner(
                     progress = learningProgress,

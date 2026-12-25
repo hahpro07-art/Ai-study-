@@ -1,6 +1,7 @@
 package com.example.domain.intelligence
 
 import com.example.core.AppLanguage
+import com.example.core.proseLanguage
 import com.example.data.ai.DocumentIntelligenceModelConfig
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.StudyAiService
@@ -62,6 +63,7 @@ class DocumentSummaryEngine(
         regenerationReason: String = "",
         onProgress: (DocumentSummaryProgress) -> Unit = {}
     ): TopicExplanationEntity {
+        val language = com.example.core.AcademicLanguageRuntime.currentLearningLanguage.proseLanguage
         val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
         structureEngine.ensureExtractedStructure(pdfFile, docPages, forceRebuild = false)
 
@@ -95,7 +97,7 @@ class DocumentSummaryEngine(
                 cached.fullMarkdown.isNotBlank() &&
                 cached.modelUsed.isNotBlank() &&
                 cached.materialHash == summaryHash &&
-                cached.languageCode == language.code
+                cached.languageCode == com.example.core.learningCacheCode
             ) {
                 return cached
             }
@@ -506,7 +508,7 @@ class DocumentSummaryEngine(
             topicQuery = summaryTitle,
             pageNumber = 0,
             materialHash = materialHash,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             title = summaryTitle,
             fullMarkdown = verifiedMarkdown,
             sectionsJson = sectionsJson,
@@ -532,7 +534,7 @@ class DocumentSummaryEngine(
             topicTitle = summaryTitle,
             workflowType = WORKFLOW_DOCUMENT_SUMMARY,
             versionNumber = nextVersionNumber,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             fullMarkdown = verifiedMarkdown,
             sectionsJson = sectionsJson,
             sourcePageNumbersJson = encodedPages,
@@ -624,7 +626,7 @@ class DocumentSummaryEngine(
                 .sortedBy { it.topicId }
                 .joinToString(",") { "${it.topicId}:${it.pageNumbersJson.hashCode()}:${it.summary.hashCode()}" }
             return TokenEstimator.shortSha256(
-                "DOC_SUMMARY|engine=$SUMMARY_ENGINE_VERSION|v${ProcessingPipelineVersion.CURRENT}|${language.code}|$baseMaterialHash|$topicSignature"
+                "DOC_SUMMARY|engine=$SUMMARY_ENGINE_VERSION|v${ProcessingPipelineVersion.CURRENT}|${language.code}|${com.example.core.learningCacheCode}|$baseMaterialHash|$topicSignature"
             )
         }
 

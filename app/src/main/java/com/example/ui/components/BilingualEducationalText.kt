@@ -205,7 +205,7 @@ fun parsePreparedEducationalBlocksIncremental(
         newRawText.length >= previous.stablePrefixLength &&
         newRawText.regionMatches(0, previous.sourceText, 0, previous.stablePrefixLength)
 
-    if (canUsePrefixFastPath && previous != null) {
+    if (canUsePrefixFastPath) {
         val tailText = newRawText.substring(previous.stablePrefixLength)
         // Advance stable boundary if the tail now contains completed paragraphs (leave the last paragraph open for streaming)
         val lastBoundaryInTail = tailText.lastIndexOf("\n\n")

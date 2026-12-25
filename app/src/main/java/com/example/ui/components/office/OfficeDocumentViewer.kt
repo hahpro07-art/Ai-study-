@@ -91,8 +91,8 @@ fun OfficeDocumentViewer(
         }
     }
     val fileExists = file != null && file.exists()
-    val fileMod = if (fileExists) file!!.lastModified() else 0L
-    val fileLen = if (fileExists) file!!.length() else 0L
+    val fileMod = if (fileExists) file.lastModified() else 0L
+    val fileLen = if (fileExists) file.length() else 0L
     val fileKey = "${file?.absolutePath}_${fileMod}_${fileLen}_$upperFormat"
 
     // Synchronous cache peek avoids flashing a loading spinner when returning to a cached document

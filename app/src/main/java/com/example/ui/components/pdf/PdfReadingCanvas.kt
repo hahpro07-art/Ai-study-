@@ -167,8 +167,8 @@ internal fun PdfContinuousPageSurface(
     val fileMeta = remember(pdfFileId, pdfLocalFile?.absolutePath, isRecoveringPdfFromCloud) {
         val f = pdfLocalFile
         val exists = f != null && f.exists() && f.length() > 0L
-        val mod = if (exists) f?.lastModified() ?: 0L else 0L
-        val len = if (exists) f?.length() ?: 0L else 0L
+        val mod = if (exists) f.lastModified() else 0L
+        val len = if (exists) f.length() else 0L
         Triple(exists, mod, len)
     }
     val fileExists = fileMeta.first

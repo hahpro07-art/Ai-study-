@@ -169,8 +169,8 @@ class ProfessorMediaPlaybackService : Service() {
             .setOngoing(snap.isPlaying || snap.isLoading)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(Notification.Action.Builder(toggleIcon, toggleTitle, togglePending).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending).build())
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, toggleIcon), toggleTitle, togglePending).build())
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Stop", stopPending).build())
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(session.sessionToken)

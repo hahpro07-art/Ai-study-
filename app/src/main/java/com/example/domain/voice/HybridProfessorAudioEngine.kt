@@ -561,7 +561,7 @@ private class AndroidProfessorAudioDriver(
                 bestArabic.enginePackage != defaultPkg &&
                 (defaultBestArabic == null || bestArabic.qualityScore > defaultBestArabic.qualityScore + 4)
 
-            if (shouldUpgradeEngine && bestArabic != null) {
+            if (shouldUpgradeEngine) {
                 safeLogI("Auto-upgrading local TTS from $defaultPkg to higher-quality offline engine: ${bestArabic.enginePackage} (${bestArabic.displayName})")
                 selectLocalVoice(bestArabic) { ok, pkg, arOk, enOk, _ ->
                     if (ok) {

@@ -39,43 +39,12 @@ import com.example.core.StudyStrings
 import com.example.data.ai.QuizQuestion
 import com.example.data.ai.QuizQuestionType
 import com.example.domain.rag.PdfSourceAnchor
-import com.example.domain.rag.RagRetriever
+import com.example.domain.study.StudyQuizGrader
 import com.example.ui.components.AiSourceDot
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
-
-internal fun isQuizQuestionCorrect(question: QuizQuestion, selectedAnswer: String): Boolean {
-    return when (question.type) {
-        QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE ->
-            selectedAnswer.trim().equals(question.correctAnswer.trim(), ignoreCase = true)
-        QuizQuestionType.FILL_BLANK -> {
-            val u = RagRetriever.normalizeForSearch(selectedAnswer)
-            val e = RagRetriever.normalizeForSearch(question.correctAnswer)
-            u.isNotBlank() && (u == e || u.contains(e) || e.contains(u))
-        }
-        QuizQuestionType.SHORT_ANSWER -> {
-            val u = RagRetriever.normalizeForSearch(selectedAnswer)
-            val e = RagRetriever.normalizeForSearch(question.correctAnswer)
-            val tokens = e.split(" ").filter { it.length >= 3 }.distinct()
-            u.isNotBlank() && (
-                if (tokens.isEmpty()) u.contains(e)
-                else tokens.count { u.contains(it) } >= (tokens.size * 0.4).toInt().coerceAtLeast(1)
-            )
-        }
-        QuizQuestionType.MATCHING -> {
-            if (question.matchingPairs.isEmpty()) false
-            else {
-                val chosenMap = selectedAnswer.split(";;").mapNotNull { entry ->
-                    val parts = entry.split("=>")
-                    if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
-                }.toMap()
-                question.matchingPairs.all { (l, r) -> chosenMap[l]?.equals(r, ignoreCase = true) == true }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,7 +61,7 @@ fun QuizQuestionCard(
         immediateFeedback && selectedAnswer.isNotBlank() &&
             (question.type == QuizQuestionType.MCQ || question.type == QuizQuestionType.TRUE_FALSE)
         )
-    val isRight = showResult && isQuizQuestionCorrect(question, selectedAnswer)
+    val isRight = showResult && StudyQuizGrader.isAnswerCorrect(question, selectedAnswer)
     val semantic = MaterialTheme.scholarColors
 
     Card(
@@ -181,10 +150,7 @@ fun QuizQuestionCard(
                         question.matchingPairs.map { it.second }.sorted()
                     }
                     val chosenMap = remember(selectedAnswer) {
-                        selectedAnswer.split(";;").mapNotNull { entry ->
-                            val parts = entry.split("=>")
-                            if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
-                        }.toMap().toMutableMap()
+                        StudyQuizGrader.matchingAnswers(selectedAnswer)
                     }
                     Text(
                         text = strings.examMatchInstruction,
@@ -234,7 +200,7 @@ fun QuizQuestionCard(
                 QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE -> {
                     question.options.forEach { option ->
                         val chosen = selectedAnswer == option
-                        val isCorrectOption = option.trim().equals(question.correctAnswer.trim(), ignoreCase = true)
+                        val isCorrectOption = StudyQuizGrader.isAnswerCorrect(question, option)
                         val rowContainerColor = when {
                             showResult && isCorrectOption -> semantic.successContainer.copy(alpha = 0.72f)
                             showResult && chosen && !isCorrectOption -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)

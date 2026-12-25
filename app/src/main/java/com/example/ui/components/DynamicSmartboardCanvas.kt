@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.domain.text.MathExpressionParser
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint
@@ -55,7 +56,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -1517,7 +1518,7 @@ private fun SmartboardAnswerEvaluationRenderer(
         AnswerEvaluationVerdict.CORRECT -> Triple(Color(0xFF69F0AE), Color(0xFF0C2A1E), Icons.Rounded.CheckCircle)
         AnswerEvaluationVerdict.PARTIALLY_CORRECT -> Triple(Color(0xFFFFD54F), Color(0xFF282210), Icons.Rounded.WarningAmber)
         AnswerEvaluationVerdict.INCORRECT -> Triple(Color(0xFFFF8A80), Color(0xFF2C1414), Icons.Rounded.ErrorOutline)
-        AnswerEvaluationVerdict.UNCLEAR, AnswerEvaluationVerdict.NONE -> Triple(Color(0xFF4DD0E1), Color(0xFF0E2528), Icons.Rounded.FactCheck)
+        AnswerEvaluationVerdict.UNCLEAR, AnswerEvaluationVerdict.NONE -> Triple(Color(0xFF4DD0E1), Color(0xFF0E2528), Icons.AutoMirrored.Rounded.FactCheck)
     }
 
     Surface(
@@ -1617,7 +1618,7 @@ private fun iconForElementType(type: BoardElementType) = when (type) {
     BoardElementType.TEXT_NOTE -> Icons.Rounded.Lightbulb
     BoardElementType.DEFINITION -> Icons.AutoMirrored.Rounded.MenuBook
     BoardElementType.CHECKPOINT_QUESTION -> Icons.AutoMirrored.Rounded.HelpOutline
-    BoardElementType.ANSWER_EVALUATION -> Icons.Rounded.FactCheck
+    BoardElementType.ANSWER_EVALUATION -> Icons.AutoMirrored.Rounded.FactCheck
     BoardElementType.SOURCE_PAGE_SNAPSHOT -> Icons.Rounded.PictureAsPdf
     BoardElementType.AI_SCIENTIFIC_IMAGE -> Icons.Rounded.Image
 }

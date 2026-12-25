@@ -23,7 +23,7 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Psychology
@@ -85,7 +85,7 @@ fun SourceProvenanceBanner(
         AnswerSourceProvenance.GENERAL_MODEL_KNOWLEDGE ->
             Triple(colors.warningContainer, colors.warning, Icons.Rounded.AutoAwesome)
         AnswerSourceProvenance.MIXED_CONTENT ->
-            Triple(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, Icons.Rounded.FactCheck)
+            Triple(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, Icons.AutoMirrored.Rounded.FactCheck)
         AnswerSourceProvenance.CONFLICT_DETECTED ->
             Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, Icons.Rounded.WarningAmber)
     }

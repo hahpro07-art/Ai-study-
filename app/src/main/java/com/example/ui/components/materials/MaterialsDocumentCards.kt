@@ -23,7 +23,7 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterAltOff
@@ -31,7 +31,7 @@ import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.SearchOff
@@ -122,7 +122,7 @@ fun rememberDocumentKindMeta(doc: PdfFileEntity): DocumentKindMeta {
             labelAr = "دفتر",
             labelEn = "Notebook",
             badgeText = "BOOK",
-            icon = Icons.Rounded.NoteAdd,
+            icon = Icons.AutoMirrored.Rounded.NoteAdd,
             accent = tertiary
         )
         "IMAGE" -> DocumentKindMeta(
@@ -373,7 +373,7 @@ fun LibraryDocumentGridCard(
                             if (onMoveToSubject != null) {
                                 DropdownMenuItem(
                                     text = { Text(if (isAr) "نقل إلى مادة..." else "Move to Subject...") },
-                                    leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
                                     onClick = {
                                         showOverflow = false
                                         onMoveToSubject()
@@ -702,7 +702,7 @@ fun LibraryDocumentListRow(
                         if (onMoveToSubject != null) {
                             DropdownMenuItem(
                                 text = { Text(if (isAr) "نقل إلى مادة..." else "Move to Subject...") },
-                                leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
                                 onClick = {
                                     showOverflow = false
                                     onMoveToSubject()

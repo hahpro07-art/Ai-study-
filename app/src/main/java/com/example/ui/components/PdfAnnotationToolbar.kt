@@ -39,7 +39,7 @@ import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.ModeEdit
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.Apps
@@ -49,7 +49,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
@@ -277,7 +277,7 @@ fun PdfAnnotationToolbar(
                             modifier = Modifier.testTag("pdf_quick_action_note")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.NoteAdd,
+                                imageVector = Icons.AutoMirrored.Rounded.NoteAdd,
                                 contentDescription = if (isAr) "إضافة ملاحظة" else "Add note",
                                 tint = Color.White,
                                 modifier = Modifier.size(19.dp)
@@ -678,7 +678,7 @@ fun PdfAnnotationToolbar(
                                     modifier = Modifier.testTag("pdf_add_text_note_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.StickyNote2,
+                                        imageVector = Icons.AutoMirrored.Filled.StickyNote2,
                                         contentDescription = if (isAr) "إضافة ملاحظة نصية على الصفحة" else "Add Text Note",
                                         tint = Color.White.copy(alpha = 0.9f),
                                         modifier = Modifier.size(18.dp)
@@ -844,7 +844,7 @@ fun PdfAnnotationToolbar(
                                                 MarkupSubTool.TEXT_HIGHLIGHT -> Icons.Default.Highlight
                                                 MarkupSubTool.TEXT_UNDERLINE -> Icons.Default.FormatUnderlined
                                                 MarkupSubTool.TEXT_STRIKETHROUGH -> Icons.Default.FormatStrikethrough
-                                                MarkupSubTool.STICKY_NOTE -> Icons.Default.StickyNote2
+                                                MarkupSubTool.STICKY_NOTE -> Icons.AutoMirrored.Filled.StickyNote2
                                             },
                                             contentDescription = if (isAr) subTool.titleAr else subTool.titleEn,
                                             tint = if (selected) Color(0xFF0F172A) else Color.White,

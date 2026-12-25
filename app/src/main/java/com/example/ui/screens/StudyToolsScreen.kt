@@ -292,7 +292,7 @@ private fun TimedExamLabPane(
     val semantic = MaterialTheme.scholarColors
     var difficulty by rememberSaveable { mutableStateOf(ExamDifficulty.MEDIUM) }
     var timerMinutes by rememberSaveable { mutableIntStateOf(10) }
-    var questionCount by rememberSaveable { mutableIntStateOf(6) }
+    var questionCount by rememberSaveable { mutableIntStateOf(8) }
     var feedbackMode by rememberSaveable { mutableStateOf(ExamFeedbackMode.END_OF_EXAM) }
 
     val chipColors = FilterChipDefaults.filterChipColors(
@@ -305,6 +305,15 @@ private fun TimedExamLabPane(
         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (!examState.errorMessage.isNullOrBlank()) {
+            item {
+                AiActionableErrorCard(
+                    message = examState.errorMessage,
+                    language = language,
+                    onOpenAiEngineClick = onOpenAiEngineClick
+                )
+            }
+        }
         if (examState.quiz == null) {
             item {
                 Surface(
@@ -461,7 +470,7 @@ private fun TimedExamLabPane(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            listOf(5, 8, 12).forEach { cnt ->
+                            listOf(5, 8, 12, 20).forEach { cnt ->
                                 FilterChip(
                                     selected = questionCount == cnt,
                                     onClick = { questionCount = cnt },
@@ -555,15 +564,6 @@ private fun TimedExamLabPane(
                 }
             }
 
-            if (!examState.errorMessage.isNullOrBlank()) {
-                item {
-                    AiActionableErrorCard(
-                        message = examState.errorMessage,
-                        language = language,
-                        onOpenAiEngineClick = onOpenAiEngineClick
-                    )
-                }
-            }
         } else {
             val quiz = examState.quiz
             // Active Exam Obsidian Countdown Banner

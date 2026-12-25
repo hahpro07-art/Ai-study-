@@ -37,7 +37,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.ViewSidebar
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -304,7 +304,7 @@ fun MaterialsFolderSidebar(
                             .testTag("sidebar_collapse_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ViewSidebar,
+                            imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
                             contentDescription = if (isAr) "إخفاء القائمة" else "Hide sidebar",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
