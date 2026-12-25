@@ -562,7 +562,8 @@ class PerFileKnowledgeBaseAndGatewayTest {
             ex.responseBody.use { it.write(bytes) }
         }
         server.createContext("/v1/stream") { ex ->
-            val sse = "data: {\"delta\":\"مرحباً \",\"provider\":\"GEMINI\",\"model\":\"gemini-3.8-flash\"}\n\n" +
+            val sse = "data: {\"delta\":\"مرحباً\",\"provider\":\"GEMINI\",\"model\":\"gemini-3.8-flash\"}\n\n" +
+                "data: {\"delta\":\" \"}\n\n" +
                 "data: {\"delta\":\"بكم في ScholarAI.\",\"finishReason\":\"STOP\"}\n\n" +
                 "data: [DONE]\n\n"
             val bytes = sse.toByteArray(Charsets.UTF_8)
@@ -597,6 +598,42 @@ class PerFileKnowledgeBaseAndGatewayTest {
             }.toList()
             assertEquals("مرحباً بكم في ScholarAI.", chunks.joinToString(""))
             assertEquals("gemini-3.8-flash", streamMetaModel)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun remoteStreamingPreservesPartialTextAndRejectsFalseCompletion() = runBlocking {
+        val request = GatewayGenerationRequest(
+            selectedModel = GeminiModelOption.GEMINI_3_8_FLASH,
+            prompt = "Explain"
+        )
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val frames = listOf(
+            """{"delta":"partial"}""",
+            """{"delta":"partial","finishReason":"MAX_TOKENS"}""" + "\n\ndata: [DONE]",
+            """{"delta":"partial"}""" + "\n\ndata: " + """{"error":"interrupted"}"""
+        )
+        val nextFrame = java.util.concurrent.atomic.AtomicInteger()
+        server.createContext("/v1/stream") { exchange ->
+            val bytes = "data: ${frames[nextFrame.getAndIncrement()]}\n\n".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val gateway = ScholarAiGateway {
+                ScholarAiGatewayConfig(remoteEndpointUrl = "http://127.0.0.1:${server.address.port}")
+            }
+            repeat(frames.size) {
+                var completed = false
+                val failure = runCatching { gateway.stream(request) { completed = true }.toList() }.exceptionOrNull()
+                assertFalse(completed)
+                assertTrue(failure is com.example.data.ai.AiStreamingInterruptedException)
+                assertEquals("partial", (failure as com.example.data.ai.AiStreamingInterruptedException).partialText)
+            }
         } finally {
             server.stop(0)
         }

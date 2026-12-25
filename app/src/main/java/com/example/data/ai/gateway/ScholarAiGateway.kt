@@ -1,6 +1,6 @@
 package com.example.data.ai.gateway
 
-import android.util.Log
+import com.example.core.AppLogger
 import com.example.data.ai.AiDiagnosticError
 import com.example.data.ai.AiErrorDiagnostics
 import com.example.data.ai.AiInvalidJsonResponseException
@@ -185,7 +185,7 @@ class ScholarAiGateway(
             } catch (e: Throwable) {
                 lastError = e
                 val diag = AiErrorDiagnostics.classify(e, provider, modelId)
-                Log.w(
+                AppLogger.w(
                     GATEWAY_TAG,
                     "Direct gateway attempt failed for ${provider.name}/$modelId (${diag.category}): ${diag.redactedTechnicalDetail}"
                 )
@@ -331,7 +331,7 @@ class ScholarAiGateway(
     ): GatewayResponse = withContext(Dispatchers.IO) {
         val endpoint = cfg.remoteEndpointUrl.trim().trimEnd('/') + "/v1/generate"
         val bodyJson = buildRemotePayloadJson(request, stream = false)
-        val authToken = runCatching { cfg.remoteAuthTokenProvider?.invoke() }.getOrNull().orEmpty()
+        val authToken = cfg.remoteAuthTokenProvider?.invoke().orEmpty()
         var lastError: Throwable? = null
 
         val maxAttempts = (cfg.maxTransientRetries.coerceIn(0, 3)) + 1
@@ -388,9 +388,12 @@ class ScholarAiGateway(
                     )
                 }
 
-                val text = parsed.optString("text", "").ifBlank {
-                    parsed.optString("output", "")
-                }
+                val text = (parsed.opt("text") as? String)?.takeIf { it.isNotBlank() }
+                    ?: (parsed.opt("output") as? String)?.takeIf { it.isNotBlank() }
+                    ?: throw AiInvalidJsonResponseException(
+                        request.selectedModel.provider, request.selectedModel.modelId,
+                        "Remote gateway returned an empty answer"
+                    )
                 val respProviderName = parsed.optString("provider", request.selectedModel.provider.name)
                 val respProvider = AiProvider.entries.firstOrNull {
                     it.name.equals(respProviderName, ignoreCase = true)
@@ -438,10 +441,9 @@ class ScholarAiGateway(
     ): Flow<String> = flow {
         val endpoint = cfg.remoteEndpointUrl.trim().trimEnd('/') + "/v1/stream"
         val bodyJson = buildRemotePayloadJson(request, stream = true)
-        val authToken = runCatching { cfg.remoteAuthTokenProvider?.invoke() }.getOrNull().orEmpty()
+        val authToken = cfg.remoteAuthTokenProvider?.invoke().orEmpty()
         var conn: HttpURLConnection? = null
         val acc = StringBuilder()
-        var sawDone = false
 
         try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -481,8 +483,14 @@ class ScholarAiGateway(
             val summary = SseEventStreamParser.readEventsDetailed(conn.inputStream) { event ->
                 val data = event.data.trim()
                 if (data.isBlank()) return@readEventsDetailed
-                val json = runCatching { JSONObject(data) }.getOrNull() ?: return@readEventsDetailed
-                val delta = json.optString("delta", "").ifBlank { json.optString("text", "") }
+                val json = JSONObject(data)
+                if (!json.isNull("error")) {
+                    throw AiStreamingInterruptedException(
+                        acc.toString(), resolvedProvider, resolvedModel, "Gateway reported a stream error"
+                    )
+                }
+                // A single space or newline may be the entire token.
+                val delta = (json.opt("delta") as? String) ?: (json.opt("text") as? String).orEmpty()
                 val eventFinish = json.optString("finishReason", "")
                 if (eventFinish.isNotBlank()) finishReason = eventFinish
                 if (json.has("provider") || json.has("model")) {
@@ -497,14 +505,20 @@ class ScholarAiGateway(
                     emit(delta)
                 }
             }
-            sawDone = summary.sawDone
-
-            if ((!sawDone && finishReason.isBlank() && acc.isNotEmpty()) || summary.hadTruncatedJsonAtEof) {
+            val interruption = when {
+                summary.hadTruncatedJsonAtEof -> "Truncated gateway event"
+                acc.isBlank() -> "Gateway returned no answer"
+                finishReason.isNotBlank() && !finishReason.equals("STOP", ignoreCase = true) ->
+                    "Gateway finish reason: ${AiSecretRedactor.redact(finishReason)}"
+                !summary.sawDone && finishReason.isBlank() -> "Gateway ended without a completion marker"
+                else -> null
+            }
+            if (interruption != null) {
                 throw AiStreamingInterruptedException(
                     partialText = acc.toString(),
                     provider = resolvedProvider,
                     modelId = resolvedModel,
-                    reason = "Remote gateway SSE ended without [DONE] or finishReason"
+                    reason = interruption
                 )
             }
         } catch (ce: CancellationException) {
@@ -528,6 +542,9 @@ class ScholarAiGateway(
     }.flowOn(Dispatchers.IO)
 
     internal fun buildRemotePayloadJson(request: GatewayGenerationRequest, stream: Boolean): String {
+        require(request.inlineParts.isEmpty()) {
+            "The remote gateway accepts text only. Use the direct Gemini transport for attachments."
+        }
         val root = JSONObject().apply {
             put("provider", request.selectedModel.provider.name)
             put("model", request.selectedModel.modelId)
