@@ -661,27 +661,27 @@ class StudyEngineUnitTest {
 
     @Test
     fun mathExpressionParserConvertsVerbalMathLatexFractionsRadicalsMatricesAndChemistry() {
-        val verbal = com.example.ui.components.MathExpressionParser.normalizeForMathAst("x equals 2 plus 3 times 4")
+        val verbal = com.example.domain.text.MathExpressionParser.normalizeForMathAst("x equals 2 plus 3 times 4")
         assertEquals("x = 2 + 3 × 4", verbal)
 
-        val quadraticLines = com.example.ui.components.MathExpressionParser.parseEquationLines(
+        val quadraticLines = com.example.domain.text.MathExpressionParser.parseEquationLines(
             "x = \\frac{-b \\pm \\sqrt{b^{2} - 4ac}}{2a}"
         )
         assertEquals(1, quadraticLines.size)
-        val hasFraction = quadraticLines[0].any { it is com.example.ui.components.MathAstNode.FractionNode }
+        val hasFraction = quadraticLines[0].any { it is com.example.domain.text.MathAstNode.FractionNode }
         assertTrue(hasFraction)
-        val fractionNode = quadraticLines[0].filterIsInstance<com.example.ui.components.MathAstNode.FractionNode>().first()
-        assertTrue(fractionNode.numerator.any { it is com.example.ui.components.MathAstNode.RadicalNode })
+        val fractionNode = quadraticLines[0].filterIsInstance<com.example.domain.text.MathAstNode.FractionNode>().first()
+        assertTrue(fractionNode.numerator.any { it is com.example.domain.text.MathAstNode.RadicalNode })
 
-        val matrixLines = com.example.ui.components.MathExpressionParser.parseEquationLines(
+        val matrixLines = com.example.domain.text.MathExpressionParser.parseEquationLines(
             "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"
         )
         assertEquals(1, matrixLines.size)
-        val matrixNode = matrixLines[0].filterIsInstance<com.example.ui.components.MathAstNode.MatrixNode>().first()
+        val matrixNode = matrixLines[0].filterIsInstance<com.example.domain.text.MathAstNode.MatrixNode>().first()
         assertEquals(2, matrixNode.rows.size)
         assertEquals(2, matrixNode.rows[0].size)
 
-        val chem = com.example.ui.components.MathExpressionParser.toPlainReadableUnicode("H2SO4 + 2NaOH -> Na2SO4 + 2H2O")
+        val chem = com.example.domain.text.MathExpressionParser.toPlainReadableUnicode("H2SO4 + 2NaOH -> Na2SO4 + 2H2O")
         assertTrue(chem.contains("H₂SO₄"))
         assertTrue(chem.contains("Na₂SO₄"))
         assertTrue(chem.contains("→"))

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.domain.text.MathExpressionParser
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.lifecycle.compose.collectAsStateWithLifecycle

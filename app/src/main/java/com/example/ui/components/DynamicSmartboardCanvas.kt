@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.domain.text.MathExpressionParser
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint

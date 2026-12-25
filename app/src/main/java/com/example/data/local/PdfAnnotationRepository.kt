@@ -16,8 +16,8 @@ import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PenToolSettings
-import com.example.ui.components.drawStickyNoteOnAndroidCanvas
-import com.example.ui.components.drawTextNoteOnAndroidCanvas
+import com.example.domain.pdf.drawStickyNoteOnAndroidCanvas
+import com.example.domain.pdf.drawTextNoteOnAndroidCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

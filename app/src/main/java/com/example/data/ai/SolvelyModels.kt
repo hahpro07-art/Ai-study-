@@ -150,13 +150,13 @@ data class HomeworkSolutionData(
                     HomeworkStep(
                         stepNumber = o.optInt("stepNumber", i + 1).coerceAtLeast(1),
                         title = title.ifBlank { "Step ${i + 1}" },
-                        equation = com.example.ui.components.MathExpressionParser.normalizeForMathAst(
+                        equation = com.example.domain.text.MathExpressionParser.normalizeForMathAst(
                             o.optString("equation").orEmpty().trim()
                         ),
                         explanation = expl
                     )
                 }
-                val finalAns = com.example.ui.components.MathExpressionParser.normalizeForMathAst(
+                val finalAns = com.example.domain.text.MathExpressionParser.normalizeForMathAst(
                     root.optString("finalAnswer").orEmpty().trim()
                 )
                 if (steps.isEmpty() && finalAns.isEmpty()) return@runCatching null
@@ -173,11 +173,11 @@ data class HomeworkSolutionData(
 
                 HomeworkSolutionData(
                     detectedSubject = subject,
-                    recognizedProblem = com.example.ui.components.MathExpressionParser.normalizeForMathAst(
+                    recognizedProblem = com.example.domain.text.MathExpressionParser.normalizeForMathAst(
                         root.optString("recognizedProblem").orEmpty().trim()
                     ),
                     conceptSummary = root.optString("conceptSummary").orEmpty().trim(),
-                    keyFormula = com.example.ui.components.MathExpressionParser.normalizeForMathAst(
+                    keyFormula = com.example.domain.text.MathExpressionParser.normalizeForMathAst(
                         root.optString("keyFormula").orEmpty().trim()
                     ),
                     steps = steps,

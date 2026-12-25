@@ -61,7 +61,7 @@ import com.example.data.ai.HomeworkSubjectTag
 import com.example.data.local.HomeworkSolutionEntity
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.BilingualEducationalText
-import com.example.ui.components.MathExpressionParser
+import com.example.domain.text.MathExpressionParser
 import com.example.ui.components.MathExpressionText
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarHairlineDivider
