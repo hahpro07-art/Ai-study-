@@ -2,7 +2,7 @@
 
 This guide documents how to keep sensitive credentials, signing keys, and Firebase config files out of Git while keeping local development, AI Studio builds, GitHub Actions CI, and Cloudflare Workers working cleanly.
 
-> **Important:** The live local `app/google-services.json` file is intentionally left on disk in the active AI Studio workspace so the Android build and Firebase plugin keep working. It is now listed in `.gitignore` so future commits never include it.
+Keep the Firebase configuration in the local Android workspace or restore it in the publishing workflow. Pull request checks use the local emulator and require no production credentials.
 
 ---
 
@@ -26,22 +26,27 @@ This guide documents how to keep sensitive credentials, signing keys, and Fireba
 
 ---
 
-## 3. GitHub Actions CI Secrets
+## 3. Android publishing configuration
 
-`.github/workflows/build-apk.yml` already decodes secrets at runtime and deletes them in `if: always()` cleanup steps. Ensure these repository secrets are configured:
+For a disposable local debug build on a fresh checkout, create a development keystore only if you do not already have the required one. Keep the same key for future updates of that installation.
 
-| Secret | Purpose |
+```sh
+test -f debug.keystore || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+```
+
+The following names match [the publishing workflow](../.github/workflows/build-apk.yml). Supply only public configuration to Gradle build fields.
+
+| GitHub setting | Used for |
 | --- | --- |
-| `GOOGLE_SERVICES_JSON_BASE64` | Base64-encoded `app/google-services.json` injected during CI builds |
-| `RELEASE_KEYSTORE_BASE64` | Base64-encoded release signing keystore (`.jks`) |
-| `RELEASE_KEYSTORE_PASSWORD` | Release keystore password |
-| `RELEASE_KEY_ALIAS` | Release key alias |
-| `RELEASE_KEY_PASSWORD` | Release key password |
-| `UPDATE_SIGNING_PRIVATE_KEY_BASE64` | PKCS#8 ECDSA/RSA private key used to sign `update.json` |
-| `UPDATE_SIGNING_PUBLIC_KEY_BASE64` | Matching X.509 public key injected into `BuildConfig.UPDATE_SIGNING_PUBLIC_KEY_BASE64` |
-| `UPDATE_MANIFEST_URL` | Hosted gateway manifest URL (`https://<worker>.workers.dev/v1/update/manifest`) |
-| `UPDATE_CLIENT_TOKEN` | Bearer token sent by the app to authenticate against `/v1/update/*` |
-| `RCLONE_CONF` | Private Google Drive config for publishing release APKs and manifests |
+| Secret `GOOGLE_SERVICES_JSON_BASE64` | Firebase configuration for the publishing build |
+| Secret `DEBUG_KEYSTORE_BASE64` | Stable debug signer across runs. A cache miss without this secret can change the signer. |
+| Secrets `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD` | Release keystore and passwords. The configured key alias is `upload`. |
+| Secret `RCLONE_CONFIG_BASE64` | Drive publishing configuration |
+| Secret `UPDATE_SIGNING_PRIVATE_KEY_BASE64` | Signs update metadata in the publishing step only |
+| Variable or secret `UPDATE_SIGNING_PUBLIC_KEY_BASE64` | Public verification key included in the APK. The repository variable takes precedence. |
+| Variables `UPDATE_MANIFEST_URL`, `UPDATE_MANIFEST_DRIVE_FILE_ID` | Optional public update location, with URL preferred over file ID |
+
+Release update verification requires a matching public key and signed metadata. The current Android update transport does not send a Worker bearer token. Use an endpoint compatible with that transport. Keep `UPDATE_CLIENT_TOKEN` on the Worker and trusted clients only.
 
 ---
 
@@ -54,8 +59,8 @@ Set these using `wrangler secret put <NAME>`:
 | `GEMINI_API_KEY` | Yes (for Gemini proxy) | Google Gemini API key |
 | `GROQ_API_KEY` | Optional | Fallback provider key |
 | `OPENROUTER_API_KEY` | Optional | Fallback provider key |
-| `GATEWAY_CLIENT_TOKEN` | **Yes** | Shared bearer token for `/v1/generate` and `/v1/stream` (fail-closed) |
-| `FIREBASE_PROJECT_ID` | Recommended | Enables strict Firebase Auth JWT verification (`RS256` via Google JWKS) |
+| `GATEWAY_CLIENT_TOKEN` | Alternative to Firebase ID tokens | Shared bearer token for `/v1/generate` and `/v1/stream` (fail-closed) |
+| `FIREBASE_PROJECT_ID` | Alternative to a shared AI token | Enables strict Firebase Auth JWT verification (`RS256` via Google JWKS) |
 | `UPDATE_CLIENT_TOKEN` | **Yes** | Shared bearer token for `/v1/update/manifest` and `/v1/update/download` (fail-closed) |
 | `GOOGLE_DRIVE_CLIENT_ID` | For private Drive updates | OAuth2 client ID from `rclone.conf` |
 | `GOOGLE_DRIVE_CLIENT_SECRET` | For private Drive updates | OAuth2 client secret from `rclone.conf` |
