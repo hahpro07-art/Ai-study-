@@ -961,7 +961,8 @@ private fun rememberPdfViewerUiState(
                     s.previousTool.name,
                     s.activeShapeKind.name,
                     s.eraserBehaviorMode.name,
-                    s.markupSubTool.name
+                    s.markupSubTool.name,
+                    s.showStylusSettingsDialog
                 )
             },
             restore = { saved ->
@@ -982,6 +983,7 @@ private fun rememberPdfViewerUiState(
                         ?: EraserBehaviorMode.PARTIAL_SPLIT
                     markupSubTool = MarkupSubTool.entries.firstOrNull { it.name == saved.getOrNull(10) }
                         ?: MarkupSubTool.TEXT_HIGHLIGHT
+                    showStylusSettingsDialog = (saved.getOrNull(11) as? Boolean) ?: false
                 }
             }
         )

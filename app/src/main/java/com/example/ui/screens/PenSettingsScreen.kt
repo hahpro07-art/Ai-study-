@@ -47,6 +47,7 @@ fun PenSettingsScreen(
     settings: HandwritingToolSettings,
     onUpdateSettings: (HandwritingToolSettings) -> Unit,
     onBack: (() -> Unit)? = null,
+    useInternalScroll: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -55,12 +56,19 @@ fun PenSettingsScreen(
         BackHandler(onBack = onBack)
     }
 
-    Column(
-        modifier = modifier
+    val rootModifier = if (useInternalScroll) {
+        modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("pen_settings_screen")
-    ) {
+    } else {
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("pen_settings_screen")
+    }
+
+    Column(modifier = rootModifier) {
         if (onBack != null) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -103,15 +111,26 @@ fun PenSettingsScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
+        val bodyModifier = if (useInternalScroll) {
+            Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     horizontal = if (onBack != null) ScholarSpacing.md else 0.dp,
                     vertical = if (onBack != null) ScholarSpacing.sm else 0.dp
-                ),
+                )
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (onBack != null) ScholarSpacing.md else 0.dp,
+                    vertical = if (onBack != null) ScholarSpacing.sm else 0.dp
+                )
+        }
+
+        Column(
+            modifier = bodyModifier,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             HandwritingToolSettingsContent(

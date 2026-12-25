@@ -219,28 +219,44 @@ fun CentralAssistantDynamicOutputCard(
                 )
             }
 
-            val formattedBody = remember(response.bodyMarkdown, isArabic) {
-                AcademicResponseFormatter.format(response.bodyMarkdown, isArabic = isArabic)
+            val bodyMarkdownToRender = remember(response.bodyMarkdown, interactiveMcqs.size) {
+                if (interactiveMcqs.isNotEmpty()) {
+                    AcademicResponseFormatter.stripInteractiveMcqBlocks(response.bodyMarkdown)
+                } else {
+                    response.bodyMarkdown
+                }
             }
-            if (formattedBody.blocks.isNotEmpty() && interactiveMcqs.isEmpty()) {
+            val formattedBody = remember(bodyMarkdownToRender, isArabic) {
+                AcademicResponseFormatter.format(bodyMarkdownToRender, isArabic = isArabic)
+            }
+            if (formattedBody.blocks.isNotEmpty()) {
                 FormattedAcademicBody(formatted = formattedBody)
             }
 
-            val combinedCitations = remember(response.citations, formattedBody.extractedReferences) {
-                if (response.citations.isNotEmpty()) response.citations
-                else formattedBody.extractedReferences.mapNotNull { ref ->
-                    val page = ref.pageNumber ?: return@mapNotNull null
-                    CentralAssistantSourceCitation(
-                        subjectId = "",
-                        subjectTitle = "",
-                        fileId = "",
-                        fileName = ref.fileName.ifBlank { if (isArabic) "المصدر" else "Source" },
-                        pageNumber = page,
-                        sectionTitle = "",
-                        versionFingerprint = "",
-                        snippet = ""
-                    )
+            val combinedCitations = remember(response.citations, formattedBody.extractedReferences, isArabic) {
+                val merged = LinkedHashMap<String, CentralAssistantSourceCitation>()
+                response.citations.forEach { cite ->
+                    val key = "${cite.fileName.trim().lowercase()}|${cite.pageNumber}"
+                    merged.putIfAbsent(key, cite)
                 }
+                formattedBody.extractedReferences.forEach { ref ->
+                    val page = ref.pageNumber ?: return@forEach
+                    val resolvedName = ref.fileName.ifBlank { if (isArabic) "المصدر" else "Source" }
+                    val key = "${resolvedName.trim().lowercase()}|$page"
+                    if (!merged.containsKey(key) && merged.values.none { it.pageNumber == page && (ref.fileName.isBlank() || it.fileName.contains(ref.fileName, ignoreCase = true)) }) {
+                        merged[key] = CentralAssistantSourceCitation(
+                            subjectId = "",
+                            subjectTitle = "",
+                            fileId = "",
+                            fileName = resolvedName,
+                            pageNumber = page,
+                            sectionTitle = "",
+                            versionFingerprint = "",
+                            snippet = ""
+                        )
+                    }
+                }
+                merged.values.toList()
             }
             if (combinedCitations.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -256,26 +272,58 @@ fun CentralAssistantDynamicOutputCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         combinedCitations.forEach { citation ->
-                            AssistChip(
-                                onClick = { onJumpToCitation(citation) },
-                                label = {
-                                    Text(
-                                        text = "${citation.fileName} • p.${citation.pageNumber}",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("citation_chip_p${citation.pageNumber}")
-                            )
+                            val isResolvedLink = citation.fileId.isNotBlank()
+                            if (isResolvedLink) {
+                                AssistChip(
+                                    onClick = { onJumpToCitation(citation) },
+                                    label = {
+                                        Text(
+                                            text = "${citation.fileName} • p.${citation.pageNumber}",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("citation_chip_p${citation.pageNumber}")
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = studioHairlineBorder(0.7f),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .testTag("citation_badge_p${citation.pageNumber}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "${citation.fileName} • p.${citation.pageNumber}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -343,6 +391,9 @@ private fun ComparisonTableBlock(table: StructuredComparisonTable) {
                 fontWeight = FontWeight.SemiBold
             )
         }
+        val colWidths = remember(table.headers, table.rows) {
+            computeAcademicTableColumnWidthsDp(table.headers, table.rows)
+        }
         Surface(
             shape = RoundedCornerShape(ScholarRadius.md),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -356,13 +407,13 @@ private fun ComparisonTableBlock(table: StructuredComparisonTable) {
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    table.headers.forEach { header ->
+                    table.headers.forEachIndexed { colIdx, header ->
                         Text(
                             text = header,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.width(136.dp)
+                            modifier = Modifier.width(colWidths.getOrElse(colIdx) { 136.dp })
                         )
                     }
                 }
@@ -384,7 +435,7 @@ private fun ComparisonTableBlock(table: StructuredComparisonTable) {
                                     text = row.getOrNull(colIdx).orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.width(136.dp)
+                                    modifier = Modifier.width(colWidths.getOrElse(colIdx) { 136.dp })
                                 )
                             }
                         }

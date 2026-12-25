@@ -365,13 +365,19 @@ fun SettingsAppearanceAndLanguageCard(
     keepScreenOn: Boolean,
     onSelectTheme: (ThemePreference) -> Unit,
     onOpenLanguageSheet: () -> Unit,
-    onToggleKeepScreenOn: () -> Unit
+    onToggleKeepScreenOn: () -> Unit,
+    languageSummary: String? = null
 ) {
     val isAr = language == AppLanguage.AR
+    val resolvedLanguageSummary = languageSummary ?: if (isAr) {
+        "الواجهة • الشرح • أسئلة الامتحان • شرح الإجابات"
+    } else {
+        "UI • Explanation • Exam Questions • Answer Explanations"
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         SettingsGroupTitle(
-            title = if (isAr) "المظهر واللغة" else "Appearance & Language"
+            title = if (isAr) "المظهر واللغات" else "Appearance & Languages"
         )
 
         ScholarGroupedContainer {
@@ -412,13 +418,11 @@ fun SettingsAppearanceAndLanguageCard(
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "لغة التطبيق (الواجهة)" else "App UI Language",
-                subtitle = if (isAr) "العربية" else "English",
+                title = if (isAr) "اللغات" else "Languages",
+                subtitle = resolvedLanguageSummary,
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )
-            ScholarHairlineDivider()
-            AcademicLanguagesPreferenceSection(isUiAr = isAr)
             ScholarHairlineDivider()
             Row(
                 modifier = Modifier

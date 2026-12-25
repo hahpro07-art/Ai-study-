@@ -1070,6 +1070,9 @@ class PreferencesRepository(private val context: Context) {
         val current = getPreferencesNow()
         val restored = SafePreferencesBackupCodec.applySafeExportMap(current, map)
         setLanguage(restored.language)
+        setLearningLanguage(restored.academicLanguageConfig.learningLanguage)
+        setExamLanguage(restored.academicLanguageConfig.examLanguage)
+        setExamExplanationLanguage(restored.academicLanguageConfig.examExplanationLanguage)
         setTheme(restored.theme)
         setSelectedModel(restored.selectedModel)
         setKeepScreenOn(restored.keepScreenOn)
@@ -1138,6 +1141,9 @@ object SafePreferencesBackupCodec {
 
     fun toSafeExportMap(prefs: AppPreferences): Map<String, String> = linkedMapOf(
         "language" to prefs.language.code,
+        "academic_learning_language" to prefs.academicLanguageConfig.learningLanguage.code,
+        "academic_exam_language" to prefs.academicLanguageConfig.examLanguage.code,
+        "academic_exam_explanation_language" to prefs.academicLanguageConfig.examExplanationLanguage.code,
         "theme" to prefs.theme.key,
         "selected_model" to prefs.selectedModel.modelId,
         "keep_screen_on" to prefs.keepScreenOn.toString(),
@@ -1277,9 +1283,19 @@ object SafePreferencesBackupCodec {
             ?.let { name -> com.example.domain.pdf.PdfFloatingCorner.entries.firstOrNull { it.name == name } }
             ?: current.pdfUndoRedoFloatingCorner
 
+        val restoredAcademicLang = AcademicLanguageConfig(
+            learningLanguage = safeMap["academic_learning_language"]?.let { LearningLanguage.fromCode(it) }
+                ?: current.academicLanguageConfig.learningLanguage,
+            examLanguage = safeMap["academic_exam_language"]?.let { ExamLanguage.fromCode(it) }
+                ?: current.academicLanguageConfig.examLanguage,
+            examExplanationLanguage = safeMap["academic_exam_explanation_language"]?.let { ExamExplanationLanguage.fromCode(it) }
+                ?: current.academicLanguageConfig.examExplanationLanguage
+        )
+
         // Preserve all local provider API keys (Gemini/OpenAI/DeepSeek/Anthropic), accountIdentity, and cloudBackup untouched!
         return current.copy(
             language = lang,
+            academicLanguageConfig = restoredAcademicLang,
             theme = theme,
             selectedModel = model,
             keepScreenOn = keepScreenOn,
