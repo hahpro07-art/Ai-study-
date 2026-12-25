@@ -34,7 +34,7 @@ object BackupManifestManager {
                 prev.sizeBytes == local.sizeBytes &&
                 prev.category == local.category
 
-            if (matchesRemote && prev != null) {
+            if (matchesRemote) {
                 unchanged.add(local.copy(remoteFileId = prev.remoteFileId))
             } else {
                 // Keep existing remoteFileId if present so provider can update in place or replace cleanly

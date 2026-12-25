@@ -110,7 +110,7 @@ data class DeepTeachingReaderActions(
 internal fun formatTeachingStudyTimestamp(timestampMillis: Long, language: AppLanguage): String {
     if (timestampMillis <= 0L) return ""
     return runCatching {
-        val locale = if (language == AppLanguage.AR) Locale("ar") else Locale.US
+        val locale = if (language == AppLanguage.AR) Locale.forLanguageTag("ar") else Locale.US
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale)
             .format(Date(timestampMillis))
     }.getOrDefault("")
@@ -686,7 +686,7 @@ fun DeepTeachingContentBlockCard(
         label = "block_highlight_bg"
     )
 
-    if (shouldCollapse && duplicateFinding != null) {
+    if (shouldCollapse) {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -744,7 +744,7 @@ fun DeepTeachingContentBlockCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (hasVisibleIndicator && duplicateFinding != null) {
+            if (hasVisibleIndicator) {
                 val isPartial = duplicateFinding.duplicateType == DuplicateInfoCategory.PARTIALLY_REPEATED
                 val badgeTint = if (isPartial) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
                 val badgeText = if (isAr) {

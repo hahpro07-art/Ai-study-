@@ -24,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
@@ -248,7 +248,7 @@ fun LessonOutlineSheet(
                 ) {
                     boards.filter { it.kind != ClassroomBoardKind.CONCEPT }.forEach { board ->
                         val icon = when (board.kind) {
-                            ClassroomBoardKind.COMPARISON -> Icons.Rounded.CompareArrows
+                            ClassroomBoardKind.COMPARISON -> Icons.AutoMirrored.Rounded.CompareArrows
                             ClassroomBoardKind.PRACTICE_QA -> Icons.AutoMirrored.Rounded.HelpOutline
                             ClassroomBoardKind.QUIZ -> Icons.Rounded.Quiz
                             else -> Icons.Rounded.AutoAwesome

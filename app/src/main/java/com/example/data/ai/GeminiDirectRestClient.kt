@@ -2383,7 +2383,7 @@ object GeminiDirectRestClient {
             sseState.flushPendingEmit(this, force = true)
 
             if (streamEmbeddedError != null) {
-                val embedded = streamEmbeddedError!!
+                val embedded = streamEmbeddedError
                 if (sseState.emittedAny && sseState.accumulated.isNotBlank()) {
                     throw AiStreamingInterruptedException(
                         partialText = sseState.accumulated.toString(),

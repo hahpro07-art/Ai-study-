@@ -367,7 +367,7 @@ class DefaultHttpUpdateNetworkTransport(
                 conn.disconnect()
                 conn = null
                 if (allowDriveConfirmationRetry) {
-                    val confirmedUrl = extractGoogleDriveConfirmedDownloadUrl(htmlFallbackBody!!, targetUrl)
+                    val confirmedUrl = extractGoogleDriveConfirmedDownloadUrl(htmlFallbackBody, targetUrl)
                     if (!confirmedUrl.isNullOrBlank() && confirmedUrl != targetUrl) {
                         return executeDownloadWithDriveConfirmSupport(
                             targetUrl = confirmedUrl,
@@ -392,7 +392,7 @@ class DefaultHttpUpdateNetworkTransport(
                 destinationFile.delete()
                 return ApkDownloadTransportResult.Failure(
                     category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
-                    message = nonZipDiagnostic!!,
+                    message = nonZipDiagnostic,
                     bytesWrittenBeforeFailure = 0L,
                     httpStatusCode = code
                 )

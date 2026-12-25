@@ -216,7 +216,7 @@ private fun WorkspaceFilesListContent(
         val activeId = draggingFileId
         val newOrderIds = orderedFiles.map { it.id }
         val changed = activeId != null && dragStartOrderIds.isNotEmpty() && newOrderIds != dragStartOrderIds
-        if (changed && activeId != null) {
+        if (changed) {
             if (onReorderPdfList != null) {
                 onReorderPdfList(newOrderIds)
             } else {
@@ -298,7 +298,7 @@ private fun WorkspaceFilesListContent(
                         lastPointerY = down.position.y
                     }
 
-                    val confirmedId = activeId ?: return@awaitEachGesture
+                    val confirmedId = activeId
                     val startRowCoords = rowCoordsMap[confirmedId]?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     val startRowCenterY = cCoords.localBoundingBoxOf(startRowCoords, clipBounds = false).center.y
                     val grabOffsetFromCenterY = lastPointerY - startRowCenterY

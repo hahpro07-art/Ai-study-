@@ -55,7 +55,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.HourglassTop
-import androidx.compose.material.icons.rounded.ViewSidebar
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -526,7 +526,7 @@ fun MaterialsLibraryScreen(
                                     .testTag("sidebar_expand_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ViewSidebar,
+                                    imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
                                     contentDescription = if (isAr) "إظهار القائمة" else "Show sidebar",
                                     tint = MaterialTheme.colorScheme.primary
                                 )

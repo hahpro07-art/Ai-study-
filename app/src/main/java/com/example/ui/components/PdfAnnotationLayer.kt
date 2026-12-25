@@ -944,7 +944,7 @@ fun Modifier.drawDirectPdfInk(
         if (w <= 1f || h <= 1f) return@drawWithContent
 
         // 2. AI Source Anchor highlight boxes (drawn softly below user ink)
-        if (hasActiveHighlightOnThisPage && activeSourceHighlight != null) {
+        if (hasActiveHighlightOnThisPage) {
             val boxes = activeSourceHighlight.anchor.effectiveBoundingBoxes
             if (boxes.isNotEmpty()) {
                 for (rect in boxes) {

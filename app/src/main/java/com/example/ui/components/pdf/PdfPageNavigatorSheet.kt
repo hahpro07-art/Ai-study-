@@ -27,8 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Notes
-import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -296,7 +296,7 @@ fun PdfPageNavigatorSheet(
                     )
                 )
                 if (textPages.isNotEmpty()) {
-                    add(Triple(PageNavigatorTab.OUTLINE, if (isAr) "فهرس النص" else "Text Index", Icons.Rounded.Notes))
+                    add(Triple(PageNavigatorTab.OUTLINE, if (isAr) "فهرس النص" else "Text Index", Icons.AutoMirrored.Rounded.Notes))
                 }
             }
 
@@ -441,7 +441,7 @@ fun PdfPageNavigatorSheet(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (stickyNote != null) Icons.Rounded.StickyNote2 else Icons.Rounded.Bookmark,
+                                            imageVector = if (stickyNote != null) Icons.AutoMirrored.Rounded.StickyNote2 else Icons.Rounded.Bookmark,
                                             contentDescription = null,
                                             tint = if (stickyNote != null) MaterialTheme.scholarColors.warning
                                             else MaterialTheme.colorScheme.secondary,

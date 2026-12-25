@@ -37,7 +37,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
@@ -259,7 +259,7 @@ fun KnowledgeRelatedSection(
                     FilterChip(
                         selected = listMode,
                         onClick = { listMode = true },
-                        leadingIcon = { Icon(Icons.Rounded.List, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.List, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(if (isArabic) "قائمة" else "List") },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("kb_related_mode_list")
                     )

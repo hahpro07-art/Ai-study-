@@ -15,7 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -138,7 +138,7 @@ fun KnowraOnboardingDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OnboardingBenefitRow(
-                            icon = Icons.Rounded.MenuBook,
+                            icon = Icons.AutoMirrored.Rounded.MenuBook,
                             title = if (isAr) "مكتبة مستقلة ومواد منظمة" else "Organized Subjects & Standalone PDFs",
                             subtitle = if (isAr) {
                                 "اقرأ PDF و Word و PowerPoint و Excel مع أدوات القلم والتحديد."

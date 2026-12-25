@@ -22,8 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CompareArrows
-import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Psychology
@@ -77,12 +77,12 @@ internal fun StudyMode.studyHubIcon(): ImageVector = when (this) {
     StudyMode.DETAILED -> Icons.AutoMirrored.Rounded.MenuBook
     StudyMode.SUMMARY -> Icons.Rounded.Summarize
     StudyMode.QA -> Icons.Rounded.QuestionAnswer
-    StudyMode.COMPARISON -> Icons.Rounded.CompareArrows
+    StudyMode.COMPARISON -> Icons.AutoMirrored.Rounded.CompareArrows
     StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
     StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
     StudyMode.QUIZ -> Icons.Rounded.Quiz
     StudyMode.FLASHCARDS -> Icons.Rounded.Style
-    StudyMode.EXAM_REVIEW -> Icons.Rounded.FactCheck
+    StudyMode.EXAM_REVIEW -> Icons.AutoMirrored.Rounded.FactCheck
 }
 
 /**
@@ -401,7 +401,7 @@ fun StudySessionDock(
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr
-                                    else Icons.Rounded.CompareArrows,
+                                    else Icons.AutoMirrored.Rounded.CompareArrows,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )

@@ -47,7 +47,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.WbSunny
@@ -296,7 +296,7 @@ fun PdfViewerTopBar(
                     testTag = "pdf_menu_sticky_note"
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.StickyNote2,
+                        imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
                         contentDescription = if (isAr) "إضافة ملاحظة لاصقة" else "Pin Sticky Note",
                         tint = MaterialTheme.scholarColors.warning,
                         modifier = Modifier.size(18.dp)

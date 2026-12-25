@@ -1752,11 +1752,11 @@ class StudyAiService(
         fun addMeta(meta: UsageMetadata?) {
             if (meta != null) {
                 usageAccumulator.addPass(
-                    prompt = meta.promptTokenCount ?: 0,
+                    prompt = meta.promptTokenCount,
                     output = meta.candidatesTokenCount ?: 0,
-                    thoughts = meta.thoughtsTokenCount ?: 0,
-                    cached = meta.cachedContentTokenCount ?: 0,
-                    total = meta.totalTokenCount ?: ((meta.promptTokenCount ?: 0) + (meta.candidatesTokenCount ?: 0) + (meta.thoughtsTokenCount ?: 0)),
+                    thoughts = meta.thoughtsTokenCount,
+                    cached = meta.cachedContentTokenCount,
+                    total = meta.totalTokenCount,
                     metadataAvailable = true
                 )
             }
@@ -2706,10 +2706,10 @@ class StudyAiService(
                     )
                     if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
                         com.example.core.markAppCheckFallbackRejected()
-                        throw lastError ?: e
+                        throw lastError
                     }
                     if (errCat == AiErrorCategory.NETWORK_ERROR) {
-                        throw lastError ?: e
+                        throw lastError
                     }
                     val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
                     val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)

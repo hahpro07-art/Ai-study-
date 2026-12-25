@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -201,7 +201,7 @@ fun FormattedAcademicBody(
                         CalloutKind.DEFINITION -> Triple(
                             colorScheme.primaryContainer.copy(alpha = 0.45f),
                             colorScheme.primary,
-                            Icons.Rounded.MenuBook
+                            Icons.AutoMirrored.Rounded.MenuBook
                         )
                         CalloutKind.EXAM_TIP -> Triple(
                             scholarColors.warningContainer.copy(alpha = 0.7f),
