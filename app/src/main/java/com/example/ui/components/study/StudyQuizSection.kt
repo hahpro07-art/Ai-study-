@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.domain.study.StudyQuizGrader
 import com.example.data.remote.QuizResult
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
@@ -81,10 +82,10 @@ fun InteractiveQuizWorkspace(
     if (questions.isEmpty()) return
 
     val isAr = language == AppLanguage.AR
-    var focusMode by remember(quiz.quizTitle) { mutableStateOf(true) }
-    var currentIndex by remember(quiz.quizTitle, questions.size) { mutableIntStateOf(0) }
+    var focusMode by remember(quiz) { mutableStateOf(true) }
+    var currentIndex by remember(quiz) { mutableIntStateOf(0) }
     val safeIndex = currentIndex.coerceIn(0, questions.lastIndex)
-    val answeredCount = questions.count { !activeQuiz.selectedAnswers[it.id].isNullOrBlank() }
+    val answeredCount = questions.count { StudyQuizGrader.isAnswered(it, activeQuiz.selectedAnswers[it.id].orEmpty()) }
     val semantic = MaterialTheme.scholarColors
 
     Column(
@@ -98,7 +99,7 @@ fun InteractiveQuizWorkspace(
                 .filter { (topic, pair) -> topic.isNotBlank() && pair.second > 0 && pair.first < pair.second }
                 .sortedBy { it.value.first.toFloat() / it.value.second.coerceAtLeast(1) }
             val firstMissedIndex = questions.indexOfFirst { q ->
-                !isQuizQuestionCorrect(q, activeQuiz.selectedAnswers[q.id].orEmpty())
+                !StudyQuizGrader.isAnswerCorrect(q, activeQuiz.selectedAnswers[q.id].orEmpty())
             }
 
             Surface(
@@ -270,8 +271,8 @@ fun InteractiveQuizWorkspace(
                         questions.forEachIndexed { idx, q ->
                             val isCurrent = focusMode && idx == safeIndex
                             val ans = activeQuiz.selectedAnswers[q.id].orEmpty()
-                            val hasAns = ans.isNotBlank()
-                            val correct = activeQuiz.submitted && isQuizQuestionCorrect(q, ans)
+                            val hasAns = StudyQuizGrader.isAnswered(q, ans)
+                            val correct = activeQuiz.submitted && StudyQuizGrader.isAnswerCorrect(q, ans)
 
                             val bg = when {
                                 activeQuiz.submitted && correct -> semantic.successContainer

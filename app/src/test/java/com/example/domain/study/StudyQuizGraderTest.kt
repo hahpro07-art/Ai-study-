@@ -118,4 +118,39 @@ class StudyQuizGraderTest {
         assertEquals(0, result.correctCount)
         assertEquals(0 to 2, result.topicAccuracyMap["General"])
     }
+
+    private fun sample(type: QuizQuestionType, expected: String) =
+        QuizQuestion(1, type, "Q", emptyList(), expected, "", "test.pdf", 1)
+
+    @Test
+    fun incompleteMatchingDoesNotCountAsAnswered() {
+        val q = sample(QuizQuestionType.MATCHING, "").copy(
+            matchingPairs = listOf("H" to "Hydrogen", "O" to "Oxygen")
+        )
+        assertEquals(false, StudyQuizGrader.isAnswered(q, "H=>Hydrogen"))
+        assertEquals(false, StudyQuizGrader.isAnswered(q, "H=>Hydrogen;;O=>"))
+        val incorrect = "H=>Oxygen;;O=>Hydrogen"
+        assertEquals(true, StudyQuizGrader.isAnswered(q, incorrect))
+        assertEquals(false, StudyQuizGrader.isAnswerCorrect(q, incorrect))
+        assertEquals(true, StudyQuizGrader.isAnswerCorrect(q, "O=>Oxygen;;H=>Hydrogen"))
+    }
+
+    @Test
+    fun blankChoiceKeysAndPartialTermsCannotEarnCredit() {
+        for (type in listOf(QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE)) {
+            assertEquals(0, StudyQuizGrader.grade(listOf(sample(type, " ")), emptyMap()).correctCount)
+        }
+        val term = sample(QuizQuestionType.FILL_BLANK, "acceleration")
+        assertEquals(false, StudyQuizGrader.isAnswerCorrect(term, "acc"))
+        assertEquals(false, StudyQuizGrader.isAnswerCorrect(term.copy(correctAnswer = "-12"), "12"))
+        assertEquals(true, StudyQuizGrader.isAnswerCorrect(term.copy(correctAnswer = "إزاحة"), " ازَاحة "))
+    }
+
+    @Test
+    fun shortAnswerMatchesWholeWordsAndRoundsThresholdUp() {
+        val q = sample(QuizQuestionType.SHORT_ANSWER, "cell wall structure")
+        assertEquals(false, StudyQuizGrader.isAnswerCorrect(q, "cell"))
+        assertEquals(false, StudyQuizGrader.isAnswerCorrect(q, "cellular wallpaper"))
+        assertEquals(true, StudyQuizGrader.isAnswerCorrect(q, "The cell wall"))
+    }
 }

@@ -36,7 +36,7 @@ import com.example.data.ai.KnowledgeBaseData
 import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
 import com.example.data.ai.QaItem
-import com.example.data.ai.QuizQuestion
+import com.example.domain.study.StudyQuizGrader
 import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SpokenBoardSegment
@@ -4835,7 +4835,7 @@ class StudyAppViewModel(
         val quiz = quizState.quiz ?: return
         if (quizState.submitted) return
 
-        val (correct, topicStats) = gradeQuizQuestions(quiz.questions, quizState.selectedAnswers)
+        val (correct, topicStats) = StudyQuizGrader.grade(quiz.questions, quizState.selectedAnswers)
 
         _workspace.update {
             it.copy(
@@ -5115,7 +5115,7 @@ class StudyAppViewModel(
         val subjectId = state.subjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId }
 
-        val (correct, topicStats) = gradeQuizQuestions(quiz.questions, state.selectedAnswers)
+        val (correct, topicStats) = StudyQuizGrader.grade(quiz.questions, state.selectedAnswers)
         _examLabState.update {
             it.copy(
                 submitted = true,
@@ -5362,14 +5362,6 @@ class StudyAppViewModel(
 
     fun clearActiveHomework() {
         _solverState.value = HomeworkSolverUiState()
-    }
-
-    private fun gradeQuizQuestions(
-        questions: List<QuizQuestion>,
-        selectedAnswers: Map<Int, String>
-    ): Pair<Int, Map<String, Pair<Int, Int>>> {
-        val result = com.example.domain.study.StudyQuizGrader.grade(questions, selectedAnswers)
-        return result.correctCount to result.topicAccuracyMap
     }
 
     // --- AI TUTOR & CONVERSATION HISTORY ---

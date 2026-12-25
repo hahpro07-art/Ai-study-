@@ -3113,33 +3113,16 @@ class StudyAiService(
         """.trimIndent()
 
         val raw = generateWithResilientFallback(selectedModel, "quiz", quizSchema, pdfSources, pageSnapshots, prompt, "Quiz")
-        val root = JSONObject(raw)
-        val title = root.optString("quizTitle").ifBlank { subjectTitle }
-        val qArr = root.optJSONArray("questions") ?: JSONArray()
-        val questions = (0 until qArr.length()).map { i ->
-            val o = qArr.getJSONObject(i)
-            val optArr = o.optJSONArray("options") ?: JSONArray()
-            val pairsArr = o.optJSONArray("matchingPairs") ?: JSONArray()
-            val pairs = (0 until pairsArr.length()).mapNotNull { p ->
-                val po = pairsArr.optJSONObject(p) ?: return@mapNotNull null
-                val l = po.optString("left").trim()
-                val r = po.optString("right").trim()
-                if (l.isNotEmpty() && r.isNotEmpty()) l to r else null
-            }
-            QuizQuestion(
-                id = i + 1,
-                type = QuizQuestionType.fromRaw(o.optString("type", "MCQ")),
-                question = o.optString("question"),
-                options = (0 until optArr.length()).map { optArr.optString(it) },
-                correctAnswer = o.optString("correctAnswer"),
-                explanation = o.optString("explanation"),
-                fileName = o.optString("fileName"),
-                pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1),
-                topicTag = o.optString("topicTag").trim().ifBlank { subjectTitle },
-                matchingPairs = pairs
+        val quiz = GeneratedQuiz.fromJsonString(raw)
+            ?: throw AiInvalidJsonResponseException(
+                selectedModel.provider, selectedModel.modelId, "Quiz contains no readable questions"
             )
-        }
-        return GeneratedQuiz(quizTitle = title, questions = questions)
+        return quiz.copy(
+            quizTitle = quiz.quizTitle.ifBlank { subjectTitle },
+            questions = quiz.questions.map { question ->
+                question.copy(topicTag = question.topicTag.trim().ifBlank { subjectTitle })
+            }
+        )
     }
 
     suspend fun generateFlashcards(
