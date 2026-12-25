@@ -1,6 +1,7 @@
 package com.example.domain.intelligence
 
 import com.example.core.AppLanguage
+import com.example.core.proseLanguage
 import com.example.data.ai.DocumentIntelligenceModelConfig
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.PdfPageSnapshot
@@ -239,6 +240,7 @@ class DeepTopicTeachingEngine(
         regenerationReason: String = "",
         onProgress: (DeepTeachingProgress) -> Unit = {}
     ): TopicExplanationEntity {
+        val language = com.example.core.AcademicLanguageRuntime.currentLearningLanguage.proseLanguage
         val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
         structureEngine.ensureExtractedStructure(pdfFile, docPages, forceRebuild = false)
 
@@ -260,7 +262,7 @@ class DeepTopicTeachingEngine(
             documentId = pdfFile.id,
             topicId = resolvedTopicId,
             topicQuery = topicQuery,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             includeExternalKnowledge = includeExternalKnowledge
         )
         val targetModelOption = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
@@ -285,6 +287,7 @@ class DeepTopicTeachingEngine(
                 }
             if (cached != null &&
                 cached.documentId == pdfFile.id &&
+                cached.languageCode == com.example.core.learningCacheCode &&
                 cached.fullMarkdown.isNotBlank() &&
                 cached.modelUsed.isNotBlank() &&
                 (cached.materialHash == sourceBlocksHash || cached.materialHash == materialHash || resolvedTopicId.isNotBlank())
@@ -318,7 +321,7 @@ class DeepTopicTeachingEngine(
                 topicQuery = topicQuery,
                 pageNumber = 0,
                 materialHash = materialHash,
-                languageCode = language.code,
+                languageCode = com.example.core.learningCacheCode,
                 title = pkg.resolvedTitle,
                 fullMarkdown = emptyMsg,
                 sectionsJson = "[]",
@@ -401,7 +404,7 @@ class DeepTopicTeachingEngine(
         val checkpointKey = DeepTeachingSectionCheckpointStore.buildKey(
             explanationId = explanationId,
             sourceBlocksHash = sourceBlocksHash,
-            languageCode = language.code
+            languageCode = com.example.core.learningCacheCode
         )
         if (forceRegenerate) {
             DeepTeachingSectionCheckpointStore.clearCheckpoint(checkpointKey)
@@ -680,7 +683,7 @@ class DeepTopicTeachingEngine(
             topicQuery = topicQuery,
             pageNumber = 0,
             materialHash = sourceBlocksHash,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             title = pkg.resolvedTitle,
             fullMarkdown = unifiedMarkdown,
             sectionsJson = encodedSections,
@@ -706,7 +709,7 @@ class DeepTopicTeachingEngine(
             topicTitle = pkg.resolvedTitle,
             workflowType = "TOPIC",
             versionNumber = nextVersionNumber,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             fullMarkdown = unifiedMarkdown,
             sectionsJson = encodedSections,
             sourcePageNumbersJson = encodedPages,
@@ -738,6 +741,7 @@ class DeepTopicTeachingEngine(
         userSelectedModel: GeminiModelOption,
         forceRegenerate: Boolean = false
     ): TopicExplanationEntity {
+        val language = com.example.core.AcademicLanguageRuntime.currentLearningLanguage.proseLanguage
         val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
         structureEngine.ensureExtractedStructure(pdfFile, docPages, forceRebuild = false)
 
@@ -754,7 +758,7 @@ class DeepTopicTeachingEngine(
                 documentId = pdfFile.id,
                 pageNumber = safePage,
                 materialHash = materialHash,
-                languageCode = language.code
+                languageCode = com.example.core.learningCacheCode
             )
             if (cached != null && cached.fullMarkdown.isNotBlank()) {
                 return cached
@@ -824,7 +828,7 @@ class DeepTopicTeachingEngine(
             "Page $safePage Complete Explanation — ${pdfFile.displayName.removeSuffix(".pdf")}"
         }
 
-        val explanationId = "exp_page_${pdfFile.id.take(24)}_p${safePage}_${language.code}"
+        val explanationId = "exp_page_${pdfFile.id.take(24)}_p${safePage}_${com.example.core.learningCacheCode}"
         val now = System.currentTimeMillis()
         val existingRow = dao.getTopicExplanationById(explanationId)
         val existingVersions = dao.getVersionsForExplanation(explanationId)
@@ -883,7 +887,7 @@ class DeepTopicTeachingEngine(
             topicQuery = "page $safePage",
             pageNumber = safePage,
             materialHash = materialHash,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             title = title,
             fullMarkdown = markdown,
             sectionsJson = encodedSections,
@@ -908,7 +912,7 @@ class DeepTopicTeachingEngine(
             topicTitle = title,
             workflowType = "PAGE",
             versionNumber = nextVersionNumber,
-            languageCode = language.code,
+            languageCode = com.example.core.learningCacheCode,
             fullMarkdown = markdown,
             sectionsJson = encodedSections,
             sourcePageNumbersJson = encodedPages,

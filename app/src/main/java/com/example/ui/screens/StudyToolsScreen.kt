@@ -470,7 +470,7 @@ private fun TimedExamLabPane(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            listOf(5, 8, 12).forEach { cnt ->
+                            listOf(5, 8, 12, 20).forEach { cnt ->
                                 FilterChip(
                                     selected = questionCount == cnt,
                                     onClick = { questionCount = cnt },

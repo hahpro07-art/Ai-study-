@@ -75,7 +75,8 @@ data class BackupSnapshotEntry(
     val conversationCount: Int,
     val messageCount: Int,
     val assetCount: Int,
-    val deviceModel: String = ""
+    val deviceModel: String = "",
+    val label: String = ""
 ) {
     val totalBackupBytes: Long get() = archiveSizeBytes + totalAssetSizeBytes
 }
@@ -344,6 +345,7 @@ object BackupJsonCodec {
         append("\"conversationCount\":").append(s.conversationCount).append(',')
         append("\"messageCount\":").append(s.messageCount).append(',')
         append("\"assetCount\":").append(s.assetCount).append(',')
+        append("\"label\":\"").append(escapeJson(s.label)).append("\",")
         append("\"deviceModel\":\"").append(escapeJson(s.deviceModel)).append('"')
         append('}')
     }
@@ -365,6 +367,7 @@ object BackupJsonCodec {
         conversationCount = m.intVal("conversationCount", 0),
         messageCount = m.intVal("messageCount", 0),
         assetCount = m.intVal("assetCount", 0),
+        label = m.strVal("label"),
         deviceModel = m.strVal("deviceModel")
     )
 
@@ -561,4 +564,18 @@ internal class MiniJsonParser(private val src: String) {
     private fun skipWs() {
         while (idx < src.length && src[idx].isWhitespace()) idx++
     }
+}
+
+/** A null label removes an older snapshot. An empty label clears the custom name. */
+internal fun BackupManifest.editSnapshot(id: String, label: String?): BackupManifest {
+    require(id.isNotBlank() && allAvailableSnapshots().any { it.snapshotId == id })
+    require(label != null || (latestSnapshot != null && latestSnapshot.snapshotId != id))
+    fun edit(entry: BackupSnapshotEntry): BackupSnapshotEntry? =
+        if (entry.snapshotId != id) entry else label?.let { entry.copy(label = it.trim().take(80)) }
+    return copy(
+        latestSnapshot = latestSnapshot?.let(::edit),
+        previousSnapshot = previousSnapshot?.let(::edit),
+        history = history.mapNotNull(::edit),
+        updatedAtMillis = System.currentTimeMillis()
+    )
 }

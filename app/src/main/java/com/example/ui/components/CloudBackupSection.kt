@@ -89,6 +89,7 @@ fun CloudBackupSection(
     onDisconnectGoogleDrive: () -> Unit,
     onBackupNow: () -> Unit,
     onRefreshBackupHistory: () -> Unit,
+    onEditSnapshot: (String, String?, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) },
     onRestoreSnapshot: (BackupSnapshotEntry, ConflictResolutionStrategy) -> Unit,
     onSetAutoBackupEnabled: (Boolean) -> Unit,
     onSetWifiOnly: (Boolean) -> Unit,
@@ -749,6 +750,7 @@ fun CloudBackupSection(
 
     if (showHistoryDialog) {
         BackupHistoryDialog(
+            onEditSnapshot = onEditSnapshot,
             language = language,
             snapshots = backupUiState.availableSnapshots,
             isLoading = backupUiState.isLoadingHistory,
@@ -995,6 +997,7 @@ private fun RestoreBackupDialog(
 
 @Composable
 private fun BackupHistoryDialog(
+    onEditSnapshot: (String, String?, (Boolean) -> Unit) -> Unit,
     language: AppLanguage,
     snapshots: List<BackupSnapshotEntry>,
     isLoading: Boolean,
@@ -1002,6 +1005,42 @@ private fun BackupHistoryDialog(
     onDismiss: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
+    var editing by remember { mutableStateOf<BackupSnapshotEntry?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    editing?.let { entry ->
+        var name by remember(entry.snapshotId) { mutableStateOf(entry.label) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) editing = null },
+            title = { Text(if (deleting) (if (isAr) "حذف النسخة القديمة؟" else "Delete older backup?")
+                else (if (isAr) "تسمية النسخة" else "Rename backup")) },
+            text = {
+                if (deleting) Text(entry.label + " " + formatBackupTimestamp(entry.createdAtMillis) +
+                    if (isAr) " — لا يمكن التراجع عن الحذف من Drive." else " — Deletion from Drive cannot be undone.")
+                else androidx.compose.material3.OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(80) }, singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    onEditSnapshot(entry.snapshotId, if (deleting) null else name) { ok ->
+                        busy = false
+                        editing = null
+                        if (!ok) android.widget.Toast.makeText(context,
+                            if (isAr) "تعذر إتمام العملية. حدّث السجل وتحقق من Drive."
+                            else "Could not complete the change. Refresh history and check Drive.",
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }) { Text(if (deleting) (if (isAr) "حذف" else "Delete") else (if (isAr) "حفظ" else "Save")) }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { editing = null }) {
+                Text(if (isAr) "إلغاء" else "Cancel")
+            } }
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isAr) "سجل النسخ الاحتياطية" else "Backup History", fontWeight = FontWeight.Bold) },
@@ -1036,6 +1075,17 @@ private fun BackupHistoryDialog(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                if (snap.label.isNotBlank()) Text(snap.label, fontWeight = FontWeight.Bold)
+                                Row {
+                                    TextButton(onClick = { deleting = false; editing = snap }) {
+                                        Text(if (isAr) "تسمية" else "Rename")
+                                    }
+                                    if (!snap.slot.equals("latest", true)) {
+                                        TextButton(onClick = { deleting = true; editing = snap }) {
+                                            Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "${formatBackupTimestamp(snap.createdAtMillis)} • ${snap.slot.uppercase()}",
                                     style = MaterialTheme.typography.bodySmall,

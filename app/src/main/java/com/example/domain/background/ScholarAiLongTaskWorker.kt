@@ -88,6 +88,7 @@ class ScholarAiLongTaskWorker(
         } else {
             AppLanguage.AR
         }
+        runtime.prefsRepo.getAcademicLanguageConfigNow()
         val defaultModelId = runCatching {
             runtime.prefsRepo.preferencesFlow.first().selectedModel.modelId
         }.getOrDefault(GeminiModelOption.GEMINI_3_8_FLASH.modelId)
@@ -1006,7 +1007,7 @@ class ScholarAiLongTaskWorker(
             .sortedBy { it.orderIndex }
 
         val existingExplanations = runtime.docIntelligenceDao.getTopicExplanationsForDocument(pdf.id)
-            .filter { it.workflowType == "TOPIC" && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
+            .filter { it.workflowType == "TOPIC" && it.languageCode == com.example.core.learningCacheCode && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
 
         val pendingTopics = if (forceRegenerate) {
             targetTopics
@@ -1244,7 +1245,7 @@ class ScholarAiLongTaskWorker(
 
         val allFiles = runtime.localDao.getPdfFiles(task.subjectId)
         val allPages = runtime.localDao.getPagesForSubject(task.subjectId)
-        val allChunks = runtime.localDao.getChunksForSubject(task.subjectId)
+        val allChunks = com.example.domain.intelligence.SubjectKnowledge(runtime.localDao, runtime.docIntelligenceDao).chunks(task.subjectId)
         val knowledgeTopics = runtime.docIntelligenceDao.getTopicsForSubject(task.subjectId)
         val targetScopeFile = scopeId?.let { id -> allFiles.firstOrNull { it.id == id } }
         val validSelectedTopics = if (selectedTopicIds.isNotEmpty()) {
@@ -1669,7 +1670,7 @@ class ScholarAiLongTaskWorker(
             )
         }
 
-        val allChunks = runtime.localDao.getActiveChunksForSubject(task.subjectId)
+        val allChunks = com.example.domain.intelligence.SubjectKnowledge(runtime.localDao, runtime.docIntelligenceDao).chunks(task.subjectId)
             .filter { validation.resolvedScopeFileId == null || it.pdfFileId == validation.resolvedScopeFileId }
         if (allChunks.isEmpty()) {
             val msg = if (isAr) "لا توجد مقاطع مفهرسة كافية في المصدر المحدد." else "No indexed text chunks available for the selected source."
@@ -1756,7 +1757,8 @@ class ScholarAiLongTaskWorker(
                     weakTopicsFocus = weakTopics,
                     examLanguage = academicLangConfig.examLanguage,
                     examExplanationLanguage = academicLangConfig.examExplanationLanguage,
-                    choiceTypes = allowedTypes
+                    choiceTypes = allowedTypes,
+                    previousQuestions = session.questions.map { it.questionText }
                 )
                 val mapped = ExamQuestionMapper.mapBatch(
                     generated, examId, session.questions.size + 1, subjectTitle,

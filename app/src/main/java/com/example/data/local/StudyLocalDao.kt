@@ -94,6 +94,13 @@ interface StudyLocalDao {
     )
     suspend fun getPagesForSubject(subjectId: String): List<PdfPageEntity>
 
+    @Query(
+        "SELECT * FROM pdf_pages WHERE subjectId = :subjectId " +
+            "AND pdfFileId NOT IN (SELECT id FROM pdf_files WHERE isTrashed = 1) " +
+            "ORDER BY pdfFileId ASC, pageNumber ASC"
+    )
+    fun observePagesForSubject(subjectId: String): Flow<List<PdfPageEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPages(pages: List<PdfPageEntity>)
 
@@ -127,6 +134,12 @@ interface StudyLocalDao {
             "AND pdfFileId NOT IN (SELECT id FROM pdf_files WHERE isTrashed = 1)"
     )
     suspend fun getChunksForSubject(subjectId: String): List<PdfChunkEntity>
+
+    @Query(
+        "SELECT * FROM pdf_chunks WHERE subjectId = :subjectId " +
+            "AND pdfFileId NOT IN (SELECT id FROM pdf_files WHERE isTrashed = 1)"
+    )
+    fun observeChunksForSubject(subjectId: String): Flow<List<PdfChunkEntity>>
 
     @Query(
         "SELECT c.* FROM pdf_chunks c INNER JOIN pdf_files f ON c.pdfFileId = f.id " +

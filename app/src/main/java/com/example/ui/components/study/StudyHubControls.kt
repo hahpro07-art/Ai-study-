@@ -423,7 +423,7 @@ fun StudySessionDock(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            listOf(5, 8, 12).forEach { count ->
+                            listOf(5, 8, 12, 20).forEach { count ->
                                 FilterChip(
                                     selected = quizCount == count,
                                     onClick = { onQuizCountChange(count) },

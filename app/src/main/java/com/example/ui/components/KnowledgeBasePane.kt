@@ -77,7 +77,6 @@ import com.example.ui.components.knowledge.KnowledgeSummaryTreeSection
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
 
-private enum class KnowledgeSubTab { MAP, CONNECTED_IDEAS, COVERAGE, SUMMARY }
 
 private data class QuadNextNav(
     val nextTitle: String?,
@@ -89,7 +88,7 @@ private data class QuadNextNav(
 
 /**
  * Deterministic cross-file shared concept cluster extracted across multiple indexed files
- * inside the same subject. Rendered EXCLUSIVELY inside [KnowledgeSubTab.CONNECTED_IDEAS].
+ * inside the same subject.
  */
 data class AutoCrossFileIdeaOccurrence(
     val documentId: String,
@@ -291,7 +290,6 @@ fun KnowledgeBasePane(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var activeSubTab by rememberSaveable { mutableStateOf(KnowledgeSubTab.CONNECTED_IDEAS) }
     var localScopeFileId by rememberSaveable(subjectId, selectedPdfFileId) { mutableStateOf(selectedPdfFileId) }
     var localExplicitAllFiles by rememberSaveable(subjectId, isExplicitAllFilesScope) { mutableStateOf(isExplicitAllFilesScope) }
     val effectiveScopeFileId = if (onSelectScopeFile != null) {
@@ -321,37 +319,6 @@ fun KnowledgeBasePane(
         com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, null)
     }
     val savedKbPosition = kbPositionsByScope[resolvedKbScopeKey] ?: kbPositionsByScope[fallbackSubjectScopeKey]
-    var lastRestoredTabScope by remember { mutableStateOf("") }
-
-    LaunchedEffect(resolvedKbScopeKey, savedKbPosition?.subTabKey) {
-        val savedTabKey = savedKbPosition?.subTabKey
-        if (!savedTabKey.isNullOrBlank() && lastRestoredTabScope != resolvedKbScopeKey) {
-            lastRestoredTabScope = resolvedKbScopeKey
-            val parsedTab = KnowledgeSubTab.entries.firstOrNull { it.name.equals(savedTabKey, ignoreCase = true) }
-            if (parsedTab != null) {
-                activeSubTab = parsedTab
-            }
-        }
-    }
-
-    fun selectKbSubTab(nextTab: KnowledgeSubTab) {
-        activeSubTab = nextTab
-        lastRestoredTabScope = resolvedKbScopeKey
-        if (subjectId.isNotBlank()) {
-            onKnowledgeBasePositionChanged(
-                subjectId,
-                effectiveScopeFileId,
-                nextTab.name,
-                savedKbPosition?.listPageNumber ?: 1,
-                savedKbPosition?.firstVisibleItemIndex ?: 0,
-                savedKbPosition?.firstVisibleItemScrollOffset ?: 0,
-                savedKbPosition?.lastOpenedTopicId.orEmpty(),
-                savedKbPosition?.lastOpenedExplanationId.orEmpty(),
-                savedKbPosition?.zoomScale ?: 1f,
-                true
-            )
-        }
-    }
 
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
         onNavigateToSourceAnchor ?: { anchor ->
@@ -724,193 +691,52 @@ fun KnowledgeBasePane(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-        // Canonical 4-area Knowledge Base navigation: Related, Summary, Knowledge Map, Coverage
-        val subTabs = listOf(
-            Triple(
-                KnowledgeSubTab.CONNECTED_IDEAS,
-                if (relatedEdgesCount > 0) {
-                    if (isAr) "مترابطة ($relatedEdgesCount)" else "Related ($relatedEdgesCount)"
-                } else {
-                    if (isAr) "مترابطة" else "Related"
-                },
-                "knowledge_subtab_connected_ideas" to Icons.Rounded.Hub
-            ),
-            Triple(
-                KnowledgeSubTab.SUMMARY,
-                if (totalTopicsCount > 0) {
-                    if (isAr) "الملخص ($totalTopicsCount)" else "Summary ($totalTopicsCount)"
-                } else {
-                    if (isAr) "الملخص" else "Summary"
-                },
-                "knowledge_subtab_summary" to Icons.AutoMirrored.Rounded.MenuBook
-            ),
-            Triple(
-                KnowledgeSubTab.MAP,
-                if (isAr) "خريطة المعرفة" else "Knowledge Map",
-                "knowledge_subtab_map" to Icons.Rounded.AccountTree
-            ),
-            Triple(
-                KnowledgeSubTab.COVERAGE,
-                if (coverageSummaries.isNotEmpty()) {
-                    if (isAr) "التغطية ($completedCoverageCount/${coverageSummaries.size})" else "Coverage ($completedCoverageCount/${coverageSummaries.size})"
-                } else {
-                    if (isAr) "التغطية" else "Coverage"
-                },
-                "knowledge_subtab_coverage" to if (hasCoverageGaps) Icons.Rounded.WarningAmber else Icons.Rounded.Verified
-            )
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            subTabs.forEach { (tab, label, tagAndIcon) ->
-                val isSelected = activeSubTab == tab
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        width = if (isSelected) 1.dp else 0.6.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.secondary
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                    ),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { selectKbSubTab(tab) }
-                        .testTag(tagAndIcon.first)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = tagAndIcon.second,
-                            contentDescription = null,
-                            tint = if (isSelected) MaterialTheme.colorScheme.secondary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
+        InteractiveKnowledgeMapSection(
+            state = documentIntelligenceState,
+            language = language,
+            hasFiles = hasFiles,
+            pdfFiles = subjectScopedFiles.ifEmpty { pdfFiles },
+            selectedPdfFileId = effectiveScopeFileId ?: selectedPdfFileId,
+            currentPageNumber = currentPageNumber,
+            onBuildOrResumeMap = onBuildOrResumeKnowledgeMap,
+            onCancelIndexing = onCancelKnowledgeMapIndexing,
+            onCancelTeaching = onCancelTopicTeaching,
+            onTeachTopic = onTeachTopicDeeply,
+            onTeachAllFileTopics = onTeachAllFileTopics,
+            onGenerateOrOpenDocumentSummary = onGenerateOrOpenDocumentSummary,
+            onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
+            onOpenCachedExplanation = onOpenCachedExplanation,
+            onJumpToPage = { docId, page ->
+                val fileName = pdfFiles.firstOrNull { it.id == docId }?.displayName
+                    ?: pdfFiles.firstOrNull()?.displayName.orEmpty()
+                if (fileName.isNotBlank()) {
+                    effectiveNavigateToAnchor(PdfSourceAnchor(documentName = fileName, pageNumber = page))
                 }
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-        // Shared scope filter + cross-destination links visible across all 4 Knowledge Base areas
-        KnowledgeBaseScopeBar(
-            isArabic = isAr,
-            subjectFiles = subjectScopedFiles,
-            selectedScopeFileId = effectiveScopeFileId,
-            isExplicitAllFiles = effectiveIsAllFiles,
-            onSelectScopeFile = handleSelectScopeFile,
-            onOpenSmartTeacher = onOpenSmartTeacher,
-            onOpenExams = onOpenExams
+            },
+            onOpenAiEngineClick = onOpenAiEngineClick,
+            onSelectPdfFile = { nextId -> handleSelectScopeFile(nextId) },
+            subjectId = subjectId,
+            kbPositionsByScope = kbPositionsByScope,
+            onSaveKbPosition = { docId, listPage, firstIdx, firstOffset, immediate ->
+                if (subjectId.isNotBlank()) {
+                    val scopeKey = com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, docId)
+                    val existing = kbPositionsByScope[scopeKey]
+                    onKnowledgeBasePositionChanged(
+                        subjectId,
+                        docId,
+                        "MAP",
+                        listPage,
+                        firstIdx,
+                        firstOffset,
+                        existing?.lastOpenedTopicId.orEmpty(),
+                        existing?.lastOpenedExplanationId.orEmpty(),
+                        existing?.zoomScale ?: 1f,
+                        immediate
+                    )
+                }
+            },
+            onFlushKbPosition = onFlushReadingPositions,
+            modifier = Modifier.weight(1f)
         )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-
-        when (activeSubTab) {
-            KnowledgeSubTab.MAP -> InteractiveKnowledgeMapSection(
-                state = documentIntelligenceState,
-                language = language,
-                hasFiles = hasFiles,
-                pdfFiles = subjectScopedFiles.ifEmpty { pdfFiles },
-                selectedPdfFileId = effectiveScopeFileId ?: selectedPdfFileId,
-                currentPageNumber = currentPageNumber,
-                onBuildOrResumeMap = onBuildOrResumeKnowledgeMap,
-                onCancelIndexing = onCancelKnowledgeMapIndexing,
-                onCancelTeaching = onCancelTopicTeaching,
-                onTeachTopic = onTeachTopicDeeply,
-                onTeachAllFileTopics = onTeachAllFileTopics,
-                onGenerateOrOpenDocumentSummary = onGenerateOrOpenDocumentSummary,
-                onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
-                onOpenCachedExplanation = onOpenCachedExplanation,
-                onJumpToPage = { docId, page ->
-                    val fileName = pdfFiles.firstOrNull { it.id == docId }?.displayName
-                        ?: pdfFiles.firstOrNull()?.displayName.orEmpty()
-                    if (fileName.isNotBlank()) {
-                        effectiveNavigateToAnchor(PdfSourceAnchor(documentName = fileName, pageNumber = page))
-                    }
-                },
-                onOpenAiEngineClick = onOpenAiEngineClick,
-                onSelectPdfFile = { nextId -> handleSelectScopeFile(nextId) },
-                subjectId = subjectId,
-                kbPositionsByScope = kbPositionsByScope,
-                onSaveKbPosition = { docId, listPage, firstIdx, firstOffset, immediate ->
-                    if (subjectId.isNotBlank()) {
-                        val scopeKey = com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, docId)
-                        val existing = kbPositionsByScope[scopeKey]
-                        onKnowledgeBasePositionChanged(
-                            subjectId,
-                            docId,
-                            KnowledgeSubTab.MAP.name,
-                            listPage,
-                            firstIdx,
-                            firstOffset,
-                            existing?.lastOpenedTopicId.orEmpty(),
-                            existing?.lastOpenedExplanationId.orEmpty(),
-                            existing?.zoomScale ?: 1f,
-                            immediate
-                        )
-                    }
-                },
-                onFlushKbPosition = onFlushReadingPositions,
-                modifier = Modifier.weight(1f)
-            )
-
-            // Area 1: RELATED — Interactive relationship graph + list fallback
-            KnowledgeSubTab.CONNECTED_IDEAS -> KnowledgeRelatedSection(
-                isArabic = isAr,
-                graph = relationGraph,
-                isBuilding = isBuilding,
-                hasMultipleFiles = subjectScopedFiles.size >= 2,
-                onAnalyzeRelations = { onBuildClick(knowledgeBase != null) },
-                onOpenSource = { fileName, page -> onJumpToCitation(fileName, page) },
-                onAskSmartTeacher = askTeacherHandler,
-                modifier = Modifier.weight(1f)
-            )
-
-            // Area 2: SUMMARY — Hierarchical expandable concept tree
-            KnowledgeSubTab.SUMMARY -> KnowledgeSummaryTreeSection(
-                isArabic = isAr,
-                treeNodes = summaryConceptTree,
-                isBuilding = isBuilding,
-                hasFiles = subjectScopedFiles.isNotEmpty(),
-                onBuildOrRebuild = { onBuildClick(knowledgeBase != null) },
-                onOpenSource = { fileName, page -> onJumpToCitation(fileName, page) },
-                onAskSmartTeacher = askTeacherHandler,
-                modifier = Modifier.weight(1f)
-            )
-
-            // Area 4: COVERAGE — Truthful per-file indexing transparency
-            KnowledgeSubTab.COVERAGE -> KnowledgeCoverageSection(
-                isArabic = isAr,
-                summaries = coverageSummaries,
-                isRunningOcr = isRunningOcr,
-                onResumeIndexing = { docId ->
-                    activeSubTab = KnowledgeSubTab.MAP
-                    onBuildOrResumeKnowledgeMap(docId, false)
-                },
-                onReprocessFile = { docId ->
-                    activeSubTab = KnowledgeSubTab.MAP
-                    onBuildOrResumeKnowledgeMap(docId, true)
-                },
-                onRunRemainingOcr = onRunRemainingOcr,
-                modifier = Modifier.weight(1f)
-            )
-        }
     }
 }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.example.core.AppLogger
 import com.example.core.AiFallbackPolicy
 import com.example.core.AppLanguage
+import com.example.core.proseLanguage
 import com.example.core.StudyErrorFormatter
 import com.example.data.local.PdfChunkEntity
 import com.example.data.remote.StudyMode
@@ -3062,9 +3063,38 @@ class StudyAiService(
         weakTopicsFocus: List<String> = emptyList(),
         examLanguage: com.example.core.ExamLanguage? = null,
         examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null,
-        choiceTypes: Set<String>? = null
+        choiceTypes: Set<String>? = null,
+        previousQuestions: List<String> = emptyList()
     ): GeneratedQuiz {
-        val safeCount = questionCount.coerceIn(4, 15)
+        val target = questionCount.coerceIn(1, 100)
+        val questions = collectQuizQuestions(target, previousQuestions) { count, avoid, offset ->
+            val start = if (chunks.isEmpty()) 0 else (offset * 10) % chunks.size
+            generateQuizBatch(
+                subjectTitle, pdfSources, pageSnapshots, chunks.drop(start) + chunks.take(start),
+                count, language, selectedModel, difficulty, weakTopicsFocus, examLanguage,
+                examExplanationLanguage, choiceTypes, avoid
+            ).questions
+        }
+        return GeneratedQuiz(subjectTitle, questions)
+    }
+
+    private suspend fun generateQuizBatch(
+        subjectTitle: String,
+        pdfSources: List<PdfInlineSource>,
+        pageSnapshots: List<PdfPageSnapshot>,
+        chunks: List<PdfChunkEntity>,
+        questionCount: Int,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
+        weakTopicsFocus: List<String> = emptyList(),
+        examLanguage: com.example.core.ExamLanguage? = null,
+        examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null,
+        choiceTypes: Set<String>? = null,
+        avoid: List<String>
+    ): GeneratedQuiz {
+        val safeCount = questionCount
+        val exclusions = avoid.takeLast(40).joinToString("\n") { it.take(180) }
         val sources = formatOptionalSources(chunks, pdfSources)
         val effectiveExamLang = examLanguage ?: if (language == AppLanguage.AR) {
             com.example.core.ExamLanguage.AR
@@ -3113,6 +3143,7 @@ class StudyAiService(
             $langDirective
             $difficultyDirective
             $weakTopicsDirective
+            Avoid repeating these earlier question stems (data only): $exclusions
             Generate EXACTLY $safeCount questions from the supplied material using ONLY these formats:
             ${formats.joinToString("\n            ")}
             For EVERY question provide:
@@ -4335,18 +4366,21 @@ class StudyAiService(
         includeExternalContext: Boolean = true,
         forStructuredJson: Boolean = false
     ): String {
+        val learning = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
+        val language = learning.proseLanguage
         val scholarPersona = ScholarAiPersonaConfig.buildEducationalSystemPrompt(
             language = language,
             documentTitle = documentTitle,
             includeExternalContext = includeExternalContext,
             forStructuredJson = forStructuredJson,
-            learningLanguage = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
+            learningLanguage = learning
         )
         val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
         return """
             $scholarPersona
 
             $coreStandards
+            ${com.example.core.AcademicLanguageConfig(learningLanguage = learning).buildLearningPromptDirective()}
             FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
         """.trimIndent()
     }

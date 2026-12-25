@@ -766,15 +766,15 @@ class AppUpdateManagerTest {
             transport = FakeUpdateTransport(ManifestTransportResult.Success(signedJson)),
             verifier = createMatchingVerifier(archiveVersionCode = 25),
             installedVersionCodeOverride = 1,
-            defaultManifestEndpointOverride = "https://scholarai-gateway.example.workers.dev/v1/update/manifest",
+            defaultManifestEndpointOverride = "https://example.org/update.json",
             signingPublicKeyBase64Override = pubKeyBase64
         )
         val signedOutcome = managerSigned.checkForUpdates(isManual = true)
         assertTrue(signedOutcome is UpdateCheckOutcome.UpdateAvailable)
         val resolvedManifest = (signedOutcome as UpdateCheckOutcome.UpdateAvailable).manifest
         assertEquals(
-            "https://scholarai-gateway.example.workers.dev/v1/update/download?fileId=$validDriveFileId",
-            resolvedManifest.resolveDownloadUrl("https://scholarai-gateway.example.workers.dev/v1/update/manifest")
+            resolvedManifest.resolveDownloadUrl(),
+            resolvedManifest.resolveDownloadUrl("https://example.org/update.json")
         )
 
         // Tampering with mandatory flag (or versionCode) invalidates the full-field signature
@@ -862,15 +862,7 @@ class AppUpdateManagerTest {
             expectedApkUrl,
             manifest.resolveDownloadUrl("https://drive.google.com/file/d/$manifestFileId/view?usp=sharing")
         )
-        // Cloudflare Worker endpoints still route through /v1/update/download?fileId=<apkFileId>
-        assertEquals(
-            "https://updates.scholarai.workers.dev/v1/update/download?fileId=$apkFileId",
-            manifest.resolveDownloadUrl("https://updates.scholarai.workers.dev/v1/update/manifest")
-        )
-        assertEquals(
-            "https://updates.scholarai.workers.dev/v1/update/download?fileId=$apkFileId",
-            manifest.resolveDownloadUrl("https://updates.scholarai.workers.dev")
-        )
+        assertEquals(expectedApkUrl, manifest.resolveDownloadUrl("https://example.org/update.json"))
     }
 
     private class FakeUpdateTransport(

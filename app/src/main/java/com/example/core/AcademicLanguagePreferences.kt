@@ -146,3 +146,9 @@ object AcademicLanguageRuntime {
         currentExamExplanationLanguage = config.examExplanationLanguage
     }
 }
+
+internal val LearningLanguage.proseLanguage: AppLanguage
+    get() = if (this == LearningLanguage.EN) AppLanguage.EN else AppLanguage.AR
+
+internal val learningCacheCode: String
+    get() = "learning-v2-" + AcademicLanguageRuntime.currentLearningLanguage.code

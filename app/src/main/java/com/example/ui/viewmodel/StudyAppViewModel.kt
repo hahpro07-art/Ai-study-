@@ -369,6 +369,8 @@ class StudyAppViewModel(
 
     // CRITICAL PERFORMANCE GUARD: distinctUntilChanged() prevents every _workspace mutation
     // (page scroll, AI state, source highlight, etc.) from cancelling & restarting all 7 DB/Firestore flows!
+    private val knowledge = com.example.domain.intelligence.SubjectKnowledge(localDao, docIntelligenceDao)
+
     private val activeSubjectIdFlow: Flow<String?> = _workspace
         .map { it.activeSubjectId }
         .distinctUntilChanged()
@@ -382,7 +384,7 @@ class StudyAppViewModel(
     val subjectPdfPages: StateFlow<List<PdfPageEntity>> = activeSubjectIdFlow
         .flatMapLatest { sid ->
             if (sid.isNullOrBlank()) flowOf(emptyList())
-            else kotlinx.coroutines.flow.flow { emit(localDao.getPagesForSubject(sid)) }
+            else localDao.observePagesForSubject(sid)
                 .flowOn(Dispatchers.IO)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -390,7 +392,7 @@ class StudyAppViewModel(
     val subjectPdfChunks: StateFlow<List<PdfChunkEntity>> = activeSubjectIdFlow
         .flatMapLatest { sid ->
             if (sid.isNullOrBlank()) flowOf(emptyList())
-            else kotlinx.coroutines.flow.flow { emit(localDao.getChunksForSubject(sid)) }
+            else localDao.observeChunksForSubject(sid)
                 .flowOn(Dispatchers.IO)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -1915,8 +1917,8 @@ class StudyAppViewModel(
         val activeFilesById = activeFiles.associateBy { it.id }
         val subjectTitlesById = currentSubjectsList().associate { it.id to it.title }
         val chunks = when (val scope = filter.scope) {
-            is KnowledgeQueryScope.SubjectOnly -> localDao.getActiveChunksForSubject(scope.subjectId)
-            is KnowledgeQueryScope.SpecificFile -> localDao.getActiveChunksForSubject(scope.subjectId)
+            is KnowledgeQueryScope.SubjectOnly -> knowledge.chunks(scope.subjectId)
+            is KnowledgeQueryScope.SpecificFile -> knowledge.chunks(scope.subjectId)
             is KnowledgeQueryScope.AllSubjectsGlobal -> localDao.getAllActiveChunksForGlobalSearch()
         }
         val semanticChunks = when (val scope = filter.scope) {
@@ -2168,7 +2170,7 @@ class StudyAppViewModel(
             val scopeId = previous.blueprint.scopeFileId
             val isAll = previous.blueprint.isExplicitAllFilesScope || scopeId.isNullOrBlank()
             val allChunks = withContext(Dispatchers.IO) {
-                localDao.getActiveChunksForSubject(previous.blueprint.subjectId)
+                knowledge.chunks(previous.blueprint.subjectId)
                     .filter { isAll || it.pdfFileId == scopeId }
             }
             val topics = docIntelligenceDao?.let { dao ->
@@ -2254,7 +2256,7 @@ class StudyAppViewModel(
 
             val resolvedScopeId = validation.resolvedScopeFileId
             val allChunks = withContext(Dispatchers.IO) {
-                localDao.getActiveChunksForSubject(subjectId)
+                knowledge.chunks(subjectId)
                     .filter { resolvedScopeId == null || it.pdfFileId == resolvedScopeId }
             }
             val topics = if (weakTopicsOnly.isNotEmpty()) {
@@ -2440,7 +2442,7 @@ class StudyAppViewModel(
                     .coerceAtMost(BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE)
                     .coerceIn(4, 15)
                 val allChunks = withContext(Dispatchers.IO) {
-                    localDao.getActiveChunksForSubject(session.blueprint.subjectId)
+                    knowledge.chunks(session.blueprint.subjectId)
                         .filter { session.blueprint.scopeFileId.isNullOrBlank() || it.pdfFileId == session.blueprint.scopeFileId }
                 }
                 if (allChunks.isEmpty()) {
@@ -2478,7 +2480,8 @@ class StudyAppViewModel(
                     weakTopicsFocus = weakTopicsFocus,
                     examLanguage = academic.examLanguage,
                     examExplanationLanguage = academic.examExplanationLanguage,
-                    choiceTypes = allowedTypes
+                    choiceTypes = allowedTypes,
+                    previousQuestions = session.questions.map { it.questionText }
                 )
                 val mappedQuestions = ExamQuestionMapper.mapBatch(
                     generated, session.blueprint.examId, nextRange.first, subject.title,
@@ -2925,7 +2928,7 @@ class StudyAppViewModel(
             if (files.isEmpty()) return@launch
 
             val pages = withContext(Dispatchers.IO) { localDao.getPagesForSubject(subjectId) }
-            val chunks = withContext(Dispatchers.IO) { localDao.getChunksForSubject(subjectId) }
+            val chunks = withContext(Dispatchers.IO) { knowledge.chunks(subjectId) }
             val resolvedAnchor = withContext(Dispatchers.Default) {
                 PdfSourceNavigator.resolveAnchorAgainstMaterial(
                     anchor = anchor,
@@ -3640,7 +3643,7 @@ class StudyAppViewModel(
                 val allPages = localDao.getPagesForSubject(subjectId).let { list ->
                     if (isUnfiled && !pinnedUnfiledFileId.isNullOrBlank()) list.filter { it.pdfFileId == pinnedUnfiledFileId } else list
                 }
-                val allChunks = localDao.getChunksForSubject(subjectId).let { list ->
+                val allChunks = knowledge.chunks(subjectId).let { list ->
                     if (isUnfiled && !pinnedUnfiledFileId.isNullOrBlank()) list.filter { it.pdfFileId == pinnedUnfiledFileId } else list
                 }
                 if (allFiles.isEmpty() && allChunks.isEmpty()) {
@@ -3940,7 +3943,7 @@ class StudyAppViewModel(
                 val activeModel = preferences.value.selectedModel
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val allPages = localDao.getPagesForSubject(subjectId)
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
 
                 if (allFiles.isEmpty() && allChunks.isEmpty()) {
                     updateModeGenerationState(
@@ -4724,7 +4727,7 @@ class StudyAppViewModel(
                 }
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val allPages = localDao.getPagesForSubject(subjectId)
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val queryForRag = "${slide.title} $trimmed"
                 val relevantChunks = RagRetriever.retrieveRelevantChunks(
                     allChunks = allChunks,
@@ -4888,7 +4891,7 @@ class StudyAppViewModel(
                 val activeModel = preferences.value.selectedModel
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val allPages = localDao.getPagesForSubject(subjectId)
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
 
                 if (allFiles.isEmpty() && allChunks.isEmpty()) {
                     _examLabState.update {
@@ -5145,7 +5148,7 @@ class StudyAppViewModel(
                 } else {
                     "General review of core exam concepts."
                 }
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val relevant = RagRetriever.retrieveRelevantChunks(
                     allChunks,
                     weakList.joinToString(" ") { it.topicLabel },
@@ -5571,7 +5574,7 @@ class StudyAppViewModel(
             try {
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val allPages = localDao.getPagesForSubject(subjectId)
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
                     subjectId = subjectId,
                     scopeFileId = scopeId,
@@ -5651,7 +5654,7 @@ class StudyAppViewModel(
                                 appendLine("\n[WORKFLOW A — COMPLETE PAGE RETRIEVAL]")
                                 appendLine("All ${pageBlocks.size} extracted blocks of Page ${workflowIntent.pageNumber} (${targetFile.displayName}) are provided below.")
                                 appendLine("Explain EVERY concept, definition, equation, table, figure caption, and detail on this page thoroughly without skipping anything.")
-                                appendLine("Mark facts clearly: [Document Fact — ${targetFile.displayName} p.${workflowIntent.pageNumber}], [AI Explanation], and only if helpful [External Knowledge].")
+                                appendLine("Use Markdown headings and short paragraphs. Keep citations in the separate source metadata. Do not print provenance labels or a bibliography in the explanation.")
                             }
                             pageBlocks.mapIndexed { idx, block ->
                                 PdfChunkEntity(
@@ -6566,7 +6569,7 @@ class StudyAppViewModel(
                     detailAr = "تقطيع المحتوى إلى مقاطع دلالية مترابطة...",
                     detailEn = "Segmenting content into semantic chunks..."
                 )
-                var allChunks = localDao.getChunksForSubject(subjectId)
+                var allChunks = knowledge.chunks(subjectId)
                 if (allChunks.isEmpty() && pages.isNotEmpty()) {
                     val rebuiltChunks = pages.flatMap { page ->
                         RagRetriever.chunkPageText(
@@ -7086,7 +7089,7 @@ class StudyAppViewModel(
                     st.interruptStack
                 }
 
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val topicChunks = selectChunksForTopic(allChunks, activeTopic, studentInput)
                 val unextractable = parseJsonStringList(st.extractionReport?.unextractablePagesJson ?: "[]")
 
@@ -7213,7 +7216,7 @@ class StudyAppViewModel(
                 )
             }
             try {
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val topicChunks = selectChunksForTopic(allChunks, targetTopic, null)
                 val unextractable = parseJsonStringList(st.extractionReport?.unextractablePagesJson ?: "[]")
 
@@ -7593,7 +7596,7 @@ class StudyAppViewModel(
             }
 
             try {
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val topicChunks = if (activeTopic != null) {
                     selectChunksForTopic(allChunks, activeTopic, null)
                 } else {
@@ -7938,7 +7941,7 @@ class StudyAppViewModel(
                 )
             }
             try {
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, null) } ?: allChunks.take(16)
                 val prepared = aiService.autonomousTutorClient.generatePreparedIdeaBoard(
                     subjectTitle = subject.title,
@@ -8324,7 +8327,7 @@ class StudyAppViewModel(
                 )
             }
             try {
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, currentSegmentText) }
                     ?: allChunks.take(12)
                 val (newSegments, newElements, addedExample) = aiService.autonomousTutorClient.generateTargetedBoardAction(
@@ -8445,7 +8448,7 @@ class StudyAppViewModel(
                 )
             }
             try {
-                val chunks = localDao.getChunksForSubject(subjectId).take(10)
+                val chunks = knowledge.chunks(subjectId).take(10)
                 val (isCorrect, feedback) = aiService.autonomousTutorClient.evaluateInBoardQuestionAnswer(
                     question = question,
                     studentAnswer = cleaned,
@@ -8529,7 +8532,7 @@ class StudyAppViewModel(
                 )
             }
             try {
-                val allChunks = localDao.getChunksForSubject(subjectId)
+                val allChunks = knowledge.chunks(subjectId)
                 val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, null) } ?: allChunks.take(16)
                 val effectivePlan = if (st.preparationPlan.mainIdeas.isNotEmpty()) {
                     st.preparationPlan
@@ -8639,7 +8642,7 @@ class StudyAppViewModel(
                 cur.copy(evaluatingQuestionIds = cur.evaluatingQuestionIds + questionId)
             }
             try {
-                val chunks = localDao.getChunksForSubject(subjectId).take(10)
+                val chunks = knowledge.chunks(subjectId).take(10)
                 val (isCorrect, feedback) = aiService.autonomousTutorClient.evaluateInBoardQuestionAnswer(
                     question = question,
                     studentAnswer = cleaned,
@@ -8753,46 +8756,6 @@ class StudyAppViewModel(
         }
         generateInBoardMultiQuiz()
     }
-
-    private fun selectChunksForTopic(
-        allChunks: List<com.example.data.local.PdfChunkEntity>,
-        topic: CourseTopicEntity,
-        studentInput: String?
-    ): List<com.example.data.local.PdfChunkEntity> {
-        val pageFiltered = allChunks.filter { c ->
-            val fileMatch = topic.sourceFileName.isBlank() ||
-                c.fileName.equals(topic.sourceFileName, ignoreCase = true) ||
-                c.fileName.contains(topic.sourceFileName.removeSuffix(".pdf"), ignoreCase = true)
-            fileMatch && c.pageNumber in topic.startPage..topic.endPage
-        }
-        val query = listOfNotNull(topic.topicTitle, studentInput).joinToString(" ")
-        val semantic = RagRetriever.retrieveRelevantChunks(allChunks, query, scopeFileId = null, topK = 5)
-        return (pageFiltered + semantic).distinctBy { "${it.pdfFileId}_${it.pageNumber}_${it.chunkIndex}" }.take(8)
-    }
-
-    private fun computeAutonomousCoveragePercent(topics: List<CourseTopicEntity>): Int {
-        if (topics.isEmpty()) return 0
-        val total = topics.size * 100
-        val earned = topics.sumOf { t ->
-            when (TopicCoverageStatus.fromKey(t.coverageStatus)) {
-                TopicCoverageStatus.MASTERED -> 100
-                TopicCoverageStatus.IN_PROGRESS -> ((t.objectivesCoveredCount.toFloat() / t.objectivesTotalCount.coerceAtLeast(1)) * 85f).toInt().coerceIn(15, 85)
-                else -> 0
-            }
-        }
-        return ((earned * 100) / total).coerceIn(0, 100)
-    }
-
-    private fun encodeStringList(items: List<String>): String {
-        val arr = JSONArray()
-        items.forEach { arr.put(it) }
-        return arr.toString()
-    }
-
-    private fun parseJsonStringList(raw: String): List<String> = runCatching {
-        val arr = JSONArray(raw)
-        (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
-    }.getOrDefault(emptyList())
 
     private fun unwrapOrRethrow(error: Throwable): Throwable {
         val firestoreError = generateSequence(error) { it.cause }
@@ -9347,7 +9310,7 @@ class StudyAppViewModel(
                     .sortedBy { it.orderIndex }
                 val existing = docIntelligenceDao?.getTopicExplanationsForDocument(targetFile.id)
                     .orEmpty()
-                    .filter { it.workflowType == "TOPIC" && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
+                    .filter { it.workflowType == "TOPIC" && it.languageCode == com.example.core.learningCacheCode && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
                 val pendingCount = if (forceRegenerate) {
                     targetTopics.size
                 } else {
@@ -9420,7 +9383,7 @@ class StudyAppViewModel(
 
                 val existing = docIntelligenceDao?.getTopicExplanationsForDocument(targetFile.id)
                     .orEmpty()
-                    .filter { it.workflowType == "TOPIC" && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
+                    .filter { it.workflowType == "TOPIC" && it.languageCode == com.example.core.learningCacheCode && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
                 val pendingTopics = if (forceRegenerate) {
                     targetTopics
                 } else {
@@ -9931,7 +9894,7 @@ class StudyAppViewModel(
                     topicId = com.example.domain.intelligence.DocumentSummaryEngine.summaryTopicId(targetFile.id),
                     workflowType = com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
                 )
-                if (existing != null && existing.fullMarkdown.isNotBlank() && existing.modelUsed.isNotBlank()) {
+                if (existing != null && existing.languageCode == com.example.core.learningCacheCode && existing.fullMarkdown.isNotBlank() && existing.modelUsed.isNotBlank()) {
                     openCachedTopicExplanation(existing.explanationId)
                     return@launch
                 }

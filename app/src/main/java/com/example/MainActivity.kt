@@ -1983,6 +1983,7 @@ private fun StudyAppShell(
                                     onDisconnectGoogleDrive = { backupManager.disconnectGoogleDrive() },
                                     onBackupNow = { backupManager.runManualBackupNow() },
                                     onRefreshBackupHistory = { backupManager.refreshBackupHistory() },
+                                    onEditSnapshot = backupManager::editSnapshot,
                                     onRestoreSnapshot = { snap, strategy ->
                                         backupManager.restoreSnapshot(snap, strategy)
                                     },
