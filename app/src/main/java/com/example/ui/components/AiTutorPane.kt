@@ -797,10 +797,9 @@ fun AiTutorPane(
             }
 
             items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
-                val structured = remember(msg.id, msg.content, msg.citations, structuredResponsesByMsgKey, language, pdfFiles) {
+                val structured = remember(msg.id, msg.content, msg.citations, language, pdfFiles) {
                     if (msg.senderRole != "TUTOR") null
                     else hydrateStructuredCardFromHistory(msg, language, pdfFiles)
-                        ?: structuredResponsesByMsgKey[msg.content.trim().take(120)]
                 }
                 if (structured != null) {
                     CentralAssistantDynamicOutputCard(

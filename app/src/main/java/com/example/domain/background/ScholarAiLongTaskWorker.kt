@@ -1504,7 +1504,7 @@ class ScholarAiLongTaskWorker(
             scopeFileId = scopeId,
             materialHash = materialHash,
             focusKey = focusKey,
-            languageCode = language.code
+            languageCode = com.example.core.learningCacheCode
         )
         runtime.hybridRepo.saveAnalysisCache(
             AiAnalysisCacheEntity(
