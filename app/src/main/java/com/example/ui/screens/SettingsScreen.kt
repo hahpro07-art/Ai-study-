@@ -515,93 +515,6 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold
                 )
 
-                if (backupUiState.lastBackupError.isNotBlank() || updateUiState.availableManifest != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (backupUiState.lastBackupError.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(ScholarRadius.md),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isAr) "تنبيه النسخ الاحتياطي" else "Backup Attention Needed",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onErrorContainer
-                                        )
-                                        Text(
-                                            text = backupUiState.lastBackupError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Button(
-                                        onClick = { activePhoneSubpage = SettingsCategory.DATA_AND_BACKUP },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
-                                    ) {
-                                        Text(if (isAr) "مراجعة" else "Inspect", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                        }
-
-                        updateUiState.availableManifest?.let { manifest ->
-                            Surface(
-                                shape = RoundedCornerShape(ScholarRadius.md),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.SystemUpdate,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isAr) "تحديث v${manifest.versionName} متاح" else "Update v${manifest.versionName} Ready",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = if (isAr) "اضغط لعرض التفاصيل والتثبيت" else "Tap to review release notes & install",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Button(
-                                        onClick = onOpenUpdateDialogClick,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
-                                    ) {
-                                        Text(if (isAr) "عرض" else "View", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // 1. Unified Single Account Section
                 SettingsAccountDetailContent(
                     strings = strings,
@@ -671,7 +584,6 @@ fun SettingsScreen(
                         valueSummary = buildString {
                             append("$totalActiveDocsCount ").append(if (isAr) "ملف" else "docs")
                             append(" ($storageFormatted)")
-                            append(" • ").append(if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn)
                         },
                         selected = false,
                         badgeLabel = if (execBackupStatus.isPositive) {
@@ -687,17 +599,9 @@ fun SettingsScreen(
                     SettingsCategoryRailRow(
                         icon = Icons.Rounded.SystemUpdate,
                         title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
-                        valueSummary = if (isAr) {
-                            "الإصدار المثبت v${updateUiState.installedVersionName}"
-                        } else {
-                            "Installed v${updateUiState.installedVersionName} (${updateUiState.installedVersionCode})"
-                        },
+                        valueSummary = "v${updateUiState.installedVersionName}",
                         selected = false,
-                        badgeLabel = if (updateUiState.availableManifest != null) {
-                            if (isAr) "تحديث جديد" else "Update Ready"
-                        } else {
-                            "v${updateUiState.installedVersionName}"
-                        },
+                        badgeLabel = if (updateUiState.availableManifest != null) (if (isAr) "تحديث" else "Update") else null,
                         badgeTone = if (updateUiState.availableManifest != null) ScholarBadgeTone.PRIMARY else ScholarBadgeTone.NEUTRAL,
                         onClick = { activePhoneSubpage = SettingsCategory.UPDATES_AND_ABOUT },
                         testTag = "settings_category_updates_about"

@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Add
@@ -214,6 +215,7 @@ internal fun TxtDocumentViewer(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
+                    var showTextOptions by remember(fileName) { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -237,47 +239,9 @@ internal fun TxtDocumentViewer(
                                 tint = if (showLineNumbers) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(
-                            onClick = { wordWrap = !wordWrap },
-                            modifier = Modifier.testTag("txt_word_wrap_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.WrapText,
-                                contentDescription = if (isAr) "التفاف النص" else "Word wrap",
-                                tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = { clipboard.setText(AnnotatedString(rawText)) },
-                            modifier = Modifier.testTag("txt_copy_all_button")
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = if (isAr) "نسخ الكل" else "Copy all", modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
-                            enabled = textScale > 0.82f
-                        ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else "Smaller", modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { textScale = (textScale + 0.1f).coerceAtMost(2.0f) },
-                            enabled = textScale < 1.98f
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Larger", modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        if (onOpenExternally != null) {
-                            IconButton(
-                                onClick = onOpenExternally,
-                                modifier = Modifier.testTag("office_open_external_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                        IconButton(onClick = { showTextOptions = !showTextOptions },
+                            modifier = Modifier.testTag("txt_options_button")) {
+                            Icon(Icons.Rounded.Tune, contentDescription = if (isAr) "خيارات النص" else "Text options")
                         }
                         if (onToggleFullscreen != null) {
                             IconButton(
@@ -293,54 +257,101 @@ internal fun TxtDocumentViewer(
                         }
                     }
 
-                    // Secondary compact row: font + paper theme chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf(
-                            TxtFontOption.SANS to "Sans",
-                            TxtFontOption.SERIF to "Serif",
-                            TxtFontOption.MONO to "Mono"
-                        ).forEach { (opt, label) ->
-                            val selected = fontOption == opt
-                            Surface(
-                                onClick = { fontOption = opt },
-                                shape = RoundedCornerShape(ScholarRadius.pill),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                    if (showTextOptions) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { wordWrap = !wordWrap },
+                                modifier = Modifier.testTag("txt_word_wrap_button")
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.WrapText,
+                                    contentDescription = if (isAr) "التفاف النص" else "Word wrap",
+                                    tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        listOf(
-                            DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else "Light"),
-                            DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else "Sepia"),
-                            DocxPaperTheme.DARK to (if (isAr) "ليلي" else "Dark")
-                        ).forEach { (themeOpt, label) ->
-                            val selected = paperTheme == themeOpt
-                            Surface(
-                                onClick = { paperTheme = themeOpt },
-                                shape = RoundedCornerShape(ScholarRadius.pill),
-                                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                            IconButton(
+                                onClick = { clipboard.setText(AnnotatedString(rawText)) },
+                                modifier = Modifier.testTag("txt_copy_all_button")
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = if (isAr) "نسخ الكل" else "Copy all", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
+                                enabled = textScale > 0.82f
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else "Smaller", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { textScale = (textScale + 0.1f).coerceAtMost(2.0f) },
+                                enabled = textScale < 1.98f
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Larger", modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            if (onOpenExternally != null) {
+                                IconButton(
+                                    onClick = onOpenExternally,
+                                    modifier = Modifier.testTag("office_open_external_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+                        // Secondary compact row: font + paper theme chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                TxtFontOption.SANS to "Sans",
+                                TxtFontOption.SERIF to "Serif",
+                                TxtFontOption.MONO to "Mono"
+                            ).forEach { (opt, label) ->
+                                val selected = fontOption == opt
+                                Surface(
+                                    onClick = { fontOption = opt },
+                                    shape = RoundedCornerShape(ScholarRadius.pill),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            listOf(
+                                DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else "Light"),
+                                DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else "Sepia"),
+                                DocxPaperTheme.DARK to (if (isAr) "ليلي" else "Dark")
+                            ).forEach { (themeOpt, label) ->
+                                val selected = paperTheme == themeOpt
+                                Surface(
+                                    onClick = { paperTheme = themeOpt },
+                                    shape = RoundedCornerShape(ScholarRadius.pill),
+                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }

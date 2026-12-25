@@ -132,6 +132,10 @@ fun StudyModesPane(
     classroomActions: ClassroomActions = ClassroomActions(),
     modifier: Modifier = Modifier
 ) {
+    if (activeMode == StudyMode.WHITEBOARD || activeMode == StudyMode.EXPLAIN_3D) {
+        androidx.compose.runtime.LaunchedEffect(activeMode) { onSelectMode(StudyMode.EXPLAIN) }
+        return
+    }
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
         onNavigateToSourceAnchor ?: { anchor ->
             onJumpToCitation(anchor.documentName, anchor.pageNumber)
@@ -153,10 +157,6 @@ fun StudyModesPane(
         if (activeMode == StudyMode.COMPARISON) savedArtifact?.content?.let { ComparisonTableData.fromJson(it) }
         else null
     }
-    val scene3D = remember(savedArtifact?.content, activeMode) {
-        if (activeMode == StudyMode.EXPLAIN_3D) savedArtifact?.content?.let { Explanation3DScene.fromJson(it) }
-        else null
-    }
     val hasFiles = pdfFiles.isNotEmpty()
     val activeScopeLabel = remember(scopeFileId, pdfFiles, strings.allFilesUnified) {
         if (scopeFileId == null) strings.allFilesUnified
@@ -174,8 +174,6 @@ fun StudyModesPane(
         }
     }
 
-    val autonomousEnabled by com.example.core.FeatureFlags.isAutonomousClassroomEnabled.collectAsState()
-    val is3DEnabled by com.example.core.FeatureFlags.is3DExplanationEnabled.collectAsState()
     val hasExistingResult = modeAvailability[activeMode] == true
     val isProseStudyMode = activeMode == StudyMode.EXPLAIN ||
         activeMode == StudyMode.SUMMARY ||
@@ -309,149 +307,7 @@ fun StudyModesPane(
                 }
 
                 when (activeMode) {
-                    StudyMode.WHITEBOARD -> {
-                        if (!autonomousEnabled) {
-                            item(key = "whiteboard_wip_disabled") {
-                                Surface(
-                                    shape = RoundedCornerShape(ScholarRadius.lg),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = studioHairlineBorder(0.7f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = if (language == AppLanguage.AR) "الصف التفاعلي الذاتي (قيد التطوير)" else "Autonomous Classroom (WIP Preview)",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = if (language == AppLanguage.AR)
-                                                "تم عزل هذه الميزة مؤقتاً خلف راية تطوير للحفاظ على استقرار التجربة الأساسية. يمكنك استخدام المدرس الذكي والملخصات والاختبارات بشكل كامل."
-                                            else
-                                                "This experimental module is currently isolated behind a feature flag to keep the core study experience stable. Smart Teacher, summaries, and exams remain fully available.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            item(key = "whiteboard_distinction_cue") {
-                                Surface(
-                                    shape = RoundedCornerShape(ScholarRadius.md),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = studioHairlineBorder(0.6f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.RecordVoiceOver,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = if (language == AppLanguage.AR)
-                                                "السبورة الذكية للأستاذ التفاعلي — تختلف عن صفحات السبورة الفارغة في تبويب المستند"
-                                            else
-                                                "AI Professor Smartboard — narrated interactive lessons (distinct from blank PDF pages in Document)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                            item(key = "whiteboard_studio_pane") {
-                                AutonomousTutorStudioPane(
-                                    state = autonomousTutorState,
-                                    hasFiles = hasFiles,
-                                    isOnline = isOnline,
-                                    language = language,
-                                    onBuildSyllabus = onBuildAutonomousSyllabus,
-                                    onRunRemainingOcr = onRunRemainingOcr,
-                                    onSelectTopic = onSelectAutonomousTopic,
-                                    onUpdateTopicStatus = onUpdateAutonomousTopicStatus,
-                                    onSelectTeachingStyle = onSelectAutonomousTeachingStyle,
-                                    onRequestNextTurn = onRequestNextAutonomousTurn,
-                                    onResumeFromInterrupt = onResumeFromInterrupt,
-                                    onConsumeTurnEvent = onConsumeAutonomousTurnEvent,
-                                    onTurnPresentationFinished = onTurnPresentationFinished,
-                                    onToggleAutopilot = onToggleAutonomousAutopilot,
-                                    onToggleVoiceAutoListen = onToggleAutonomousVoiceAutoListen,
-                                    onToggleLessonPause = onToggleAutonomousLessonPause,
-                                    onConsumeAutoListenTrigger = onConsumeAutoListenTrigger,
-                                    onListeningStateChanged = onListeningStateChanged,
-                                    onRetryScientificImage = onRetryScientificImage,
-                                    onClearSmartboard = onClearSmartboard,
-                                    onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                                    onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
-                                    onJumpToCitation = onJumpToCitation,
-                                    onOpen3DLab = {},
-                                    onOpenAiEngineClick = onOpenAiEngineClick,
-                                    classroomActions = classroomActions
-                                )
-                            }
-                        }
-                    }
-
-                    StudyMode.EXPLAIN_3D -> {
-                        if (!is3DEnabled) {
-                            item(key = "explain_3d_wip_disabled") {
-                                Surface(
-                                    shape = RoundedCornerShape(ScholarRadius.lg),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = studioHairlineBorder(0.7f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = if (language == AppLanguage.AR) "الشرح ثلاثي الأبعاد (قيد التطوير)" else "3D Explanation Mode (WIP Preview)",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = if (language == AppLanguage.AR)
-                                                "تم عزل عارض المشاهد ثلاثية الأبعاد خلف راية تطوير للحفاظ على الأداء والذاكرة. يمكنك استخدام الشرح النصي والخرائط المعرفية في نفس الوقت."
-                                            else
-                                                "The interactive 3D viewport is currently isolated behind a feature flag to protect memory and stability. Use structured explanations and Knowledge Maps in the meantime.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            val scene = scene3D
-                            if (scene != null && (scene.nodes.isNotEmpty() || scene.fallback2DStrokes.isNotEmpty())) {
-                                item(key = "explain_3d_scene") {
-                                    Explanation3DSceneCard(
-                                        scene = scene,
-                                        strings = strings,
-                                        language = language,
-                                        onJumpToCitation = onJumpToCitation,
-                                        onAskTutorAboutPart = { prompt ->
-                                            onSelectMode(StudyMode.WHITEBOARD)
-                                            if (autonomousTutorState.syllabusTopics.isNotEmpty()) {
-                                                onRequestNextAutonomousTurn(prompt, true)
-                                            }
-                                        }
-                                    )
-                                }
-                            } else if (!isGenerating) {
-                                item(key = "empty_3d") { renderEmptyState() }
-                            }
-                        }
-                    }
+                    StudyMode.WHITEBOARD, StudyMode.EXPLAIN_3D -> Unit
 
                     StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
                     StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {

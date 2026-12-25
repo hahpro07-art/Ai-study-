@@ -1959,6 +1959,7 @@ fun DeepTopicExplanationReaderView(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    var showLessonDetails by rememberSaveable(explanation.explanationId) { mutableStateOf(false) }
     var showReexplainDialog by remember { mutableStateOf(false) }
     var reexplainCustomNote by remember { mutableStateOf("") }
     var selectedReexplainPreset by remember { mutableStateOf("") }
@@ -2384,96 +2385,75 @@ fun DeepTopicExplanationReaderView(
                 .fillMaxWidth()
                 .testTag("deep_topic_explanation_reader")
         ) {
-        // 0. Header bar with full Title + Provider/Model/Version badge
         item(key = "deep_exp_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    val isDocumentSummary = explanation.workflowType ==
-                        com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
-                    Text(
-                        text = when {
-                            isDocumentSummary -> if (isAr) {
-                                "ملخص الملف الشامل • مستقل ومحفوظ"
-                            } else {
-                                "Comprehensive Document Summary • Independent & Saved"
-                            }
-                            explanation.workflowType == "PAGE" -> if (isAr) {
-                                "شرح كامل للصفحة • محفوظ"
-                            } else {
-                                "Complete Page Teaching • Saved"
-                            }
-                            else -> if (isAr) {
-                                "شرح أكاديمي عميق • محفوظ"
-                            } else {
-                                "Deep Topic Teaching • Saved"
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isDocumentSummary) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = explanation.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // Transparent Provider, Model, Version & File Provenance Strip
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(start = 8.dp)
+            Column {
+                TextButton(
+                    onClick = { showLessonDetails = !showLessonDetails },
+                    modifier = Modifier.testTag("lesson_details_toggle")
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(8.dp)
+                    Text(when {
+                        showLessonDetails -> if (isAr) "إخفاء التفاصيل" else "Hide details"
+                        uncoveredReasons.isNotEmpty() -> if (isAr) "تغطية جزئية · عرض المصادر" else "Partial coverage · View sources"
+                        else -> if (isAr) "المصادر والتفاصيل" else "Sources and details"
+                    })
+                }
+                if (showLessonDetails) {
+                    // Transparent Provider, Model, Version & File Provenance Strip
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 8.dp)
                     ) {
-                        Text(
-                            text = "${explanation.providerUsed.ifBlank { "GEMINI" }} • ${explanation.modelUsed.ifBlank { "gemini" }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = if (isAr) "النسخة ${explanation.versionNumber} من ${explanation.totalVersions.coerceAtLeast(1)}"
-                            else "Version ${explanation.versionNumber} of ${explanation.totalVersions.coerceAtLeast(1)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    if (formattedTimestamp.isNotBlank()) {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = formattedTimestamp,
+                                text = "${explanation.providerUsed.ifBlank { "GEMINI" }} • ${explanation.modelUsed.ifBlank { "gemini" }}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
-                    }
-                    if (explanation.regenerationReason.isNotBlank()) {
                         Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = explanation.regenerationReason,
+                                text = if (isAr) "النسخة ${explanation.versionNumber} من ${explanation.totalVersions.coerceAtLeast(1)}"
+                                else "Version ${explanation.versionNumber} of ${explanation.totalVersions.coerceAtLeast(1)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
+                        }
+                        if (formattedTimestamp.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = formattedTimestamp,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        if (explanation.regenerationReason.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = explanation.regenerationReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -2571,6 +2551,7 @@ fun DeepTopicExplanationReaderView(
 
         // 3. Truthful Coverage Verification & Provenance Legend Card
         item(key = "deep_exp_coverage_card") {
+            if (showLessonDetails || uncoveredReasons.isNotEmpty()) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 border = studioHairlineBorder(),
@@ -2696,6 +2677,7 @@ fun DeepTopicExplanationReaderView(
                         }
                     }
                 }
+            }
             }
         }
 

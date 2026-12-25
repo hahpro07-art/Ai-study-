@@ -246,44 +246,6 @@ internal fun DocxStyledDocumentViewer(
                                 Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = if (isAr) "فهرس العناوين" else "Outline")
                             }
                         }
-                        IconButton(
-                            onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
-                            enabled = textScale > 0.82f,
-                            modifier = Modifier.testTag("docx_zoom_out_button")
-                        ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير النص" else "Decrease text size")
-                        }
-                        Text(
-                            text = "${(textScale * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp)
-                        )
-                        IconButton(
-                            onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.9f) },
-                            enabled = textScale < 1.88f,
-                            modifier = Modifier.testTag("docx_zoom_in_button")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير النص" else "Increase text size")
-                        }
-                        Surface(
-                            onClick = { useWpsWebView = !useWpsWebView },
-                            shape = RoundedCornerShape(ScholarRadius.pill),
-                            color = if (useWpsWebView) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .padding(start = 4.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("docx_wps_mode_toggle_button")
-                        ) {
-                            Text(
-                                text = if (useWpsWebView) "WPS" else if (isAr) "انسيابي" else "Reflow",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (useWpsWebView) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
                         if (onToggleFullscreen != null) {
                             IconButton(
                                 onClick = onToggleFullscreen,
@@ -311,6 +273,32 @@ internal fun DocxStyledDocumentViewer(
                                 expanded = showMoreMenu,
                                 onDismissRequest = { showMoreMenu = false }
                             ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
+                                        enabled = textScale > 0.82f,
+                                        modifier = Modifier.testTag("docx_zoom_out_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير النص" else "Decrease text size")
+                                    }
+                                    Text(
+                                        text = "${(textScale * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.9f) },
+                                        enabled = textScale < 1.88f,
+                                        modifier = Modifier.testTag("docx_zoom_in_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير النص" else "Increase text size")
+                                    }
+                                }
+                                ReaderLayoutItem(isAr, useWpsWebView, "docx", "انسيابي", "Reflow") {
+                                    useWpsWebView = !useWpsWebView
+                                    showMoreMenu = false
+                                }
                                 listOf(
                                     DocxPaperTheme.LIGHT to (if (isAr) "ورقة فاتحة" else "Paper: Light"),
                                     DocxPaperTheme.SEPIA to (if (isAr) "ورقة سيبيا" else "Paper: Sepia"),

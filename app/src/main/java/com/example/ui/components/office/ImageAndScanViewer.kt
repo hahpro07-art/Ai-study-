@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
@@ -227,30 +228,6 @@ internal fun ImageAndScanViewer(
                             contentDescription = if (isAr) "تدوير 90°" else "Rotate 90°"
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            val next = (zoomScale - 0.35f).coerceAtLeast(1f)
-                            zoomScale = next
-                            if (next <= 1.02f) panOffset = Offset.Zero
-                        },
-                        enabled = zoomScale > 1.05f,
-                        modifier = Modifier.testTag("image_zoom_out_button")
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else "Zoom out")
-                    }
-                    Text(
-                        text = "${(zoomScale * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(
-                        onClick = { zoomScale = (zoomScale + 0.45f).coerceAtMost(5.0f) },
-                        enabled = zoomScale < 4.95f,
-                        modifier = Modifier.testTag("image_zoom_in_button")
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Zoom in")
-                    }
                     if (zoomScale > 1.05f || rotationDeg != 0) {
                         IconButton(
                             onClick = {
@@ -263,8 +240,6 @@ internal fun ImageAndScanViewer(
                             Icon(Icons.Rounded.RestartAlt, contentDescription = if (isAr) "إعادة الضبط" else "Reset view")
                         }
                     }
-
-                    Spacer(modifier = Modifier.size(6.dp))
 
                     listOf(
                         ScanEnhancementFilter.ORIGINAL to (if (isAr) "الأصلي" else "Original"),
@@ -301,16 +276,42 @@ internal fun ImageAndScanViewer(
                             }
                         }
                     }
-                    if (onOpenExternally != null) {
-                        IconButton(
-                            onClick = onOpenExternally,
-                            modifier = Modifier.testTag("office_open_external_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
+                    var more by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { more = true }, modifier = Modifier.testTag("image_more_button")) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        val next = (zoomScale - 0.35f).coerceAtLeast(1f)
+                                        zoomScale = next
+                                        if (next <= 1.02f) panOffset = Offset.Zero
+                                    },
+                                    enabled = zoomScale > 1.05f,
+                                    modifier = Modifier.testTag("image_zoom_out_button")
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else "Zoom out")
+                                }
+                                Text(
+                                    text = "${(zoomScale * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                IconButton(
+                                    onClick = { zoomScale = (zoomScale + 0.45f).coerceAtMost(5.0f) },
+                                    enabled = zoomScale < 4.95f,
+                                    modifier = Modifier.testTag("image_zoom_in_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Zoom in")
+                                }
+                            }
+                            if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
+                                modifier = Modifier.testTag("office_open_external_button"),
+                                onClick = { more = false; onOpenExternally() }
                             )
                         }
                     }

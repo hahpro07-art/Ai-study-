@@ -71,6 +71,7 @@ class DocumentViewersRenderingTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("docx_visual_viewer").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("docx_zoom_in_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("docx_search_toggle_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("docx_search_input").assertIsDisplayed()
@@ -110,6 +111,7 @@ class DocumentViewersRenderingTest {
 
         composeTestRule.onNodeWithTag("pptx_slide_deck_viewer").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pptx_slide_card_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pptx_wps_mode_toggle_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("pptx_grid_toggle_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("All Slides (1)").assertIsDisplayed()
@@ -139,6 +141,9 @@ class DocumentViewersRenderingTest {
         composeTestRule.onNodeWithTag("xlsx_search_toggle_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("xlsx_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("xlsx_wps_mode_toggle_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("xlsx_more_menu_button").performClick()
+        composeTestRule.onNodeWithTag("xlsx_wps_mode_toggle_button").assertIsDisplayed()
     }
 
     @Test

@@ -179,14 +179,6 @@ fun SettingsEcosystemAndReaderContent(
             )
             ScholarHairlineDivider()
             EcoToggleRow(
-                title = if (isAr) "عناصر تحكم الأستاذ الذكي" else "AI Professor Playback Notification",
-                subtitle = if (isAr) "إيقاف مؤقت / متابعة / إنهاء من شريط الإشعارات" else "Pause, resume & stop controls in background",
-                checked = notificationPrefs.professorPlaybackNotificationsEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(professorPlaybackNotificationsEnabled = it)) },
-                testTag = "settings_notif_professor"
-            )
-            ScholarHairlineDivider()
-            EcoToggleRow(
                 title = if (isAr) "الملخص اليومي" else "Daily Progress Summary",
                 subtitle = if (isAr) "ملخص البطاقات والمواضيع في نهاية اليوم" else "Daily recap of reviews & weak topics",
                 checked = notificationPrefs.dailySummaryEnabled,
@@ -405,19 +397,11 @@ fun SettingsEcosystemAndReaderContent(
                 onCheckedChange = { onUpdateReaderPrefs(readerPrefs.copy(pdfNightMode = it)) },
                 testTag = "settings_reader_night_mode"
             )
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "تشغيل الأستاذ الذكي في الخلفية" else "AI Professor Background Playback",
-                subtitle = if (isAr) "إظهار عناصر تحكم MediaSession عند الخروج" else "Show MediaSession playback controls outside the app",
-                checked = readerPrefs.professorBackgroundPlaybackEnabled,
-                onCheckedChange = { onUpdateReaderPrefs(readerPrefs.copy(professorBackgroundPlaybackEnabled = it)) },
-                testTag = "settings_reader_bg_playback"
-            )
         }
 
         // 4. Home Screen Widgets Picker & Quick Settings Tile Guide
         ScholarSectionHeader(
-            title = if (isAr) "أدوات الشاشة الرئيسية والبلاطات السريعة" else "Home Screen Widgets & Quick Tiles"
+            title = if (isAr) "أدوات الشاشة الرئيسية" else "Widgets"
         )
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_widgets_card")) {
             StudyWidgetType.entries.forEachIndexed { idx, type ->

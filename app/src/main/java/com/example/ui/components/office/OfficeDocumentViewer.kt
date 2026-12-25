@@ -376,3 +376,23 @@ private fun PartialPreviewNoticeBanner(
         )
     }
 }
+
+@Composable
+internal fun ReaderLayoutItem(
+    isAr: Boolean,
+    original: Boolean,
+    format: String,
+    alternateAr: String,
+    alternateEn: String,
+    onClick: () -> Unit
+) {
+    androidx.compose.material3.DropdownMenuItem(
+        text = {
+            Text(if (original) {
+                if (isAr) "عرض $alternateAr" else "$alternateEn view"
+            } else if (isAr) "التنسيق الأصلي" else "Original layout")
+        },
+        modifier = Modifier.testTag("${format}_wps_mode_toggle_button"),
+        onClick = onClick
+    )
+}

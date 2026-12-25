@@ -363,17 +363,6 @@ fun AiTutorPane(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp)
                         )
-                        Text(
-                            text = if (isAr) {
-                                "خيارات AI • ${teachingStyle.arLabel}"
-                            } else {
-                                "AI Options • ${teachingStyle.enLabel}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                         if (hasActiveAiMemory) {
                             Box(
                                 modifier = Modifier
@@ -382,11 +371,6 @@ fun AiTutorPane(
                                     .background(MaterialTheme.colorScheme.primary)
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
                     }
                 }
 
@@ -395,18 +379,10 @@ fun AiTutorPane(
                     onDismissRequest = { showAiOptionsMenu = false }
                 ) {
                     DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(if (isAr) "نطاق الملفات" else "File Scope", fontWeight = FontWeight.SemiBold)
-                                Text(selectedScopeName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            }
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            showAiOptionsMenu = false
-                            showScopeMenu = true
-                        },
-                        modifier = Modifier.testTag("tutor_scope_dropdown_button")
+                        text = { Text(if (isAr) "مراجعة البطاقات ($unmasteredCardsCount)" else "Review cards ($unmasteredCardsCount)") },
+                        leadingIcon = { Icon(Icons.Rounded.Style, contentDescription = null) },
+                        onClick = { showAiOptionsMenu = false; showFlashcardReviewDialog = true },
+                        modifier = Modifier.testTag("tutor_flashcard_review_chip")
                     )
                     DropdownMenuItem(
                         text = {
@@ -632,41 +608,6 @@ fun AiTutorPane(
                 }
             }
 
-            // In-place SM-2 Flashcard Review trigger
-            Surface(
-                shape = RoundedCornerShape(ScholarRadius.sm),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = studioHairlineBorder(0.6f),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.sm))
-                    .clickable { showFlashcardReviewDialog = true }
-                    .testTag("tutor_flashcard_review_chip")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Style,
-                        contentDescription = if (isAr) "مراجعة البطاقات" else "Review flashcards",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (unmasteredCardsCount > 0) {
-                            if (isAr) "البطاقات ($unmasteredCardsCount)" else "Cards ($unmasteredCardsCount)"
-                        } else {
-                            if (isAr) "البطاقات" else "Cards"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
-            }
         }
 
         // Honest Extraction/Indexing Coverage Notice (shown only when partial or empty)
@@ -737,7 +678,7 @@ fun AiTutorPane(
                                 )
                             }
                             Text(
-                                text = strings.tutorWelcome,
+                            text = if (isAr) "اسأل عن الملف أو اختر صفحة لشرحها." else "Ask about the file or pick a page to explain.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -911,8 +852,7 @@ fun AiTutorPane(
         }
 
         // Collapsible Contextual Learning Tools (replaces separate Study Methods tab)
-        // Auto-visible when conversation is empty, toggled via ✨ button once chatting.
-        AnimatedVisibility(visible = messages.isEmpty() || showQuickPrompts) {
+        AnimatedVisibility(visible = showQuickPrompts && !isResponding) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -926,14 +866,11 @@ fun AiTutorPane(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SmartTeacherAction.entries.forEach { action ->
+                    SmartTeacherAction.entries.filterNot { it == SmartTeacherAction.EXPLAIN_PAGE && activePdfFile != null }.forEach { action ->
                         AssistChip(
                             onClick = {
                                 if (!isResponding) {
                                     showQuickPrompts = false
-                                    if (action == SmartTeacherAction.EXPLAIN_PAGE && activePdfFile != null) {
-                                        onAskAboutVisiblePdfPage()
-                                    } else {
                                         val prompt = SmartTeacherEngine.buildActionPrompt(
                                             action = action,
                                             language = language,
@@ -942,7 +879,6 @@ fun AiTutorPane(
                                             isExplicitAllFiles = isExplicitAllFilesScope
                                         )
                                         onSendSmartTeacherPrompt(prompt, action.intent, action.preferredStyle)
-                                    }
                                 }
                             },
                             label = {
@@ -962,7 +898,7 @@ fun AiTutorPane(
         }
 
         // Material-aware Follow-up Suggestions (compact, non-generic, only when chatting)
-        if (messages.isNotEmpty() && !isResponding && contextualFollowUps.isNotEmpty() && !showQuickPrompts) {
+        if (messages.isNotEmpty() && !isResponding && contextualFollowUps.isNotEmpty() && showQuickPrompts) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -971,7 +907,7 @@ fun AiTutorPane(
                     .testTag("tutor_followup_row"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                contextualFollowUps.forEach { fu ->
+                contextualFollowUps.take(3).forEach { fu ->
                     AssistChip(
                         onClick = {
                             if (!isResponding) {
@@ -1034,7 +970,6 @@ fun AiTutorPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (messages.isNotEmpty()) {
                 IconButton(
                     onClick = { showQuickPrompts = !showQuickPrompts },
                     modifier = Modifier
@@ -1049,7 +984,6 @@ fun AiTutorPane(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-            }
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },

@@ -56,10 +56,7 @@ enum class WorkspaceDestination {
     KNOWLEDGE
 }
 
-/**
- * Logical grouping of all 11 StudyModes into three clear academic workflows.
- * Every existing StudyMode remains intact and reachable with zero removed functionality.
- */
+/** Study modes available to students. */
 enum class StudyModeGroup(
     val modes: List<StudyMode>
 ) {
@@ -73,12 +70,6 @@ enum class StudyModeGroup(
             StudyMode.COMPARISON
         )
     ),
-    VISUALIZE(
-        listOf(
-            StudyMode.WHITEBOARD,
-            StudyMode.EXPLAIN_3D
-        )
-    ),
     PRACTICE(
         listOf(
             StudyMode.QUIZ,
@@ -89,13 +80,11 @@ enum class StudyModeGroup(
 
     fun title(isArabic: Boolean): String = when (this) {
         UNDERSTAND -> if (isArabic) "الفهم" else "Understand"
-        VISUALIZE -> if (isArabic) "التصوّر" else "Visualize"
         PRACTICE -> if (isArabic) "التدريب" else "Practice"
     }
 
     fun subtitle(isArabic: Boolean): String = when (this) {
         UNDERSTAND -> if (isArabic) "شرح، تبسيط، تفصيل، ملخص، أسئلة ومقارنات" else "Explain, simplify, deepen, summarize, Q&A & compare"
-        VISUALIZE -> if (isArabic) "سبورة ذكية وشرح تفاعلي ثلاثي الأبعاد" else "AI whiteboard & interactive 3D scenes"
         PRACTICE -> if (isArabic) "اختبارات، بطاقات حفظ ومراجعة امتحان" else "Quizzes, flashcards & exam review"
     }
 

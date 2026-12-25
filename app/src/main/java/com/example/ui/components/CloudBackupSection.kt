@@ -101,10 +101,10 @@ fun CloudBackupSection(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var showRestoreDialog by remember { mutableStateOf(false) }
+    var restoreId by remember { mutableStateOf<String?>(null) }
+    var showDriveOptions by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showDisconnectDriveConfirm by remember { mutableStateOf(false) }
-    var showOneDriveInfoDialog by remember { mutableStateOf(false) }
 
     val isBusy = backupUiState.progress.state in setOf(
         BackupState.PREPARING,
@@ -119,12 +119,6 @@ fun CloudBackupSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Executive Backup Status Summary
-        BackupExecutiveSummaryCard(
-            backupUiState = backupUiState,
-            isAr = isAr
-        )
-
         // 1. Google Account Identity Card (skipped when already hosted in unified Settings Account header)
         if (showAccountCard) {
         Card(
@@ -334,15 +328,9 @@ fun CloudBackupSection(
                         )
                         Column {
                             Text(
-                                text = if (isAr) "النسخ الاحتياطي على Google Drive" else "Google Drive Personal Backup",
+                                text = "Google Drive",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "ScholarAI Backup/ • drive.file",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = MonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -475,99 +463,7 @@ fun CloudBackupSection(
                         )
                     }
                 } else {
-                    // Auto-Backup & Wi-Fi Only Switches
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Column {
-                                Text(
-                                    text = if (isAr) "النسخ الاحتياطي التلقائي" else "Automatic Backup",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (isAr) "رفع التغييرات الجديدة تلقائياً بالخلفية" else "Automatically sync incremental changes in background",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = backupUiState.autoBackupEnabled,
-                            onCheckedChange = onSetAutoBackupEnabled,
-                            modifier = Modifier.testTag("settings_auto_backup_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Column {
-                                Text(
-                                    text = if (isAr) "عبر Wi-Fi فقط" else "Wi-Fi Only",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (isAr) "توفير بيانات الجوال عند رفع ملفات PDF" else "Avoid mobile data charges for large PDF uploads",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = backupUiState.wifiOnly,
-                            onCheckedChange = onSetWifiOnly,
-                            modifier = Modifier.testTag("settings_backup_wifi_only_switch")
-                        )
-                    }
-
-                    // Frequency Selector Chips
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = if (isAr) "تكرار النسخ الاحتياطي" else "Backup Frequency",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            BackupFrequency.entries.forEach { freq ->
-                                FilterChip(
-                                    selected = backupUiState.frequency == freq,
-                                    onClick = { onSetBackupFrequency(freq) },
-                                    label = {
-                                        Text(
-                                            text = frequencyLabel(freq, isAr),
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("backup_freq_${freq.key.lowercase()}")
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                    // Action Buttons Row 1: Backup Now + Restore Backup
+                    // Backup and history are the primary actions.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -592,33 +488,6 @@ fun CloudBackupSection(
                         FilledTonalButton(
                             onClick = {
                                 onRefreshBackupHistory()
-                                showRestoreDialog = true
-                            },
-                            enabled = !isBusy,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("settings_restore_backup_button")
-                        ) {
-                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) "استعادة" else "Restore",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // Action Buttons Row 2: History + Disconnect
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                onRefreshBackupHistory()
                                 showHistoryDialog = true
                             },
                             enabled = !isBusy,
@@ -631,125 +500,148 @@ fun CloudBackupSection(
                             Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "سجل النسخ" else "History",
+                                text = if (isAr) "إدارة النسخ" else "Backups",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        OutlinedButton(
+                    }
+                    TextButton(onClick = { showDriveOptions = !showDriveOptions },
+                        modifier = Modifier.testTag("backup_options")) {
+                        Text(if (showDriveOptions) (if (isAr) "إخفاء الخيارات" else "Hide options")
+                            else (if (isAr) "الجدولة والاتصال" else "Schedule and connection"))
+                    }
+                    if (showDriveOptions) {
+                        // Auto-Backup & Wi-Fi Only Switches
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Column {
+                                    Text(
+                                        text = if (isAr) "النسخ الاحتياطي التلقائي" else "Automatic Backup",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (isAr) "رفع التغييرات الجديدة تلقائياً بالخلفية" else "Automatically sync incremental changes in background",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = backupUiState.autoBackupEnabled,
+                                onCheckedChange = onSetAutoBackupEnabled,
+                                modifier = Modifier.testTag("settings_auto_backup_switch")
+                            )
+                        }
+
+                        if (backupUiState.autoBackupEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Column {
+                                        Text(
+                                            text = if (isAr) "عبر Wi-Fi فقط" else "Wi-Fi Only",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (isAr) "توفير بيانات الجوال عند رفع ملفات PDF" else "Avoid mobile data charges for large PDF uploads",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = backupUiState.wifiOnly,
+                                    onCheckedChange = onSetWifiOnly,
+                                    modifier = Modifier.testTag("settings_backup_wifi_only_switch")
+                                )
+                            }
+
+                            // Frequency Selector Chips
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = if (isAr) "تكرار النسخ الاحتياطي" else "Backup Frequency",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    BackupFrequency.entries.forEach { freq ->
+                                        FilterChip(
+                                            selected = backupUiState.frequency == freq,
+                                            onClick = { onSetBackupFrequency(freq) },
+                                            label = {
+                                                Text(
+                                                    text = frequencyLabel(freq, isAr),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("backup_freq_${freq.key.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        TextButton(
                             onClick = { showDisconnectDriveConfirm = true },
                             enabled = !isBusy,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("settings_disconnect_drive_button")
-                        ) {
-                            Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) "فصل Drive" else "Disconnect",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                            modifier = Modifier.testTag("settings_disconnect_drive_button")
+                        ) { Text(if (isAr) "فصل Drive" else "Disconnect Drive") }
                     }
                 }
             }
         }
 
-        // 3. Optional Microsoft OneDrive Secondary Destination Card
-        Card(
-            shape = RoundedCornerShape(ScholarRadius.lg),
-            border = studioHairlineBorder(0.72f),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (backupUiState.oneDriveConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                        Text(
-                            text = if (isAr) "Microsoft OneDrive (اختياري)" else "Microsoft OneDrive (Optional)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    StatusBadgePill(
-                        label = if (backupUiState.oneDriveConnected) {
-                            if (isAr) "متصل" else "Connected"
-                        } else {
-                            if (isAr) "وجهة ثانوية" else "Secondary"
-                        },
-                        isPositive = backupUiState.oneDriveConnected
-                    )
-                }
-                Text(
-                    text = if (isAr) {
-                        "وجهة نسخ احتياطي اختيارية إضافية عبر Microsoft Graph API (للتخزين فقط وليست لتسجيل الدخول، ومعزولة تماماً عن بيانات اعتماد Google)."
-                    } else {
-                        "Optional secondary cloud backup destination via Microsoft Graph API (storage only — never app login, strictly isolated from Google credentials)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (backupUiState.oneDriveConnected) {
-                    OutlinedButton(
-                        onClick = onDisconnectOneDrive,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_disconnect_onedrive_button")
-                    ) {
-                        Text(if (isAr) "فصل OneDrive" else "Disconnect OneDrive")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = { showOneDriveInfoDialog = true },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_onedrive_setup_button")
-                    ) {
-                        Text(if (isAr) "تفاصيل ربط OneDrive (Azure OAuth)" else "OneDrive Setup Details (Azure OAuth)")
-                    }
-                }
+        if (backupUiState.oneDriveConnected) {
+            TextButton(onClick = onDisconnectOneDrive, enabled = !isBusy,
+                modifier = Modifier.testTag("settings_disconnect_onedrive_button")) {
+                Text(if (isAr) "فصل OneDrive" else "Disconnect OneDrive")
             }
         }
     }
 
-    if (showRestoreDialog) {
+    restoreId?.let { id ->
         RestoreBackupDialog(
             language = language,
-            snapshots = backupUiState.availableSnapshots,
+            snapshots = backupUiState.availableSnapshots.filter { it.snapshotId == id },
             isLoading = backupUiState.isLoadingHistory,
             onRefresh = onRefreshBackupHistory,
             onConfirmRestore = { snap, strategy ->
-                showRestoreDialog = false
+                restoreId = null
                 onRestoreSnapshot(snap, strategy)
             },
-            onDismiss = { showRestoreDialog = false }
+            onDismiss = { restoreId = null; showHistoryDialog = true }
         )
     }
 
     if (showHistoryDialog) {
         BackupHistoryDialog(
+            onReview = { snap ->
+                showHistoryDialog = false
+                restoreId = snap.snapshotId
+            },
+            busyElsewhere = isBusy,
             onEditSnapshot = onEditSnapshot,
             language = language,
             snapshots = backupUiState.availableSnapshots,
@@ -790,26 +682,6 @@ fun CloudBackupSection(
         )
     }
 
-    if (showOneDriveInfoDialog) {
-        AlertDialog(
-            onDismissRequest = { showOneDriveInfoDialog = false },
-            title = { Text(if (isAr) "ربط Microsoft OneDrive الاختياري" else "Optional OneDrive Integration") },
-            text = {
-                Text(
-                    if (isAr) {
-                        "طبقة التخزين الخاصة بـ Microsoft OneDrive (Microsoft Graph API v1.0) جاهزة داخل التطبيق ومعزولة عن حساب Google. لتفعيل تسجيل دخول Microsoft OAuth للمستخدمين النهائيين، يجب تسجيل تطبيق في Microsoft Entra ID / Azure Portal بصلاحية Files.ReadWrite.AppFolder وإضافة معرف العميل (Client ID) عبر MSAL."
-                    } else {
-                        "The Microsoft OneDrive storage provider (Microsoft Graph API v1.0) is implemented and strictly isolated from Google credentials. To enable end-user Microsoft OAuth sign-in, register an Android app in Microsoft Entra ID / Azure Portal with Files.ReadWrite.AppFolder scope and configure its MSAL Client ID."
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showOneDriveInfoDialog = false }) {
-                    Text(if (isAr) "حسناً" else "Got It")
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -822,7 +694,7 @@ private fun RestoreBackupDialog(
     onDismiss: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
-    var selectedSnapshot by remember(snapshots) { mutableStateOf(snapshots.firstOrNull()) }
+    val selectedSnapshot = snapshots.singleOrNull()
     var selectedStrategy by remember { mutableStateOf(ConflictResolutionStrategy.KEEP_NEWER) }
 
     AlertDialog(
@@ -851,52 +723,16 @@ private fun RestoreBackupDialog(
                 } else if (snapshots.isEmpty()) {
                     Text(
                         text = if (isAr) {
-                            "لم يتم العثور على نسخ احتياطية بعد في مجلد ScholarAI Backup على Google Drive."
+                            "النسخة لم تعد متاحة. ارجع إلى السجل."
                         } else {
-                            "No backups found yet in your Google Drive ScholarAI Backup folder."
+                            "Backup unavailable. Return to history."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
-                    Text(
-                        text = if (isAr) "اختر النسخة الاحتياطية:" else "Select snapshot:",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    snapshots.forEach { snap ->
-                        val isSelected = selectedSnapshot?.snapshotId == snap.snapshotId
-                        Surface(
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedSnapshot = snap }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                RadioButton(selected = isSelected, onClick = { selectedSnapshot = snap })
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${formatBackupTimestamp(snap.createdAtMillis)} (${snap.slot})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = if (isAr) {
-                                            "المواد: ${snap.subjectCount} • الملفات: ${snap.documentCount} • المحادثات: ${snap.conversationCount} • ${formatBytesHuman(snap.totalBackupBytes)}"
-                                        } else {
-                                            "Subjects: ${snap.subjectCount} • Docs: ${snap.documentCount} • Chats: ${snap.conversationCount} • ${formatBytesHuman(snap.totalBackupBytes)}"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                    selectedSnapshot?.let { snap ->
+                        if (snap.label.isNotBlank()) Text(snap.label, fontWeight = FontWeight.Bold)
+                        Text("${formatBackupTimestamp(snap.createdAtMillis)} • ${formatBytesHuman(snap.totalBackupBytes)}")
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -974,9 +810,9 @@ private fun RestoreBackupDialog(
             }
         },
         confirmButton = {
-            if (selectedSnapshot != null) {
+            if (selectedSnapshot != null && !isLoading) {
                 Button(
-                    onClick = { selectedSnapshot?.let { onConfirmRestore(it, selectedStrategy) } },
+                    onClick = { onConfirmRestore(selectedSnapshot, selectedStrategy) },
                     modifier = Modifier.testTag("confirm_restore_snapshot_button")
                 ) {
                     Text(if (isAr) "بدء الاستعادة الآمنة" else "Start Verified Restore")
@@ -995,8 +831,11 @@ private fun RestoreBackupDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BackupHistoryDialog(
+internal fun BackupHistoryDialog(
+    onReview: (BackupSnapshotEntry) -> Unit,
+    busyElsewhere: Boolean,
     onEditSnapshot: (String, String?, (Boolean) -> Unit) -> Unit,
     language: AppLanguage,
     snapshots: List<BackupSnapshotEntry>,
@@ -1005,6 +844,7 @@ private fun BackupHistoryDialog(
     onDismiss: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
+    var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<BackupSnapshotEntry?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -1043,7 +883,7 @@ private fun BackupHistoryDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isAr) "سجل النسخ الاحتياطية" else "Backup History", fontWeight = FontWeight.Bold) },
+        title = { Text(if (isAr) "إدارة النسخ" else "Backups", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -1065,7 +905,16 @@ private fun BackupHistoryDialog(
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
-                    snapshots.forEach { snap ->
+                    if (snapshots.size > 3 || query.isNotEmpty()) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = query, onValueChange = { query = it }, singleLine = true,
+                            placeholder = { Text(if (isAr) "الاسم أو التاريخ" else "Name or date") },
+                            modifier = Modifier.testTag("backup_search")
+                        )
+                    }
+                    val matches = snapshots.filter { it.matchesBackupQuery(query) }
+                    if (matches.isEmpty()) Text(if (isAr) "لا توجد نتائج" else "No matches")
+                    matches.forEach { snap ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                             shape = RoundedCornerShape(12.dp),
@@ -1075,36 +924,26 @@ private fun BackupHistoryDialog(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                if (snap.label.isNotBlank()) Text(snap.label, fontWeight = FontWeight.Bold)
-                                Row {
-                                    TextButton(onClick = { deleting = false; editing = snap }) {
+                                val latest = snap.slot.equals("latest", true)
+                                val date = formatBackupTimestamp(snap.createdAtMillis)
+                                Text(snap.label.ifBlank { date }, fontWeight = FontWeight.Bold)
+                                if (snap.label.isNotBlank()) Text(date, style = MaterialTheme.typography.bodySmall)
+                                val status = if (latest) (if (isAr) "الأحدث • " else "Latest • ") else ""
+                                Text(status + formatBytesHuman(snap.totalBackupBytes) +
+                                    if (isAr) " • ${snap.documentCount} ملف" else " • ${snap.documentCount} files",
+                                    style = MaterialTheme.typography.bodySmall)
+                                FlowRow {
+                                    TextButton(enabled = !busyElsewhere, onClick = { onReview(snap) },
+                                        modifier = Modifier.testTag("backup_restore_${snap.snapshotId}")) {
+                                        Text(if (isAr) "استعادة" else "Restore")
+                                    }
+                                    TextButton(enabled = !busyElsewhere, onClick = { deleting = false; editing = snap }) {
                                         Text(if (isAr) "تسمية" else "Rename")
                                     }
-                                    if (!snap.slot.equals("latest", true)) {
-                                        TextButton(onClick = { deleting = true; editing = snap }) {
-                                            Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error)
-                                        }
+                                    if (!latest) TextButton(enabled = !busyElsewhere, onClick = { deleting = true; editing = snap }) {
+                                        Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error)
                                     }
                                 }
-                                Text(
-                                    text = "${formatBackupTimestamp(snap.createdAtMillis)} • ${snap.slot.uppercase()}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isAr) {
-                                        "المواد: ${snap.subjectCount} | المستندات: ${snap.documentCount} | المحادثات: ${snap.conversationCount} | الرسائل: ${snap.messageCount}"
-                                    } else {
-                                        "Subjects: ${snap.subjectCount} | Docs: ${snap.documentCount} | Chats: ${snap.conversationCount} | Messages: ${snap.messageCount}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Text(
-                                    text = "v${snap.appVersion} • Schema v${snap.dbSchemaVersion} • ${formatBytesHuman(snap.totalBackupBytes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = MonoFontFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
                     }
@@ -1261,82 +1100,8 @@ internal fun resolveBackupExecutiveStatus(state: CloudBackupUiState): BackupExec
     }
 }
 
-@Composable
-private fun BackupExecutiveSummaryCard(
-    backupUiState: CloudBackupUiState,
-    isAr: Boolean
-) {
-    val providerName = when (backupUiState.primaryProvider) {
-        com.example.data.backup.CloudBackupProviderType.GOOGLE_DRIVE -> "Google Drive"
-        com.example.data.backup.CloudBackupProviderType.ONEDRIVE -> "OneDrive"
-    }
-    val hasBackup = backupUiState.lastBackupAtMillis > 0L
-    val execStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
-    val statusText = if (isAr) execStatus.labelAr else execStatus.labelEn
-    val detailNote = if (isAr) execStatus.detailNoteAr else execStatus.detailNoteEn
-    val hasError = backupUiState.lastBackupError.isNotBlank() ||
-        backupUiState.progress.state == BackupState.ERROR
-
-    Card(
-        shape = RoundedCornerShape(ScholarRadius.lg),
-        border = studioHairlineBorder(0.75f),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("backup_executive_summary_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (isAr) "ملخص النسخ الاحتياطي" else "Backup Summary",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                StatusBadgePill(label = statusText, isPositive = execStatus.isPositive)
-            }
-            Text(
-                text = buildString {
-                    append(if (isAr) "الوجهة: " else "Destination: ").append(providerName)
-                    if (hasBackup) {
-                        append(" • ").append(formatBackupTimestamp(backupUiState.lastBackupAtMillis))
-                        if (backupUiState.lastBackupSizeBytes > 0L) {
-                            append(" • ").append(formatBytesHuman(backupUiState.lastBackupSizeBytes))
-                        }
-                        if (backupUiState.lastBackupDocumentCount > 0) {
-                            append(" • ").append(
-                                if (isAr) "${backupUiState.lastBackupDocumentCount} ملف"
-                                else "${backupUiState.lastBackupDocumentCount} files"
-                            )
-                        }
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = if (isAr) {
-                    "يدوي: حفظ فوري الآن • تلقائي: ${if (backupUiState.autoBackupEnabled) "مفعّل (${frequencyLabel(backupUiState.frequency, true)})" else "متوقف"} • استعادة: تتيح الدمج أو الاستبدال مع تأكيد صريح."
-                } else {
-                    "Manual: save now • Auto: ${if (backupUiState.autoBackupEnabled) "On (${frequencyLabel(backupUiState.frequency, false)})" else "Off"} • Restore: merge or replace with confirmation."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (detailNote.isNotBlank()) {
-                Text(
-                    text = detailNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.scholarColors.warning
-                )
-            }
-        }
-    }
+internal fun BackupSnapshotEntry.matchesBackupQuery(query: String): Boolean {
+    val term = query.trim()
+    return term.isEmpty() || label.contains(term, ignoreCase = true) ||
+        formatBackupTimestamp(createdAtMillis).contains(term, ignoreCase = true)
 }
-

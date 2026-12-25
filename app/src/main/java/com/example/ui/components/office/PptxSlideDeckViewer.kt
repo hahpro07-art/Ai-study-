@@ -39,6 +39,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -511,7 +512,7 @@ internal fun PptxSlideDeckViewer(
                     onClick = { showSlideGrid = true },
                     shape = RoundedCornerShape(ScholarRadius.pill),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pptx_grid_toggle_button")
                 ) {
                     Text(
                         text = "$safeCurrent / ${slides.size}",
@@ -532,43 +533,6 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
-                if (zoomScale > 1.05f) {
-                    Surface(
-                        onClick = { zoomScale = 1f; panOffset = Offset.Zero },
-                        shape = RoundedCornerShape(ScholarRadius.pill),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .minimumInteractiveComponentSize()
-                    ) {
-                        Text(
-                            text = "${(zoomScale * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                } else if (slides.size in 2..12) {
-                    // Decorative visual indicator dots; tap counter or Grid button to pick any slide
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    ) {
-                        slides.forEachIndexed { idx, _ ->
-                            val isCurrent = (idx + 1) == safeCurrent
-                            Box(
-                                modifier = Modifier
-                                    .size(width = if (isCurrent) 16.dp else 6.dp, height = 6.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isCurrent) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant
-                                    )
-                            )
-                        }
-                    }
-                }
-
                 IconButton(
                     onClick = { showSearch = !showSearch },
                     modifier = Modifier.testTag("pptx_search_toggle_button")
@@ -579,46 +543,27 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
-                IconButton(
-                    onClick = { showSlideGrid = true },
-                    modifier = Modifier.testTag("pptx_grid_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GridView,
-                        contentDescription = if (isAr) "عرض شبكة الشرائح" else "Slide overview"
-                    )
-                }
-
-                Surface(
-                    onClick = { useWpsWebView = !useWpsWebView },
-                    shape = RoundedCornerShape(ScholarRadius.pill),
-                    color = if (useWpsWebView) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pptx_wps_mode_toggle_button")
-                ) {
-                    Text(
-                        text = if (useWpsWebView) "WPS" else if (isAr) "بطاقات" else "Cards",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (useWpsWebView) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                    )
-                }
-
-                if (onOpenExternally != null) {
-                    IconButton(
-                        onClick = onOpenExternally,
-                        modifier = Modifier.testTag("office_open_external_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
+                var more by remember(docKey) { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { more = true }, modifier = Modifier.testTag("pptx_more_menu_button")) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                        ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
+                            useWpsWebView = !useWpsWebView
+                            more = false
+                        }
+                        if (zoomScale > 1.05f) androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (isAr) "إعادة ضبط التكبير" else "Reset zoom") },
+                            onClick = { zoomScale = 1f; panOffset = Offset.Zero; more = false }
+                        )
+                        if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
+                            modifier = Modifier.testTag("office_open_external_button"),
+                            onClick = { more = false; onOpenExternally() }
                         )
                     }
                 }
-
                 IconButton(
                     onClick = { onToggleFullscreen?.invoke() ?: run { showPresentationMode = true } },
                     modifier = Modifier.testTag("pptx_fullscreen_present_button")
