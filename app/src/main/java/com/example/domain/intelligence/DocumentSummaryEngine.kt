@@ -626,7 +626,7 @@ class DocumentSummaryEngine(
                 .sortedBy { it.topicId }
                 .joinToString(",") { "${it.topicId}:${it.pageNumbersJson.hashCode()}:${it.summary.hashCode()}" }
             return TokenEstimator.shortSha256(
-                "DOC_SUMMARY|engine=$SUMMARY_ENGINE_VERSION|v${ProcessingPipelineVersion.CURRENT}|${com.example.core.learningCacheCode}|$baseMaterialHash|$topicSignature"
+                "DOC_SUMMARY|engine=$SUMMARY_ENGINE_VERSION|v${ProcessingPipelineVersion.CURRENT}|${language.code}|${com.example.core.learningCacheCode}|$baseMaterialHash|$topicSignature"
             )
         }
 

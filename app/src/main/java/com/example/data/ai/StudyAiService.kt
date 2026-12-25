@@ -3569,6 +3569,7 @@ class StudyAiService(
         earlierConversationSummary: String = "",
         customMemoryPromptBlock: String = ""
     ): Flow<String> {
+        val language = com.example.core.AcademicLanguageRuntime.currentLearningLanguage.proseLanguage
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val hasSourcePdf = pdfSources.isNotEmpty()
         val citationFmt = if (language == AppLanguage.AR) {

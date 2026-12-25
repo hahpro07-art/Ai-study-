@@ -150,5 +150,8 @@ object AcademicLanguageRuntime {
 internal val LearningLanguage.proseLanguage: AppLanguage
     get() = if (this == LearningLanguage.EN) AppLanguage.EN else AppLanguage.AR
 
+internal val LearningLanguage.cacheCode: String
+    get() = "learning-v2-" + code
+
 internal val learningCacheCode: String
-    get() = "learning-v2-" + AcademicLanguageRuntime.currentLearningLanguage.code
+    get() = AcademicLanguageRuntime.currentLearningLanguage.cacheCode

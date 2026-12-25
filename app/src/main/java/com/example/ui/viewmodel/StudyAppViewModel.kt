@@ -4756,7 +4756,7 @@ class StudyAppViewModel(
                 if (!weakTopicsOnly && materialHash.isNotBlank()) {
                     val cached = cloudRepo.getCompleteAnalysisCache(cacheKey)
                     val parsedQuiz = cached?.let { GeneratedQuiz.fromJsonString(it.resultJson) }
-                    if (cached != null && parsedQuiz != null) {
+                    if (cached != null && parsedQuiz != null && parsedQuiz.questions.size == questionCount) {
                         recordCacheHitTelemetry(
                             subjectId = subjectId,
                             operationName = "TimedExam",
@@ -5490,7 +5490,7 @@ class StudyAppViewModel(
                                 appendLine("\n[WORKFLOW A — COMPLETE PAGE RETRIEVAL]")
                                 appendLine("All ${pageBlocks.size} extracted blocks of Page ${workflowIntent.pageNumber} (${targetFile.displayName}) are provided below.")
                                 appendLine("Explain EVERY concept, definition, equation, table, figure caption, and detail on this page thoroughly without skipping anything.")
-                                appendLine("Use Markdown headings and short paragraphs. Keep citations in the separate source metadata. Do not print provenance labels or a bibliography in the explanation.")
+                                appendLine("Use Markdown headings and short paragraphs. Use only the requested inline citation format for the PDF viewer. Do not add provenance headings or a bibliography.")
                             }
                             pageBlocks.mapIndexed { idx, block ->
                                 PdfChunkEntity(

@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.core.PreferencesRepository
+import com.example.core.cacheCode
 import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.PdfFileEntity
@@ -53,6 +54,12 @@ internal fun observeDocumentIntelligence(
             val learningProgressFlow = activeSubjectIdFlow.flatMapLatest { sid ->
                 if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeLearningProgressForSubject(sid)
             }
+            val currentExplanations = combine(
+                explanationsFlow,
+                prefsRepo.preferencesFlow.map { it.academicLanguageConfig.learningLanguage.cacheCode }.distinctUntilChanged()
+            ) { explanations, cacheCode ->
+                explanations.filter { it.languageCode == cacheCode }
+            }
             val activeExplanationIdFlow = control
                 .map { it.activeExplanationOverride?.explanationId ?: it.activeExplanationId }
                 .distinctUntilChanged()
@@ -90,7 +97,7 @@ internal fun observeDocumentIntelligence(
                 mapsFlow,
                 topicsFlow,
                 coverageFlow,
-                explanationsFlow,
+                currentExplanations,
                 control
             ) { maps, topics, coverages, explanations, ctrl ->
                 val resolvedActive = ctrl.activeExplanationOverride

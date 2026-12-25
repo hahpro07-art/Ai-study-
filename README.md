@@ -42,6 +42,6 @@ Run either suite separately with `npm run test:gateway` or `npm run test:firesto
 
 ## Runtime and publishing
 
-- The app uses Firebase AI Logic or the user's Gemini REST configuration. The standalone Worker client is available for text requests. Deploying the Worker does not reroute Android traffic.
+- The app uses Firebase AI Logic or the user's Gemini REST configuration. The APK excludes the Worker client. Updates use an explicit HTTPS download URL or the Drive file ID.
 - The app and the backend are released independently. A pull request runs checks without production credentials. A push to `main` triggers the existing Android build and Drive upload, including update metadata. Merging does not deploy Firestore rules or Cloudflare code.
 - To review a Room change, compare the generated JSON with the previous schema, preserve the previous file and test upgrades with populated data.

@@ -1,17 +1,28 @@
 package com.example.domain.intelligence
 
 import com.example.data.local.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Shared, read-only projection. Keep page anchors and never use a topic as evidence on its own. */
 internal class SubjectKnowledge(
     private val local: StudyLocalDao,
     private val intelligence: DocumentIntelligenceDao?
 ) {
-    suspend fun chunks(subjectId: String): List<PdfChunkEntity> = combineEvidence(
-        local.getActiveChunksForSubject(subjectId),
-        local.getPagesForSubject(subjectId),
-        intelligence?.getTopicsForSubject(subjectId).orEmpty()
-    )
+    suspend fun chunks(subjectId: String): List<PdfChunkEntity> = withContext(Dispatchers.Default) {
+        val indexed = local.getActiveChunksForSubject(subjectId)
+        val blocks = intelligence?.getUnchunkedActiveBlocks(subjectId).orEmpty().map { block ->
+            PdfChunkEntity(
+                subjectId = subjectId, pdfFileId = block.documentId, fileName = block.fileName,
+                pageNumber = block.pageNumber, chunkIndex = block.readingOrder,
+                text = block.content, normalizedText = block.content.lowercase()
+            )
+        }
+        combineEvidence(
+            indexed + blocks, local.getPagesForSubject(subjectId),
+            intelligence?.getTopicsForSubject(subjectId).orEmpty()
+        )
+    }
 }
 
 internal fun combineEvidence(

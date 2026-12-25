@@ -71,9 +71,6 @@ import com.example.domain.intelligence.KnowledgeBaseViewModels
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.components.knowledge.KnowledgeBaseScopeBar
-import com.example.ui.components.knowledge.KnowledgeCoverageSection
-import com.example.ui.components.knowledge.KnowledgeRelatedSection
-import com.example.ui.components.knowledge.KnowledgeSummaryTreeSection
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
 
@@ -312,14 +309,6 @@ fun KnowledgeBasePane(
             }
         }
     }
-    val resolvedKbScopeKey = remember(subjectId, effectiveScopeFileId) {
-        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, effectiveScopeFileId)
-    }
-    val fallbackSubjectScopeKey = remember(subjectId) {
-        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, null)
-    }
-    val savedKbPosition = kbPositionsByScope[resolvedKbScopeKey] ?: kbPositionsByScope[fallbackSubjectScopeKey]
-
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
         onNavigateToSourceAnchor ?: { anchor ->
             onJumpToCitation(anchor.documentName, anchor.pageNumber)
@@ -567,23 +556,6 @@ fun KnowledgeBasePane(
         )
     }
     val scopedFileIds = remember(scopedFiles) { scopedFiles.map { it.id }.toSet() }
-    val relationGraph = remember(
-        subjectId,
-        pdfFiles,
-        documentIntelligenceState.knowledgeTopics,
-        knowledgeBase,
-        effectiveScopeFileId,
-        effectiveIsAllFiles
-    ) {
-        KnowledgeBaseViewModels.buildRelationGraph(
-            subjectId = subjectId,
-            pdfFiles = pdfFiles,
-            topics = documentIntelligenceState.knowledgeTopics,
-            knowledgeBase = knowledgeBase,
-            scopeFileId = effectiveScopeFileId,
-            isExplicitAllFiles = effectiveIsAllFiles
-        )
-    }
     val summaryConceptTree = remember(
         subjectId,
         knowledgeBase,
@@ -601,39 +573,6 @@ fun KnowledgeBasePane(
             isExplicitAllFiles = effectiveIsAllFiles
         )
     }
-    val coverageSummaries = remember(
-        subjectId,
-        pdfFiles,
-        documentIntelligenceState.coverages,
-        pipelineSnapshots,
-        effectiveScopeFileId,
-        effectiveIsAllFiles
-    ) {
-        KnowledgeBaseViewModels.buildCoverageSummaries(
-            subjectId = subjectId,
-            pdfFiles = pdfFiles,
-            coverages = documentIntelligenceState.coverages,
-            pipelineSnapshots = pipelineSnapshots,
-            scopeFileId = effectiveScopeFileId,
-            isExplicitAllFiles = effectiveIsAllFiles
-        )
-    }
-    val hasCoverageGaps = remember(coverageSummaries) {
-        coverageSummaries.any {
-            it.status != com.example.domain.intelligence.CoverageFileStatus.COMPLETED
-        }
-    }
-    val relatedEdgesCount = relationGraph.edges.size
-    val askTeacherHandler: (String, Int?) -> Unit = remember(onAskSmartTeacherForTopic, onTeachTopicDeeply, effectiveScopeFileId) {
-        { topicTitle, pageNumber ->
-            if (onAskSmartTeacherForTopic != null) {
-                onAskSmartTeacherForTopic(topicTitle, pageNumber)
-            } else {
-                onTeachTopicDeeply(topicTitle, null, effectiveScopeFileId, false)
-            }
-        }
-    }
-
     val totalTopicsCount = remember(summaryConceptTree, documentIntelligenceState.knowledgeTopics, subjectId, scopedFileIds) {
         val scopedTopics = documentIntelligenceState.knowledgeTopics.count {
             (subjectId.isBlank() || it.subjectId == subjectId) &&
@@ -641,12 +580,8 @@ fun KnowledgeBasePane(
         }
         if (scopedTopics > 0) scopedTopics else summaryConceptTree.sumOf { 1 + it.children.size }
     }
-    val completedCoverageCount = remember(coverageSummaries) {
-        coverageSummaries.count { it.status == com.example.domain.intelligence.CoverageFileStatus.COMPLETED }
-    }
-
     Column(modifier = modifier.fillMaxSize()) {
-        // Unified Knowledge Base | قاعدة المعرفة header strip consolidating all 4 pillars
+        // Unified Knowledge Base | قاعدة المعرفة
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
@@ -677,9 +612,9 @@ fun KnowledgeBasePane(
                     )
                     Text(
                         text = if (isAr) {
-                            "${scopedFiles.size} ملف · $totalTopicsCount موضوع · $relatedEdgesCount رابط · تغطية $completedCoverageCount/${coverageSummaries.size}"
+                            "${scopedFiles.size} ملف · $totalTopicsCount موضوع"
                         } else {
-                            "${scopedFiles.size} files · $totalTopicsCount topics · $relatedEdgesCount links · $completedCoverageCount/${coverageSummaries.size} covered"
+                            "${scopedFiles.size} files · $totalTopicsCount topics"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -691,6 +626,15 @@ fun KnowledgeBasePane(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
+        KnowledgeBaseScopeBar(
+            isArabic = isAr,
+            subjectFiles = subjectScopedFiles,
+            selectedScopeFileId = effectiveScopeFileId,
+            isExplicitAllFiles = effectiveIsAllFiles,
+            onSelectScopeFile = handleSelectScopeFile,
+            onOpenSmartTeacher = onOpenSmartTeacher,
+            onOpenExams = onOpenExams
+        )
         InteractiveKnowledgeMapSection(
             state = documentIntelligenceState,
             language = language,
