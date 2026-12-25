@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MenuBook
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.assistant.AcademicBlock
@@ -117,7 +119,7 @@ fun FormattedAcademicBody(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 4.dp),
+                            .padding(start = (4 + block.indentLevel * 16).dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.Top
                     ) {
@@ -206,6 +208,11 @@ fun FormattedAcademicBody(
                             scholarColors.warning,
                             Icons.Rounded.WarningAmber
                         )
+                        CalloutKind.EXAMPLE -> Triple(
+                            colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            colorScheme.secondary,
+                            Icons.Rounded.AutoStories
+                        )
                         CalloutKind.EXTERNAL_CONTEXT -> Triple(
                             colorScheme.tertiaryContainer.copy(alpha = 0.55f),
                             colorScheme.tertiary,
@@ -258,6 +265,9 @@ fun FormattedAcademicBody(
                 }
 
                 is AcademicBlock.Table -> {
+                    val colWidths = remember(block.headers, block.rows) {
+                        computeAcademicTableColumnWidthsDp(block.headers, block.rows)
+                    }
                     Surface(
                         shape = RoundedCornerShape(ScholarRadius.md),
                         color = colorScheme.surfaceContainerLowest,
@@ -271,7 +281,7 @@ fun FormattedAcademicBody(
                                     .padding(vertical = 8.dp, horizontal = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                block.headers.forEach { header ->
+                                block.headers.forEachIndexed { colIdx, header ->
                                     Text(
                                         text = buildInlineStyledText(
                                             text = header,
@@ -281,7 +291,7 @@ fun FormattedAcademicBody(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = colorScheme.onSurface,
-                                        modifier = Modifier.width(128.dp)
+                                        modifier = Modifier.width(colWidths.getOrElse(colIdx) { 128.dp })
                                     )
                                 }
                             }
@@ -296,7 +306,8 @@ fun FormattedAcademicBody(
                                         .padding(vertical = 8.dp, horizontal = 10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    row.forEach { cell ->
+                                    block.headers.indices.forEach { colIdx ->
+                                        val cell = row.getOrNull(colIdx).orEmpty()
                                         Text(
                                             text = buildInlineStyledText(
                                                 text = cell,
@@ -305,7 +316,7 @@ fun FormattedAcademicBody(
                                             ),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                             color = colorScheme.onSurface,
-                                            modifier = Modifier.width(128.dp)
+                                            modifier = Modifier.width(colWidths.getOrElse(colIdx) { 128.dp })
                                         )
                                     }
                                 }
@@ -336,6 +347,20 @@ private fun buildInlineStyledText(
         termHighlightColor = termHighlightColor,
         codeBgColor = codeBgColor
     )
+}
+
+internal fun computeAcademicTableColumnWidthsDp(
+    headers: List<String>,
+    rows: List<List<String>>
+): List<Dp> {
+    if (headers.isEmpty()) return emptyList()
+    return headers.indices.map { colIdx ->
+        val headerLen = headers[colIdx].trim().length
+        val maxCellLen = rows.maxOfOrNull { it.getOrNull(colIdx)?.trim()?.length ?: 0 } ?: 0
+        val effectiveLen = maxOf(headerLen, maxCellLen, 4)
+        val width = 88f + (effectiveLen.coerceAtMost(44) / 44f) * (220f - 88f)
+        width.coerceIn(88f, 220f).dp
+    }
 }
 
 internal fun parseInlineAcademicMarkdown(
@@ -370,7 +395,9 @@ internal fun parseInlineAcademicMarkdown(
                             background = codeBgColor
                         )
                     )
+                    append('\u2066')
                     append(input.substring(i + 1, end))
+                    append('\u2069')
                     pop()
                     i = end + 1
                 } else {
@@ -388,7 +415,9 @@ internal fun parseInlineAcademicMarkdown(
                             color = termHighlightColor
                         )
                     )
+                    append('\u2066')
                     append(input.substring(i + 1, end))
+                    append('\u2069')
                     pop()
                     i = end + 1
                 } else {

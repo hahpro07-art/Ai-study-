@@ -65,39 +65,67 @@ object PptxVisualParser {
                         ?.let { normalizeZipPath("ppt/slides", it) }
                     val notesText = notesPath?.let { parseNotesText(readEntryText(zip, it)) }.orEmpty()
 
-                    // Inherit background from slideLayout -> slideMaster if slide omits its own
+                    // Inherit background, decorative shapes, placeholder bounds, and txStyles from slideMaster -> slideLayout
                     val layoutPath = rels.values.firstOrNull { it.contains("slideLayouts/") }
                         ?.let { normalizeZipPath("ppt/slides", it) }
-                    var masterBg: PptxBackground? = null
-                    val layoutBg = layoutPath?.let { lp ->
+                    var masterData: MasterOrLayoutData? = null
+                    val layoutData: MasterOrLayoutData? = layoutPath?.let { lp ->
                         val lpXml = readEntryText(zip, lp) ?: ""
                         val lpRelsPath = lp.replace(Regex("^ppt/slideLayouts/([^/]+)$"), "ppt/slideLayouts/_rels/$1.rels")
                         val lpRels = parseRelationships(zip, lpRelsPath)
                         val masterPath = lpRels.values.firstOrNull { it.contains("slideMasters/") }
                             ?.let { normalizeZipPath("ppt/slideLayouts", it) }
-                        masterBg = masterPath?.let { mp ->
+                        masterData = masterPath?.let { mp ->
                             val mpXml = readEntryText(zip, mp) ?: ""
                             val mpRelsPath = mp.replace(Regex("^ppt/slideMasters/([^/]+)$"), "ppt/slideMasters/_rels/$1.rels")
                             val mpRels = parseRelationships(zip, mpRelsPath)
-                            extractBackground(mpXml, theme, zip, "ppt/slideMasters", mpRels, bitmapCache)
+                            parseMasterOrLayoutData(
+                                xml = mpXml,
+                                slideW = slideW.toFloat().coerceAtLeast(1f),
+                                slideH = slideH.toFloat().coerceAtLeast(1f),
+                                theme = theme,
+                                rels = mpRels,
+                                zip = zip,
+                                baseDir = "ppt/slideMasters",
+                                bitmapCache = bitmapCache
+                            )
                         }
-                        extractBackground(lpXml, theme, zip, "ppt/slideLayouts", lpRels, bitmapCache)
+                        parseMasterOrLayoutData(
+                            xml = lpXml,
+                            slideW = slideW.toFloat().coerceAtLeast(1f),
+                            slideH = slideH.toFloat().coerceAtLeast(1f),
+                            theme = theme,
+                            rels = lpRels,
+                            zip = zip,
+                            baseDir = "ppt/slideLayouts",
+                            bitmapCache = bitmapCache
+                        )
                     }
 
                     val slideBg = extractBackground(slideXml, theme, zip, "ppt/slides", rels, bitmapCache)
-                        ?: layoutBg
-                        ?: masterBg
+                        ?: layoutData?.background
+                        ?: masterData?.background
                         ?: PptxBackground(solidColor = theme.resolve("bg1") ?: AndroidColor.WHITE)
 
-                    val elements = parseSlideElements(
+                    val showMasterSp = parseShowMasterShapes(slideXml)
+                    val slideElements = parseSlideElements(
                         xml = slideXml,
                         slideW = slideW.toFloat().coerceAtLeast(1f),
                         slideH = slideH.toFloat().coerceAtLeast(1f),
                         theme = theme,
                         rels = rels,
                         zip = zip,
-                        bitmapCache = bitmapCache
+                        bitmapCache = bitmapCache,
+                        layoutData = layoutData,
+                        masterData = masterData
                     )
+                    val elements = if (showMasterSp) {
+                        masterData?.decorativeElements.orEmpty() +
+                            layoutData?.decorativeElements.orEmpty() +
+                            slideElements
+                    } else {
+                        slideElements
+                    }
 
                     PptxSlide(
                         slideNumber = idx + 1,
@@ -325,6 +353,286 @@ object PptxVisualParser {
         )
     }
 
+    private data class TextLevelStyle(
+        val fontSizePt: Float? = null,
+        val colorArgb: Int? = null,
+        val align: OfficeTextAlign? = null,
+        val isRtl: Boolean? = null
+    )
+
+    private data class PlaceholderTemplate(
+        val type: String?,
+        val idx: String?,
+        val xfrm: XfrmData? = null,
+        val kind: PptxShapeKind = PptxShapeKind.RECT,
+        val fillColor: Int? = null,
+        val strokeColor: Int? = null,
+        val strokeWidthPt: Float = 0f,
+        val verticalAlign: String? = null,
+        val levelStyles: Map<Int, TextLevelStyle> = emptyMap()
+    )
+
+    private data class MasterOrLayoutData(
+        val background: PptxBackground? = null,
+        val decorativeElements: List<PptxSlideElement> = emptyList(),
+        val placeholders: List<PlaceholderTemplate> = emptyList(),
+        val titleStyles: Map<Int, TextLevelStyle> = emptyMap(),
+        val bodyStyles: Map<Int, TextLevelStyle> = emptyMap(),
+        val otherStyles: Map<Int, TextLevelStyle> = emptyMap()
+    )
+
+    private fun parseShowMasterShapes(slideXml: String): Boolean {
+        runCatching {
+            val parser = newParser(slideXml)
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && localName(parser.name) == "sld") {
+                    val raw = parser.getAttributeValue(null, "showMasterSp")
+                    return raw != "0" && !raw.equals("false", ignoreCase = true)
+                }
+                event = parser.next()
+            }
+        }
+        return true
+    }
+
+    private fun resolvePlaceholderTemplate(
+        type: String?,
+        idx: String?,
+        layoutData: MasterOrLayoutData?,
+        masterData: MasterOrLayoutData?
+    ): PlaceholderTemplate? {
+        fun findIn(list: List<PlaceholderTemplate>): PlaceholderTemplate? {
+            if (list.isEmpty()) return null
+            if (!type.isNullOrBlank() && !idx.isNullOrBlank()) {
+                list.firstOrNull { it.type == type && it.idx == idx }?.let { return it }
+            }
+            if (!type.isNullOrBlank()) {
+                list.firstOrNull { it.type == type }?.let { return it }
+                val alt = when (type) {
+                    "ctrTitle" -> "title"
+                    "subTitle" -> "body"
+                    else -> null
+                }
+                if (alt != null) {
+                    list.firstOrNull { it.type == alt }?.let { return it }
+                }
+            }
+            if (!idx.isNullOrBlank()) {
+                list.firstOrNull { it.idx == idx }?.let { return it }
+            }
+            return null
+        }
+        return findIn(layoutData?.placeholders.orEmpty()) ?: findIn(masterData?.placeholders.orEmpty())
+    }
+
+    private fun mergeLevelStyles(
+        masterTxStyles: Map<Int, TextLevelStyle>,
+        masterPhStyles: Map<Int, TextLevelStyle>,
+        layoutPhStyles: Map<Int, TextLevelStyle>,
+        shapeStyles: Map<Int, TextLevelStyle>
+    ): Map<Int, TextLevelStyle> {
+        val merged = mutableMapOf<Int, TextLevelStyle>()
+        for (source in listOf(masterTxStyles, masterPhStyles, layoutPhStyles, shapeStyles)) {
+            source.forEach { (lvl, s) ->
+                val cur = merged[lvl]
+                merged[lvl] = TextLevelStyle(
+                    fontSizePt = s.fontSizePt ?: cur?.fontSizePt,
+                    colorArgb = s.colorArgb ?: cur?.colorArgb,
+                    align = s.align ?: cur?.align,
+                    isRtl = s.isRtl ?: cur?.isRtl
+                )
+            }
+        }
+        return merged
+    }
+
+    private fun parseMasterOrLayoutData(
+        xml: String,
+        slideW: Float,
+        slideH: Float,
+        theme: PptxThemePalette,
+        rels: Map<String, String>,
+        zip: ZipFile,
+        baseDir: String,
+        bitmapCache: MutableMap<String, Bitmap>
+    ): MasterOrLayoutData {
+        val bg = extractBackground(xml, theme, zip, baseDir, rels, bitmapCache)
+        val decor = mutableListOf<PptxSlideElement>()
+        val placeholders = mutableListOf<PlaceholderTemplate>()
+        var titleStyles: Map<Int, TextLevelStyle> = emptyMap()
+        var bodyStyles: Map<Int, TextLevelStyle> = emptyMap()
+        var otherStyles: Map<Int, TextLevelStyle> = emptyMap()
+
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            data class GroupTransform(
+                val x: Float, val y: Float, val w: Float, val h: Float,
+                val chX: Float, val chY: Float, val chW: Float, val chH: Float,
+                val rotDeg: Float = 0f
+            )
+            val groupStack = ArrayDeque<GroupTransform>()
+            var grpSpPrDepth = -1
+            var inTxStyles = false
+
+            fun mapRect(x: Float, y: Float, w: Float, h: Float): PptxRectNorm {
+                var mx = x
+                var my = y
+                var mw = w
+                var mh = h
+                for (g in groupStack.reversed()) {
+                    val sx = if (g.chW > 0f) g.w / g.chW else 1f
+                    val sy = if (g.chH > 0f) g.h / g.chH else 1f
+                    mx = g.x + (mx - g.chX) * sx
+                    my = g.y + (my - g.chY) * sy
+                    mw *= sx
+                    mh *= sy
+                }
+                return PptxRectNorm(
+                    x = (mx / slideW).coerceIn(-0.2f, 1.2f),
+                    y = (my / slideH).coerceIn(-0.2f, 1.2f),
+                    w = (mw / slideW).coerceIn(0f, 1.5f),
+                    h = (mh / slideH).coerceIn(0f, 1.5f)
+                )
+            }
+
+            fun totalGroupRotDeg(): Float = groupStack.sumOf { it.rotDeg.toDouble() }.toFloat()
+
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (localName(parser.name)) {
+                            "txStyles" -> inTxStyles = true
+                            "titleStyle" -> if (inTxStyles) titleStyles = parseLevelStylesBlock(parser, theme, "titleStyle")
+                            "bodyStyle" -> if (inTxStyles) bodyStyles = parseLevelStylesBlock(parser, theme, "bodyStyle")
+                            "otherStyle" -> if (inTxStyles) otherStyles = parseLevelStylesBlock(parser, theme, "otherStyle")
+                            "grpSp" -> groupStack.addLast(GroupTransform(0f, 0f, slideW, slideH, 0f, 0f, slideW, slideH))
+                            "grpSpPr" -> grpSpPrDepth = parser.depth
+                            "xfrm" -> if (grpSpPrDepth > 0 && groupStack.isNotEmpty()) {
+                                val parsed = parseXfrm(parser)
+                                groupStack.removeLast()
+                                groupStack.addLast(
+                                    GroupTransform(
+                                        parsed.x, parsed.y, parsed.w, parsed.h,
+                                        parsed.chX, parsed.chY, parsed.chW, parsed.chH,
+                                        parsed.rotDeg
+                                    )
+                                )
+                            }
+                            "sp", "cxnSp" -> {
+                                val outcome = parseShapeOrPlaceholder(
+                                    parser = parser,
+                                    theme = theme,
+                                    mapRect = ::mapRect,
+                                    groupRotDeg = totalGroupRotDeg(),
+                                    layoutData = null,
+                                    masterData = null
+                                )
+                                if (outcome.placeholderTemplate != null) {
+                                    placeholders.add(outcome.placeholderTemplate)
+                                } else {
+                                    outcome.shape?.let { decor.add(it) }
+                                }
+                            }
+                            "pic" -> parseImageElement(
+                                parser, rels, zip, bitmapCache, ::mapRect, totalGroupRotDeg(), baseDir
+                            )?.let { decor.add(it) }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val tag = localName(parser.name)
+                        when {
+                            tag == "txStyles" -> inTxStyles = false
+                            tag == "grpSpPr" && parser.depth == grpSpPrDepth -> grpSpPrDepth = -1
+                            tag == "grpSp" && groupStack.isNotEmpty() -> groupStack.removeLast()
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+
+        return MasterOrLayoutData(
+            background = bg,
+            decorativeElements = decor,
+            placeholders = placeholders,
+            titleStyles = titleStyles,
+            bodyStyles = bodyStyles,
+            otherStyles = otherStyles
+        )
+    }
+
+    private fun parseLevelStylesBlock(
+        parser: XmlPullParser,
+        theme: PptxThemePalette,
+        endTag: String
+    ): Map<Int, TextLevelStyle> {
+        val startDepth = parser.depth
+        val map = mutableMapOf<Int, TextLevelStyle>()
+        var currentLevel = -1
+        var align: OfficeTextAlign? = null
+        var isRtl: Boolean? = null
+        var fontSizePt: Float? = null
+        var colorArgb: Int? = null
+        var inDefRPr = false
+        var inSolidFill = false
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth && localName(parser.name) == endTag) &&
+            event != XmlPullParser.END_DOCUMENT
+        ) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    val tag = localName(parser.name)
+                    when {
+                        tag.matches(Regex("lvl[1-9]pPr")) -> {
+                            currentLevel = (tag[3] - '1').coerceIn(0, 8)
+                            align = when (parser.getAttributeValue(null, "algn")) {
+                                "ctr" -> OfficeTextAlign.CENTER
+                                "r" -> OfficeTextAlign.END
+                                "l" -> OfficeTextAlign.START
+                                "just" -> OfficeTextAlign.JUSTIFY
+                                else -> null
+                            }
+                            isRtl = parser.getAttributeValue(null, "rtl")?.let { it == "1" || it == "true" }
+                            fontSizePt = null
+                            colorArgb = null
+                        }
+                        currentLevel >= 0 && tag == "defRPr" -> {
+                            inDefRPr = true
+                            parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
+                                fontSizePt = (it / 100f).coerceIn(7f, 72f)
+                            }
+                        }
+                        inDefRPr && tag == "solidFill" -> inSolidFill = true
+                        inDefRPr && inSolidFill && (tag == "srgbClr" || tag == "schemeClr") -> {
+                            resolveColorFromTag(parser, theme)?.let { colorArgb = it }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val tag = localName(parser.name)
+                    when {
+                        tag == "solidFill" -> inSolidFill = false
+                        tag == "defRPr" -> { inDefRPr = false; inSolidFill = false }
+                        currentLevel >= 0 && tag.matches(Regex("lvl[1-9]pPr")) -> {
+                            map[currentLevel] = TextLevelStyle(
+                                fontSizePt = fontSizePt,
+                                colorArgb = colorArgb,
+                                align = align,
+                                isRtl = isRtl
+                            )
+                            currentLevel = -1
+                        }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return map
+    }
+
     private fun parseSlideElements(
         xml: String,
         slideW: Float,
@@ -332,7 +640,9 @@ object PptxVisualParser {
         theme: PptxThemePalette,
         rels: Map<String, String>,
         zip: ZipFile,
-        bitmapCache: MutableMap<String, Bitmap>
+        bitmapCache: MutableMap<String, Bitmap>,
+        layoutData: MasterOrLayoutData? = null,
+        masterData: MasterOrLayoutData? = null
     ): List<PptxSlideElement> {
         val elements = mutableListOf<PptxSlideElement>()
         runCatching {
@@ -340,7 +650,8 @@ object PptxVisualParser {
             var event = parser.eventType
             data class GroupTransform(
                 val x: Float, val y: Float, val w: Float, val h: Float,
-                val chX: Float, val chY: Float, val chW: Float, val chH: Float
+                val chX: Float, val chY: Float, val chW: Float, val chH: Float,
+                val rotDeg: Float = 0f
             )
             val groupStack = ArrayDeque<GroupTransform>()
             var grpSpPrDepth = -1
@@ -366,6 +677,8 @@ object PptxVisualParser {
                 )
             }
 
+            fun totalGroupRotDeg(): Float = groupStack.sumOf { it.rotDeg.toDouble() }.toFloat()
+
             while (event != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG) {
                     when (localName(parser.name)) {
@@ -380,16 +693,31 @@ object PptxVisualParser {
                                 groupStack.addLast(
                                     GroupTransform(
                                         x = parsed.x, y = parsed.y, w = parsed.w, h = parsed.h,
-                                        chX = parsed.chX, chY = parsed.chY, chW = parsed.chW, chH = parsed.chH
+                                        chX = parsed.chX, chY = parsed.chY, chW = parsed.chW, chH = parsed.chH,
+                                        rotDeg = parsed.rotDeg
                                     )
                                 )
                             }
                         }
                         "sp", "cxnSp" -> {
-                            parseShapeElement(parser, theme, ::mapRect)?.let { elements.add(it) }
+                            parseShapeElement(
+                                parser = parser,
+                                theme = theme,
+                                mapRect = ::mapRect,
+                                groupRotDeg = totalGroupRotDeg(),
+                                layoutData = layoutData,
+                                masterData = masterData
+                            )?.let { elements.add(it) }
                         }
                         "pic" -> {
-                            parseImageElement(parser, rels, zip, bitmapCache, ::mapRect)?.let { elements.add(it) }
+                            parseImageElement(
+                                parser = parser,
+                                rels = rels,
+                                zip = zip,
+                                bitmapCache = bitmapCache,
+                                mapRect = ::mapRect,
+                                groupRotDeg = totalGroupRotDeg()
+                            )?.let { elements.add(it) }
                         }
                         "graphicFrame" -> {
                             parseGraphicFrameElement(parser, theme, rels, zip, ::mapRect)?.let { elements.add(it) }
@@ -459,14 +787,32 @@ object PptxVisualParser {
         return XfrmData(x, y, w, h, chX, chY, chW, chH, rotDeg, flipH, flipV)
     }
 
+    private data class ShapeParseOutcome(
+        val shape: PptxSlideElement.Shape?,
+        val placeholderTemplate: PlaceholderTemplate?
+    )
+
     private fun parseShapeElement(
         parser: XmlPullParser,
         theme: PptxThemePalette,
-        mapRect: (Float, Float, Float, Float) -> PptxRectNorm
-    ): PptxSlideElement.Shape? {
+        mapRect: (Float, Float, Float, Float) -> PptxRectNorm,
+        groupRotDeg: Float = 0f,
+        layoutData: MasterOrLayoutData? = null,
+        masterData: MasterOrLayoutData? = null
+    ): PptxSlideElement.Shape? =
+        parseShapeOrPlaceholder(parser, theme, mapRect, groupRotDeg, layoutData, masterData).shape
+
+    private fun parseShapeOrPlaceholder(
+        parser: XmlPullParser,
+        theme: PptxThemePalette,
+        mapRect: (Float, Float, Float, Float) -> PptxRectNorm,
+        groupRotDeg: Float = 0f,
+        layoutData: MasterOrLayoutData? = null,
+        masterData: MasterOrLayoutData? = null
+    ): ShapeParseOutcome {
         val startDepth = parser.depth
         var xfrm: XfrmData? = null
-        var shapeKind = PptxShapeKind.RECT
+        var shapeKind = if (localName(parser.name) == "cxnSp") PptxShapeKind.LINE else PptxShapeKind.RECT
         var cornerRadiusRatio = 0.14f
         var hasHeadArrow = false
         var hasTailArrow = false
@@ -478,7 +824,7 @@ object PptxVisualParser {
         var strokeWidthPt = 0f
         var noLine = false
         var verticalCenter = false
-        var verticalAlign = "t"
+        var verticalAlign: String? = null
         var insetLeftPt = 7.2f
         var insetTopPt = 3.6f
         var insetRightPt = 7.2f
@@ -487,18 +833,35 @@ object PptxVisualParser {
         var lineSpacingReduction = 0f
         var wrapText = true
         var placeholderType: String? = null
+        var placeholderIdx: String? = null
+        var hasPlaceholder = false
         val paragraphs = mutableListOf<PptxParagraph>()
 
+        var styleFillColor: Int? = null
+        var styleStrokeColor: Int? = null
+        var styleFontColor: Int? = null
+        var styleLnIdx = 0
+        var styleFillIdx = 0
+
         var inSpPr = false
+        var inStyle = false
+        var inStyleLnRef = false
+        var inStyleFillRef = false
+        var inStyleFontRef = false
         var inLn = false
         var inSolidFill = false
         var inGradFill = false
         var inTxBody = false
         var inLstStyle = false
         var inBodyPr = false
+        var inLstSolidFill = false
         var defaultFontPt = 18f
-        val levelFontSizes = mutableMapOf<Int, Float>()
-        var currentLstLevel = 0
+        val shapeLevelStyles = mutableMapOf<Int, TextLevelStyle>()
+        var currentLstLevel = -1
+        var lstAlign: OfficeTextAlign? = null
+        var lstRtl: Boolean? = null
+        var lstSizePt: Float? = null
+        var lstColorArgb: Int? = null
         var autoNumCounter = 1
         var lastAutoNumType: String? = null
 
@@ -509,7 +872,9 @@ object PptxVisualParser {
                     val tag = localName(parser.name)
                     when {
                         tag == "ph" && !inTxBody && !inSpPr -> {
+                            hasPlaceholder = true
                             placeholderType = parser.getAttributeValue(null, "type") ?: "body"
+                            placeholderIdx = parser.getAttributeValue(null, "idx")
                             defaultFontPt = when (placeholderType) {
                                 "title", "ctrTitle" -> 36f
                                 "subTitle" -> 22f
@@ -518,6 +883,25 @@ object PptxVisualParser {
                             }
                         }
                         tag == "spPr" -> inSpPr = true
+                        tag == "style" -> inStyle = true
+                        inStyle && tag == "lnRef" -> {
+                            inStyleLnRef = true
+                            styleLnIdx = parser.getAttributeValue(null, "idx")?.toIntOrNull() ?: 0
+                        }
+                        inStyle && tag == "fillRef" -> {
+                            inStyleFillRef = true
+                            styleFillIdx = parser.getAttributeValue(null, "idx")?.toIntOrNull() ?: 0
+                        }
+                        inStyle && tag == "fontRef" -> inStyleFontRef = true
+                        inStyle && (tag == "srgbClr" || tag == "schemeClr") -> {
+                            resolveColorFromTag(parser, theme)?.let { c ->
+                                when {
+                                    inStyleLnRef && styleLnIdx > 0 -> styleStrokeColor = c
+                                    inStyleFillRef && styleFillIdx > 0 -> styleFillColor = c
+                                    inStyleFontRef -> styleFontColor = c
+                                }
+                            }
+                        }
                         tag == "txBody" -> inTxBody = true
                         inTxBody && tag == "lstStyle" -> inLstStyle = true
                         inTxBody && tag == "bodyPr" -> {
@@ -528,6 +912,8 @@ object PptxVisualParser {
                                 verticalAlign = "ctr"
                             } else if (anchor == "b") {
                                 verticalAlign = "b"
+                            } else if (anchor == "t") {
+                                verticalAlign = "t"
                             }
                             parser.getAttributeValue(null, "lIns")?.toFloatOrNull()?.let {
                                 insetLeftPt = (it / 12_700f).coerceIn(0f, 72f)
@@ -555,20 +941,51 @@ object PptxVisualParser {
                         }
                         inTxBody && inLstStyle && tag.matches(Regex("lvl[1-9]pPr")) -> {
                             currentLstLevel = (tag[3] - '1').coerceIn(0, 8)
+                            lstAlign = when (parser.getAttributeValue(null, "algn")) {
+                                "ctr" -> OfficeTextAlign.CENTER
+                                "r" -> OfficeTextAlign.END
+                                "l" -> OfficeTextAlign.START
+                                "just" -> OfficeTextAlign.JUSTIFY
+                                else -> null
+                            }
+                            lstRtl = parser.getAttributeValue(null, "rtl")?.let { it == "1" || it == "true" }
+                            lstSizePt = null
+                            lstColorArgb = null
                         }
-                        inTxBody && inLstStyle && tag == "defRPr" -> {
+                        inTxBody && inLstStyle && currentLstLevel >= 0 && tag == "defRPr" -> {
                             parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
                                 val pt = (it / 100f).coerceIn(7f, 72f)
-                                levelFontSizes[currentLstLevel] = pt
+                                lstSizePt = pt
                                 if (currentLstLevel == 0) defaultFontPt = pt
                             }
                         }
+                        inTxBody && inLstStyle && currentLstLevel >= 0 && tag == "solidFill" -> {
+                            inLstSolidFill = true
+                        }
+                        inTxBody && inLstStyle && inLstSolidFill && (tag == "srgbClr" || tag == "schemeClr") -> {
+                            resolveColorFromTag(parser, theme)?.let { lstColorArgb = it }
+                        }
                         inTxBody && !inLstStyle && tag == "p" -> {
+                            val phLayout = if (hasPlaceholder) resolvePlaceholderTemplate(placeholderType, placeholderIdx, layoutData, null) else null
+                            val phMaster = if (hasPlaceholder) resolvePlaceholderTemplate(placeholderType, placeholderIdx, null, masterData) else null
+                            val txStyles = when (placeholderType) {
+                                "title", "ctrTitle" -> masterData?.titleStyles.orEmpty()
+                                "subTitle", "body" -> masterData?.bodyStyles.orEmpty()
+                                "ftr", "dt", "sldNum" -> masterData?.otherStyles.orEmpty()
+                                else -> emptyMap()
+                            }
+                            val effectiveLevelStyles = mergeLevelStyles(
+                                masterTxStyles = txStyles,
+                                masterPhStyles = phMaster?.levelStyles.orEmpty(),
+                                layoutPhStyles = phLayout?.levelStyles.orEmpty(),
+                                shapeStyles = shapeLevelStyles
+                            )
                             val parsed = parseParagraphWithMeta(
                                 parser = parser,
                                 theme = theme,
-                                defaultFontPt = defaultFontPt,
-                                levelFontSizes = levelFontSizes,
+                                defaultFontPt = effectiveLevelStyles[0]?.fontSizePt ?: defaultFontPt,
+                                levelStyles = effectiveLevelStyles,
+                                fallbackFontColor = styleFontColor,
                                 autoNumIndex = autoNumCounter,
                                 previousAutoNumType = lastAutoNumType
                             )
@@ -638,38 +1055,89 @@ object PptxVisualParser {
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    when (localName(parser.name)) {
-                        "spPr" -> { inSpPr = false; inLn = false; inSolidFill = false; inGradFill = false }
-                        "ln" -> inLn = false
-                        "solidFill" -> inSolidFill = false
-                        "gradFill" -> inGradFill = false
-                        "bodyPr" -> inBodyPr = false
-                        "lstStyle" -> inLstStyle = false
-                        "txBody" -> inTxBody = false
+                    val tag = localName(parser.name)
+                    when {
+                        tag == "spPr" -> { inSpPr = false; inLn = false; inSolidFill = false; inGradFill = false }
+                        tag == "style" -> { inStyle = false; inStyleLnRef = false; inStyleFillRef = false; inStyleFontRef = false }
+                        tag == "lnRef" -> inStyleLnRef = false
+                        tag == "fillRef" -> inStyleFillRef = false
+                        tag == "fontRef" -> inStyleFontRef = false
+                        tag == "ln" -> inLn = false
+                        tag == "solidFill" -> {
+                            inSolidFill = false
+                            inLstSolidFill = false
+                        }
+                        tag == "gradFill" -> inGradFill = false
+                        tag == "bodyPr" -> inBodyPr = false
+                        inTxBody && inLstStyle && currentLstLevel >= 0 && tag.matches(Regex("lvl[1-9]pPr")) -> {
+                            shapeLevelStyles[currentLstLevel] = TextLevelStyle(
+                                fontSizePt = lstSizePt,
+                                colorArgb = lstColorArgb,
+                                align = lstAlign,
+                                isRtl = lstRtl
+                            )
+                            currentLstLevel = -1
+                        }
+                        tag == "lstStyle" -> { inLstStyle = false; inLstSolidFill = false }
+                        tag == "txBody" -> inTxBody = false
                     }
                 }
             }
             event = parser.next()
         }
 
-        val xf = xfrm ?: return null
-        if (xf.w <= 0f && xf.h <= 0f) return null
-        if (shapeKind != PptxShapeKind.LINE && (xf.w <= 0f || xf.h <= 0f)) return null
-        val finalFill = if (noFill) null else (fillColor ?: gradFirstColor)
-        val finalGradEnd = if (noFill || fillColor != null) null else gradEndColor
-        val finalStroke = if (noLine) null else strokeColor
-        if (finalFill == null && finalStroke == null && paragraphs.isEmpty()) return null
+        val inheritedPh = if (hasPlaceholder) {
+            resolvePlaceholderTemplate(placeholderType, placeholderIdx, layoutData, masterData)
+        } else null
+        val masterPhFallback = if (hasPlaceholder) {
+            resolvePlaceholderTemplate(placeholderType, placeholderIdx, null, masterData)
+        } else null
 
-        return PptxSlideElement.Shape(
-            bounds = mapRect(xf.x, xf.y, xf.w.coerceAtLeast(1f), xf.h.coerceAtLeast(1f)),
+        val effectiveXfrm = xfrm ?: inheritedPh?.xfrm ?: masterPhFallback?.xfrm
+        val finalVerticalAlign = verticalAlign ?: inheritedPh?.verticalAlign ?: masterPhFallback?.verticalAlign ?: "t"
+        val finalFill = if (noFill) null else (fillColor ?: gradFirstColor ?: styleFillColor ?: inheritedPh?.fillColor)
+        val finalGradEnd = if (noFill || fillColor != null) null else gradEndColor
+        val finalStroke = if (noLine) null else (strokeColor ?: styleStrokeColor ?: inheritedPh?.strokeColor)
+        val finalStrokeWidth = when {
+            finalStroke == null -> 0f
+            strokeColor != null -> strokeWidthPt.coerceAtLeast(0.75f)
+            styleStrokeColor != null -> 1f
+            else -> inheritedPh?.strokeWidthPt ?: 0.75f
+        }
+
+        val template = if (hasPlaceholder) {
+            PlaceholderTemplate(
+                type = placeholderType,
+                idx = placeholderIdx,
+                xfrm = xfrm,
+                kind = shapeKind,
+                fillColor = finalFill,
+                strokeColor = finalStroke,
+                strokeWidthPt = finalStrokeWidth,
+                verticalAlign = verticalAlign,
+                levelStyles = shapeLevelStyles
+            )
+        } else null
+
+        val xf = effectiveXfrm ?: return ShapeParseOutcome(null, template)
+        if (xf.w <= 0f && xf.h <= 0f) return ShapeParseOutcome(null, template)
+
+        val safeW = if (shapeKind == PptxShapeKind.LINE && xf.w <= 0f) maxOf(finalStrokeWidth * 12_700f, 38_100f) else xf.w
+        val safeH = if (shapeKind == PptxShapeKind.LINE && xf.h <= 0f) maxOf(finalStrokeWidth * 12_700f, 38_100f) else xf.h
+        if (safeW <= 0f || safeH <= 0f) return ShapeParseOutcome(null, template)
+        if (finalFill == null && finalStroke == null && paragraphs.isEmpty()) return ShapeParseOutcome(null, template)
+
+        val combinedRotDeg = xf.rotDeg + groupRotDeg
+        val shape = PptxSlideElement.Shape(
+            bounds = mapRect(xf.x, xf.y, safeW, safeH),
             kind = shapeKind,
             fillColorArgb = finalFill,
             gradientEndColorArgb = finalGradEnd,
             strokeColorArgb = finalStroke,
-            strokeWidthPt = if (finalStroke != null) strokeWidthPt.coerceAtLeast(0.75f) else 0f,
+            strokeWidthPt = finalStrokeWidth,
             paragraphs = paragraphs,
-            verticalCenter = verticalCenter,
-            verticalAlign = verticalAlign,
+            verticalCenter = verticalCenter || finalVerticalAlign == "ctr",
+            verticalAlign = finalVerticalAlign,
             insetLeftPt = insetLeftPt,
             insetTopPt = insetTopPt,
             insetRightPt = insetRightPt,
@@ -677,13 +1145,14 @@ object PptxVisualParser {
             fontScale = fontScale,
             lineSpacingReduction = lineSpacingReduction,
             wrapText = wrapText,
-            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f,
+            rotationDeg = if (abs(combinedRotDeg) > 0.5f) combinedRotDeg else 0f,
             hasHeadArrow = hasHeadArrow,
             hasTailArrow = hasTailArrow,
             cornerRadiusRatio = cornerRadiusRatio,
             flipH = xf.flipH,
             flipV = xf.flipV
         )
+        return ShapeParseOutcome(shape, template)
     }
 
     private fun parseImageElement(
@@ -691,7 +1160,9 @@ object PptxVisualParser {
         rels: Map<String, String>,
         zip: ZipFile,
         bitmapCache: MutableMap<String, Bitmap>,
-        mapRect: (Float, Float, Float, Float) -> PptxRectNorm
+        mapRect: (Float, Float, Float, Float) -> PptxRectNorm,
+        groupRotDeg: Float = 0f,
+        baseDir: String = "ppt/slides"
     ): PptxSlideElement.Image? {
         val startDepth = parser.depth
         var xfrm: XfrmData? = null
@@ -721,7 +1192,7 @@ object PptxVisualParser {
         val xf = xfrm ?: return null
         if (xf.w <= 0f || xf.h <= 0f) return null
         val target = embedId?.let { rels[it] } ?: return null
-        val decoded = decodeZipBitmap(zip, normalizeZipPath("ppt/slides", target), bitmapCache) ?: return null
+        val decoded = decodeZipBitmap(zip, normalizeZipPath(baseDir, target), bitmapCache) ?: return null
         val finalBitmap = if (cropL + cropR > 0.01f || cropT + cropB > 0.01f) {
             val cw = decoded.width
             val ch = decoded.height
@@ -733,10 +1204,11 @@ object PptxVisualParser {
         } else {
             decoded
         }
+        val combinedRot = xf.rotDeg + groupRotDeg
         return PptxSlideElement.Image(
             bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
             bitmap = finalBitmap,
-            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f,
+            rotationDeg = if (abs(combinedRot) > 0.5f) combinedRot else 0f,
             cropLeft = cropL,
             cropTop = cropT,
             cropRight = cropR,
@@ -759,6 +1231,8 @@ object PptxVisualParser {
         val rows = mutableListOf<List<PptxTableCell>>()
         var currentRow: MutableList<PptxTableCell>? = null
         var chartRelId: String? = null
+        var firstRowHeader = false
+        var bandedRows = false
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -766,6 +1240,12 @@ object PptxVisualParser {
                 XmlPullParser.START_TAG -> {
                     when (localName(parser.name)) {
                         "xfrm" -> if (xfrm == null) xfrm = parseXfrm(parser)
+                        "tblPr" -> {
+                            firstRowHeader = parser.getAttributeValue(null, "firstRow") == "1" ||
+                                parser.getAttributeValue(null, "firstRow").equals("true", ignoreCase = true)
+                            bandedRows = parser.getAttributeValue(null, "bandRow") == "1" ||
+                                parser.getAttributeValue(null, "bandRow").equals("true", ignoreCase = true)
+                        }
                         "gridCol" -> {
                             colWidths.add(parser.getAttributeValue(null, "w")?.toFloatOrNull()?.coerceAtLeast(1f) ?: 1f)
                         }
@@ -798,7 +1278,9 @@ object PptxVisualParser {
             return PptxSlideElement.Table(
                 bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
                 rows = rows,
-                columnWeights = weights
+                columnWeights = weights,
+                firstRowHeader = firstRowHeader,
+                bandedRows = bandedRows
             )
         }
         if (!chartRelId.isNullOrBlank()) {
@@ -944,7 +1426,8 @@ object PptxVisualParser {
         parser = parser,
         theme = theme,
         defaultFontPt = defaultFontPt,
-        levelFontSizes = emptyMap(),
+        levelStyles = emptyMap(),
+        fallbackFontColor = null,
         autoNumIndex = 1,
         previousAutoNumType = null
     ).paragraph
@@ -960,14 +1443,15 @@ object PptxVisualParser {
         parser: XmlPullParser,
         theme: PptxThemePalette,
         defaultFontPt: Float,
-        levelFontSizes: Map<Int, Float>,
+        levelStyles: Map<Int, TextLevelStyle>,
+        fallbackFontColor: Int?,
         autoNumIndex: Int,
         previousAutoNumType: String?
     ): ParsedParagraphResult {
         val startDepth = parser.depth
         val runs = mutableListOf<PptxTextRun>()
-        var align = OfficeTextAlign.START
-        var isRtl = false
+        var explicitAlign: OfficeTextAlign? = null
+        var explicitRtl: Boolean? = null
         var bullet: String? = null
         var autoNumType: String? = null
         var indentLevel = 0
@@ -987,6 +1471,8 @@ object PptxVisualParser {
         var inText = false
         var runText = StringBuilder()
         var pDefSizePt: Float? = null
+        var pDefColor: Int? = null
+        var inPDefRPr = false
         var runBold = false
         var runItalic = false
         var runUnderline = false
@@ -1003,14 +1489,14 @@ object PptxVisualParser {
                     when {
                         tag == "pPr" -> {
                             inPPr = true
-                            align = when (parser.getAttributeValue(null, "algn")) {
+                            explicitAlign = when (parser.getAttributeValue(null, "algn")) {
                                 "ctr" -> OfficeTextAlign.CENTER
                                 "r" -> OfficeTextAlign.END
+                                "l" -> OfficeTextAlign.START
                                 "just" -> OfficeTextAlign.JUSTIFY
-                                else -> OfficeTextAlign.START
+                                else -> null
                             }
-                            isRtl = parser.getAttributeValue(null, "rtl") == "1" ||
-                                parser.getAttributeValue(null, "rtl") == "true"
+                            explicitRtl = parser.getAttributeValue(null, "rtl")?.let { it == "1" || it == "true" }
                             indentLevel = parser.getAttributeValue(null, "lvl")?.toIntOrNull()?.coerceIn(0, 5) ?: 0
                             parser.getAttributeValue(null, "marL")?.toFloatOrNull()?.let {
                                 marginLeftPt = (it / 12_700f).coerceIn(0f, 96f)
@@ -1028,7 +1514,7 @@ object PptxVisualParser {
                                 inSpcBef -> spaceBeforePt = pts.coerceIn(0f, 48f)
                                 inSpcAft -> spaceAfterPt = pts.coerceIn(0f, 48f)
                                 inLnSpc && pts > 0f -> {
-                                    val basePt = (pDefSizePt ?: levelFontSizes[indentLevel] ?: defaultFontPt).coerceAtLeast(8f)
+                                    val basePt = (pDefSizePt ?: levelStyles[indentLevel]?.fontSizePt ?: defaultFontPt).coerceAtLeast(8f)
                                     lineSpacingMultiplier = (pts / basePt).coerceIn(0.85f, 2.2f)
                                 }
                             }
@@ -1038,9 +1524,14 @@ object PptxVisualParser {
                             if (inLnSpc) lineSpacingMultiplier = pct.coerceIn(0.85f, 2.2f)
                         }
                         inPPr && tag == "defRPr" -> {
+                            inPDefRPr = true
                             parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
                                 pDefSizePt = (it / 100f).coerceIn(7f, 72f)
                             }
+                        }
+                        inPDefRPr && tag == "solidFill" -> inSolidFill = true
+                        inPDefRPr && inSolidFill && (tag == "srgbClr" || tag == "schemeClr") -> {
+                            resolveColorFromTag(parser, theme)?.let { pDefColor = it }
                         }
                         tag == "buChar" -> {
                             bullet = parser.getAttributeValue(null, "char") ?: "•"
@@ -1058,6 +1549,7 @@ object PptxVisualParser {
                             autoNumType = null
                         }
                         tag == "r" || tag == "fld" -> {
+                            val lvlStyle = levelStyles[indentLevel]
                             inRun = true
                             runText = StringBuilder()
                             runBold = false
@@ -1065,8 +1557,12 @@ object PptxVisualParser {
                             runUnderline = false
                             runStrike = false
                             runFontFamily = null
-                            runSizePt = pDefSizePt ?: levelFontSizes[indentLevel] ?: defaultFontPt
-                            runColor = theme.resolve("tx1") ?: AndroidColor.parseColor("#111827")
+                            runSizePt = pDefSizePt ?: lvlStyle?.fontSizePt ?: defaultFontPt
+                            runColor = pDefColor
+                                ?: lvlStyle?.colorArgb
+                                ?: fallbackFontColor
+                                ?: theme.resolve("tx1")
+                                ?: AndroidColor.parseColor("#111827")
                         }
                         tag == "rPr" && inRun -> {
                             inRPr = true
@@ -1103,6 +1599,7 @@ object PptxVisualParser {
                     when (localName(parser.name)) {
                         "t" -> inText = false
                         "solidFill" -> inSolidFill = false
+                        "defRPr" -> { inPDefRPr = false; inSolidFill = false }
                         "rPr" -> { inRPr = false; inSolidFill = false }
                         "spcBef" -> inSpcBef = false
                         "spcAft" -> inSpcAft = false
@@ -1111,8 +1608,9 @@ object PptxVisualParser {
                         "r", "fld" -> {
                             if (runText.isNotEmpty()) {
                                 val str = runText.toString()
-                                if (!isRtl && str.any { it in '\u0600'..'\u06FF' }) {
-                                    isRtl = true
+                                val hasArabic = str.any { it in '\u0600'..'\u06FF' }
+                                if (explicitRtl == null && hasArabic) {
+                                    explicitRtl = true
                                 }
                                 runs.add(
                                     PptxTextRun(
@@ -1136,11 +1634,14 @@ object PptxVisualParser {
         }
 
         if (runs.isEmpty()) return ParsedParagraphResult(null, null)
+        val lvlStyle = levelStyles[indentLevel]
+        val finalAlign = explicitAlign ?: lvlStyle?.align ?: OfficeTextAlign.START
+        val finalRtl = explicitRtl ?: lvlStyle?.isRtl ?: false
         return ParsedParagraphResult(
             paragraph = PptxParagraph(
                 runs = runs,
-                align = align,
-                isRtl = isRtl,
+                align = finalAlign,
+                isRtl = finalRtl,
                 bullet = bullet,
                 indentLevel = indentLevel,
                 spaceBeforePt = spaceBeforePt,

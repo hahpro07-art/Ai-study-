@@ -412,13 +412,15 @@ fun SettingsAppearanceAndLanguageCard(
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "لغة التطبيق (الواجهة)" else "App UI Language",
-                subtitle = if (isAr) "العربية" else "English",
+                title = if (isAr) "اللغات" else "Languages",
+                subtitle = if (isAr) {
+                    "الواجهة (${if (isAr) "العربية" else "English"}) • الشرح • الأسئلة • التفسير"
+                } else {
+                    "App UI • Learning • Exams • Explanations"
+                },
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )
-            ScholarHairlineDivider()
-            AcademicLanguagesPreferenceSection(isUiAr = isAr)
             ScholarHairlineDivider()
             Row(
                 modifier = Modifier

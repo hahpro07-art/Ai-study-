@@ -23,13 +23,12 @@ object KnowraDomainCoordinators {
         targetSubjectId: String?,
         standaloneFileId: String? = null
     ): List<PdfFileEntity> {
-        val validIds = subjects.mapTo(HashSet(subjects.size)) { it.id }
         return when {
             targetSubjectId == UNFILED_SUBJECT_ID && !standaloneFileId.isNullOrBlank() ->
                 allActiveFiles.filter { it.id == standaloneFileId }
             targetSubjectId == UNFILED_SUBJECT_ID ->
                 allActiveFiles.filter {
-                    it.subjectId == UNFILED_SUBJECT_ID || it.subjectId.isBlank() || it.subjectId !in validIds
+                    it.subjectId == UNFILED_SUBJECT_ID || it.subjectId.isBlank()
                 }
             targetSubjectId != null ->
                 allActiveFiles.filter { it.subjectId == targetSubjectId }

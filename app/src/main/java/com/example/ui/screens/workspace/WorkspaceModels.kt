@@ -177,7 +177,9 @@ data class WorkspaceDataBundle(
     val pdfUndoRedoFloatingCorner: PdfFloatingCorner = PdfFloatingCorner.BOTTOM_LEFT,
     val initialSplitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
     val initialSplitRatio: Float = 0.56f,
-    val backgroundTasks: List<BackgroundTaskEntity> = emptyList()
+    val backgroundTasks: List<BackgroundTaskEntity> = emptyList(),
+    val kbPositionsByScope: Map<String, com.example.data.local.KnowledgeBasePositionEntity> = emptyMap(),
+    val topicPositionsByKey: Map<String, com.example.data.local.TopicReadingPositionEntity> = emptyMap()
 )
 
 @Immutable
@@ -313,7 +315,33 @@ data class WorkspaceKnowledgeActions(
     val onToggleExternalKnowledge: (Boolean) -> Unit = {},
     val onSelectExplanationVersion: (Int?) -> Unit = {},
     val onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null,
-    val deepTeachingReaderActions: DeepTeachingReaderActions = DeepTeachingReaderActions()
+    val deepTeachingReaderActions: DeepTeachingReaderActions = DeepTeachingReaderActions(),
+    val onKnowledgeBasePositionChanged: (
+        subjectId: String,
+        documentId: String?,
+        subTabKey: String,
+        listPageNumber: Int,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        lastOpenedTopicId: String,
+        lastOpenedExplanationId: String,
+        zoomScale: Float,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    val onTopicReadingPositionChanged: (
+        subjectId: String,
+        documentId: String,
+        topicId: String,
+        explanationId: String,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        scrollProgressFraction: Float,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        zoomScale: Float,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> }
 )
 
 @Immutable

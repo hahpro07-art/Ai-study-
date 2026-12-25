@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import java.util.UUID
 
 /**
@@ -123,6 +124,7 @@ class HybridStudyRepository(
                         }
                     }
                 }
+                .onStart { emit(emptyList()) }
                 .catch { _ ->
                     // Never block or hide the student's local subjects if Firestore fails
                     // (e.g., offline, project switch token refresh, or temporary rule propagation).
@@ -163,6 +165,49 @@ class HybridStudyRepository(
         } else {
             localFlow
         }
+    }
+
+    suspend fun getLocalSubjectsSnapshot(): List<StudySubject> =
+        localWorkspaceDao.getAllSubjectsSnapshot()
+            .filter { it.id !in deletedSubjectIds && !isVirtualUnfiledSubject(it.id) }
+            .map { it.toDomain() }
+
+    /**
+     * Guarantees every active file bound to a non-unfiled [subjectId] has a corresponding
+     * persisted subject row in Room so files never fall into "Unfiled" during startup or offline loads.
+     */
+    suspend fun ensureSubjectAnchorExistsIfMissing(
+        subjectId: String,
+        filesForSubject: List<com.example.data.local.PdfFileEntity>
+    ): Boolean {
+        val cleanSid = subjectId.trim()
+        if (isVirtualUnfiledSubject(cleanSid) || cleanSid in deletedSubjectIds) return false
+        if (localWorkspaceDao.getSubjectById(cleanSid) != null) return false
+        val now = System.currentTimeMillis()
+        val anchorTitle = filesForSubject.firstOrNull()?.displayName
+            ?.substringBeforeLast('.')
+            ?.trim()
+            ?.take(80)
+            ?.ifBlank { "Restored Subject" }
+            ?: "Restored Subject"
+        localWorkspaceDao.upsertSubject(
+            LocalSubjectEntity(
+                id = cleanSid,
+                title = anchorTitle,
+                description = "",
+                colorIndex = kotlin.math.abs(cleanSid.hashCode()) % 8,
+                iconKey = "science",
+                fileCount = filesForSubject.size,
+                totalPages = filesForSubject.sumOf { it.pageCount.coerceAtLeast(1) },
+                progressPercent = 0,
+                lastFileName = filesForSubject.firstOrNull()?.displayName.orEmpty(),
+                lastPageRead = filesForSubject.firstOrNull()?.lastReadPage ?: 0,
+                knowledgeSummary = "",
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        )
+        return true
     }
 
     suspend fun createSubject(

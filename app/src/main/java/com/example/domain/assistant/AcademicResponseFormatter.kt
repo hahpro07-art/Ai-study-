@@ -4,10 +4,11 @@ package com.example.domain.assistant
  * Pure-Kotlin academic response sanitizer and structured block parser for Smart Teacher output.
  *
  * Responsibilities:
- * - Removes leaked AI/system artifacts, internal tags, chunk/document IDs, and malformed refs.
+ * - Removes leaked AI/system artifacts, internal tags (closed or unclosed), chunk/document IDs, and malformed refs.
+ * - Protects inline code and LaTeX equations from citation stripping or punctuation normalization.
  * - Extracts inline bracket page citations cleanly out of prose into a separate reference list.
  * - Converts Markdown-like lecture output into structured [AcademicBlock] elements
- *   (headings, paragraphs, bullet/numbered lists, standalone equations, tables, and callouts).
+ *   (headings, paragraphs, nested bullet/numbered lists, standalone equations, normalized tables, and callouts).
  */
 data class ExtractedCitationRef(
     val rawLabel: String,
@@ -18,7 +19,11 @@ data class ExtractedCitationRef(
 sealed interface AcademicBlock {
     data class Heading(val level: Int, val text: String) : AcademicBlock
     data class Paragraph(val text: String) : AcademicBlock
-    data class BulletItem(val text: String, val number: Int? = null) : AcademicBlock
+    data class BulletItem(
+        val text: String,
+        val number: Int? = null,
+        val indentLevel: Int = 0
+    ) : AcademicBlock
     data class Equation(val expression: String) : AcademicBlock
     data class Callout(val kind: CalloutKind, val title: String, val body: String) : AcademicBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : AcademicBlock
@@ -28,6 +33,7 @@ sealed interface AcademicBlock {
 enum class CalloutKind {
     DEFINITION,
     EXAM_TIP,
+    EXAMPLE,
     EXTERNAL_CONTEXT,
     KEY_TAKEAWAY
 }
@@ -40,9 +46,14 @@ data class FormattedAcademicResponse(
 
 object AcademicResponseFormatter {
 
-    private val thinkBlockRegex = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
+    private val thinkBlockRegex = Regex("""<think\b[^>]*>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
     private val internalBlockRegex = Regex(
         """<\s*(system|prompt|instruction|internal|tool_call|analysis|meta)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val unclosedThinkRegex = Regex("""<think\b[^>]*>[\s\S]*$""", RegexOption.IGNORE_CASE)
+    private val unclosedInternalBlockRegex = Regex(
+        """<\s*(?:system|prompt|instruction|internal|tool_call|analysis|meta)\b[^>]*>[\s\S]*$""",
         RegexOption.IGNORE_CASE
     )
     private val systemTagRegex = Regex(
@@ -58,6 +69,10 @@ object AcademicResponseFormatter {
         RegexOption.IGNORE_CASE
     )
     private val outerFenceRegex = Regex("""^```(?:markdown|md|text)?\s*\n([\s\S]*?)\n```\s*$""", RegexOption.IGNORE_CASE)
+    private val protectedFencedCodeRegex = Regex("""```[\s\S]*?```""")
+    private val protectedBlockMathRegex = Regex("""\$\$[\s\S]*?\$\$""")
+    private val protectedInlineCodeRegex = Regex("""`[^`\n]+`""")
+    private val protectedInlineMathRegex = Regex("""\$(?!\s)([^$\n]*\S)\$""")
     private val inlineCitationRegex = Regex(
         """\[\s*([^\[\]\n]{2,120}?)\s*(?:[-–—,|•]\s*(?:ص\.?|صفحة|p\.?|pp\.?|page|slide|شريحة)\s*(\d+)(?:\s*[-–]\s*\d+)?)\s*]""",
         RegexOption.IGNORE_CASE
@@ -68,11 +83,18 @@ object AcademicResponseFormatter {
     )
     private val orphanEmptyParensRegex = Regex("""\(\s*\)""")
     private val multiSpaceRegex = Regex("""[ \t]{2,}""")
+    private val straySpaceBeforePunctRegex = Regex("""\s+([.,;:،؛؟!])""")
+    private val commaBeforeTerminalPunctRegex = Regex("""[،,]\s*([.؟!؛:])""")
     private val headingLineRegex = Regex("""^(#{1,4})\s+(.+)$""")
     private val bulletLineRegex = Regex("""^(?:[-*•●▪])\s+(.+)$""")
     private val numberedLineRegex = Regex("""^(\d{1,3})[.)]\s+(.+)$""")
     private val dividerLineRegex = Regex("""^(?:---+|\*\*\*+|___+)$""")
     private val tableSepRegex = Regex("""^\|?[\s:\-|]+\|?$""")
+
+    private val mcqQuestionRegex = Regex("""^(?:س\d*|سؤال\s*\d*|Q\d*|Question\s*\d*)[:.)\-]\s*(.+)$""", RegexOption.IGNORE_CASE)
+    private val mcqOptionRegex = Regex("""^([A-Da-dأبجدهـ])[\).:\-]\s*(.+)$""")
+    private val mcqAnswerRegex = Regex("""^(?:Answer|Correct(?:\s+Answer)?|الإجابة(?:\s+الصحيحة)?|الجواب)[:.\-\s]+([A-Da-dأبجد]).*$""", RegexOption.IGNORE_CASE)
+    private val mcqExplanationRegex = Regex("""^(?:Explanation|Why|Reason|التفسير|السبب|الشرح)[:.\-]\s*(.+)$""", RegexOption.IGNORE_CASE)
 
     fun format(rawMarkdown: String, isArabic: Boolean = false): FormattedAcademicResponse {
         if (rawMarkdown.isBlank()) {
@@ -83,18 +105,33 @@ object AcademicResponseFormatter {
             )
         }
 
-        // 1. Strip leaked AI / internal artifacts
+        // 1. Strip leaked AI / internal artifacts (closed and truncated unclosed tags)
         var text = rawMarkdown.replace("\r\n", "\n").replace("\r", "\n").trim()
         outerFenceRegex.matchEntire(text)?.let { m ->
             text = m.groupValues[1].trim()
         }
         text = text.replace(thinkBlockRegex, "")
             .replace(internalBlockRegex, "")
+            .replace(unclosedThinkRegex, "")
+            .replace(unclosedInternalBlockRegex, "")
             .replace(systemTagRegex, "")
             .replace(internalBracketArtifactRegex, "")
             .replace(technicalIdInlineRegex, "")
 
-        // 2. Extract inline citations cleanly so body prose reads like a university lecture
+        // 2. Protect code and equation spans so brackets/punctuation inside them are never altered
+        val protectedSpans = mutableListOf<String>()
+        fun protectPattern(input: String, regex: Regex): String =
+            regex.replace(input) { match ->
+                val token = "\uE000PROTECTED_${protectedSpans.size}\uE001"
+                protectedSpans.add(match.value)
+                token
+            }
+        text = protectPattern(text, protectedFencedCodeRegex)
+        text = protectPattern(text, protectedBlockMathRegex)
+        text = protectPattern(text, protectedInlineCodeRegex)
+        text = protectPattern(text, protectedInlineMathRegex)
+
+        // 3. Extract inline citations cleanly so body prose reads like a university lecture
         val refs = LinkedHashMap<String, ExtractedCitationRef>()
         text = inlineCitationRegex.replace(text) { m ->
             val file = m.groupValues[1].trim().trim('"', '\'', '`')
@@ -126,15 +163,29 @@ object AcademicResponseFormatter {
             ""
         }
 
-        // Clean stray spaces/empty brackets left by stripped tags
+        // Clean stray spaces/empty brackets/orphan punctuation left by stripped citations or tags
+        // while preserving leading list indentation on each line.
         text = text.lines().joinToString("\n") { line ->
-            line.replace(orphanEmptyParensRegex, "")
-                .replace(multiSpaceRegex, " ")
-                .replace(Regex("""\s+([.,;:،؛؟!])"""), "$1")
-                .trimEnd()
-        }.trim()
+            val leadingIndent = line.takeWhile { it == ' ' || it == '\t' }
+            val body = line.drop(leadingIndent.length)
+            if (body.isEmpty()) {
+                ""
+            } else {
+                leadingIndent + body.replace(orphanEmptyParensRegex, "")
+                    .replace(multiSpaceRegex, " ")
+                    .replace(straySpaceBeforePunctRegex, "$1")
+                    .replace(commaBeforeTerminalPunctRegex, "$1")
+                    .replace(straySpaceBeforePunctRegex, "$1")
+                    .trimEnd()
+            }
+        }.lines().dropWhile { it.isBlank() }.dropLastWhile { it.isBlank() }.joinToString("\n")
 
-        // 3. Parse structured lecture blocks
+        // Restore protected code & equation spans
+        for (idx in protectedSpans.indices.reversed()) {
+            text = text.replace("\uE000PROTECTED_${idx}\uE001", protectedSpans[idx])
+        }
+
+        // 4. Parse structured lecture blocks
         val lines = text.lines()
         val blocks = mutableListOf<AcademicBlock>()
         val paraBuffer = mutableListOf<String>()
@@ -155,6 +206,7 @@ object AcademicResponseFormatter {
 
         while (i < lines.size) {
             val rawLine = lines[i]
+            val indentLevel = countIndentLevel(rawLine)
             val trimmed = rawLine.trim()
 
             if (trimmed.isEmpty()) {
@@ -221,7 +273,7 @@ object AcademicResponseFormatter {
                 continue
             }
 
-            // Markdown table
+            // Markdown table (normalize every row to headers.size)
             if (trimmed.contains('|') && i + 1 < lines.size && isTableSeparatorRow(lines[i + 1].trim())) {
                 flushParagraph()
                 val headers = splitTableCells(trimmed)
@@ -229,7 +281,14 @@ object AcademicResponseFormatter {
                 i += 2
                 while (i < lines.size && lines[i].trim().contains('|')) {
                     val rowCells = splitTableCells(lines[i].trim())
-                    if (rowCells.isNotEmpty()) rows.add(rowCells)
+                    if (rowCells.isNotEmpty()) {
+                        val normalized = when {
+                            rowCells.size == headers.size -> rowCells
+                            rowCells.size < headers.size -> rowCells + List(headers.size - rowCells.size) { "" }
+                            else -> rowCells.take(headers.size)
+                        }
+                        rows.add(normalized)
+                    }
                     i++
                 }
                 if (headers.isNotEmpty()) {
@@ -275,7 +334,13 @@ object AcademicResponseFormatter {
             // Bullet list item
             bulletLineRegex.matchEntire(trimmed)?.let { m ->
                 flushParagraph()
-                blocks.add(AcademicBlock.BulletItem(text = m.groupValues[1].trim(), number = null))
+                blocks.add(
+                    AcademicBlock.BulletItem(
+                        text = m.groupValues[1].trim(),
+                        number = null,
+                        indentLevel = indentLevel
+                    )
+                )
                 i++
                 continue
             }
@@ -286,7 +351,8 @@ object AcademicResponseFormatter {
                 blocks.add(
                     AcademicBlock.BulletItem(
                         text = m.groupValues[2].trim(),
-                        number = m.groupValues[1].toIntOrNull()
+                        number = m.groupValues[1].toIntOrNull(),
+                        indentLevel = indentLevel
                     )
                 )
                 i++
@@ -312,6 +378,120 @@ object AcademicResponseFormatter {
         )
     }
 
+    /**
+     * Removes only interactive MCQ blocks (`Q1:` / `س1:` + options + `Answer:` + `Explanation:`)
+     * while preserving headings, introductory prose, and trailing summaries.
+     */
+    fun stripInteractiveMcqBlocks(rawMarkdown: String): String {
+        if (rawMarkdown.isBlank()) return ""
+        val lines = rawMarkdown.replace("\r\n", "\n").replace("\r", "\n").lines()
+        val output = mutableListOf<String>()
+        val mcqBuffer = mutableListOf<String>()
+        var inMcq = false
+        var optCount = 0
+        var hasAnswer = false
+        var inExplanation = false
+        var sawBlankAfterMcqBody = false
+
+        fun flushMcqBuffer() {
+            if (mcqBuffer.isEmpty()) return
+            val isCompleteMcq = optCount >= 2 && hasAnswer
+            if (!isCompleteMcq) {
+                output.addAll(mcqBuffer)
+            }
+            mcqBuffer.clear()
+            inMcq = false
+            optCount = 0
+            hasAnswer = false
+            inExplanation = false
+            sawBlankAfterMcqBody = false
+        }
+
+        for (raw in lines) {
+            val normalized = raw.trim().replace("**", "")
+            val isQuestion = mcqQuestionRegex.matches(normalized)
+            val isAnswer = mcqAnswerRegex.matches(normalized)
+            val isExplanation = mcqExplanationRegex.matches(normalized)
+            val isOption = !isQuestion && !isAnswer && !isExplanation && mcqOptionRegex.matches(normalized)
+
+            if (!inMcq) {
+                if (isQuestion) {
+                    inMcq = true
+                    optCount = 0
+                    hasAnswer = false
+                    inExplanation = false
+                    sawBlankAfterMcqBody = false
+                    mcqBuffer.add(raw)
+                } else {
+                    output.add(raw)
+                }
+                continue
+            }
+
+            when {
+                normalized.isBlank() -> {
+                    if (hasAnswer || inExplanation) {
+                        sawBlankAfterMcqBody = true
+                        mcqBuffer.add(raw)
+                    } else {
+                        mcqBuffer.add(raw)
+                    }
+                }
+                isQuestion -> {
+                    flushMcqBuffer()
+                    inMcq = true
+                    mcqBuffer.add(raw)
+                }
+                isOption && !sawBlankAfterMcqBody -> {
+                    optCount++
+                    inExplanation = false
+                    mcqBuffer.add(raw)
+                }
+                isAnswer && optCount >= 1 -> {
+                    hasAnswer = true
+                    inExplanation = false
+                    sawBlankAfterMcqBody = false
+                    mcqBuffer.add(raw)
+                }
+                isExplanation -> {
+                    inExplanation = true
+                    sawBlankAfterMcqBody = false
+                    mcqBuffer.add(raw)
+                }
+                inExplanation && !sawBlankAfterMcqBody -> {
+                    mcqBuffer.add(raw)
+                }
+                else -> {
+                    // Preserve the trailing blank separator if this candidate MCQ is stripped
+                    val hadTrailingBlank = sawBlankAfterMcqBody && mcqBuffer.lastOrNull()?.isBlank() == true
+                    val isCompleteMcq = optCount >= 2 && hasAnswer
+                    flushMcqBuffer()
+                    if (isCompleteMcq && hadTrailingBlank && output.lastOrNull()?.isNotBlank() == true) {
+                        output.add("")
+                    }
+                    output.add(raw)
+                }
+            }
+        }
+        flushMcqBuffer()
+
+        return output.joinToString("\n")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+    }
+
+    private fun countIndentLevel(rawLine: String): Int {
+        var spaces = 0
+        for (ch in rawLine) {
+            when (ch) {
+                ' ' -> spaces++
+                '\t' -> spaces += 2
+                else -> break
+            }
+        }
+        return (spaces / 2).coerceIn(0, 3)
+    }
+
     private fun isTableSeparatorRow(line: String): Boolean {
         if (!line.contains('-')) return false
         return tableSepRegex.matches(line)
@@ -323,36 +503,60 @@ object AcademicResponseFormatter {
             .removeSuffix("|")
             .split('|')
             .map { it.trim() }
-            .filterIndexed { idx, cell -> !(idx == 0 && cell.isEmpty()) }
 
     private fun classifyCallout(text: String, isArabic: Boolean): AcademicBlock.Callout? {
         val clean = text.trim()
+        val colonIdx = clean.indexOf(':')
+        val rawPrefix = if (colonIdx in 1..42) {
+            clean.substring(0, colonIdx).replace("*", "").trim()
+        } else ""
+        val prefixLower = rawPrefix.lowercase()
+
         return when {
-            clean.startsWith("**التعريف") || clean.startsWith("التعريف:") ||
-                clean.startsWith("**Definition", ignoreCase = true) ||
-                clean.startsWith("Definition:", ignoreCase = true) -> {
+            prefixLower in setOf("التعريف", "تعريف", "تعريف أساسي", "definition", "key definition") -> {
                 AcademicBlock.Callout(
                     kind = CalloutKind.DEFINITION,
-                    title = if (isArabic) "تعريف أساسي" else "Definition",
+                    title = rawPrefix.ifBlank { if (isArabic) "تعريف أساسي" else "Definition" },
                     body = stripPrefixLabel(clean)
                 )
             }
-            clean.startsWith("**ملاحظة امتحانية") || clean.startsWith("فخ امتحاني:") ||
-                clean.startsWith("**Exam Tip", ignoreCase = true) ||
-                clean.startsWith("Exam Tip:", ignoreCase = true) ||
-                clean.startsWith("**Common Trap", ignoreCase = true) -> {
+            prefixLower in setOf(
+                "ملاحظة مهمة",
+                "ملاحظة امتحانية",
+                "تنبيه مهمة",
+                "تنبيه مهم",
+                "تنبيه امتحاني",
+                "فخ امتحاني",
+                "exam tip",
+                "important note",
+                "common trap",
+                "warning"
+            ) -> {
                 AcademicBlock.Callout(
                     kind = CalloutKind.EXAM_TIP,
-                    title = if (isArabic) "تنبيه امتحاني" else "Exam Tip",
+                    title = rawPrefix.ifBlank { if (isArabic) "تنبيه امتحاني" else "Exam Tip" },
                     body = stripPrefixLabel(clean)
                 )
             }
-            clean.startsWith("**الخلاصة") || clean.startsWith("الخلاصة:") ||
-                clean.startsWith("**Key Takeaway", ignoreCase = true) ||
-                clean.startsWith("Key Takeaway:", ignoreCase = true) -> {
+            prefixLower in setOf(
+                "مثال تطبيقي",
+                "مثال عملي",
+                "مثال",
+                "example",
+                "worked example",
+                "practical example",
+                "clinical example"
+            ) -> {
+                AcademicBlock.Callout(
+                    kind = CalloutKind.EXAMPLE,
+                    title = rawPrefix.ifBlank { if (isArabic) "مثال تطبيقي" else "Example" },
+                    body = stripPrefixLabel(clean)
+                )
+            }
+            prefixLower in setOf("الخلاصة", "خلاصة", "ملخص سريع", "key takeaway", "summary") -> {
                 AcademicBlock.Callout(
                     kind = CalloutKind.KEY_TAKEAWAY,
-                    title = if (isArabic) "الخلاصة" else "Key Takeaway",
+                    title = rawPrefix.ifBlank { if (isArabic) "الخلاصة" else "Key Takeaway" },
                     body = stripPrefixLabel(clean)
                 )
             }

@@ -274,6 +274,10 @@ class StudyAppViewModel(
     )
 
     private val _docIntelControl = MutableStateFlow(DocIntelControlState())
+    private val _kbPositionsByScope = MutableStateFlow<Map<String, com.example.data.local.KnowledgeBasePositionEntity>>(emptyMap())
+    val kbPositionsByScope: StateFlow<Map<String, com.example.data.local.KnowledgeBasePositionEntity>> = _kbPositionsByScope.asStateFlow()
+    private val _topicPositionsByKey = MutableStateFlow<Map<String, com.example.data.local.TopicReadingPositionEntity>>(emptyMap())
+    val topicPositionsByKey: StateFlow<Map<String, com.example.data.local.TopicReadingPositionEntity>> = _topicPositionsByKey.asStateFlow()
     private var knowledgeMapIndexingJob: Job? = null
     private var deepTopicTeachingJob: Job? = null
     private var duplicateAnalysisJob: Job? = null
@@ -311,8 +315,49 @@ class StudyAppViewModel(
     private val _workspace = MutableStateFlow(WorkspaceUiState())
     val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
 
+    private val _startupReadiness = MutableStateFlow(StartupReadinessState())
+    val startupReadiness: StateFlow<StartupReadinessState> = _startupReadiness.asStateFlow()
+
     private val _libraryNavigationState = MutableStateFlow(LibraryNavigationState())
     val libraryNavigationState: StateFlow<LibraryNavigationState> = _libraryNavigationState.asStateFlow()
+
+    init {
+        verifyStartupReadiness()
+    }
+
+    fun verifyStartupReadiness() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { prefsRepo.getAcademicLanguageConfigNow() }
+            _startupReadiness.update { it.copy(preferencesReady = true) }
+
+            val activeFiles = runCatching { localDao.getAllActivePdfFilesSnapshot() }.getOrDefault(emptyList())
+            _startupReadiness.update { it.copy(filesReady = true) }
+
+            val localSubjects = runCatching { cloudRepo.getLocalSubjectsSnapshot() }.getOrDefault(emptyList())
+            val knownIds = localSubjects.mapTo(HashSet(localSubjects.size)) { it.id }
+
+            val missingAssignedGroups = activeFiles
+                .filter { f ->
+                    f.subjectId.isNotBlank() &&
+                        f.subjectId != com.example.data.local.UNFILED_SUBJECT_ID &&
+                        f.subjectId !in knownIds
+                }
+                .groupBy { it.subjectId }
+            var restored = 0
+            missingAssignedGroups.forEach { (sid, groupFiles) ->
+                if (runCatching { cloudRepo.ensureSubjectAnchorExistsIfMissing(sid, groupFiles) }.getOrDefault(false)) {
+                    restored++
+                }
+            }
+            _startupReadiness.update {
+                it.copy(
+                    subjectsReady = true,
+                    bindingsVerified = true,
+                    restoredSubjectCount = restored
+                )
+            }
+        }
+    }
 
     fun updateLibraryNavigationState(
         filterModeName: String,
@@ -845,13 +890,10 @@ class StudyAppViewModel(
         readingPositionRepository.flushAllPendingAsync()
 
         val trimmedSid = subjectId.trim()
-        val loadedSubjects = (subjectsState.value as? DataUiState.Success)?.data
-        val resolvedSid = when {
-            trimmedSid.isBlank() || trimmedSid == com.example.data.local.UNFILED_SUBJECT_ID ->
-                com.example.data.local.UNFILED_SUBJECT_ID
-            loadedSubjects != null && loadedSubjects.none { it.id == trimmedSid } ->
-                com.example.data.local.UNFILED_SUBJECT_ID
-            else -> trimmedSid
+        val resolvedSid = if (trimmedSid.isBlank() || trimmedSid == com.example.data.local.UNFILED_SUBJECT_ID) {
+            com.example.data.local.UNFILED_SUBJECT_ID
+        } else {
+            trimmedSid
         }
         val isUnfiled = resolvedSid == com.example.data.local.UNFILED_SUBJECT_ID
 
@@ -3103,6 +3145,73 @@ class StudyAppViewModel(
     fun flushPendingReadingPositions() {
         readingPositionRepository.flushAllPendingAsync()
         refreshEcosystemWidgetsAndShortcuts()
+    }
+
+    fun updateKnowledgeBasePosition(
+        subjectId: String,
+        documentId: String?,
+        subTabKey: String,
+        listPageNumber: Int,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        lastOpenedTopicId: String,
+        lastOpenedExplanationId: String,
+        zoomScale: Float,
+        immediate: Boolean
+    ) {
+        if (subjectId.isBlank()) return
+        val scopeKey = com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, documentId)
+        val entry = com.example.data.local.KnowledgeBasePositionEntity(
+            scopeKey = scopeKey,
+            subjectId = subjectId,
+            documentId = documentId?.trim().orEmpty(),
+            subTabKey = subTabKey,
+            listPageNumber = listPageNumber.coerceAtLeast(1),
+            firstVisibleItemIndex = firstVisibleItemIndex.coerceAtLeast(0),
+            firstVisibleItemScrollOffset = firstVisibleItemScrollOffset.coerceAtLeast(0),
+            lastOpenedTopicId = lastOpenedTopicId,
+            lastOpenedExplanationId = lastOpenedExplanationId,
+            zoomScale = zoomScale.coerceIn(1f, 4f),
+            lastReadAtMillis = System.currentTimeMillis()
+        )
+        _kbPositionsByScope.update { it + (scopeKey to entry) }
+    }
+
+    fun updateTopicReadingPosition(
+        subjectId: String,
+        documentId: String,
+        topicId: String,
+        explanationId: String,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        scrollProgressFraction: Float,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        zoomScale: Float,
+        immediate: Boolean
+    ) {
+        val topicKey = com.example.data.local.TopicReadingPositionEntity.buildTopicKey(
+            documentId = documentId,
+            topicId = topicId,
+            explanationId = explanationId
+        )
+        val entry = com.example.data.local.TopicReadingPositionEntity(
+            topicKey = topicKey,
+            subjectId = subjectId,
+            documentId = documentId,
+            topicId = topicId,
+            explanationId = explanationId,
+            firstVisibleItemIndex = firstVisibleItemIndex.coerceAtLeast(0),
+            firstVisibleItemScrollOffset = firstVisibleItemScrollOffset.coerceAtLeast(0),
+            scrollProgressFraction = scrollProgressFraction.coerceIn(0f, 1f),
+            sectionId = sectionId,
+            sectionTitle = sectionTitle,
+            sectionIndex = sectionIndex.coerceAtLeast(0),
+            zoomScale = zoomScale.coerceIn(1f, 4f),
+            lastReadAtMillis = System.currentTimeMillis()
+        )
+        _topicPositionsByKey.update { it + (topicKey to entry) }
     }
 
     // --- CONTEXTUAL PDF SELECTION AI ACTIONS (IN-PLACE WITHOUT LEAVING READER) ---

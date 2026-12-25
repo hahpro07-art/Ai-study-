@@ -883,11 +883,14 @@ private fun StudyCompanionRoot() {
         value = true
     }
 
+    val sessionKey = currentUser?.uid ?: "local_guest"
+    var isShellFullyReady by remember(sessionKey) { mutableStateOf(false) }
+    val isAllStartupReady = isStartupReady && isShellFullyReady
+
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         StudyCompanionTheme(darkTheme = isDark) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (isStartupReady) {
-                    val sessionKey = currentUser?.uid ?: "local_guest"
                     key(sessionKey) {
                         StudyAppShell(
                             currentUser = currentUser,
@@ -914,14 +917,19 @@ private fun StudyCompanionRoot() {
                                 geminiAccessManager.onUserSignedOut()
                                 currentUser = null
                                 interactiveAuthState = InteractiveAuthUiState()
-                            }
+                            },
+                            onStartupReadinessChanged = { ready -> isShellFullyReady = ready }
                         )
                     }
                 }
                 com.example.ui.components.KnowraSplashOverlay(
-                    visible = !isStartupReady,
+                    visible = !isAllStartupReady,
                     isArabic = prefs.language == AppLanguage.AR,
-                    statusLabel = if (prefs.language == AppLanguage.AR) "جارٍ تهيئة بيئة الدراسة..." else "Preparing your workspace..."
+                    statusLabel = if (!isStartupReady) {
+                        if (prefs.language == AppLanguage.AR) "جارٍ تهيئة بيئة الدراسة..." else "Preparing your workspace..."
+                    } else {
+                        if (prefs.language == AppLanguage.AR) "جارٍ التحقق من ارتباط الملفات بالمواد..." else "Verifying files and subject bindings..."
+                    }
                 )
             }
         }
@@ -938,7 +946,8 @@ private fun StudyAppShell(
     interactiveAuthState: InteractiveAuthUiState,
     onStartGoogleSignIn: () -> Unit,
     onClearAuthError: () -> Unit,
-    onSignedOut: () -> Unit
+    onSignedOut: () -> Unit,
+    onStartupReadinessChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1115,9 +1124,14 @@ private fun StudyAppShell(
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
+    val startupReadiness by viewModel.startupReadiness.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val libraryNavigationState by viewModel.libraryNavigationState.collectAsStateWithLifecycle()
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
+
+    LaunchedEffect(startupReadiness.isFullyReady, subjectsState) {
+        onStartupReadinessChanged(startupReadiness.isFullyReady && subjectsState !is DataUiState.Loading)
+    }
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.LIBRARY) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
@@ -1443,6 +1457,8 @@ private fun StudyAppShell(
         val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
         val hasOlderConversationMessages by viewModel.hasOlderMessagesForActiveConversation.collectAsStateWithLifecycle()
         val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
+        val kbPositionsByScope by viewModel.kbPositionsByScope.collectAsStateWithLifecycle()
+        val topicPositionsByKey by viewModel.topicPositionsByKey.collectAsStateWithLifecycle()
 
         val mergedArtifacts = remember(subjectArtifacts, workspace.localArtifactsCache) {
             if (workspace.localArtifactsCache.isEmpty()) {
@@ -1553,6 +1569,8 @@ private fun StudyAppShell(
             aiUsageStats = aiUsageStats,
             activeDocumentAiMemory = activeDocumentAiMemory,
             backgroundTasks = backgroundTasks,
+            kbPositionsByScope = kbPositionsByScope,
+            topicPositionsByKey = topicPositionsByKey,
             memoizedDeepTeachingReaderActions = memoizedDeepTeachingReaderActions,
             memoizedClassroomActions = memoizedClassroomActions,
             onUploadPdfs = {
@@ -2476,6 +2494,8 @@ private fun ActiveSubjectWorkspaceHost(
     aiUsageStats: com.example.data.ai.AiUsageStats,
     activeDocumentAiMemory: com.example.domain.ai.DocumentAiMemory?,
     backgroundTasks: List<com.example.data.local.BackgroundTaskEntity>,
+    kbPositionsByScope: Map<String, com.example.data.local.KnowledgeBasePositionEntity>,
+    topicPositionsByKey: Map<String, com.example.data.local.TopicReadingPositionEntity>,
     memoizedDeepTeachingReaderActions: com.example.ui.components.DeepTeachingReaderActions,
     memoizedClassroomActions: com.example.ui.components.ClassroomActions,
     onUploadPdfs: () -> Unit,
@@ -2527,7 +2547,9 @@ private fun ActiveSubjectWorkspaceHost(
         pdfUndoRedoFloatingCorner = prefs.pdfUndoRedoFloatingCorner,
         initialSplitDisplayMode = splitMode,
         initialSplitRatio = prefs.workspaceSplitRatio,
-        backgroundTasks = backgroundTasks
+        backgroundTasks = backgroundTasks,
+        kbPositionsByScope = kbPositionsByScope,
+        topicPositionsByKey = topicPositionsByKey
     )
 
     val documentActions = com.example.ui.screens.workspace.WorkspaceDocumentActions(
@@ -2733,7 +2755,37 @@ private fun ActiveSubjectWorkspaceHost(
                 regenerationReason = reason
             )
         },
-        deepTeachingReaderActions = memoizedDeepTeachingReaderActions
+        deepTeachingReaderActions = memoizedDeepTeachingReaderActions,
+        onKnowledgeBasePositionChanged = { sid, docId, tabKey, listPage, firstIdx, firstOff, topicId, expId, zoom, immediate ->
+            viewModel.updateKnowledgeBasePosition(
+                subjectId = sid,
+                documentId = docId,
+                subTabKey = tabKey,
+                listPageNumber = listPage,
+                firstVisibleItemIndex = firstIdx,
+                firstVisibleItemScrollOffset = firstOff,
+                lastOpenedTopicId = topicId,
+                lastOpenedExplanationId = expId,
+                zoomScale = zoom,
+                immediate = immediate
+            )
+        },
+        onTopicReadingPositionChanged = { sid, docId, topicId, expId, firstIdx, firstOff, progress, secId, secTitle, secIdx, zoom, immediate ->
+            viewModel.updateTopicReadingPosition(
+                subjectId = sid,
+                documentId = docId,
+                topicId = topicId,
+                explanationId = expId,
+                firstVisibleItemIndex = firstIdx,
+                firstVisibleItemScrollOffset = firstOff,
+                scrollProgressFraction = progress,
+                sectionId = secId,
+                sectionTitle = secTitle,
+                sectionIndex = secIdx,
+                zoomScale = zoom,
+                immediate = immediate
+            )
+        }
     )
 
     val chromeActions = com.example.ui.screens.workspace.WorkspaceChromeActions(

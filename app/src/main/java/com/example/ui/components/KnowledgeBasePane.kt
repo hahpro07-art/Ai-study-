@@ -340,7 +340,7 @@ fun KnowledgeBasePane(
         if (subjectId.isNotBlank()) {
             onKnowledgeBasePositionChanged(
                 subjectId,
-                selectedPdfFileId,
+                effectiveScopeFileId,
                 nextTab.name,
                 savedKbPosition?.listPageNumber ?: 1,
                 savedKbPosition?.firstVisibleItemIndex ?: 0,
@@ -591,6 +591,15 @@ fun KnowledgeBasePane(
     val subjectScopedFiles = remember(subjectId, pdfFiles) {
         if (subjectId.isBlank()) pdfFiles else pdfFiles.filter { it.subjectId == subjectId }
     }
+    val scopedFiles = remember(subjectId, pdfFiles, effectiveScopeFileId, effectiveIsAllFiles) {
+        KnowledgeBaseViewModels.filterScopedFiles(
+            subjectId = subjectId,
+            pdfFiles = pdfFiles,
+            scopeFileId = effectiveScopeFileId,
+            isExplicitAllFiles = effectiveIsAllFiles
+        )
+    }
+    val scopedFileIds = remember(scopedFiles) { scopedFiles.map { it.id }.toSet() }
     val relationGraph = remember(
         subjectId,
         pdfFiles,
@@ -658,11 +667,12 @@ fun KnowledgeBasePane(
         }
     }
 
-    val totalTopicsCount = remember(summaryConceptTree, documentIntelligenceState.knowledgeTopics, subjectId) {
+    val totalTopicsCount = remember(summaryConceptTree, documentIntelligenceState.knowledgeTopics, subjectId, scopedFileIds) {
         val scopedTopics = documentIntelligenceState.knowledgeTopics.count {
-            subjectId.isBlank() || it.subjectId == subjectId
+            (subjectId.isBlank() || it.subjectId == subjectId) &&
+                (scopedFileIds.isEmpty() || it.documentId in scopedFileIds)
         }
-        if (scopedTopics > 0) scopedTopics else summaryConceptTree.size
+        if (scopedTopics > 0) scopedTopics else summaryConceptTree.sumOf { 1 + it.children.size }
     }
     val completedCoverageCount = remember(coverageSummaries) {
         coverageSummaries.count { it.status == com.example.domain.intelligence.CoverageFileStatus.COMPLETED }
@@ -700,9 +710,9 @@ fun KnowledgeBasePane(
                     )
                     Text(
                         text = if (isAr) {
-                            "${subjectScopedFiles.size} ملف · $totalTopicsCount موضوع · $relatedEdgesCount رابط · تغطية $completedCoverageCount/${coverageSummaries.size}"
+                            "${scopedFiles.size} ملف · $totalTopicsCount موضوع · $relatedEdgesCount رابط · تغطية $completedCoverageCount/${coverageSummaries.size}"
                         } else {
-                            "${subjectScopedFiles.size} files · $totalTopicsCount topics · $relatedEdgesCount links · $completedCoverageCount/${coverageSummaries.size} covered"
+                            "${scopedFiles.size} files · $totalTopicsCount topics · $relatedEdgesCount links · $completedCoverageCount/${coverageSummaries.size} covered"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -817,8 +827,8 @@ fun KnowledgeBasePane(
                 state = documentIntelligenceState,
                 language = language,
                 hasFiles = hasFiles,
-                pdfFiles = pdfFiles,
-                selectedPdfFileId = selectedPdfFileId,
+                pdfFiles = subjectScopedFiles.ifEmpty { pdfFiles },
+                selectedPdfFileId = effectiveScopeFileId ?: selectedPdfFileId,
                 currentPageNumber = currentPageNumber,
                 onBuildOrResumeMap = onBuildOrResumeKnowledgeMap,
                 onCancelIndexing = onCancelKnowledgeMapIndexing,
@@ -836,7 +846,7 @@ fun KnowledgeBasePane(
                     }
                 },
                 onOpenAiEngineClick = onOpenAiEngineClick,
-                onSelectPdfFile = onSelectPdfFile,
+                onSelectPdfFile = { nextId -> handleSelectScopeFile(nextId) },
                 subjectId = subjectId,
                 kbPositionsByScope = kbPositionsByScope,
                 onSaveKbPosition = { docId, listPage, firstIdx, firstOffset, immediate ->
@@ -902,428 +912,5 @@ fun KnowledgeBasePane(
                 modifier = Modifier.weight(1f)
             )
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CrossFileConnectedIdeasSection(
-    language: AppLanguage,
-    pdfFiles: List<PdfFileEntity>,
-    pdfPages: List<PdfPageEntity>,
-    pdfChunks: List<PdfChunkEntity>,
-    aiCrossFileRelations: List<com.example.data.ai.CrossFileRelation>,
-    autoCrossFileLinks: List<AutoCrossFileIdeaLink>,
-    hasExistingKnowledgeBase: Boolean,
-    isBuilding: Boolean,
-    errorMessage: String?,
-    onAnalyzeCrossFileIdeas: () -> Unit,
-    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit,
-    onTeachSharedTopic: (String) -> Unit,
-    onOpenAiEngineClick: (() -> Unit)?,
-    modifier: Modifier = Modifier
-) {
-    val isAr = language == AppLanguage.AR
-    val hasMultipleFiles = pdfFiles.size >= 2
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("connected_ideas_exclusive_section")
-    ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                ),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                Icons.Rounded.Hub,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = if (isAr) "الأفكار المترابطة بين الملفات" else "Interconnected Ideas Across Files",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = if (isAr) "${pdfFiles.size} ملفات" else "${pdfFiles.size} files",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = if (isAr) {
-                            "القسم المخصص والحصري لتجميع المفاهيم والأفكار المشتركة والمترابطة بين ملفات هذه المادة مع الانتقال المباشر لكل ملف وصفحة."
-                        } else {
-                            "The dedicated, exclusive hub collecting shared and interconnected ideas across all files in this subject with 1-tap navigation to every source file."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (hasMultipleFiles) {
-                        Button(
-                            onClick = onAnalyzeCrossFileIdeas,
-                            enabled = !isBuilding,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.testTag("analyze_cross_file_ideas_button")
-                        ) {
-                            if (isBuilding) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) {
-                                    if (hasExistingKnowledgeBase) "تحديث روابط الأفكار بين الملفات" else "تحليل وربط الأفكار بين الملفات"
-                                } else {
-                                    if (hasExistingKnowledgeBase) "Refresh Cross-File Connections" else "Analyze Cross-File Connections"
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!errorMessage.isNullOrBlank()) {
-            item {
-                AiActionableErrorCard(
-                    message = errorMessage,
-                    language = language,
-                    onOpenAiEngineClick = onOpenAiEngineClick,
-                    onRetry = if (hasMultipleFiles && !isBuilding) onAnalyzeCrossFileIdeas else null
-                )
-            }
-        }
-
-        if (!hasMultipleFiles) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = studioHairlineBorder(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Hub,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(38.dp)
-                        )
-                        Text(
-                            text = if (isAr) {
-                                "أضف ملفين أو أكثر داخل هذه المادة ليتم تجميع الأفكار المترابطة بينها هنا."
-                            } else {
-                                "Add two or more files to this subject to collect interconnected ideas across them here."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            return@LazyColumn
-        }
-
-        // 1. AI-Synthesized Cross-File Connections
-        if (aiCrossFileRelations.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = if (isAr) "روابط ذكية مستخرجة بين الملفات (${aiCrossFileRelations.size})"
-                    else "AI-Synthesized Cross-File Connections (${aiCrossFileRelations.size})"
-                )
-            }
-            itemsIndexed(
-                items = aiCrossFileRelations,
-                key = { idx, rel -> "${rel.title}:${rel.sourceFiles.joinToString(",")}:$idx" }
-            ) { _, rel ->
-                val anchors = remember(rel.sourceFiles, pdfFiles) {
-                    rel.sourceFiles.map { sf ->
-                        PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                            anchor = PdfSourceAnchor(
-                                documentName = sf,
-                                pageNumber = 1,
-                                exactQuote = rel.title,
-                                extractedText = rel.explanation
-                            ),
-                            files = pdfFiles,
-                            pages = emptyList(),
-                            chunks = emptyList()
-                        )
-                    }
-                }
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BilingualInlineText(
-                            rawText = rel.title,
-                            language = language,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        BilingualInlineText(
-                            rawText = rel.explanation,
-                            language = language,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        if (anchors.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                anchors.forEach { anchor ->
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onNavigateToSourceAnchor(anchor) }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.PictureAsPdf,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "${anchor.documentName.removeSuffix(".pdf")} • ${if (isAr) "ص ${anchor.pageNumber}" else "p.${anchor.pageNumber}"}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Automatically Detected Shared Topics Across Indexed Files
-        if (autoCrossFileLinks.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    icon = Icons.Rounded.Hub,
-                    title = if (isAr) "مواضيع مشتركة مكتشفة تلقائياً عبر الملفات (${autoCrossFileLinks.size})"
-                    else "Auto-Linked Shared Topics Across Files (${autoCrossFileLinks.size})"
-                )
-            }
-            itemsIndexed(
-                items = autoCrossFileLinks,
-                key = { idx, link -> "kb_crosslink_${idx}_${link.conceptTitle.hashCode()}" }
-            ) { _, link ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            BilingualInlineText(
-                                rawText = link.conceptTitle,
-                                language = language,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = if (isAr) "${link.occurrences.size} ملفات" else "${link.occurrences.size} files",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-
-                        link.occurrences.forEach { occ ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onNavigateToSourceAnchor(
-                                            PdfSourceAnchor(
-                                                documentName = occ.fileName,
-                                                pageNumber = occ.firstPage,
-                                                exactQuote = occ.topicTitle,
-                                                extractedText = occ.summarySnippet
-                                            )
-                                        )
-                                    }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.PictureAsPdf,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = occ.fileName.removeSuffix(".pdf"),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = if (isAr) "ص ${occ.firstPage}" else "p.${occ.firstPage}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (occ.summarySnippet.isNotBlank()) {
-                                        BilingualInlineText(
-                                            rawText = occ.summarySnippet,
-                                            language = language,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = { onTeachSharedTopic(link.conceptTitle) },
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "شرح الفكرة المترابطة بعمق" else "Teach Connected Idea Deeply")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (aiCrossFileRelations.isEmpty() && autoCrossFileLinks.isEmpty() && !isBuilding) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = studioHairlineBorder(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Hub,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Text(
-                            text = if (isAr) {
-                                "لا توجد روابط محللة بين ملفات المادة بعد. اضغط على «تحليل وربط الأفكار بين الملفات» لاكتشاف كل الأفكار المترابطة بين الملفات وربطها بالصفحات."
-                            } else {
-                                "No cross-file connections analyzed yet. Tap «Analyze Cross-File Connections» above to discover and link shared ideas across your subject files."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionHeader(icon: ImageVector, title: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(top = 6.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
     }
 }

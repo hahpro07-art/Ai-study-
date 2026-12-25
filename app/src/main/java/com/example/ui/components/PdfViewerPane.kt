@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -778,6 +779,8 @@ fun PdfViewerPane(
                     onUndoRedoFloatingCornerChanged = onUndoRedoFloatingCornerChanged,
                     onPreviousPage = onPreviousPage,
                     onNextPage = onNextPage,
+                    onBack = onBack,
+                    onExplainThisPage = onExplainThisPage,
                     onToggleFullscreen = onToggleFullscreen,
                     onRunSelectionAiAction = onRunSelectionAiAction,
                     onExplainSelectedSnippet = onExplainSelectedSnippet,
@@ -1941,6 +1944,8 @@ private fun PdfViewerFloatingOverlays(
     onUndoRedoFloatingCornerChanged: (PdfFloatingCorner) -> Unit,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
+    onBack: (() -> Unit)?,
+    onExplainThisPage: () -> Unit,
     onToggleFullscreen: (() -> Unit)?,
     onRunSelectionAiAction: (PdfSelectionAiAction, String, Int, String) -> Unit,
     onExplainSelectedSnippet: (String) -> Unit,
@@ -2306,6 +2311,26 @@ private fun PdfViewerFloatingOverlays(
                     },
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
                     onMinimizeToolbar = { ui.showPenStripExpanded = false },
+                    onToggleMarkupMode = {
+                        ui.showToolSettingsPopover = false
+                        ui.showBeautifyPopover = false
+                        gestureState.interactionMode = if (gestureState.interactionMode == PdfInteractionMode.MARKUP) {
+                            PdfInteractionMode.PEN
+                        } else {
+                            PdfInteractionMode.MARKUP
+                        }
+                    },
+                    onBackClick = onBack,
+                    onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
+                    onToggleTextOverlay = { ui.showTextOverlay = !ui.showTextOverlay },
+                    showTextOverlay = ui.showTextOverlay,
+                    onOpenSearch = {
+                        ui.inDocSearchInitialQuery = ""
+                        ui.showInDocSearchDialog = true
+                    },
+                    onExplainCurrentPage = onExplainThisPage,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
                     dockScale = ui.penDockScale,
                     onCycleDockSize = {
                         ui.penDockScale = when {
@@ -2357,20 +2382,22 @@ private fun PdfViewerFloatingOverlays(
                 Surface(
                     onClick = { ui.showPenStripExpanded = true },
                     shape = RoundedCornerShape(ScholarRadius.pill),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)),
-                    shadowElevation = 3.dp,
-                    modifier = dragMod.testTag("pdf_toolbar_restore_fab")
+                    color = Color(0xFF17191F).copy(alpha = 0.96f),
+                    border = BorderStroke(1.2.dp, Color(0xFF60A5FA).copy(alpha = 0.72f)),
+                    shadowElevation = 10.dp,
+                    modifier = dragMod
+                        .minimumInteractiveComponentSize()
+                        .testTag("pdf_toolbar_restore_fab")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             Icons.Rounded.DragIndicator,
                             contentDescription = if (isAr) "اسحب لنقل شريط القلم" else "Drag pen pill",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            tint = Color.White.copy(alpha = 0.65f),
                             modifier = Modifier.size(14.dp)
                         )
                         Box(
@@ -2382,14 +2409,14 @@ private fun PdfViewerFloatingOverlays(
                         Icon(
                             Icons.Rounded.Draw,
                             contentDescription = if (isAr) "إظهار شريط الكتابة" else "Show writing toolbar",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = Color(0xFF93C5FD),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = if (isAr) ui.activeTool.titleAr else ui.activeTool.titleEn,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = Color.White
                         )
                     }
                 }

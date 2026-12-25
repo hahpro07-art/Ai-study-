@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -63,6 +64,7 @@ fun StationeryPenItem(
 
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .width(slotW)
             .height(slotH)
             .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))

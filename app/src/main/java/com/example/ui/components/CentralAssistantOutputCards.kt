@@ -219,28 +219,49 @@ fun CentralAssistantDynamicOutputCard(
                 )
             }
 
-            val formattedBody = remember(response.bodyMarkdown, isArabic) {
-                AcademicResponseFormatter.format(response.bodyMarkdown, isArabic = isArabic)
+            val proseMarkdown = remember(response.bodyMarkdown, interactiveMcqs.isNotEmpty()) {
+                if (interactiveMcqs.isNotEmpty()) {
+                    AcademicResponseFormatter.stripInteractiveMcqBlocks(response.bodyMarkdown)
+                } else {
+                    response.bodyMarkdown
+                }
             }
-            if (formattedBody.blocks.isNotEmpty() && interactiveMcqs.isEmpty()) {
+            val formattedBody = remember(proseMarkdown, isArabic) {
+                AcademicResponseFormatter.format(proseMarkdown, isArabic = isArabic)
+            }
+            if (formattedBody.blocks.isNotEmpty()) {
                 FormattedAcademicBody(formatted = formattedBody)
             }
 
-            val combinedCitations = remember(response.citations, formattedBody.extractedReferences) {
-                if (response.citations.isNotEmpty()) response.citations
-                else formattedBody.extractedReferences.mapNotNull { ref ->
+            val fullExtractedRefs = remember(response.bodyMarkdown, isArabic) {
+                AcademicResponseFormatter.format(response.bodyMarkdown, isArabic = isArabic).extractedReferences
+            }
+            val combinedCitations = remember(response.citations, fullExtractedRefs, isArabic) {
+                val resolved = response.citations
+                val seen = HashSet<Pair<Int, String>>()
+                resolved.forEach { seen.add(it.pageNumber to it.fileName.lowercase()) }
+                val unresolved = fullExtractedRefs.mapNotNull { ref ->
                     val page = ref.pageNumber ?: return@mapNotNull null
-                    CentralAssistantSourceCitation(
-                        subjectId = "",
-                        subjectTitle = "",
-                        fileId = "",
-                        fileName = ref.fileName.ifBlank { if (isArabic) "المصدر" else "Source" },
-                        pageNumber = page,
-                        sectionTitle = "",
-                        versionFingerprint = "",
-                        snippet = ""
-                    )
+                    val file = ref.fileName.ifBlank { if (isArabic) "المصدر" else "Source" }
+                    val matchesResolved = resolved.any {
+                        it.pageNumber == page && (ref.fileName.isBlank() || it.fileName.equals(file, ignoreCase = true))
+                    }
+                    if (matchesResolved || !seen.add(page to file.lowercase())) {
+                        null
+                    } else {
+                        CentralAssistantSourceCitation(
+                            subjectId = "",
+                            subjectTitle = "",
+                            fileId = "",
+                            fileName = file,
+                            pageNumber = page,
+                            sectionTitle = "",
+                            versionFingerprint = "",
+                            snippet = ""
+                        )
+                    }
                 }
+                resolved + unresolved
             }
             if (combinedCitations.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -256,26 +277,56 @@ fun CentralAssistantDynamicOutputCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         combinedCitations.forEach { citation ->
-                            AssistChip(
-                                onClick = { onJumpToCitation(citation) },
-                                label = {
-                                    Text(
-                                        text = "${citation.fileName} • p.${citation.pageNumber}",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("citation_chip_p${citation.pageNumber}")
-                            )
+                            val isResolved = citation.fileId.isNotBlank()
+                            if (isResolved) {
+                                AssistChip(
+                                    onClick = { onJumpToCitation(citation) },
+                                    label = {
+                                        Text(
+                                            text = "${citation.fileName} • p.${citation.pageNumber}",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("citation_chip_p${citation.pageNumber}")
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = studioHairlineBorder(0.6f),
+                                    modifier = Modifier.testTag("citation_badge_p${citation.pageNumber}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${citation.fileName} • p.${citation.pageNumber}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

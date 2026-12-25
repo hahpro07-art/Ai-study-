@@ -41,19 +41,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AcademicLanguageConfig
 import com.example.core.AppLanguage
+import com.example.core.PreferencesRepository
 import com.example.core.StudyStrings
+import kotlinx.coroutines.launch
 import com.example.data.backup.BackupFrequency
 import com.example.data.backup.BackupSnapshotEntry
 import com.example.data.backup.CloudBackupUiState
@@ -141,6 +147,14 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefsRepo = remember(context) { PreferencesRepository(context.applicationContext) }
+    var academicLanguageConfig by remember { mutableStateOf(AcademicLanguageConfig()) }
+    LaunchedEffect(prefsRepo) {
+        academicLanguageConfig = runCatching { prefsRepo.getAcademicLanguageConfigNow() }
+            .getOrDefault(AcademicLanguageConfig())
+    }
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
     var showUpdateEndpointDialog by remember { mutableStateOf(false) }
@@ -695,7 +709,16 @@ fun SettingsScreen(
     if (showLanguageSheet) {
         LanguageSelectionBottomSheet(
             currentLanguage = language,
+            initialAcademicConfig = academicLanguageConfig,
             onSaveLanguage = onSetLanguage,
+            onSaveAcademicConfig = { nextConfig ->
+                academicLanguageConfig = nextConfig
+                scope.launch {
+                    prefsRepo.setLearningLanguage(nextConfig.learningLanguage)
+                    prefsRepo.setExamLanguage(nextConfig.examLanguage)
+                    prefsRepo.setExamExplanationLanguage(nextConfig.examExplanationLanguage)
+                }
+            },
             onDismiss = { showLanguageSheet = false }
         )
     }

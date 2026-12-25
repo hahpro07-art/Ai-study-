@@ -311,11 +311,9 @@ fun MaterialsLibraryScreen(
     }
 
     val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
-    val unfiledDocs = remember(allActivePdfFiles, subjectsById) {
+    val unfiledDocs = remember(allActivePdfFiles) {
         allActivePdfFiles.filter { doc ->
-            doc.subjectId == UNFILED_SUBJECT_ID ||
-                doc.subjectId.isBlank() ||
-                doc.subjectId !in subjectsById
+            doc.subjectId == UNFILED_SUBJECT_ID || doc.subjectId.isBlank()
         }
     }
     val docsPerSubject = remember(allActivePdfFiles, subjectsById) {
@@ -1299,7 +1297,11 @@ fun MaterialsLibraryScreen(
     docToMove?.let { movingDoc ->
         MoveDocumentToSubjectDialog(
             documentTitle = movingDoc.displayName,
-            currentSubjectId = if (movingDoc.subjectId in subjectsById) movingDoc.subjectId else UNFILED_SUBJECT_ID,
+            currentSubjectId = if (movingDoc.subjectId.isBlank() || movingDoc.subjectId == UNFILED_SUBJECT_ID) {
+                UNFILED_SUBJECT_ID
+            } else {
+                movingDoc.subjectId
+            },
             subjects = subjects,
             language = language,
             strings = strings,

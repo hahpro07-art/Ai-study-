@@ -49,6 +49,17 @@ sealed interface DataUiState<out T> {
     data class Error(val message: String) : DataUiState<Nothing>
 }
 
+data class StartupReadinessState(
+    val preferencesReady: Boolean = false,
+    val subjectsReady: Boolean = false,
+    val filesReady: Boolean = false,
+    val bindingsVerified: Boolean = false,
+    val restoredSubjectCount: Int = 0
+) {
+    val isFullyReady: Boolean
+        get() = preferencesReady && subjectsReady && filesReady && bindingsVerified
+}
+
 data class LibraryNavigationState(
     val filterModeName: String = "FOLDER",
     val selectedFolderId: String? = null,

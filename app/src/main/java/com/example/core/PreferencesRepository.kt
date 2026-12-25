@@ -1138,6 +1138,9 @@ object SafePreferencesBackupCodec {
 
     fun toSafeExportMap(prefs: AppPreferences): Map<String, String> = linkedMapOf(
         "language" to prefs.language.code,
+        "academic_learning_language" to prefs.academicLanguageConfig.learningLanguage.code,
+        "academic_exam_language" to prefs.academicLanguageConfig.examLanguage.code,
+        "academic_exam_explanation_language" to prefs.academicLanguageConfig.examExplanationLanguage.code,
         "theme" to prefs.theme.key,
         "selected_model" to prefs.selectedModel.modelId,
         "keep_screen_on" to prefs.keepScreenOn.toString(),
@@ -1179,6 +1182,21 @@ object SafePreferencesBackupCodec {
     fun applySafeExportMap(current: AppPreferences, rawMap: Map<String, String>): AppPreferences {
         val safeMap = rawMap.filterKeys { isSafePreferenceKey(it) }
         val lang = AppLanguage.entries.firstOrNull { it.code == safeMap["language"] } ?: current.language
+        val curAcademic = current.academicLanguageConfig
+        val restoredAcademic = AcademicLanguageConfig(
+            learningLanguage = safeMap["academic_learning_language"]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { LearningLanguage.fromCode(it) }
+                ?: curAcademic.learningLanguage,
+            examLanguage = safeMap["academic_exam_language"]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ExamLanguage.fromCode(it) }
+                ?: curAcademic.examLanguage,
+            examExplanationLanguage = safeMap["academic_exam_explanation_language"]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ExamExplanationLanguage.fromCode(it) }
+                ?: curAcademic.examExplanationLanguage
+        )
         val theme = ThemePreference.entries.firstOrNull { it.key == safeMap["theme"] } ?: current.theme
         val model = safeMap["selected_model"]?.let { GeminiModelOption.fromModelId(it) } ?: current.selectedModel
         val keepScreenOn = safeMap["keep_screen_on"]?.toBooleanStrictOrNull() ?: current.keepScreenOn
@@ -1291,7 +1309,8 @@ object SafePreferencesBackupCodec {
             workspaceSplitRatio = splitRatio,
             hideRepeatedInformation = hideRepeatedInfo,
             pdfPenFloatingCorner = restoredPenCorner,
-            pdfUndoRedoFloatingCorner = restoredUndoCorner
+            pdfUndoRedoFloatingCorner = restoredUndoCorner,
+            academicLanguageConfig = restoredAcademic
         )
     }
 }
