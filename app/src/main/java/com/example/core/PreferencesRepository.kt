@@ -20,13 +20,6 @@ import kotlinx.coroutines.flow.map
 
 private val Context.studyPrefsDataStore by preferencesDataStore(name = "study_companion_prefs")
 
-enum class AppLanguage(val code: String) {
-    AR("ar"),
-    EN("en");
-
-    val isRtl: Boolean get() = this == AR
-}
-
 enum class ThemePreference(val key: String) {
     LIGHT("light"),
     DARK("dark"),
@@ -518,11 +511,7 @@ class PreferencesRepository(private val context: Context) {
                 pptxShowSpeakerNotes = prefs[Keys.READER_PPTX_NOTES] ?: false,
                 professorBackgroundPlaybackEnabled = prefs[Keys.READER_PROFESSOR_BG_PLAYBACK] ?: true
             ),
-            academicLanguageConfig = AcademicLanguageConfig(
-                learningLanguage = LearningLanguage.fromCode(prefs[Keys.LEARNING_LANGUAGE]),
-                examLanguage = ExamLanguage.fromCode(prefs[Keys.EXAM_LANGUAGE]),
-                examExplanationLanguage = ExamExplanationLanguage.fromCode(prefs[Keys.EXAM_EXPLANATION_LANGUAGE])
-            ).also { AcademicLanguageRuntime.update(it) }
+            academicLanguageConfig = readAcademicLanguages(prefs)
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
@@ -573,23 +562,19 @@ class PreferencesRepository(private val context: Context) {
         context.studyPrefsDataStore.edit { it[Keys.LANGUAGE] = language.code }
     }
 
-    suspend fun setLearningLanguage(language: LearningLanguage) {
-        AcademicLanguageRuntime.currentLearningLanguage = language
-        context.studyPrefsDataStore.edit { it[Keys.LEARNING_LANGUAGE] = language.code }
+    suspend fun setAcademicLanguageConfig(config: AcademicLanguageConfig) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.LEARNING_LANGUAGE] = config.learningLanguage.code
+            prefs[Keys.EXAM_LANGUAGE] = config.examLanguage.code
+            prefs[Keys.EXAM_EXPLANATION_LANGUAGE] = config.examExplanationLanguage.code
+        }
+        AcademicLanguageRuntime.update(config)
     }
 
-    suspend fun setExamLanguage(language: ExamLanguage) {
-        AcademicLanguageRuntime.currentExamLanguage = language
-        context.studyPrefsDataStore.edit { it[Keys.EXAM_LANGUAGE] = language.code }
-    }
+    suspend fun getAcademicLanguageConfigNow(): AcademicLanguageConfig =
+        readAcademicLanguages(context.studyPrefsDataStore.data.first())
 
-    suspend fun setExamExplanationLanguage(language: ExamExplanationLanguage) {
-        AcademicLanguageRuntime.currentExamExplanationLanguage = language
-        context.studyPrefsDataStore.edit { it[Keys.EXAM_EXPLANATION_LANGUAGE] = language.code }
-    }
-
-    suspend fun getAcademicLanguageConfigNow(): AcademicLanguageConfig {
-        val prefs = context.studyPrefsDataStore.data.first()
+    private fun readAcademicLanguages(prefs: androidx.datastore.preferences.core.Preferences): AcademicLanguageConfig {
         return AcademicLanguageConfig(
             learningLanguage = LearningLanguage.fromCode(prefs[Keys.LEARNING_LANGUAGE]),
             examLanguage = ExamLanguage.fromCode(prefs[Keys.EXAM_LANGUAGE]),

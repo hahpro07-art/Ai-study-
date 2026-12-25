@@ -621,9 +621,7 @@ fun SettingsScreen(
             onSaveAcademicConfig = { nextConfig ->
                 academicLanguageConfig = nextConfig
                 scope.launch {
-                    prefsRepo.setLearningLanguage(nextConfig.learningLanguage)
-                    prefsRepo.setExamLanguage(nextConfig.examLanguage)
-                    prefsRepo.setExamExplanationLanguage(nextConfig.examExplanationLanguage)
+                    prefsRepo.setAcademicLanguageConfig(nextConfig)
                 }
             },
             onDismiss = { showLanguageSheet = false }
