@@ -1546,7 +1546,8 @@ class StudyEngineUnitTest {
     }
 
     @Test
-    fun collectWithStallTimeoutAllowsActiveLongStreamsAndFailsWhenStalled() = kotlinx.coroutines.runBlocking {
+    fun collectWithStallTimeoutAllowsActiveLongStreamsAndFailsWhenStalled() = kotlinx.coroutines.test.runTest {
+        // Schedule the producer and its first/idle deadlines on the same virtual clock.
         // Active stream sending 4 chunks spaced 50ms apart (total 200ms > 90ms idle limit) MUST succeed
         val activeFlow = kotlinx.coroutines.flow.flow {
             for (i in 1..4) {
@@ -1571,6 +1572,7 @@ class StudyEngineUnitTest {
             kotlinx.coroutines.delay(500L)
             emit("never-reached")
         }
+        val partial = mutableListOf<String>()
         var timedOut = false
         try {
             com.example.data.ai.collectWithStallTimeout(
@@ -1578,11 +1580,12 @@ class StudyEngineUnitTest {
                 firstItemTimeoutMs = 150L,
                 idleItemTimeoutMs = 80L,
                 maxTotalDurationMs = 2_000L
-            ) {}
+            ) { partial.add(it) }
         } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
             timedOut = true
         }
         assertTrue(timedOut)
+        assertEquals(listOf("only-one-line"), partial)
     }
 
     @Test
