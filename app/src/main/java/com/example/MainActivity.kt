@@ -1132,6 +1132,7 @@ private fun StudyAppShell(
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.LIBRARY) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
+    var pendingSemesterForSubject by remember { mutableStateOf<String?>(null) }
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
     var showPickSubjectForPdf by remember { mutableStateOf(false) }
     var subjectToolsTarget by remember { mutableStateOf<StudySubject?>(null) }
@@ -1808,6 +1809,10 @@ private fun StudyAppShell(
                                     onOpenSubjectWorkspace = { viewModel.openSubject(it.id) },
                                     semesterFoldersJson = prefs.semesterFolders,
                                     onChangeSemesterFolders = viewModel::updateSemesterFolders,
+                                    onCreateFolderInSemester = { semesterId ->
+                                        pendingSemesterForSubject = semesterId
+                                        showCreateSubjectDialog = true
+                                    },
                                     onCreateFolder = { showCreateSubjectDialog = true },
                                     onEditFolder = { subjectToEdit = it },
                                     onDeleteFolder = { viewModel.deleteSubject(it.id) },
@@ -2275,10 +2280,13 @@ private fun StudyAppShell(
     if (showCreateSubjectDialog) {
         SubjectEditorDialog(
             strings = strings,
-            onDismiss = { showCreateSubjectDialog = false },
+            onDismiss = { showCreateSubjectDialog = false; pendingSemesterForSubject = null },
             onConfirm = { title, desc, colorIdx, iconKey ->
+                val semesterId = pendingSemesterForSubject
+                pendingSemesterForSubject = null
                 showCreateSubjectDialog = false
                 viewModel.createSubject(title, desc, colorIdx, iconKey) { createdId ->
+                    if (semesterId != null) viewModel.assignSubjectToSemester(createdId, semesterId)
                     val hasPendingImport = pendingImportReview != null || pendingImageImportReview != null
                     if (pendingImportReview != null) {
                         pendingImportReview = pendingImportReview?.copy(initialSubjectId = createdId)

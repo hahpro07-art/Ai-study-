@@ -1661,7 +1661,7 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
     val pts = annotation.points
     if (pts.isEmpty()) return
 
-    if (com.example.domain.pdf.isInlineImageForUi(annotation)) {
+    if (annotation.isInlineImage) {
         drawIntoCanvas { com.example.domain.pdf.drawInlineImage(it.nativeCanvas, annotation, canvasW, canvasH) }
         return
     }
@@ -1825,6 +1825,10 @@ private fun DrawScope.drawLivePdfAnnotation(
 ) {
     if (pointsOverride.isEmpty()) return
 
+    if (annotation.isInlineImage) {
+        drawIntoCanvas { com.example.domain.pdf.drawInlineImage(it.nativeCanvas, annotation.copy(points = pointsOverride), canvasW, canvasH) }
+        return
+    }
     // Render Sticky Notes or inline Text Notes cleanly in Compose draw phase
     if (annotation.isStickyNote) {
         drawIntoCanvas { canvas ->

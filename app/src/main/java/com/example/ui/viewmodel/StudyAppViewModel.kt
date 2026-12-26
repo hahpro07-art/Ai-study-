@@ -176,6 +176,17 @@ class StudyAppViewModel(
 
     fun toggleKeepScreenOn() = session.toggleKeepScreenOn()
 
+    fun assignSubjectToSemester(subjectId: String, semesterId: String) {
+        viewModelScope.launch {
+            val folders = com.example.domain.core.SemesterFolder.decode(session.prefsRepo.getPreferencesNow().semesterFolders)
+            if (folders.none { it.id == semesterId }) return@launch
+            val updated = folders.map {
+                it.copy(subjectIds = if (it.id == semesterId) it.subjectIds + subjectId else it.subjectIds - subjectId)
+            }
+            session.prefsRepo.setSemesterFolders(com.example.domain.core.SemesterFolder.encode(updated))
+            session.onLocalDataMutated()
+        }
+    }
     fun updateSemesterFolders(value: String) {
         viewModelScope.launch {
             session.prefsRepo.setSemesterFolders(value)

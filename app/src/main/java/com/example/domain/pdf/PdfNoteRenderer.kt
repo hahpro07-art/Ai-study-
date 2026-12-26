@@ -144,12 +144,9 @@ internal fun drawStickyNoteOnAndroidCanvas(
     }
 }
 
-private const val IMAGE_NOTE_MARKER = "scholar_image_v1"
 private val inlineImageCache = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
     override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.allocationByteCount
 }
-
-internal fun PdfPageAnnotation.isInlineImage() = noteTitle == IMAGE_NOTE_MARKER && anchoredText.isNotBlank()
 
 internal fun createInlineImageAnnotation(subjectId: String, documentId: String, page: Int, jpeg: ByteArray,
     aspect: Float, anchor: NormalizedStrokePoint? = null): PdfPageAnnotation = PdfPageAnnotation(
@@ -161,7 +158,7 @@ internal fun createInlineImageAnnotation(subjectId: String, documentId: String, 
 )
 
 internal fun drawInlineImage(canvas: AndroidCanvas, annotation: PdfPageAnnotation, w: Float, h: Float): Boolean {
-    if (!annotation.isInlineImage()) return false
+    if (!annotation.isInlineImage) return false
     val key = annotation.id + ":" + annotation.anchoredText.hashCode()
     val bitmap = inlineImageCache.get(key) ?: runCatching {
         val bytes = android.util.Base64.decode(annotation.anchoredText, android.util.Base64.DEFAULT)
@@ -197,5 +194,3 @@ internal fun readAnnotationImage(context: android.content.Context, uri: android.
             out.toByteArray() to (image.width.toFloat() / image.height)
         } finally { image.recycle() }
     }.getOrNull()
-
-internal fun isInlineImageForUi(annotation: PdfPageAnnotation) = annotation.isInlineImage()

@@ -426,6 +426,8 @@ data class NormalizedStrokePoint(
     )
 }
 
+internal const val IMAGE_NOTE_MARKER = "scholar_image_v1"
+
 /**
  * Persistent document-relative annotation on a specific PDF page.
  */
@@ -507,6 +509,8 @@ data class PdfPageAnnotation(
         get() = points.size >= 2 &&
             points.size % 2 == 0 &&
             (isUnderlineMarkup || isStrikethroughMarkup || isAnchoredHighlightMarkup)
+
+    val isInlineImage: Boolean get() = noteTitle == IMAGE_NOTE_MARKER && anchoredText.isNotBlank()
 
     val boundingBox: NormalizedPdfRect
         get() = computeBoundingBox()
@@ -694,7 +698,7 @@ object PdfAnnotationGeometry {
         // Prioritize sticky notes and text notes first (top-most first)
         for (i in annotations.indices.reversed()) {
             val ann = annotations[i]
-            if (ann.isStickyNote || ann.textOverlay.isNotBlank()) {
+            if (ann.isInlineImage || ann.isStickyNote || ann.textOverlay.isNotBlank()) {
                 val box = ann.computeBoundingBox()
                 val padX = 0.018f
                 val padY = 0.016f
@@ -736,7 +740,7 @@ object PdfAnnotationGeometry {
     ): Boolean {
         val pts = annotation.points
         if (pts.isEmpty()) return false
-        if (annotation.isStickyNote || annotation.textOverlay.isNotBlank()) {
+        if (annotation.isInlineImage || annotation.isStickyNote || annotation.textOverlay.isNotBlank()) {
             val box = annotation.computeBoundingBox()
             return eraserPoint.x in (box.x - eraserRadiusNorm)..(box.x + box.width + eraserRadiusNorm) &&
                 eraserPoint.y in (box.y - eraserRadiusNorm)..(box.y + box.height + eraserRadiusNorm)
@@ -787,7 +791,7 @@ object PdfAnnotationGeometry {
         eraserRadiusNorm: Float = 0.022f
     ): List<PdfPageAnnotation> {
         if (eraserPoints.isEmpty() || annotation.points.isEmpty()) return listOf(annotation)
-        if (annotation.isStickyNote || annotation.textOverlay.isNotBlank() || annotation.isMultiSegmentLineMarkup) {
+        if (annotation.isInlineImage || annotation.isStickyNote || annotation.textOverlay.isNotBlank() || annotation.isMultiSegmentLineMarkup) {
             val hit = eraserPoints.any { ep -> hitsStroke(annotation, ep, eraserRadiusNorm) }
             return if (hit) emptyList() else listOf(annotation)
         }

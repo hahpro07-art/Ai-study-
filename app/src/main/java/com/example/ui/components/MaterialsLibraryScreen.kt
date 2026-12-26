@@ -131,7 +131,7 @@ import com.example.ui.components.materials.RenameDocumentDialog
 import com.example.ui.components.materials.computeLibraryStatsSummary
 import com.example.ui.components.materials.rememberDocumentKindMeta
 import com.example.ui.components.materials.subjectFolderColor
-import com.example.ui.components.materials.SemesterFolder
+import com.example.domain.core.SemesterFolder
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
@@ -254,6 +254,7 @@ fun MaterialsLibraryScreen(
     onNavigationStateChanged: ((LibraryFilterMode, String?) -> Unit)? = null,
     semesterFoldersJson: String = "[]",
     onChangeSemesterFolders: (String) -> Unit = {},
+    onCreateFolderInSemester: ((String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -271,6 +272,7 @@ fun MaterialsLibraryScreen(
     }
     val semesterFolders = remember(semesterFoldersJson) { SemesterFolder.decode(semesterFoldersJson) }
     var semester by rememberSaveable { mutableStateOf<String?>(null) }
+    val createSubjectInScope: () -> Unit = { if (onCreateFolderInSemester != null) onCreateFolderInSemester(semester) else onCreateFolder() }
     var editingSemester by remember { mutableStateOf<SemesterFolder?>(null) }
     val semesterSubjects = remember(semester, semesterFolders, subjects) {
         val selected = semesterFolders.firstOrNull { it.id == semester }
@@ -521,7 +523,7 @@ fun MaterialsLibraryScreen(
                                 selectedFolderId = sid
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, sid)
                             },
-                            onCreateFolder = onCreateFolder,
+                            onCreateFolder = createSubjectInScope,
                             onOpenSubjectWorkspace = { subj ->
                                 hasExplicitUserNav = true
                                 onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
@@ -697,7 +699,7 @@ fun MaterialsLibraryScreen(
                                 onCreateQuickNote = { showQuickNoteSubjectDialog = true },
                                 onCreateWhiteboard = { showNewWhiteboardDialog = true },
                                 onCreateNotebook = { showNewNotebookDialog = true },
-                                onCreateFolder = onCreateFolder,
+                                onCreateFolder = createSubjectInScope,
                                 onImportImages = { onImportImages(targetSubjectIdForNew) },
                                 onImportPdf = { onImportPdf(targetSubjectIdForNew) },
                                 onImportOfficeOrEpub = { onImportOfficeOrEpub(targetSubjectIdForNew) }
@@ -746,7 +748,7 @@ fun MaterialsLibraryScreen(
                                     }
                                     onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, selectedFolderId)
                                 } else {
-                                    onCreateFolder()
+                                    createSubjectInScope()
                                 }
                             },
                             onSelectTrash = {
@@ -761,7 +763,7 @@ fun MaterialsLibraryScreen(
                                 selectedFolderId = sid
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, sid)
                             },
-                            onCreateFolder = onCreateFolder,
+                            onCreateFolder = createSubjectInScope,
                             hoveredDropTargetId = dragDropState.hoveredTargetId,
                             onRegisterDropZone = { zoneKey, bounds ->
                                 dragDropState.registerDropZone(zoneKey, bounds)
@@ -1258,7 +1260,7 @@ fun MaterialsLibraryScreen(
             language = language,
             onCreateSubjectClick = {
                 showQuickNoteSubjectDialog = false
-                onCreateFolder()
+                createSubjectInScope()
             },
             onDismiss = { showQuickNoteSubjectDialog = false },
             onConfirm = { chosenSubjectId ->
