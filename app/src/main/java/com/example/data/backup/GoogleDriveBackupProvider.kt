@@ -319,17 +319,22 @@ class GoogleDriveBackupProvider(
         withContext(Dispatchers.IO) {
             runCatching {
                 val query = "'${escapeQueryValue(folderId)}' in parents and trashed = false"
-                val url = "$DRIVE_API_BASE/files?q=${urlEncode(query)}&fields=files(id,name,mimeType,size,modifiedTime)&pageSize=200"
+                val all = mutableListOf<RemoteFileInfo>()
+                var next: String? = null
+                do {
+                val page = next?.let { "&pageToken=${urlEncode(it)}" }.orEmpty()
+                val url = "$DRIVE_API_BASE/files?q=${urlEncode(query)}&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&pageSize=200$page"
                 executeWithAuthRetry { token ->
                     val conn = openConnection(url, "GET", token)
                     try {
                         val code = conn.responseCode
                         if (code !in 200..299) throw HttpDriveException(code, readErrorBody(conn))
                         val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                        val root = MiniJsonParser(body).parseValue() as? Map<*, *> ?: return@executeWithAuthRetry emptyList()
-                        val files = root["files"] as? List<*> ?: return@executeWithAuthRetry emptyList()
-                        files.mapNotNull { item ->
-                            val m = item as? Map<*, *> ?: return@mapNotNull null
+                        val root = MiniJsonParser(body).parseValue() as? Map<*, *> ?: error("Invalid Drive listing")
+                        next = root["nextPageToken"] as? String
+                        val files = root["files"] as? List<*> ?: error("Missing file listing")
+                        files.mapNotNullTo(all) { item ->
+                            val m = item as? Map<*, *> ?: return@mapNotNullTo null
                             val id = (m["id"] as? String).orEmpty()
                             val name = (m["name"] as? String).orEmpty()
                             if (id.isBlank()) null else RemoteFileInfo(
@@ -343,6 +348,8 @@ class GoogleDriveBackupProvider(
                         conn.disconnect()
                     }
                 }
+                } while (!next.isNullOrBlank())
+                all.toList()
             }
         }
 

@@ -408,9 +408,9 @@ class PreferencesRepository(private val context: Context) {
         val globalMem = com.example.domain.ai.GlobalAiMemoryConfig(
             globalInstructions = prefs[Keys.GLOBAL_AI_INSTRUCTIONS].orEmpty(),
             globalMemoryEnabled = prefs[Keys.GLOBAL_AI_MEMORY_ENABLED] ?: true,
-            documentMemoryEnabled = prefs[Keys.DOCUMENT_AI_MEMORY_ENABLED] ?: true,
-            sessionContextEnabled = prefs[Keys.SESSION_CONTEXT_ENABLED] ?: true,
-            customNotesEnabled = prefs[Keys.CUSTOM_NOTES_ENABLED] ?: true
+            documentMemoryEnabled = false,
+            sessionContextEnabled = false,
+            customNotesEnabled = false
         )
         val penPresets = com.example.domain.pdf.CustomPenPreset.decodeList(
             prefs[Keys.CUSTOM_PEN_PRESETS_JSON].orEmpty()
@@ -464,7 +464,7 @@ class PreferencesRepository(private val context: Context) {
             customGeminiApiKey = customKey,
             keepScreenOn = keepOn,
             handwritingSettings = hwSettings,
-            globalAiMemory = globalMem.copy(documentMemoryEnabled = false, customNotesEnabled = false, sessionContextEnabled = false),
+            globalAiMemory = globalMem,
             customPenPresets = penPresets,
             favoritePenColors = favColors,
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",

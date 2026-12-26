@@ -123,7 +123,6 @@ fun PdfViewerTopBar(
     onOpenSearch: () -> Unit,
     onExplainCurrentPage: () -> Unit,
     onOpenAddToKnowledgeBase: () -> Unit,
-    onOpenStylusSettings: () -> Unit,
     onPinStickyNote: () -> Unit,
     onToggleTextOverlay: () -> Unit,
     onRunPageOcr: () -> Unit,
@@ -157,6 +156,7 @@ fun PdfViewerTopBar(
     onToggleNightMode: (() -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
+    supportsOfficeInk: Boolean = false,
     officeOptions: (() -> Unit)? = null,
     hasNativeViewer: Boolean = false
 ) {
@@ -473,7 +473,7 @@ fun PdfViewerTopBar(
                         modifier = Modifier.size(19.dp)
                     )
                 }
-                if (!hasNativeViewer || officeOptions != null) {
+                if (!hasNativeViewer || supportsOfficeInk) {
                 IconButton(
                     onClick = onTogglePenMode,
                     modifier = Modifier.testTag(if (isPenActive) "pdf_mode_read" else "pdf_mode_pen")
@@ -587,7 +587,6 @@ fun PdfViewerTopBar(
                         splitRatio = splitRatio,
                         onSelectSplitMode = onSelectSplitMode,
                         onDismiss = { onSetShowToolsMenu(false) },
-                        onOpenStylusSettings = onOpenStylusSettings,
                         onRequestClearPageAnnotations = onRequestClearPageAnnotations,
                         pdfReadingMode = pdfReadingMode,
                         onSelectReadingMode = onSelectReadingMode,
@@ -681,7 +680,6 @@ private fun PdfDocumentActionsMenu(
     splitRatio: Float,
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)?,
     onDismiss: () -> Unit,
-    onOpenStylusSettings: () -> Unit,
     onRequestClearPageAnnotations: () -> Unit,
     pdfReadingMode: com.example.domain.ecosystem.PdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL,
     onSelectReadingMode: ((com.example.domain.ecosystem.PdfReadingMode) -> Unit)? = null,

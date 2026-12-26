@@ -462,7 +462,8 @@ fun PdfViewerPane(
         Column(modifier = Modifier.fillMaxSize()) {
             if (!isFullscreen) {
                 PdfViewerTopBar(
-                    officeOptions = if (supportsOfficeInk) ({ officeOptions.value = true }) else null,
+                    supportsOfficeInk = supportsOfficeInk,
+                    officeOptions = if (supportsOfficeInk || selectedFile?.docFormat?.uppercase() in setOf("IMAGE", "IMG")) ({ officeOptions.value = true }) else null,
                     hasNativeViewer = isOfficeVisualFormat,
                     documentTitle = selectedFile?.displayName,
                     hasDocument = selectedFile != null,
@@ -503,7 +504,6 @@ fun PdfViewerPane(
                     },
                     onExplainCurrentPage = onExplainThisPage,
                     onOpenAddToKnowledgeBase = { ui.showAddToKbDialog = true },
-                    onOpenStylusSettings = { ui.showStylusSettingsDialog = true },
                     onPinStickyNote = {
                         ui.pendingStickyNoteAnchor = Triple(currentPageNumber, NormalizedStrokePoint(0.78f, 0.18f), "")
                     },
@@ -1623,8 +1623,8 @@ private fun PdfViewerContinuousReadingList(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = if (officeRect != null && gestureState.interactionMode == PdfInteractionMode.READ) Modifier.fillMaxSize()
+        else Modifier.fillMaxSize()
             .pdfDocumentStylusDispatcher(
                 gestureState = gestureState,
                 handwritingSettings = handwritingSettings,
@@ -2397,17 +2397,6 @@ private fun PdfViewerFloatingOverlays(
                             PdfInteractionMode.MARKUP
                         }
                     },
-                    onBackClick = onBack,
-                    onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
-                    onToggleTextOverlay = { ui.showTextOverlay = !ui.showTextOverlay },
-                    showTextOverlay = ui.showTextOverlay,
-                    onOpenSearch = {
-                        ui.inDocSearchInitialQuery = ""
-                        ui.showInDocSearchDialog = true
-                    },
-                    onExplainCurrentPage = onExplainThisPage,
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = onToggleFullscreen,
                     dockScale = ui.penDockScale,
                     onCycleDockSize = {
                         ui.penDockScale = when {
