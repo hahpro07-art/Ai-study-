@@ -396,12 +396,15 @@ class OneDriveBackupProvider : CloudStorageProvider {
         } finally { conn.disconnect() }
     }
     private fun ensureGraphFolder(parentItemId: String?, folderName: String, token: String): String {
+        // Existing folders are reused by ID; never ask Graph to replace a live folder.
+        listGraphFolders(parentItemId, token).firstOrNull { it.second == folderName }?.let { return it.first }
+
         val url = if (parentItemId.isNullOrBlank()) {
             "$GRAPH_DRIVE_ROOT/children"
         } else {
             "$GRAPH_DRIVE_ITEMS/${urlEncode(parentItemId)}/children"
         }
-        val payload = "{\"name\":\"${BackupJsonCodec.escapeJson(folderName)}\",\"folder\":{},\"@microsoft.graph.conflictBehavior\":\"replace\"}"
+        val payload = "{\"name\":\"" + BackupJsonCodec.escapeJson(folderName) + "\",\"folder\":{},\"@microsoft.graph.conflictBehavior\":\"fail\"}"
         val bytes = payload.toByteArray(Charsets.UTF_8)
         val conn = openGraphConnection(url, "POST", token)
         try {
