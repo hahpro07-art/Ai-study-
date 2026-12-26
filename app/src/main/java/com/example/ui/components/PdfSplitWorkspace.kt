@@ -85,7 +85,8 @@ fun PdfSplitWorkspace(
     showTopControlBar: Boolean = true,
     onResizingChanged: (Boolean) -> Unit = {},
     onSplitRatioCommit: ((Float) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fullscreen: Boolean = false
 ) {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -131,7 +132,7 @@ fun PdfSplitWorkspace(
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional Split-Screen Control Bar (hidden when merged into the slim unified workspace bar!)
-            if (showTopControlBar) {
+            if (showTopControlBar && !fullscreen) {
                 val isArBar = isRtl
             Surface(
                 modifier = Modifier
@@ -246,7 +247,8 @@ fun PdfSplitWorkspace(
             }
 
             // Main Workspace Body
-            when (splitDisplayMode) {
+            // Keep the same state holder across fullscreen transitions, without changing the saved split.
+            when (if (fullscreen) WorkspaceSplitDisplayMode.MAXIMIZE_PDF else splitDisplayMode) {
                 WorkspaceSplitDisplayMode.MAXIMIZE_PDF -> {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         movablePdfPanel(Modifier.fillMaxSize())

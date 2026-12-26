@@ -407,8 +407,8 @@ class LandscapePenVisibilityTest {
                         movableContentOf<Modifier> { mod -> latestDoc(mod) }
                     }
                     Box(Modifier.size(1280.dp, 800.dp)) {
-                        if (fullscreen) movableDoc(Modifier.fillMaxSize())
-                        else PdfSplitWorkspace(
+                        PdfSplitWorkspace(
+                            fullscreen = fullscreen,
                             splitDisplayMode = mode,
                             splitRatio = ratio,
                             onSplitDisplayModeChange = { mode = it },

@@ -573,17 +573,6 @@ fun SubjectWorkspaceScreen(
             }
 
             when {
-                isPdfFullscreen -> {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        movableDocumentPanel(Modifier.fillMaxSize())
-                    }
-                }
-
                 isWideWorkspace -> {
                     Box(
                         modifier = Modifier
@@ -592,6 +581,7 @@ fun SubjectWorkspaceScreen(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         PdfSplitWorkspace(
+                            fullscreen = isPdfFullscreen,
                             splitDisplayMode = splitDisplayMode,
                             splitRatio = splitRatio,
                             onSplitDisplayModeChange = { updateSplitMode(it, null) },
@@ -710,7 +700,7 @@ fun SubjectWorkspaceScreen(
                                 vertical = 4.dp
                             )
                     ) {
-                        if (phoneDestination == WorkspaceDestination.DOCUMENT) {
+                        if (isPdfFullscreen || phoneDestination == WorkspaceDestination.DOCUMENT) {
                             movableDocumentPanel(Modifier.fillMaxSize())
                         } else {
                             Surface(
@@ -746,7 +736,7 @@ fun SubjectWorkspaceScreen(
                         }
                     }
 
-                    WorkspaceBottomNavBar(
+                    if (!isPdfFullscreen) WorkspaceBottomNavBar(
                         activeDestination = phoneDestination,
                         strings = strings,
                         language = language,
