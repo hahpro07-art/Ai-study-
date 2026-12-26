@@ -773,6 +773,7 @@ internal class StudyMaterialRequests(private val service: StudyAiService) {
         val language = com.example.core.AcademicLanguageRuntime.currentLearningLanguage.proseLanguage
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val hasSourcePdf = pdfSources.isNotEmpty()
+        val hasStudentPhoto = pageSnapshots.any { it.fileName == "Student image" }
         val citationFmt = if (language == AppLanguage.AR) {
             "[اسم الملف - صفحة X | \"اقتباس حرفي قصير\"]"
         } else {
@@ -815,7 +816,7 @@ internal class StudyMaterialRequests(private val service: StudyAiService) {
             3. Never invent a file name, page number, quotation, definition, number, or citation. Cite only a file/page explicitly shown in a SOURCE header. A citation must support the sentence immediately before it.
             4. Distinguish three things: (a) what the uploaded material says, (b) a plain-language explanation/inference based on it, and (c) supplementary scientific knowledge not stated in the material. Label (c) as $externalTag and never present it as course content.
             5. If sources disagree, explain the discrepancy and cite both locations. Do not silently choose one.
-            6. ${if (hasSourcePdf) "The original PDF file(s) are also attached for direct inspection. If the indexed excerpts do not answer the question, inspect the attached PDF before concluding the answer is missing." else "If no SOURCE excerpts are provided, do not claim to have checked the material. Ask the student to re-import/select the relevant pages or offer a clearly labelled general explanation."}
+            6. ${if (hasStudentPhoto) "A student photo is attached. Inspect the visible image as primary evidence before consulting excerpts. Refer to it as the attached photo, not as an indexed PDF or invented page citation." else if (hasSourcePdf) "The original PDF file(s) are also attached for direct inspection. If the indexed excerpts do not answer the question, inspect the attached PDF before concluding the answer is missing." else "If no SOURCE excerpts are provided, do not claim to have checked the material. Ask the student to re-import/select the relevant pages or offer a clearly labelled general explanation."}
             7. Teach step by step at university level, explain technical terms, and preserve the scientific meaning. Put equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
             Citation format immediately after each supported claim: $citationFmt (include a 4-10 word exact quote from the referenced page so the PDF viewer can highlight the exact line).
             $customMemoryBlock$memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT (conversation continuity only; NOT source evidence):\n$historyBlock\n" else ""}$snippetBlock
