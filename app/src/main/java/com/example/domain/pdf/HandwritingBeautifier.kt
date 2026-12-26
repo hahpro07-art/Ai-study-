@@ -88,7 +88,7 @@ data class HandwritingBeautificationSettings(
      * Extra live stabilization contributed while writing so ink immediately feels refined.
      */
     val effectiveLiveSmoothingBoost: Float
-        get() = if (!enabled) 0f else (0.14f + clampedIntensity * 0.28f).coerceIn(0f, 0.48f)
+        get() = if (!enabled) 0f else (0.18f + clampedIntensity * 0.57f).coerceIn(0f, 0.72f)
 
     fun intensityLabel(isArabic: Boolean): String = when {
         clampedIntensity < 0.38f -> if (isArabic) "ضعيف" else "Weak"
@@ -401,9 +401,7 @@ object HandwritingBeautifier {
             .asReversed()
             .asSequence()
             .filter {
-                it.tool.isDrawingTool &&
-                    it.tool != PdfAnnotationTool.HIGHLIGHTER &&
-                    it.tool != PdfAnnotationTool.MARKER &&
+                it.tool in PdfAnnotationTool.PEN_FAMILY &&
                     it.points.size >= 3
             }
             .take(14)
@@ -411,20 +409,24 @@ object HandwritingBeautifier {
                 val box = ann.boundingBox
                 if (box.height !in 0.010f..0.095f) return@mapNotNull null
                 val cy = box.y + box.height * 0.5f
-                val verticalBand = max(strokeH, box.height) * 0.85f + 0.014f
+                val verticalBand = max(strokeH, box.height) * 0.6f + 0.004f
                 if (abs(cy - strokeCenterY) <= verticalBand) box else null
             }
             .toList()
 
         if (lineNeighbors.isEmpty()) return points
 
-        val avgBaseline = lineNeighbors.map { it.y + it.height }.average().toFloat()
-        val avgHeight = lineNeighbors.map { it.height }.average().toFloat()
+        fun median(values: List<Float>): Float {
+            val sorted = values.sorted()
+            return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2f
+        }
+        val avgBaseline = median(lineNeighbors.map { it.y + it.height })
+        val avgHeight = median(lineNeighbors.map { it.height })
 
         // Only unify handwriting-sized strokes (ignore large diagrams or tall arrows)
         if (strokeH > 0.11f || strokeH < 0.008f) return points
 
-        val alignStrength = (0.28f + intensity * 0.42f).coerceIn(0.25f, 0.72f)
+        val alignStrength = (0.30f + intensity * 0.66f).coerceIn(0.25f, 0.91f)
         val dyShift = ((avgBaseline - strokeBaseline) * alignStrength).coerceIn(-0.018f, 0.018f)
 
         val heightRatio = (avgHeight / strokeH).coerceIn(0.76f, 1.32f)

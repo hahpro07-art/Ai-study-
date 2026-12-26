@@ -171,7 +171,7 @@ object ShapeRecognitionEngine {
         rawPoints: List<NormalizedStrokePoint>,
         pageAspectRatio: Float = 0.707f
     ): List<NormalizedStrokePoint>? {
-        if (rawPoints.size < 6) return null
+        if (rawPoints.size < 4) return null
 
         var minX = 1f
         var maxX = 0f
@@ -192,7 +192,7 @@ object ShapeRecognitionEngine {
         val boxW = maxX - minX
         val boxH = maxY - minY
         val diag = hypot(boxW, boxH)
-        if (diag < 0.045f || pathLen < 0.05f) return null
+        if (diag < 0.008f || pathLen < 0.012f) return null
 
         val first = rawPoints.first()
         val last = rawPoints.last()
@@ -207,13 +207,13 @@ object ShapeRecognitionEngine {
         }
 
         // 2. CLOSED SHAPE CHECK (Circle / Ellipse / Rectangle / Triangle)
-        val isClosed = startEndDist <= max(diag * 0.30f, 0.045f) && pathLen >= diag * 1.9f
-        if (!isClosed || boxW < 0.03f || boxH < 0.03f) return null
+        val isClosed = startEndDist <= diag * 0.30f && pathLen >= diag * 1.9f
+        if (!isClosed || boxW < 0.003f || boxH < 0.0005f) return null
 
         val cx = (minX + maxX) * 0.5f
         val cy = (minY + maxY) * 0.5f
-        val rx = (boxW * 0.5f).coerceAtLeast(0.01f)
-        val ry = (boxH * 0.5f).coerceAtLeast(0.01f)
+        val rx = boxW * 0.5f
+        val ry = boxH * 0.5f
 
         // Measure ellipse fit error: normalized radial distance from unit ellipse should hover near 1.0
         var radialErrSum = 0f
@@ -255,16 +255,11 @@ object ShapeRecognitionEngine {
             }
         }
 
-        if (avgRectErr < 0.12f) {
+        // Test the occupied area before accepting a bounding box with many samples along its base.
+        val areaFraction = abs(computePolygonArea(rawPoints)) / (boxW * boxH)
+        if (areaFraction in 0.35f..0.61f) return buildTriangle(minX, minY, maxX, maxY)
+        if (avgRectErr < 0.12f && areaFraction > 0.68f) {
             return buildRectangle(minX, minY, maxX, maxY)
-        }
-
-        // Check triangle fit (3 prominent corners / area ratio near 0.5 of bounding box)
-        val polyArea = abs(computePolygonArea(rawPoints))
-        val boxArea = (boxW * boxH).coerceAtLeast(1e-6f)
-        val fillRatio = polyArea / boxArea
-        if (fillRatio in 0.34f..0.60f) {
-            return buildTriangle(minX, minY, maxX, maxY)
         }
 
         return null

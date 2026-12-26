@@ -410,6 +410,7 @@ class PdfLiveDrawingState {
     ) {
         val effective = resolveEffectivePageAnnotations(pageNumber, savedPageAnnotations)
         activePageNumber = pageNumber
+        eraserCursorPoint = null
         erasingPageNumber = pageNumber
         eraserOriginalsById = effective.associateBy { it.id }
         eraserTouchedOriginalIds.clear()
@@ -425,7 +426,24 @@ class PdfLiveDrawingState {
         eraserRadiusNorm: Float,
         eraserMode: EraserBehaviorMode
     ): Boolean {
+        // Interpolate sparse motion events so a fast pass does not skip thin strokes.
+        val last = eraserCursorPoint
         eraserCursorPoint = point
+        var changed = false
+        if (last != null && eraserWorkingList.isNotEmpty()) {
+            val distance = hypot(point.x - last.x, point.y - last.y)
+            val steps = kotlin.math.ceil(distance / eraserRadiusNorm.coerceAtLeast(.001f)).toInt().coerceIn(1, 48)
+            for (i in 1 until steps) {
+                val u = i.toFloat() / steps
+                val sample = point.copy(x = last.x + (point.x - last.x) * u, y = last.y + (point.y - last.y) * u)
+                if (eraseSample(sample, eraserRadiusNorm, eraserMode)) changed = true
+            }
+        }
+        return eraseSample(point, eraserRadiusNorm, eraserMode) || changed
+    }
+
+    private fun eraseSample(point: NormalizedStrokePoint, eraserRadiusNorm: Float,
+        eraserMode: EraserBehaviorMode): Boolean {
         if (erasingPageNumber < 0 || eraserWorkingList.isEmpty()) {
             invalidatePage(erasingPageNumber)
             return false
@@ -1249,10 +1267,10 @@ internal fun isDotStrokeInPixels(
 
 // --- HIGH-QUALITY BAKED ANDROID CANVAS PEN RENDERER (ALL 10+ TOOLS) ---
 
-private val PENCIL_ANDROID_DASH = DashPathEffect(floatArrayOf(5.5f, 1.4f), 0f)
+private val PENCIL_ANDROID_DASH = DashPathEffect(floatArrayOf(1.6f, 0.8f, 3.1f, 1.2f, 0.7f, 0.9f), 0f)
 private val HIGHLIGHTER_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
 
-private fun drawAnnotationToAndroidCanvas(
+internal fun drawAnnotationToAndroidCanvas(
     canvas: AndroidCanvas,
     annotation: PdfPageAnnotation,
     canvasW: Float,
@@ -1386,12 +1404,12 @@ private fun drawAnnotationToAndroidCanvas(
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
             // Soft outer graphite shading (widens naturally when M-Pencil is tilted!)
             paint.style = Paint.Style.STROKE
-            paint.alpha = (alphaInt * 0.32f * tiltAlphaScale).roundToInt().coerceIn(16, 128)
-            paint.strokeWidth = baseWidthPx * 1.48f * tiltShadeWidth
+            paint.alpha = (alphaInt * 0.23f * tiltAlphaScale).roundToInt().coerceIn(16, 128)
+            paint.strokeWidth = baseWidthPx * 1.96f * tiltShadeWidth
             canvas.drawPath(path, paint)
 
             // Crisp textured graphite core
-            paint.alpha = (alphaInt * 0.84f * tiltAlphaScale).roundToInt().coerceIn(28, 235)
+            paint.alpha = (alphaInt * 0.67f * tiltAlphaScale).roundToInt().coerceIn(28, 235)
             paint.strokeWidth = baseWidthPx * 0.88f * (1f + avgTilt * 0.45f)
             paint.pathEffect = PENCIL_ANDROID_DASH
             canvas.drawPath(path, paint)
@@ -1467,7 +1485,7 @@ private fun fillSmoothAndroidPath(
 
 // --- ZERO-ALLOCATION LIVE STROKE RENDERER (COMPOSE DRAWSCOPE) ---
 
-private val PENCIL_COMPOSE_DASH = PathEffect.dashPathEffect(floatArrayOf(5.5f, 1.4f), 0f)
+private val PENCIL_COMPOSE_DASH = PathEffect.dashPathEffect(floatArrayOf(1.6f, 0.8f, 3.1f, 1.2f, 0.7f, 0.9f), 0f)
 private val LASSO_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
 private val LASSO_BOX_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
 
@@ -1746,12 +1764,12 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
             val tiltAlphaScale = 1f - entry.avgTilt * 0.28f
             drawPath(
                 path = entry.path,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.32f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
-                style = Stroke(width = entry.baseWidthPx * 1.48f * tiltShadeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = baseColor.copy(alpha = (annotation.opacity * 0.23f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
+                style = Stroke(width = entry.baseWidthPx * 1.96f * tiltShadeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = entry.path,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.84f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.67f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
                 style = Stroke(
                     width = entry.baseWidthPx * 0.88f * (1f + entry.avgTilt * 0.45f),
                     cap = StrokeCap.Round,
@@ -1935,16 +1953,16 @@ private fun DrawScope.drawLivePdfAnnotation(
             val tiltAlphaScale = 1f - avgTilt * 0.28f
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.32f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.23f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
                 style = Stroke(
-                    width = baseWidthPx * 1.48f * tiltShadeWidth,
+                    width = baseWidthPx * 1.96f * tiltShadeWidth,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
             )
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.84f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.67f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
                 style = Stroke(
                     width = baseWidthPx * 0.88f * (1f + avgTilt * 0.45f),
                     cap = StrokeCap.Round,

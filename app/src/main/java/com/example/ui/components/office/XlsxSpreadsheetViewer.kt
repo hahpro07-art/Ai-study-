@@ -105,7 +105,7 @@ internal fun XlsxSpreadsheetViewer(
         return
     }
 
-    val isSystemDark = MaterialTheme.colorScheme.surface.let {
+    val isSystemDark = LocalOfficeNight.current ?: MaterialTheme.colorScheme.surface.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     val gridBg = if (isSystemDark) Color(0xFF141820) else Color.White
@@ -449,6 +449,9 @@ internal fun XlsxSpreadsheetViewer(
             if (readyHtml != null) {
                 OfficeWpsWebView(
                     htmlContent = readyHtml,
+                    printSheets = sheets.map { tab ->
+                        { OfficeWpsHtmlEngine.buildXlsxHtml(tab, isSystemDark, isAr, zoomScale) }
+                    },
                     htmlKey = htmlKey,
                     jsCommand = jsCommand,
                     jsCommandNonce = jsCommandNonce,

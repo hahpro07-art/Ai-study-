@@ -605,7 +605,6 @@ fun SubjectWorkspaceScreen(
                                             onSelectDestination = { assistantTab = it },
                                             language = language,
                                             showBackAndFilesControls = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
-                                            keepScreenOn = data.keepScreenOn,
                                             splitDisplayMode = splitDisplayMode,
                                             splitRatio = splitRatio,
                                             onBack = chromeActions.onBack,
@@ -616,10 +615,7 @@ fun SubjectWorkspaceScreen(
                                             onImportImages = documentActions.onImportImages,
                                             onImportPdfOnly = documentActions.onImportPdfOnly,
                                             onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
-                                            onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
                                             onSelectSplitMode = updateSplitMode,
-                                            isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
-                                            onExportAnnotatedPdf = documentActions.onExportAnnotatedPdf
                                         )
                                         Box(modifier = Modifier.weight(1f)) {
                                             assistantContent(assistantTab, Modifier.fillMaxSize())
@@ -718,7 +714,6 @@ fun SubjectWorkspaceScreen(
                                         selectedPdf = selectedPdf,
                                         pdfFiles = data.pdfFiles,
                                         language = language,
-                                        keepScreenOn = data.keepScreenOn,
                                         onBack = chromeActions.onBack,
                                         onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
                                         onCreateQuickNote = documentActions.onCreateQuickNote,
@@ -727,9 +722,6 @@ fun SubjectWorkspaceScreen(
                                         onImportImages = documentActions.onImportImages,
                                         onImportPdfOnly = documentActions.onImportPdfOnly,
                                         onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
-                                        onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
-                                        isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
-                                        onExportAnnotatedPdf = documentActions.onExportAnnotatedPdf
                                     )
                                     Box(modifier = Modifier.weight(1f)) {
                                         assistantContent(phoneDestination, Modifier.fillMaxSize())

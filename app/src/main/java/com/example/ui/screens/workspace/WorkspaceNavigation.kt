@@ -150,10 +150,8 @@ fun WorkspaceAssistantTabs(
     onSelectDestination: (WorkspaceDestination) -> Unit,
     language: AppLanguage = AppLanguage.AR,
     showBackAndFilesControls: Boolean = false,
-    keepScreenOn: Boolean = false,
     splitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
     splitRatio: Float = 0.56f,
-    isExportingAnnotatedPdf: Boolean = false,
     onBack: (() -> Unit)? = null,
     onToggleFilesDrawer: (() -> Unit)? = null,
     onCreateQuickNote: (() -> Unit)? = null,
@@ -162,10 +160,8 @@ fun WorkspaceAssistantTabs(
     onImportImages: (() -> Unit)? = null,
     onImportPdfOnly: (() -> Unit)? = null,
     onImportOfficeOrEpub: (() -> Unit)? = null,
-    onToggleKeepScreenOn: (() -> Unit)? = null,
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)? = null,
     onOpenBatchedExam: (() -> Unit)? = null,
-    onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
     val isAr = language == AppLanguage.AR
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -283,7 +279,7 @@ fun WorkspaceAssistantTabs(
             }
         }
 
-        if (onToggleKeepScreenOn != null || onSelectSplitMode != null || onExportAnnotatedPdf != null) {
+        if (onSelectSplitMode != null) {
             Box {
                 IconButton(
                     onClick = { showOverflowMenu = true },
@@ -300,16 +296,12 @@ fun WorkspaceAssistantTabs(
                     expanded = showOverflowMenu,
                     isArabic = isAr,
                     isWideWorkspace = true,
-                    keepScreenOn = keepScreenOn,
                     splitDisplayMode = splitDisplayMode,
                     splitRatio = splitRatio,
-                    isExportingAnnotatedPdf = isExportingAnnotatedPdf,
                     showFilesActionInMenu = !showBackAndFilesControls,
                     onDismiss = { showOverflowMenu = false },
                     onToggleFilesDrawer = onToggleFilesDrawer,
-                    onToggleKeepScreenOn = onToggleKeepScreenOn ?: {},
                     onSelectSplitMode = onSelectSplitMode ?: { _, _ -> },
-                    onExportAnnotatedPdf = onExportAnnotatedPdf
                 )
             }
         }

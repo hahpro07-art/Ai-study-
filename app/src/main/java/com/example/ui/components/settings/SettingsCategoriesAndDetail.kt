@@ -1,5 +1,6 @@
 package com.example.ui.components.settings
 
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.example.data.remote.AccountDeletion
@@ -196,15 +197,11 @@ fun SettingsAccountDetailContent(
     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
-        SettingsGroupTitle(
-            title = if (isAr) "الحساب" else "Account"
-        )
-
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_account_detail_card")) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenAccountClick)
+                    .clickable(onClickLabel = strings.settingsManageAccount, onClick = onOpenAccountClick)
                     .padding(ScholarSpacing.md)
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("settings_account_row"),
@@ -342,26 +339,12 @@ fun SettingsAccountDetailContent(
                 }
             }
 
-            ScholarHairlineDivider()
-
-            Box(modifier = Modifier.padding(ScholarSpacing.md)) {
-                FilledTonalButton(
-                    onClick = onOpenAccountClick,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = ScholarSizes.minTouchTarget)
-                        .testTag("settings_manage_account_button")
-                ) {
-                    Text(
-                        text = if (isSignedIn) strings.settingsManageAccount else strings.signInWithGoogle,
-                        fontWeight = FontWeight.SemiBold
-                    )
+            if (isSignedIn && backupUiState.firebaseUid.isNotBlank()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = ScholarSpacing.md),
+                    horizontalAlignment = Alignment.End) {
+                    AccountRemovalControl(backupUiState.firebaseUid, backupUiState.userEmail, isAr)
                 }
             }
-        }
-        if (isSignedIn && backupUiState.firebaseUid.isNotBlank()) {
-            AccountRemovalControl(backupUiState.firebaseUid, backupUiState.userEmail, isAr)
         }
     }
 }
@@ -515,42 +498,6 @@ private fun ThemeChoiceChip(
                 else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-fun SettingsAiMemoryContent(
-    language: AppLanguage,
-    hasActiveGlobalMemory: Boolean,
-    globalInstructionsPreview: String,
-    onOpenAiMemoryClick: () -> Unit
-) {
-    val isAr = language == AppLanguage.AR
-
-    Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
-        SettingsGroupTitle(
-            title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory"
-        )
-
-        ScholarGroupedContainer {
-            SettingsActionRow(
-                icon = Icons.Rounded.Psychology,
-                title = if (isAr) "الذاكرة العامة" else "Global memory",
-                subtitle = when {
-                    !hasActiveGlobalMemory -> if (isAr) "متوقفة" else "Paused"
-                    globalInstructionsPreview.isNotBlank() -> globalInstructionsPreview.take(90)
-                    else -> if (isAr) "تعليمات المعلّم" else "Tutor instructions"
-                },
-                badgeText = if (hasActiveGlobalMemory) {
-                    if (isAr) "مفعّلة" else "Active"
-                } else {
-                    if (isAr) "متوقفة" else "Off"
-                },
-                badgeTone = if (hasActiveGlobalMemory) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
-                onClick = onOpenAiMemoryClick,
-                testTag = "settings_open_ai_memory_button"
             )
         }
     }
@@ -936,8 +883,9 @@ private fun AccountRemovalControl(uid: String, email: String, ar: Boolean) {
         onDispose { store.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     if (due == 0L) {
-        TextButton(onClick = { confirm = true }, enabled = !saving) {
-            Text(if (ar) "حذف الحساب نهائيًا" else "Delete account permanently", color = MaterialTheme.colorScheme.error)
+        androidx.compose.material3.IconButton(onClick = { confirm = true }, enabled = !saving) {
+            Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline,
+                if (ar) "حذف الحساب نهائيًا" else "Delete account permanently", tint = MaterialTheme.colorScheme.error)
         }
     } else {
         val deadline = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(due))

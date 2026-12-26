@@ -109,6 +109,7 @@ import org.json.JSONObject
 internal fun DocxStyledDocumentViewer(
     document: DocxDocument,
     isAr: Boolean,
+    currentPageNumber: Int = 1,
     initialPaperTheme: DocxPaperTheme = DocxPaperTheme.AUTO,
     onOpenExternally: (() -> Unit)? = null,
     isFullscreen: Boolean = false,
@@ -127,7 +128,7 @@ internal fun DocxStyledDocumentViewer(
         return
     }
 
-    val isSystemDark = MaterialTheme.colorScheme.surface.let {
+    val isSystemDark = LocalOfficeNight.current ?: MaterialTheme.colorScheme.surface.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
@@ -155,6 +156,13 @@ internal fun DocxStyledDocumentViewer(
         jsCommandNonce++
     }
 
+    LaunchedEffect(currentPageNumber, useWpsWebView, docKey) {
+        if (useWpsWebView) {
+            dispatchJs("document.getElementById('wps-page-${currentPageNumber.coerceAtLeast(1)}')?.scrollIntoView()")
+        }
+    }
+
+    LaunchedEffect(isSystemDark) { if (isSystemDark) paperTheme = DocxPaperTheme.AUTO }
     val effectiveDark = paperTheme == DocxPaperTheme.DARK || (paperTheme == DocxPaperTheme.AUTO && isSystemDark)
     val paperBg = when (paperTheme) {
         DocxPaperTheme.LIGHT -> Color.White

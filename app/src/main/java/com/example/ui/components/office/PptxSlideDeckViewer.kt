@@ -143,7 +143,7 @@ internal fun PptxSlideDeckViewer(
         (presentation.slideWidthEmu / 12_700f).coerceIn(480f, 1400f)
     }
 
-    val isSystemDark = MaterialTheme.colorScheme.surface.let {
+    val isSystemDark = LocalOfficeNight.current ?: MaterialTheme.colorScheme.surface.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }

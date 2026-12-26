@@ -122,7 +122,8 @@ import com.example.domain.pdf.StylusShortcutAction
 import com.example.domain.pdf.TemporaryLaserStroke
 import com.example.domain.pdf.VisiblePageSnapshot
 import com.example.domain.rag.NormalizedPdfRect
-import com.example.ui.components.office.OfficeDocumentViewer
+import com.example.ui.components.office.*
+import com.example.domain.pdf.PdfPrintAndShareHelper
 import com.example.ui.components.pdf.PdfContinuousPageSurface
 import com.example.ui.components.pdf.PdfEmptyStateView
 import com.example.ui.components.pdf.PdfExtractedTextView
@@ -449,6 +450,31 @@ fun PdfViewerPane(
     val pageSpacingDp = 8.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
+    val officeOutput = remember(selectedFile?.id) { OfficeOutput() }
+    fun message(ar: String, en: String) {
+        android.widget.Toast.makeText(context, if (isAr) ar else en, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    fun outputOffice(print: Boolean) {
+        val source = officeOutput.source
+        if (source == null) {
+            message("افتح عرض المستند وانتظر اكتمال التحميل", "Open document view and wait for it to load")
+            return
+        }
+        if (officeOutput.busy) return
+        val name = selectedFile?.displayName.orEmpty().substringBeforeLast('.').ifBlank { "Document" } + ".pdf"
+        officeOutput.busy = true
+        message("جارٍ تجهيز المستند", "Preparing document")
+        coroutineScope.launch {
+            try {
+                val file = source.renderPdf(fileAnnotations)
+                check(if (print) PdfPrintAndShareHelper.printPdfFile(context, file, name)
+                    else PdfPrintAndShareHelper.shareDocumentFile(context, file, name))
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
+                message("تعذر تجهيز الملف، أعد المحاولة", "Could not prepare document. Please try again.")
+            } finally { officeOutput.busy = false }
+        }
+    }
     val officeOptions = remember(selectedFile?.id) { mutableStateOf(false) }
     val supportsOfficeInk = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
     val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
@@ -508,7 +534,7 @@ fun PdfViewerPane(
                             toggle()
                         }
                     },
-                    onExportAnnotatedPdf = onExportAnnotatedPdf,
+                    onExportAnnotatedPdf = { if (supportsOfficeInk) outputOffice(false) else onExportAnnotatedPdf() },
                     onRequestClearPageAnnotations = { ui.showClearPageConfirmDialog = true },
                     subjectTitle = subjectTitle,
                     workspaceFiles = workspaceFiles,
@@ -547,8 +573,10 @@ fun PdfViewerPane(
                     onPrintDocument = {
                         val file = effectivePdfLocalFile
                         val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
-                        if (file != null && file.exists() && selectedFile?.docFormat.equals("PDF", ignoreCase = true)) {
-                            com.example.domain.pdf.PdfPrintAndShareHelper.printPdfFile(context, file, docName)
+                        if (supportsOfficeInk) outputOffice(true)
+                        else if (file == null || !file.exists() || !selectedFile?.docFormat.equals("PDF", true) ||
+                            !PdfPrintAndShareHelper.printPdfFile(context, file, docName)) {
+                            message("الطباعة غير متاحة", "Printing unavailable")
                         }
                     }
                 )
@@ -679,6 +707,9 @@ fun PdfViewerPane(
                             }
                         }
                         androidx.compose.runtime.CompositionLocalProvider(
+                            LocalOfficePenOnly provides handwritingSettings.palmRejectionStylusOnly,
+                            LocalOfficeOutput provides officeOutput,
+                            LocalOfficeNight provides doc.pdfNightMode,
                             com.example.ui.components.office.LocalOfficeOptions provides officeOptions,
                             com.example.ui.components.office.LocalOfficeWriting provides (gestureState.interactionMode != PdfInteractionMode.READ),
                             com.example.ui.components.office.LocalOfficeInk provides ink
@@ -740,6 +771,8 @@ fun PdfViewerPane(
                     safeTotalPages = safeTotalPages,
                     isFullscreen = isFullscreen,
                     isOfficeVisualFormat = isOfficeVisualFormat,
+                    keepScreenOn = keepScreenOn, onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    onNightModeChanged = onNightModeChanged,
                     isAr = isAr,
                     language = language,
                     viewportWidthPx = viewportWidthPx,
@@ -1006,7 +1039,6 @@ private class PdfViewerUiState(
     var showAddToKbDialog by mutableStateOf(false)
     var showClearPageConfirmDialog by mutableStateOf(false)
     var showToolSettingsPopover by mutableStateOf(false)
-    var showBeautifyPopover by mutableStateOf(false)
     var showPenStripExpanded by mutableStateOf(true)
     var showAddTextNoteDialog by mutableStateOf(false)
     var textNoteDraft by mutableStateOf("")
@@ -1611,7 +1643,6 @@ private fun PdfViewerContinuousReadingList(
                 onSingleTapDot = { _, exactPt -> liveDrawingState.collapseActiveStrokeToDot(exactPt) },
                 onStrokeStart = { pageNum, pt ->
                     if (ui.showToolSettingsPopover) ui.showToolSettingsPopover = false
-                    if (ui.showBeautifyPopover) ui.showBeautifyPopover = false
                     val file = latestSelectedFile
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
                     handlePenStrokeStart(
@@ -1927,6 +1958,10 @@ private fun PdfViewerFloatingOverlays(
     safeTotalPages: Int,
     isFullscreen: Boolean,
     isOfficeVisualFormat: Boolean,
+    keepScreenOn: Boolean,
+    onToggleKeepScreenOn: (() -> Unit)?,
+    onNightModeChanged: ((Boolean) -> Unit)?,
+
     isAr: Boolean,
     language: AppLanguage,
     viewportWidthPx: Float,
@@ -2272,13 +2307,12 @@ private fun PdfViewerFloatingOverlays(
                     showSettingsPanel = ui.showToolSettingsPopover,
                     onToggleSettingsPanel = { next ->
                         ui.showToolSettingsPopover = next
-                        if (next) ui.showBeautifyPopover = false
                     },
-                    showBeautifyPanel = ui.showBeautifyPopover,
-                    onToggleBeautifyPanel = { next ->
-                        ui.showBeautifyPopover = next
-                        if (next) ui.showToolSettingsPopover = false
-                    },
+                    onToggleFullscreen = onToggleFullscreen,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    keepScreenOn = keepScreenOn,
+                    night = doc.pdfNightMode,
+                    onNight = { doc.pdfNightMode = !doc.pdfNightMode; onNightModeChanged?.invoke(doc.pdfNightMode) },
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
                     onMinimizeToolbar = {
                         ui.localPenCorner = if (ui.localUndoRedoCorner == PdfFloatingCorner.BOTTOM_RIGHT)

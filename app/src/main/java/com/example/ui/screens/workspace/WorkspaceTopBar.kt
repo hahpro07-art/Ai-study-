@@ -59,7 +59,6 @@ fun WorkspacePhoneAssistantHeader(
     selectedPdf: PdfFileEntity?,
     pdfFiles: List<PdfFileEntity>,
     language: AppLanguage,
-    keepScreenOn: Boolean,
     onBack: () -> Unit,
     onToggleFilesDrawer: () -> Unit,
     onCreateQuickNote: () -> Unit,
@@ -68,14 +67,10 @@ fun WorkspacePhoneAssistantHeader(
     onImportImages: () -> Unit,
     onImportPdfOnly: () -> Unit,
     onImportOfficeOrEpub: () -> Unit,
-    isExportingAnnotatedPdf: Boolean = false,
-    onExportAnnotatedPdf: (() -> Unit)? = null,
-    onToggleKeepScreenOn: () -> Unit,
     onOpenBatchedExam: (() -> Unit)? = null
 ) {
     val isAr = language == AppLanguage.AR
     var showCreateMenu by remember { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -185,37 +180,6 @@ fun WorkspacePhoneAssistantHeader(
                 )
             }
 
-            Box {
-                IconButton(
-                    onClick = { showOverflowMenu = true },
-                    modifier = Modifier.testTag("workspace_tools_menu_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = if (isAr) "خيارات مساحة المادة" else "Workspace options",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                WorkspaceActionMenu(
-                    expanded = showOverflowMenu,
-                    isArabic = isAr,
-                    isWideWorkspace = false,
-                    keepScreenOn = keepScreenOn,
-                    splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
-                    splitRatio = 0.56f,
-                    isExportingAnnotatedPdf = isExportingAnnotatedPdf,
-                    showFilesActionInMenu = false,
-                    onDismiss = { showOverflowMenu = false },
-                    onToggleFilesDrawer = onToggleFilesDrawer,
-                    onToggleKeepScreenOn = onToggleKeepScreenOn,
-                    onSelectSplitMode = { _, _ -> },
-                    onExportAnnotatedPdf = onExportAnnotatedPdf
-                )
-            }
         }
         HorizontalDivider(color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.55f))
     }
@@ -226,17 +190,13 @@ fun WorkspaceActionMenu(
     expanded: Boolean,
     isArabic: Boolean,
     isWideWorkspace: Boolean,
-    keepScreenOn: Boolean,
     splitDisplayMode: WorkspaceSplitDisplayMode,
     splitRatio: Float,
-    isExportingAnnotatedPdf: Boolean = false,
     showFilesActionInMenu: Boolean = true,
     onDismiss: () -> Unit,
     onToggleFilesDrawer: (() -> Unit)? = null,
-    onToggleKeepScreenOn: () -> Unit,
     onSelectSplitMode: (WorkspaceSplitDisplayMode, Float?) -> Unit,
     onOpenBatchedExam: (() -> Unit)? = null,
-    onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -310,59 +270,5 @@ fun WorkspaceActionMenu(
                 }
             )
         }
-
-        if (onExportAnnotatedPdf != null) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (isExportingAnnotatedPdf) {
-                            if (isArabic) "جارٍ تصدير المستند..." else "Exporting PDF..."
-                        } else {
-                            if (isArabic) "تصدير PDF مع الشروح" else "Export Annotated PDF"
-                        }
-                    )
-                },
-                enabled = !isExportingAnnotatedPdf,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.IosShare,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                onClick = {
-                    onDismiss()
-                    onExportAnnotatedPdf()
-                },
-                modifier = Modifier.testTag("pdf_export_annotated_button")
-            )
-        }
-
-        HorizontalDivider()
-
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (keepScreenOn) {
-                        if (isArabic) "✓ إبقاء الشاشة مضاءة" else "✓ Keep Screen On"
-                    } else {
-                        if (isArabic) "إبقاء الشاشة مضاءة" else "Keep Screen On"
-                    }
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.WbSunny,
-                    contentDescription = null,
-                    tint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            onClick = {
-                onDismiss()
-                onToggleKeepScreenOn()
-            },
-            modifier = Modifier.testTag("workspace_menu_keep_screen_on_button")
-        )
     }
 }

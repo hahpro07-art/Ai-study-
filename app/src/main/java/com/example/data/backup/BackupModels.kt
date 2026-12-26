@@ -92,8 +92,13 @@ data class BackupManifest(
     val history: List<BackupSnapshotEntry> = emptyList(),
     val assetIndex: Map<String, BackupFileAsset> = emptyMap(),
     val deletedSubjectIds: Set<String> = emptySet(),
-    val deletedPdfIds: Set<String> = emptySet()
+    val deletedPdfIds: Set<String> = emptySet(),
+    val historicalAssets: Map<String, Map<String, BackupFileAsset>> = emptyMap()
 ) {
+    fun assetsFor(snapshotId: String) = historicalAssets[snapshotId] ?: assetIndex
+    fun allAssets() = (assetIndex.values + historicalAssets.values.flatMap { it.values })
+        .distinctBy { it.remoteFileId }
+
     fun allAvailableSnapshots(): List<BackupSnapshotEntry> {
         val seen = LinkedHashMap<String, BackupSnapshotEntry>()
         latestSnapshot?.let { seen[it.snapshotId] = it }
@@ -274,6 +279,16 @@ object BackupJsonCodec {
             firstAsset = false
             sb.append('"').append(escapeJson(k)).append("\":").append(encodeAsset(asset))
         }
+        sb.append("},\"historicalAssets\":{")
+        for ((index, entry) in manifest.historicalAssets.entries.withIndex()) {
+            if (index > 0) sb.append(',')
+            sb.append('"').append(escapeJson(entry.key)).append("\":[")
+            entry.value.values.forEachIndexed { i, asset ->
+                if (i > 0) sb.append(',')
+                sb.append(encodeAsset(asset))
+            }
+            sb.append(']')
+        }
         sb.append("},\"deletedSubjectIds\":[")
         manifest.deletedSubjectIds.forEachIndexed { idx, id ->
             if (idx > 0) sb.append(',')
@@ -303,6 +318,12 @@ object BackupJsonCodec {
                 val assetMap = v as? Map<*, *> ?: continue
                 decodeAsset(assetMap)?.let { assets[key] = it }
             }
+            val historical = mutableMapOf<String, Map<String, BackupFileAsset>>()
+            (obj["historicalAssets"] as? Map<*, *>)?.forEach { (id, values) ->
+                if (id is String && values is List<*>) {
+                    historical[id] = values.mapNotNull { (it as? Map<*, *>)?.let(::decodeAsset) }.associateBy { it.assetId }
+                }
+            }
             val deletedSubjects = (obj["deletedSubjectIds"] as? List<*>)
                 ?.mapNotNull { (it as? String)?.takeIf(String::isNotBlank) }
                 ?.toSet()
@@ -321,6 +342,7 @@ object BackupJsonCodec {
                 previousSnapshot = previous,
                 history = history,
                 assetIndex = assets,
+                historicalAssets = historical,
                 deletedSubjectIds = deletedSubjects,
                 deletedPdfIds = deletedPdfs
             )
@@ -576,6 +598,7 @@ internal fun BackupManifest.editSnapshot(id: String, label: String?): BackupMani
         latestSnapshot = latestSnapshot?.let(::edit),
         previousSnapshot = previousSnapshot?.let(::edit),
         history = history.mapNotNull(::edit),
+        historicalAssets = if (label == null) historicalAssets - id else historicalAssets,
         updatedAtMillis = System.currentTimeMillis()
     )
 }

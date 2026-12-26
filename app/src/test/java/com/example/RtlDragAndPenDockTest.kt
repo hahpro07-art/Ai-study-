@@ -111,18 +111,27 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
+    fun smallTriangleInTallDocumentKeepsItsApex() {
+        val apex = NormalizedStrokePoint(.5f, .201f, 1f)
+        val base = (0..30).map { apex.copy(x = .54f - .08f * it / 30f, y = .206f) }
+        val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(listOf(apex) + base + apex)
+        assertTrue(snapped != null && snapped.count { it.y <= .20101f && kotlin.math.abs(it.x - .50f) < .001f } >= 1)
+    }
+
+    @Test
     fun penDockShowsPopupAndKeepsSizeControlsOffTheTray() {
+        val active = androidx.compose.runtime.mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN)
         composeTestRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 StudyCompanionTheme(darkTheme = true) {
                     PdfAnnotationToolbar(
                         interactionMode = PdfInteractionMode.PEN,
-                        activeTool = PdfAnnotationTool.FOUNTAIN_PEN,
-                        activeToolSettings = PenToolSettings.defaultFor(PdfAnnotationTool.FOUNTAIN_PEN),
+                        activeTool = active.value,
+                        activeToolSettings = PenToolSettings.defaultFor(active.value),
                         handwritingSettings = HandwritingToolSettings(),
                         eraserBehaviorMode = EraserBehaviorMode.PARTIAL_SPLIT,
                         hasActiveLassoSelection = false,
-                        onSelectTool = {},
+                        onSelectTool = { active.value = it },
                         onUpdateToolSettings = {},
                         onUpdateHandwritingSettings = {},
                         onSelectEraserBehavior = {},
@@ -148,8 +157,16 @@ class RtlDragAndPenDockTest {
         composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
         val pen = composeTestRule.onNodeWithTag("pdf_tool_fountain_pen")
         pen.performClick()
-        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        // A single touch is dispatched after combinedClickable's double-tap window.
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertIsDisplayed()
         pen.performTouchInput { doubleClick() }
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_tool_pencil").performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        assertEquals(PdfAnnotationTool.PENCIL, active.value)
+        pen.performScrollTo().performTouchInput { doubleClick() }
         composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_pen_width_slider").performScrollTo().assertIsDisplayed()
     }

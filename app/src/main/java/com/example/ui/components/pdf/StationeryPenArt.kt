@@ -53,7 +53,8 @@ fun StationeryPenItem(
     dockScale: Float,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ruler: Boolean = false
 ) {
     val safeScale = dockScale.coerceIn(0.84f, 1.25f)
     val slotW: Dp = (36f * safeScale).dp
@@ -75,7 +76,7 @@ fun StationeryPenItem(
                 this.selected = isSelected
                 this.contentDescription = contentDescription
             }
-            .testTag("pdf_tool_${tool.name.lowercase()}"),
+            .testTag(if (ruler) "pdf_ruler" else "pdf_tool_${tool.name.lowercase()}"),
         contentAlignment = Alignment.BottomCenter
     ) {
         // Subtle glow under active instrument
@@ -105,7 +106,7 @@ fun StationeryPenItem(
                 .height((48f * safeScale).dp)
                 .offset(y = liftY + (4f * safeScale).dp)
         ) {
-            when (tool) {
+            if (ruler) drawDraftingRuler(isSelected) else when (tool) {
                 PdfAnnotationTool.FOUNTAIN_PEN -> drawFountainPen(inkColor, classicSilver = true)
                 PdfAnnotationTool.STANDARD_PEN -> drawFountainPen(inkColor, classicSilver = false)
                 PdfAnnotationTool.BALLPOINT_PEN -> drawBallpointPen(inkColor)
@@ -117,7 +118,14 @@ fun StationeryPenItem(
                 PdfAnnotationTool.SHAPE_TOOL -> drawShapeStylus(inkColor)
                 PdfAnnotationTool.ERASER -> drawPinkEraser()
                 PdfAnnotationTool.LASER_POINTER -> drawLaserPointer()
-                PdfAnnotationTool.LASSO -> drawDraftingRuler(isSelected)
+                PdfAnnotationTool.LASSO -> {
+                    drawOval(Color.White, Offset(size.width * .1f, size.height * .27f),
+                        androidx.compose.ui.geometry.Size(size.width * .80f, size.height * .44f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(7f, 4f))))
+                    drawLine(Color.Cyan, Offset(size.width * .38f, size.height * .66f),
+                        Offset(size.width * .75f, size.height * .92f), 2.dp.toPx())
+                }
             }
         }
     }
