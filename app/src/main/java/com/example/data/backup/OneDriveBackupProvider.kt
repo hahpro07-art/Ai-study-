@@ -384,7 +384,7 @@ class OneDriveBackupProvider : CloudStorageProvider {
     }
 
     private fun renameGraphItem(itemId: String, newName: String, token: String) {
-        val payload = "{\\"name\\":\\"${BackupJsonCodec.escapeJson(newName)}\\"}".toByteArray(Charsets.UTF_8)
+        val payload = "{\"name\":\"${BackupJsonCodec.escapeJson(newName)}\"}".toByteArray(Charsets.UTF_8)
         val conn = openGraphConnection("$GRAPH_DRIVE_ITEMS/${urlEncode(itemId)}", "PATCH", token)
         try {
             conn.doOutput = true
