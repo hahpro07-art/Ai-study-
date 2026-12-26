@@ -7,14 +7,13 @@ import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
 import com.example.data.HybridStudyRepository
 import com.example.data.ai.StudyAiService
-import com.example.data.local.AiUsageLogEntity
+import com.example.data.ai.toAiUsageLogEntity
 import com.example.data.local.BackgroundTaskDao
 import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDao
 import com.example.data.local.StudyLocalDatabase
 import com.example.data.remote.StudyCloudRepository
-import com.example.domain.ai.AiTaskProfile
 import com.example.domain.intelligence.DeepTopicTeachingEngine
 import com.example.domain.intelligence.DocumentIntelligenceEngine
 import com.example.domain.pdf.NativePdfTextExtractor
@@ -26,7 +25,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.util.UUID
 
 /**
  * Application-scoped dependency container for WorkManager background execution.
@@ -70,46 +68,7 @@ class ScholarAiBackgroundRuntime private constructor(
             telemetryScope.launch {
                 runCatching { prefsRepo.recordAiUsage(event) }
                 runCatching {
-                    hybridRepo.recordAiUsageLog(
-                        AiUsageLogEntity(
-                            id = event.requestId.ifBlank {
-                                "bglog_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
-                            },
-                            operationName = event.taskLabel,
-                            subjectId = event.subjectId,
-                            modelId = event.modelId,
-                            apiRequestCount = event.apiRequestCount,
-                            inputTokens = event.promptTokens,
-                            outputTokens = event.outputTokens,
-                            totalTokens = event.totalTokens,
-                            hasActualUsageMetadata = event.usageMetadataAvailable,
-                            durationMs = event.durationMs,
-                            usedCache = event.usedCache,
-                            reusedPreviousResult = event.reusedPreviousResult,
-                            retried = event.retried,
-                            retryReason = event.retryReason,
-                            status = event.status,
-                            requestId = event.requestId,
-                            parentOperationId = event.parentOperationId,
-                            documentId = event.documentId,
-                            documentFingerprint = event.documentFingerprint,
-                            stage = event.stage.ifBlank {
-                                AiTaskProfile.inferFromTaskLabel(event.taskLabel).stageName
-                            },
-                            pageNumbersCsv = event.pageNumbersCsv,
-                            batchIndex = event.batchIndex,
-                            waveIndex = event.waveIndex,
-                            thinkingConfigLabel = event.thinkingConfigLabel,
-                            transport = event.transport,
-                            retryAttempt = event.retryAttempt,
-                            estimatedInputTokens = event.estimatedInputTokens,
-                            thoughtsTokens = event.thoughtsTokens,
-                            cachedContentTokens = event.cachedContentTokens,
-                            finishReason = event.finishReason,
-                            payloadHash = event.payloadHash,
-                            errorMessage = event.errorMessage
-                        )
-                    )
+                    hybridRepo.recordAiUsageLog(event.toAiUsageLogEntity(fallbackIdPrefix = "bglog"))
                 }
             }
         }

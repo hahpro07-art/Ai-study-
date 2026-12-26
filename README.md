@@ -2,7 +2,7 @@
 
 تطبيق أندرويد للدراسة بالعربية والإنجليزية. يجمع ملفات المادة وملاحظات PDF والبطاقات والاختبارات والمساعد الدراسي. تعمل المكتبة المحلية في وضع الضيف، وتتطلب خدمات التوليد والمزامنة اتصالاً وإعداداً منفصلين.
 
-[مراجعة المشروع بالعربية](docs/REVIEW_AR.md) · [Architecture](app/ARCHITECTURE.md) · [Design](DESIGN.md) · [Configuration](docs/SECRETS_SETUP.md) · [Worker](gateway/cloudflare-worker/README.md)
+[مراجعة المشروع بالعربية](docs/REVIEW_AR.md) · [Project map](docs/PROJECT_MAP.md) · [Agent rules](AGENTS.md) · [Android architecture](app/ARCHITECTURE.md) · [Design](DESIGN.md) · [Configuration](docs/SECRETS_SETUP.md) · [Worker](gateway/cloudflare-worker/README.md)
 
 ## Repository map
 
