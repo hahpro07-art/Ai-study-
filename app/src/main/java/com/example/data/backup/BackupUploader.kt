@@ -15,7 +15,7 @@ import java.util.UUID
 
 /**
  * Orchestrates safe, streaming, incremental backup upload:
- * 1. Ensures remote `ScholarAI Backup/` folder hierarchy (reusing persisted IDs).
+ * 1. Ensures remote `KNOWRA Backup/` folder hierarchy (reusing persisted IDs).
  * 2. Reads existing `manifest.json` and computes incremental asset diff.
  * 3. Checks remote storage quota before uploading large files.
  * 4. Uploads ONLY new/modified binary assets into `documents/`, `attachments/`, `smartboard/`, `exports/`.
@@ -28,7 +28,7 @@ class BackupUploader(
     private val context: Context
 ) {
     companion object {
-        private const val TAG = "ScholarAI_Uploader"
+        private const val TAG = "KNOWRA_Uploader"
     }
 
     suspend fun performIncrementalBackup(
@@ -87,7 +87,7 @@ class BackupUploader(
             val nowMs = System.currentTimeMillis()
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMs))
             val snapshotId = "snap_${stamp}_${UUID.randomUUID().toString().take(6)}"
-            val archiveName = "scholarai_state_$snapshotId.zip"
+            val archiveName = "knowra_state_$snapshotId.zip"
             val archiveFile = File(stagingDir, archiveName)
 
             val compressed = BackupCompressor.createZipArchive(
