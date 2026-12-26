@@ -361,6 +361,7 @@ class LandscapePenVisibilityTest {
     @Test
     @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun penToolbarWorksAcrossAllSplitRatiosAndModesAndReadingModes() {
+        var fullscreen by mutableStateOf(false)
         var ratio by mutableFloatStateOf(0.25f)
         var mode by mutableStateOf(WorkspaceSplitDisplayMode.SPLIT)
         var readingMode by mutableStateOf(PdfReadingMode.TWO_PAGE_SPREAD)
@@ -381,6 +382,8 @@ class LandscapePenVisibilityTest {
                             fileAnnotations = addedAnnotations.toList(),
                             onAddAnnotation = { addedAnnotations.add(it) },
                             initialReadingMode = readingMode,
+                            isFullscreen = fullscreen,
+                            onToggleFullscreen = { fullscreen = !fullscreen },
                             onPreviousPage = {},
                             onNextPage = {},
                             onExplainThisPage = {},
@@ -405,6 +408,7 @@ class LandscapePenVisibilityTest {
                     }
                     Box(Modifier.size(1280.dp, 800.dp)) {
                         PdfSplitWorkspace(
+                            fullscreen = fullscreen,
                             splitDisplayMode = mode,
                             splitRatio = ratio,
                             onSplitDisplayModeChange = { mode = it },
@@ -419,6 +423,19 @@ class LandscapePenVisibilityTest {
             }
         }
         verifyPenToolbarVisibleAndBounded("SpreadMode_Split25")
+
+        repeat(3) {
+            composeTestRule.runOnIdle { fullscreen = true }
+            val exit = composeTestRule.onNodeWithTag("pdf_fullscreen_exit_fab").assertIsDisplayed()
+            val exitBounds = exit.getUnclippedBoundsInRoot()
+            val penBounds = composeTestRule.onNodeWithTag("pdf_annotation_toolbar").getUnclippedBoundsInRoot()
+            assertTrue(exitBounds.top >= penBounds.bottom || exitBounds.bottom <= penBounds.top)
+            exit.performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("pdf_annotation_toolbar").assertIsDisplayed()
+            assertTrue(!fullscreen)
+            composeTestRule.onNodeWithTag("pdf_tools_overflow_button").assertExists()
+        }
 
         // Widen to 75%, then MAXIMIZE_PDF, then back to 50%
         ratio = 0.75f

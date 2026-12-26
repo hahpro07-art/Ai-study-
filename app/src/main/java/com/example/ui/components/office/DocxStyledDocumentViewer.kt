@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
@@ -132,10 +131,12 @@ internal fun DocxStyledDocumentViewer(
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    val writing = LocalOfficeWriting.current
+    LaunchedEffect(writing) { if (writing && !isRobolectricRuntime()) useWpsWebView = true }
     var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
     var showOutline by remember(docKey) { mutableStateOf(false) }
-    var showMoreMenu by remember(docKey) { mutableStateOf(false) }
+    val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
     var searchQuery by remember(docKey) { mutableStateOf("") }
     var activeMatchCursor by remember(docKey) { mutableIntStateOf(0) }
     var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
@@ -259,19 +260,10 @@ internal fun DocxStyledDocumentViewer(
                             }
                         }
                         Box {
-                            IconButton(
-                                onClick = { showMoreMenu = true },
-                                modifier = Modifier.testTag("docx_more_menu_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            StandaloneViewOptions("docx_more_menu_button", isAr) { optionsMenu.value = true }
                             DropdownMenu(
-                                expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false }
+                                expanded = optionsMenu.value,
+                                onDismissRequest = { optionsMenu.value = false }
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
@@ -297,7 +289,7 @@ internal fun DocxStyledDocumentViewer(
                                 }
                                 ReaderLayoutItem(isAr, useWpsWebView, "docx", "انسيابي", "Reflow") {
                                     useWpsWebView = !useWpsWebView
-                                    showMoreMenu = false
+                                    optionsMenu.value = false
                                 }
                                 listOf(
                                     DocxPaperTheme.LIGHT to (if (isAr) "ورقة فاتحة" else "Paper: Light"),
@@ -314,7 +306,7 @@ internal fun DocxStyledDocumentViewer(
                                         },
                                         onClick = {
                                             paperTheme = themeOpt
-                                            showMoreMenu = false
+                                            optionsMenu.value = false
                                         }
                                     )
                                 }
@@ -330,7 +322,7 @@ internal fun DocxStyledDocumentViewer(
                                             )
                                         },
                                         onClick = {
-                                            showMoreMenu = false
+                                            optionsMenu.value = false
                                             onOpenExternally()
                                         },
                                         modifier = Modifier.testTag("office_open_external_button")

@@ -73,248 +73,63 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-@OptIn(ExperimentalLayoutApi::class)
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import java.util.Calendar
+
+@Composable
+internal fun PersonalUsage(isAr: Boolean, usage: Pair<Long, Long>) {
+    ScholarGroupedContainer {
+        Column(Modifier.padding(16.dp)) {
+            Text(if (isAr) "استخدامي على هذا الجهاز" else "My usage on this device", fontWeight = FontWeight.Bold)
+            Text(if (isAr) "${usage.first} طلب · نحو ${usage.second} رمز" else "${usage.first} requests · ~${usage.second} tokens")
+        }
+    }
+}
+
 @Composable
 fun SettingsEcosystemAndReaderContent(
     language: AppLanguage,
     notificationPrefs: NotificationPreferences,
-    readerPrefs: ReaderPreferences,
     onUpdateNotificationPrefs: (NotificationPreferences) -> Unit,
-    onUpdateReaderPrefs: (ReaderPreferences) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val isAr = language == AppLanguage.AR
-    val hasPermission = remember(context, notificationPrefs) {
-        StudyNotificationManager.hasNotificationPermission(context)
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(StudyNotificationManager.hasNotificationPermission(context)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(context) {
+        allowed = StudyNotificationManager.hasNotificationPermission(context)
+        onPauseOrDispose { }
     }
-    var showAddExamDialog by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
-    ) {
-        // 1. Notifications & Permission
-        ScholarSectionHeader(
-            title = if (isAr) "الإشعارات الذكية والنظام" else "Smart Notifications & System"
+    ScholarGroupedContainer(modifier = modifier.testTag("settings_notifications_card")) {
+        EcoToggleRow(
+            title = if (isAr) "الإشعارات" else "Notifications",
+            subtitle = if (!allowed) (if (isAr) "تحتاج إذن الجهاز" else "Permission required")
+                else if (isAr) "الدراسة والاختبارات" else "Study and exams",
+            checked = notificationPrefs.examRemindersEnabled && allowed,
+            onCheckedChange = { enabled ->
+                if (enabled && !allowed) onRequestNotificationPermission()
+                onUpdateNotificationPrefs(notificationPrefs.copy(
+                    examRemindersEnabled = enabled, flashcardRemindersEnabled = enabled,
+                    studySessionRemindersEnabled = enabled, aiProcessingNotificationsEnabled = enabled,
+                    professorPlaybackNotificationsEnabled = enabled, dailySummaryEnabled = enabled,
+                    missedReviewReminderEnabled = enabled
+                ))
+            },
+            testTag = "notifications_enabled"
         )
-        ScholarGroupedContainer(modifier = Modifier.testTag("settings_notifications_card")) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(ScholarSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = if (hasPermission) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                    contentDescription = null,
-                    tint = if (hasPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isAr) "حالة إذن الإشعارات" else "Notification Permission",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (hasPermission) {
-                            if (isAr) "مفعّلة وجاهزة للتنبيهات" else "Allowed for reminders and playback controls"
-                        } else {
-                            if (isAr) "غير مفعّلة — اضغط للسماح بالتنبيهات" else "Disabled — grant permission to receive reminders"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (!hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    FilledTonalButton(
-                        onClick = onRequestNotificationPermission,
-                        modifier = Modifier
-                            .heightIn(min = ScholarSizes.minTouchTarget)
-                            .testTag("settings_request_notif_permission_button")
-                    ) {
-                        Text(if (isAr) "سماح" else "Allow")
-                    }
-                } else {
-                    ScholarStatusBadge(
-                        label = if (hasPermission) (if (isAr) "مفعّل" else "On") else (if (isAr) "مغلق" else "Off"),
-                        tone = if (hasPermission) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
-                    )
-                }
-            }
+    }
+}
 
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "تذكيرات البطاقات (SM-2)" else "Flashcard Reminders (SM-2)",
-                subtitle = if (isAr) "البطاقات المستحقة والمتأخرة" else "Due & overdue cards",
-                checked = notificationPrefs.flashcardRemindersEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(flashcardRemindersEnabled = it)) },
-                testTag = "settings_notif_flashcards"
-            )
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "تذكيرات جلسات المذاكرة" else "Study Session Reminders",
-                subtitle = if (isAr) "مواعيد المذاكرة واستئناف الجلسة" else "Scheduled reminders & unfinished sessions",
-                checked = notificationPrefs.studySessionRemindersEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(studySessionRemindersEnabled = it)) },
-                testTag = "settings_notif_sessions"
-            )
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "تنبيهات الاختبارات" else "Exam Reminders",
-                subtitle = if (isAr) "الاختبارات القادمة ومواعيدها" else "Upcoming scheduled exams",
-                checked = notificationPrefs.examRemindersEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(examRemindersEnabled = it)) },
-                testTag = "settings_notif_exams"
-            )
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "إشعارات معالجة الذكاء الاصطناعي" else "AI Processing Alerts",
-                subtitle = if (isAr) "اكتمال المهام الطويلة وإعادة المحاولة" else "Progress, completion & retry actions",
-                checked = notificationPrefs.aiProcessingNotificationsEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(aiProcessingNotificationsEnabled = it)) },
-                testTag = "settings_notif_ai"
-            )
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "الملخص اليومي" else "Daily Progress Summary",
-                subtitle = if (isAr) "ملخص البطاقات والمواضيع في نهاية اليوم" else "Daily recap of reviews & weak topics",
-                checked = notificationPrefs.dailySummaryEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(dailySummaryEnabled = it)) },
-                testTag = "settings_notif_summary"
-            )
-            ScholarHairlineDivider()
-            EcoToggleRow(
-                title = if (isAr) "ساعات الهدوء" else "Quiet Hours",
-                subtitle = if (isAr) "من ${notificationPrefs.quietHoursStartHour}:00 إلى ${notificationPrefs.quietHoursEndHour}:00"
-                else "Silence alerts ${notificationPrefs.quietHoursStartHour}:00 – ${notificationPrefs.quietHoursEndHour}:00",
-                checked = notificationPrefs.quietHoursEnabled,
-                onCheckedChange = { onUpdateNotificationPrefs(notificationPrefs.copy(quietHoursEnabled = it)) },
-                testTag = "settings_notif_quiet_hours"
-            )
-            if (notificationPrefs.quietHoursEnabled) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ScholarSpacing.md, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HourStepper(
-                        label = if (isAr) "البداية" else "Start",
-                        hour = notificationPrefs.quietHoursStartHour,
-                        isAr = isAr,
-                        onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(quietHoursStartHour = it)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    HourStepper(
-                        label = if (isAr) "النهاية" else "End",
-                        hour = notificationPrefs.quietHoursEndHour,
-                        isAr = isAr,
-                        onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(quietHoursEndHour = it)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            ScholarHairlineDivider()
-            Column(modifier = Modifier.padding(ScholarSpacing.md), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = if (isAr) "تكرار التذكير" else "Reminder Frequency",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReminderFrequency.entries.forEach { freq ->
-                        FilterChip(
-                            selected = notificationPrefs.reminderFrequency == freq,
-                            onClick = { onUpdateNotificationPrefs(notificationPrefs.copy(reminderFrequency = freq)) },
-                            label = { Text(if (isAr) freq.labelAr else freq.labelEn) },
-                            modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    HourStepper(
-                        label = if (isAr) "وقت المذاكرة" else "Study Hour",
-                        hour = notificationPrefs.studyReminderHour,
-                        isAr = isAr,
-                        onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(studyReminderHour = it)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    HourStepper(
-                        label = if (isAr) "وقت الملخص" else "Summary Hour",
-                        hour = notificationPrefs.dailySummaryHour,
-                        isAr = isAr,
-                        onChange = { onUpdateNotificationPrefs(notificationPrefs.copy(dailySummaryHour = it)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // 2. Exam Reminders Schedule
-        ScholarSectionHeader(
-            title = if (isAr) "جدول تذكيرات الاختبارات" else "Exam Schedule Reminders"
-        )
-        ScholarGroupedContainer(modifier = Modifier.testTag("settings_exam_reminders_card")) {
-            val fmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
-            if (notificationPrefs.examReminders.isEmpty()) {
-                Text(
-                    text = if (isAr) "لا توجد اختبارات مجدولة بعد." else "No exam reminders scheduled yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(ScholarSpacing.md)
-                )
-            } else {
-                notificationPrefs.examReminders.forEachIndexed { idx, exam ->
-                    if (idx > 0) ScholarHairlineDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(exam.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = listOfNotNull(
-                                    exam.subjectName.takeIf { it.isNotBlank() },
-                                    fmt.format(Date(exam.examEpochMillis))
-                                ).joinToString(" • "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val next = notificationPrefs.examReminders.filterNot { it.id == exam.id }
-                                onUpdateNotificationPrefs(notificationPrefs.copy(examReminders = next))
-                            },
-                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = if (isAr) "حذف" else "Delete")
-                        }
-                    }
-                }
-            }
-            ScholarHairlineDivider()
-            OutlinedButton(
-                onClick = { showAddExamDialog = true },
-                shape = RoundedCornerShape(ScholarRadius.md),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(ScholarSpacing.md)
-                    .heightIn(min = ScholarSizes.minTouchTarget)
-                    .testTag("settings_add_exam_reminder_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isAr) "إضافة تذكير اختبار" else "Add Exam Reminder")
-            }
-        }
-
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReaderAppearance(
+    language: AppLanguage, readerPrefs: ReaderPreferences, onUpdateReaderPrefs: (ReaderPreferences) -> Unit
+) {
+    val isAr = language == AppLanguage.AR
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // 3. Document Viewer & Reader Defaults
         ScholarSectionHeader(
             title = if (isAr) "تفضيلات قارئ المستندات" else "Document Viewer Defaults"
@@ -399,139 +214,101 @@ fun SettingsEcosystemAndReaderContent(
             )
         }
 
-        // 4. Home Screen Widgets Picker & Quick Settings Tile Guide
-        ScholarSectionHeader(
-            title = if (isAr) "أدوات الشاشة الرئيسية" else "Widgets"
-        )
-        ScholarGroupedContainer(modifier = Modifier.testTag("settings_widgets_card")) {
-            StudyWidgetType.entries.forEachIndexed { idx, type ->
-                if (idx > 0) ScholarHairlineDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isAr) type.labelAr else type.labelEn,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (isAr) type.descAr else type.descEn,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+    }
+}
+
+@Composable
+internal fun ExamSchedule(
+    language: AppLanguage,
+    prefs: NotificationPreferences,
+    update: (NotificationPreferences) -> Unit,
+    onPermission: () -> Unit
+) {
+    val ar = language == AppLanguage.AR
+    val context = LocalContext.current
+    var editing by remember { mutableStateOf<ExamReminderItem?>(null) }
+    var deleting by remember { mutableStateOf<ExamReminderItem?>(null) }
+    val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+    val now = System.currentTimeMillis()
+    val ordered = prefs.examReminders.sortedWith(compareBy({ it.examEpochMillis < now }, { it.examEpochMillis }))
+    fun save(item: ExamReminderItem) {
+        update(prefs.copy(examReminders = prefs.examReminders.filterNot { it.id == item.id } + item))
+        if (item.enabled && prefs.examRemindersEnabled && !StudyNotificationManager.hasNotificationPermission(context)) onPermission()
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = {
+            editing = ExamReminderItem(UUID.randomUUID().toString(), "", examEpochMillis = System.currentTimeMillis() + 172800000L)
+        }, modifier = Modifier.fillMaxWidth().testTag("settings_add_exam_reminder_button")) {
+            Text(if (ar) "إضافة اختبار" else "Add exam")
+        }
+        if (!prefs.examRemindersEnabled) Text(if (ar) "التذكيرات متوقفة من الإعدادات" else "Notifications disabled in settings")
+        if (ordered.isEmpty()) Text(if (ar) "لا توجد اختبارات مجدولة" else "No exams scheduled")
+        ordered.forEach { exam ->
+            ScholarGroupedContainer {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(listOf(exam.subjectName, exam.title).filter { it.isNotBlank() }.joinToString(" · "),
+                            Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        Switch(exam.enabled, { save(exam.copy(enabled = it)) }, enabled = exam.examEpochMillis > now)
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            val ok = StudyWidgetUpdater.requestPinWidget(context, type)
-                            if (!ok) {
-                                Toast.makeText(
-                                    context,
-                                    if (isAr) "أضف الأداة يدوياً من الضغط المطوّل على الشاشة الرئيسية"
-                                    else "Long-press your home screen and open Widgets to add it",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        },
-                        modifier = Modifier
-                            .heightIn(min = ScholarSizes.minTouchTarget)
-                            .testTag("settings_pin_widget_${type.name.lowercase()}")
-                    ) {
-                        Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isAr) "إضافة" else "Add")
+                    Text(date.format(Date(exam.examEpochMillis)))
+                    Text(if (exam.examEpochMillis <= now) (if (ar) "انتهى" else "Past")
+                        else if (ar) "تذكير قبل ${exam.remindHoursBefore} س" else "Remind ${exam.remindHoursBefore} h before")
+                    Row {
+                        TextButton(onClick = { editing = exam }) { Text(if (ar) "تعديل" else "Edit") }
+                        TextButton(onClick = { deleting = exam }) { Text(if (ar) "حذف" else "Delete") }
                     }
                 }
             }
-            ScholarHairlineDivider()
-            Text(
-                text = if (isAr) {
-                    "بلاطات الإعدادات السريعة: اسحب شريط الإشعارات ثم اضغط تعديل لإضافة «Study Session» أو «AI Solver»."
-                } else {
-                    "Quick Settings Tiles: pull down Quick Settings, tap Edit, and add \"Study Session\" or \"AI Solver\"."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(ScholarSpacing.md)
-            )
         }
     }
-
-    if (showAddExamDialog) {
-        var title by remember { mutableStateOf("") }
-        var subject by remember { mutableStateOf("") }
-        var daysAhead by remember { mutableIntStateOf(3) }
-        AlertDialog(
-            onDismissRequest = { showAddExamDialog = false },
-            title = { Text(if (isAr) "تذكير اختبار جديد" else "New Exam Reminder") },
+    deleting?.let { item ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text(if (ar) "حذف ${item.title}؟" else "Delete ${item.title}?") },
+            confirmButton = { TextButton(onClick = {
+                update(prefs.copy(examReminders = prefs.examReminders.filterNot { it.id == item.id }))
+                deleting = null
+            }) { Text(if (ar) "حذف" else "Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(if (ar) "إلغاء" else "Cancel") } })
+    }
+    editing?.let { exam ->
+        var title by remember(exam) { mutableStateOf(exam.title) }
+        var subject by remember(exam) { mutableStateOf(exam.subjectName) }
+        var time by remember(exam) { mutableStateOf(exam.examEpochMillis) }
+        var lead by remember(exam) { mutableIntStateOf(exam.remindHoursBefore) }
+        AlertDialog(onDismissRequest = { editing = null },
+            title = { Text(if (ar) "موعد الاختبار" else "Exam details") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text(if (isAr) "عنوان الاختبار" else "Exam title") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = subject,
-                        onValueChange = { subject = it },
-                        label = { Text(if (isAr) "المادة (اختياري)" else "Subject (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (isAr) "بعد كم يوم؟" else "Days from now")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { daysAhead = (daysAhead - 1).coerceAtLeast(1) },
-                                modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                            ) { Icon(Icons.Rounded.Remove, contentDescription = "-") }
-                            Text("$daysAhead", fontWeight = FontWeight.Bold)
-                            IconButton(
-                                onClick = { daysAhead = (daysAhead + 1).coerceAtMost(90) },
-                                modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                            ) { Icon(Icons.Rounded.Add, contentDescription = "+") }
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(title, { title = it }, singleLine = true, label = { Text(if (ar) "الاختبار" else "Exam") })
+                    OutlinedTextField(subject, { subject = it }, singleLine = true, label = { Text(if (ar) "المادة" else "Subject") })
+                    OutlinedButton(onClick = {
+                        val cal = Calendar.getInstance().apply { timeInMillis = time }
+                        android.app.DatePickerDialog(context, { _, y, m, d ->
+                            cal.set(y, m, d)
+                            android.app.TimePickerDialog(context, { _, hour, minute ->
+                                cal.set(y, m, d, hour, minute, 0)
+                                cal.set(Calendar.MILLISECOND, 0)
+                                time = cal.timeInMillis
+                            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show()
+                        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+                    }) { Text(date.format(Date(time))) }
+                    if (time <= now) Text(if (ar) "اختر موعدًا قادمًا" else "Choose a future time")
+                    Text(if (ar) "ذكّرني قبل (ساعة)" else "Hours before")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 3, 12, 24).forEach { hours ->
+                            FilterChip(lead == hours, { lead = hours }, label = { Text(hours.toString()) })
                         }
                     }
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val cleanTitle = title.trim()
-                        if (cleanTitle.isNotEmpty()) {
-                            val newItem = ExamReminderItem(
-                                id = UUID.randomUUID().toString(),
-                                title = cleanTitle,
-                                subjectName = subject.trim(),
-                                examEpochMillis = System.currentTimeMillis() + daysAhead * 86_400_000L,
-                                remindHoursBefore = 24,
-                                enabled = true
-                            )
-                            onUpdateNotificationPrefs(
-                                notificationPrefs.copy(
-                                    examReminders = (notificationPrefs.examReminders + newItem).sortedBy { it.examEpochMillis }
-                                )
-                            )
-                            showAddExamDialog = false
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
-                ) { Text(if (isAr) "حفظ" else "Save") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showAddExamDialog = false },
-                    modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
-                ) { Text(if (isAr) "إلغاء" else "Cancel") }
-            }
-        )
+            confirmButton = { Button(enabled = title.isNotBlank() && time > now, onClick = {
+                if (time > System.currentTimeMillis()) {
+                    save(exam.copy(title = title.trim(), subjectName = subject.trim(), examEpochMillis = time, remindHoursBefore = lead))
+                    editing = null
+                }
+            }) { Text(if (ar) "حفظ" else "Save") } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(if (ar) "إلغاء" else "Cancel") } })
     }
 }
 
@@ -560,33 +337,5 @@ private fun EcoToggleRow(
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )
-    }
-}
-
-@Composable
-private fun HourStepper(
-    label: String,
-    hour: Int,
-    onChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    isAr: Boolean = true
-) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = { onChange((hour + 23) % 24) },
-                modifier = Modifier.size(ScholarSizes.minTouchTarget)
-            ) { Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "إنقاص الساعة" else "Decrease hour") }
-            Text(
-                text = String.format(Locale.US, "%02d:00", hour),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
-            )
-            IconButton(
-                onClick = { onChange((hour + 1) % 24) },
-                modifier = Modifier.size(ScholarSizes.minTouchTarget)
-            ) { Icon(Icons.Rounded.Add, contentDescription = if (isAr) "زيادة الساعة" else "Increase hour") }
-        }
     }
 }

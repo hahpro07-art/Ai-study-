@@ -123,7 +123,6 @@ fun PdfViewerTopBar(
     onOpenSearch: () -> Unit,
     onExplainCurrentPage: () -> Unit,
     onOpenAddToKnowledgeBase: () -> Unit,
-    onOpenStylusSettings: () -> Unit,
     onPinStickyNote: () -> Unit,
     onToggleTextOverlay: () -> Unit,
     onRunPageOcr: () -> Unit,
@@ -157,6 +156,8 @@ fun PdfViewerTopBar(
     onToggleNightMode: (() -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
+    supportsOfficeInk: Boolean = false,
+    officeOptions: (() -> Unit)? = null,
     hasNativeViewer: Boolean = false
 ) {
     val safeTotal = totalPages.coerceAtLeast(1)
@@ -472,7 +473,7 @@ fun PdfViewerTopBar(
                         modifier = Modifier.size(19.dp)
                     )
                 }
-                if (!hasNativeViewer) {
+                if (!hasNativeViewer || supportsOfficeInk) {
                 IconButton(
                     onClick = onTogglePenMode,
                     modifier = Modifier.testTag(if (isPenActive) "pdf_mode_read" else "pdf_mode_pen")
@@ -504,7 +505,8 @@ fun PdfViewerTopBar(
                         }
                     }
                 }
-
+                }
+                if (!hasNativeViewer) {
                 // In-document search (48dp touch target)
                 IconButton(
                     onClick = onOpenSearch,
@@ -560,6 +562,12 @@ fun PdfViewerTopBar(
                             else (if (isAr) "النص المستخرج" else "Extracted text"),
                             "toggle_pdf_text_overlay_button", run = onToggleTextOverlay
                         )
+                        if (onToggleFullscreen != null) action(
+                            if (isAr) "ملء الشاشة" else "Fullscreen", "reader_fullscreen", run = onToggleFullscreen
+                        )
+                        if (officeOptions != null) action(
+                            if (isAr) "خيارات العرض" else "View options", "office_view_options", run = officeOptions
+                        )
                         if (!hasNativeViewer) {
                             action(if (isAr) "استخراج نص الصفحة (OCR)" else "Scan page (OCR)", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
                             action(if (isAr) "تظليل وتحديد" else "Highlight and select", "pdf_mode_markup", run = onToggleMarkupMode)
@@ -579,7 +587,6 @@ fun PdfViewerTopBar(
                         splitRatio = splitRatio,
                         onSelectSplitMode = onSelectSplitMode,
                         onDismiss = { onSetShowToolsMenu(false) },
-                        onOpenStylusSettings = onOpenStylusSettings,
                         onRequestClearPageAnnotations = onRequestClearPageAnnotations,
                         pdfReadingMode = pdfReadingMode,
                         onSelectReadingMode = onSelectReadingMode,
@@ -673,7 +680,6 @@ private fun PdfDocumentActionsMenu(
     splitRatio: Float,
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)?,
     onDismiss: () -> Unit,
-    onOpenStylusSettings: () -> Unit,
     onRequestClearPageAnnotations: () -> Unit,
     pdfReadingMode: com.example.domain.ecosystem.PdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL,
     onSelectReadingMode: ((com.example.domain.ecosystem.PdfReadingMode) -> Unit)? = null,
@@ -837,30 +843,6 @@ private fun PdfDocumentActionsMenu(
             }
 
             if (!hasNativeViewer) {
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(if (isAr) "إعدادات القلم والستيلس" else "Stylus & Pen Settings")
-                            Text(
-                                text = if (isAr) {
-                                    "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
-                                } else {
-                                    "Double Tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Gesture, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        onDismiss()
-                        onOpenStylusSettings()
-                    },
-                    modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
-                )
                 DropdownMenuItem(
                     text = {
                         Text(

@@ -572,6 +572,9 @@ class ScholarAIBackupManager private constructor(
                 errorMessageEn = "Please sign in with Google first."
             )
         }
+        if (com.example.data.remote.AccountDeletion.started(appContext, user.uid)) {
+            return@withLock BackupRunResult(false, errorMessageAr = "حذف الحساب قيد التنفيذ", errorMessageEn = "Account deletion in progress")
+        }
         val prefs = prefsRepo.getPreferencesNow()
         val owner = prefs.accountIdentity.localDataOwnerUid
         if (owner.isNotBlank() && owner != user.uid) {
@@ -858,6 +861,42 @@ class ScholarAIBackupManager private constructor(
             exportsFolderId = ids.exportsFolderId,
             manifestFileId = ids.manifestFileId
         )
+    }
+
+    internal suspend fun removeAccountBackups(uid: String) = operationMutex.withLock {
+        val cb = prefsRepo.getPreferencesNow().cloudBackup
+        check(Firebase.auth.currentUser?.uid == uid)
+        if (!cb.googleDriveConnected) {
+            check(cb.googleDriveRootFolderId.isBlank() && cb.lastBackupAtMillis == 0L)
+            return@withLock
+        }
+        BackupScheduler.cancelAllScheduledBackups(appContext)
+        val folders = googleDriveProvider.ensureBackupFolderStructure(cb.toRemoteFolderIds()).getOrThrow()
+        val manifest = googleDriveProvider.readManifest(folders).getOrThrow()
+        if (manifest == null) {
+            check(folders.manifestFileId.isBlank())
+            return@withLock
+        }
+        check(manifest.firebaseUid == uid && folders.manifestFileId.isNotBlank())
+        val listed = listOf(folders.latestFolderId, folders.previousFolderId, folders.documentsFolderId,
+            folders.attachmentsFolderId, folders.smartboardFolderId, folders.exportsFolderId)
+            .flatMap { googleDriveProvider.listFilesInFolder(it).getOrThrow() }.associateBy { it.id }
+        val targets = manifest.allAvailableSnapshots().associate { it.archiveRemoteFileId to it.archiveFileName } +
+            manifest.assetIndex.values.associate {
+                it.remoteFileId to "${BackupVerifier.computeSha256(it.assetId.toByteArray()).take(8)}_${it.fileName}"
+            }
+        for ((id, expected) in targets) {
+            if (id.isBlank()) continue
+            val file = listed[id] ?: continue
+            check(file.name == expected && file.mimeType != "application/vnd.google-apps.folder")
+            check(Firebase.auth.currentUser?.uid == uid)
+            googleDriveProvider.deleteFile(id).getOrThrow()
+        }
+        check(Firebase.auth.currentUser?.uid == uid)
+        val control = googleDriveProvider.listFilesInFolder(folders.rootFolderId).getOrThrow()
+            .single { it.id == folders.manifestFileId && it.name == "manifest.json" }
+        googleDriveProvider.deleteFile(control.id).getOrThrow()
+        liveSnapshots.value = emptyList()
     }
 
     private fun CloudBackupPreferences.toRemoteFolderIds(): RemoteFolderIds = RemoteFolderIds(

@@ -39,7 +39,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -148,6 +147,8 @@ internal fun PptxSlideDeckViewer(
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    val writing = LocalOfficeWriting.current
+    LaunchedEffect(writing) { if (writing && !isRobolectricRuntime()) useWpsWebView = true }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
@@ -543,24 +544,22 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
-                var more by remember(docKey) { mutableStateOf(false) }
+                val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
                 Box {
-                    IconButton(onClick = { more = true }, modifier = Modifier.testTag("pptx_more_menu_button")) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
-                    }
-                    androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    StandaloneViewOptions("pptx_more_menu_button", isAr) { optionsMenu.value = true }
+                    androidx.compose.material3.DropdownMenu(expanded = optionsMenu.value, onDismissRequest = { optionsMenu.value = false }) {
                         ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
                             useWpsWebView = !useWpsWebView
-                            more = false
+                            optionsMenu.value = false
                         }
                         if (zoomScale > 1.05f) androidx.compose.material3.DropdownMenuItem(
                             text = { Text(if (isAr) "إعادة ضبط التكبير" else "Reset zoom") },
-                            onClick = { zoomScale = 1f; panOffset = Offset.Zero; more = false }
+                            onClick = { zoomScale = 1f; panOffset = Offset.Zero; optionsMenu.value = false }
                         )
                         if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
                             text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
                             modifier = Modifier.testTag("office_open_external_button"),
-                            onClick = { more = false; onOpenExternally() }
+                            onClick = { optionsMenu.value = false; onOpenExternally() }
                         )
                     }
                 }

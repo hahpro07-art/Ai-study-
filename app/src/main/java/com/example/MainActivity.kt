@@ -2,6 +2,7 @@ package com.example
 
 import com.example.ui.app.StudyAppGlobalDialogsHost
 import com.example.ui.app.ActiveSubjectWorkspaceHost
+import androidx.compose.material.icons.rounded.Event
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -147,7 +148,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-private enum class AppNavTab { LIBRARY, SOLVER, SETTINGS }
+private enum class AppNavTab { LIBRARY, SOLVER, EXAMS, SETTINGS }
 
 private val MULTI_FORMAT_MIME_TYPES = arrayOf(
     "application/pdf",
@@ -926,13 +927,7 @@ private fun StudyCompanionRoot() {
                     }
                 }
                 com.example.ui.components.KnowraSplashOverlay(
-                    visible = !isAllStartupReady,
-                    isArabic = prefs.language == AppLanguage.AR,
-                    statusLabel = if (!isStartupReady) {
-                        if (prefs.language == AppLanguage.AR) "جارٍ تهيئة بيئة الدراسة..." else "Preparing your workspace..."
-                    } else {
-                        if (prefs.language == AppLanguage.AR) "جارٍ التحقق من ارتباط الملفات بالمواد..." else "Verifying files and subject bindings..."
-                    }
+                    visible = !isAllStartupReady
                 )
             }
         }
@@ -1010,7 +1005,7 @@ private fun StudyAppShell(
                     isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
                     onUsageRecorded = { event ->
                         telemetryScope.launch {
-                            prefsRepo.recordAiUsage(event)
+                            prefsRepo.recordAiUsage(event, sessionKey)
                             hybridRepo.recordAiUsageLog(
                                 AiUsageLogEntity(
                                     id = event.requestId.ifBlank {
@@ -1618,6 +1613,7 @@ private fun StudyAppShell(
             val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
                 Triple(AppNavTab.LIBRARY, strings.navMaterials, Icons.Rounded.FolderCopy),
                 Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.DocumentScanner),
+                Triple(AppNavTab.EXAMS, if (prefs.language == AppLanguage.AR) "الاختبارات" else "Exams", Icons.Rounded.Event),
                 Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
             )
 
@@ -1660,6 +1656,7 @@ private fun StudyAppShell(
                                         Text(
                                             text = when (activeNavTab) {
                                                 AppNavTab.SOLVER -> strings.navSolver
+                                                AppNavTab.EXAMS -> if (isArShell) "جدول الاختبارات" else "Exam schedule"
                                                 AppNavTab.SETTINGS -> strings.navSettings
                                                 AppNavTab.LIBRARY -> strings.navMaterials
                                             },
@@ -1881,6 +1878,15 @@ private fun StudyAppShell(
                                 )
                             }
 
+                            AppNavTab.EXAMS -> com.example.ui.components.settings.ExamSchedule(
+                                prefs.language, prefs.notificationPrefs,
+                                viewModel::updateNotificationPreferences,
+                                onPermission = {
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                            )
                             AppNavTab.SOLVER -> {
                                 val solverState by viewModel.solverState.collectAsStateWithLifecycle()
                                 val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
@@ -1903,12 +1909,6 @@ private fun StudyAppShell(
                             AppNavTab.SETTINGS -> {
                                 val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
                                 val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
-                                var selectedMemoryPdfId by rememberSaveable { mutableStateOf<String?>(null) }
-                                val selectedDocumentAiMemory by remember(selectedMemoryPdfId) {
-                                    val fid = selectedMemoryPdfId
-                                    if (fid.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(null)
-                                    else viewModel.observeDocumentAiMemory(fid)
-                                }.collectAsStateWithLifecycle(initialValue = null)
                                 val dueFlashcardsCount = remember(allLocalFlashcards) {
                                     allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
                                 }
@@ -1916,7 +1916,11 @@ private fun StudyAppShell(
                                     allActivePdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } +
                                         trashedPdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
                                 }
+                                val usage by remember(sessionKey) {
+                                    PreferencesRepository(context.applicationContext).personalUsage(sessionKey)
+                                }.collectAsStateWithLifecycle(initialValue = 0L to 0L)
                                 SettingsScreen(
+                                    personalUsage = usage,
                                     strings = strings,
                                     language = prefs.language,
                                     isDarkTheme = isDarkTheme,
@@ -1925,35 +1929,7 @@ private fun StudyAppShell(
                                     isSignedIn = currentUser != null,
                                     userEmail = currentUser?.email ?: currentUser?.displayName,
                                     globalAiMemory = prefs.globalAiMemory,
-                                    availableDocuments = allActivePdfFiles,
-                                    selectedMemoryPdfId = selectedMemoryPdfId,
-                                    selectedDocumentAiMemory = selectedDocumentAiMemory,
-                                    onSelectMemoryPdfId = { selectedMemoryPdfId = it },
                                     onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
-                                    onUpdateDocumentAiMemory = { docId, subjectId, instructions, enabled ->
-                                        viewModel.updateDocumentAiMemory(
-                                            instructions = instructions,
-                                            isEnabled = enabled,
-                                            pdfFileId = docId,
-                                            subjectIdOverride = subjectId
-                                        )
-                                    },
-                                    onAddDocumentMemoryNote = { docId, subjectId, title, content, pageHint ->
-                                        viewModel.addDocumentMemoryNote(
-                                            title = title,
-                                            content = content,
-                                            pageHint = pageHint,
-                                            pdfFileId = docId,
-                                            subjectIdOverride = subjectId
-                                        )
-                                    },
-                                    onDeleteDocumentMemoryNote = { docId, subjectId, noteId ->
-                                        viewModel.deleteDocumentMemoryNote(
-                                            noteId = noteId,
-                                            pdfFileId = docId,
-                                            subjectIdOverride = subjectId
-                                        )
-                                    },
                                     subjectCount = subjects.size,
                                     dueFlashcardsCount = dueFlashcardsCount,
                                     solvedHomeworkCount = homeworkHistory.size,

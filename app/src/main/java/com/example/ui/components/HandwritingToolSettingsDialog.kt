@@ -256,73 +256,6 @@ fun HandwritingToolSettingsContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
             ) {
-                // 0. Live Status Summary Banner (Pen Dash at a glance)
-                Surface(
-                    shape = RoundedCornerShape(ScholarRadius.lg),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pen_settings_summary_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(ScholarSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Draw,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(ScholarSizes.iconMd)
-                                )
-                                Text(
-                                    text = if (isAr) "ملخص إعدادات القلم" else "Pen Dash Summary",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            ScholarStatusBadge(
-                                label = if (settings.palmRejectionStylusOnly) {
-                                    if (isAr) "رفض اليد مفعّل" else "Palm Guard On"
-                                } else {
-                                    if (isAr) "اللمس والقلم" else "Touch + Stylus"
-                                },
-                                tone = if (settings.palmRejectionStylusOnly) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PenSummaryStatChip(
-                                label = if (isAr) "القلم" else "Pen",
-                                value = "$penPct%",
-                                modifier = Modifier.weight(1f)
-                            )
-                            PenSummaryStatChip(
-                                label = if (isAr) "الممحاة" else "Eraser",
-                                value = "$eraserPct%",
-                                modifier = Modifier.weight(1f)
-                            )
-                            PenSummaryStatChip(
-                                label = if (isAr) "التنعيم" else "Smooth",
-                                value = if (isAr) settings.smoothingLevel.titleAr else settings.smoothingLevel.titleEn,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
                 // 1. Input & Palm Rejection
                 ScholarSectionHeader(
                     title = if (isAr) "الإدخال وراحة اليد" else "Input & Palm Rejection"
@@ -472,7 +405,7 @@ fun HandwritingToolSettingsContent(
                             },
                             valueRange = HandwritingToolSettings.MIN_PEN_SENSITIVITY..HandwritingToolSettings.MAX_PEN_SENSITIVITY,
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .fillMaxWidth(0.78f)
                                 .testTag("pen_sensitivity_slider")
                         )
                     }
@@ -536,7 +469,7 @@ fun HandwritingToolSettingsContent(
                             },
                             valueRange = HandwritingToolSettings.MIN_ERASER_SENSITIVITY..HandwritingToolSettings.MAX_ERASER_SENSITIVITY,
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .fillMaxWidth(0.78f)
                                 .testTag("eraser_sensitivity_slider")
                         )
                     }
@@ -618,7 +551,7 @@ fun HandwritingToolSettingsContent(
                                 },
                                 valueRange = HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD..HandwritingToolSettings.MAX_PRESSURE_ERASER_THRESHOLD,
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxWidth(0.78f)
                                     .testTag("pressure_eraser_threshold_slider")
                             )
                             Row(
@@ -756,40 +689,6 @@ fun HandwritingToolSettingsContent(
                     Spacer(modifier = Modifier.height(ScholarSpacing.xs))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PenSummaryStatChip(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(ScholarRadius.sm),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-        border = studioHairlineBorder(0.55f),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
         }
     }
 }

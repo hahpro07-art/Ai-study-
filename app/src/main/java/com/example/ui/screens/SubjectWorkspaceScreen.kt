@@ -31,7 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,7 +98,7 @@ fun SubjectWorkspaceScreen(
     val language = data.language
     val isArabic = language == AppLanguage.AR
 
-    var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
+    var isPdfFullscreen by remember(workspace.selectedPdfFileId) { mutableStateOf(false) }
     var showFilesDrawer by rememberSaveable { mutableStateOf(false) }
     var showNotebookDialog by rememberSaveable { mutableStateOf(false) }
     var showWhiteboardDialog by rememberSaveable { mutableStateOf(false) }
@@ -334,13 +333,10 @@ fun SubjectWorkspaceScreen(
             modifier = panelModifier
         )
     }
-    val documentSaveableHolder = rememberSaveableStateHolder()
     val latestDocumentPanel by rememberUpdatedState(documentPanel)
     val movableDocumentPanel = remember {
         movableContentOf<Modifier> { panelMod ->
-            documentSaveableHolder.SaveableStateProvider("workspace_document_panel") {
-                latestDocumentPanel(panelMod)
-            }
+            latestDocumentPanel(panelMod)
         }
     }
 
@@ -390,6 +386,7 @@ fun SubjectWorkspaceScreen(
                     errorMessage = workspace.tutorError,
                     onSelectScopeFile = studyActions.onSelectScopeFile,
                     onClearSnippet = { tutorActions.onSetSelectedSnippet("") },
+                    onSendImage = tutorActions.onSendTutorImage,
                     onSendQuestion = tutorActions.onSendTutorQuestion,
                     onAskAboutVisiblePdfPage = openTutorAndExplainPage,
                     onJumpToCitation = { file, page ->
@@ -576,17 +573,6 @@ fun SubjectWorkspaceScreen(
             }
 
             when {
-                isPdfFullscreen -> {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        movableDocumentPanel(Modifier.fillMaxSize())
-                    }
-                }
-
                 isWideWorkspace -> {
                     Box(
                         modifier = Modifier
@@ -595,6 +581,7 @@ fun SubjectWorkspaceScreen(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         PdfSplitWorkspace(
+                            fullscreen = isPdfFullscreen,
                             splitDisplayMode = splitDisplayMode,
                             splitRatio = splitRatio,
                             onSplitDisplayModeChange = { updateSplitMode(it, null) },
@@ -713,7 +700,7 @@ fun SubjectWorkspaceScreen(
                                 vertical = 4.dp
                             )
                     ) {
-                        if (phoneDestination == WorkspaceDestination.DOCUMENT) {
+                        if (isPdfFullscreen || phoneDestination == WorkspaceDestination.DOCUMENT) {
                             movableDocumentPanel(Modifier.fillMaxSize())
                         } else {
                             Surface(
@@ -749,7 +736,7 @@ fun SubjectWorkspaceScreen(
                         }
                     }
 
-                    WorkspaceBottomNavBar(
+                    if (!isPdfFullscreen) WorkspaceBottomNavBar(
                         activeDestination = phoneDestination,
                         strings = strings,
                         language = language,

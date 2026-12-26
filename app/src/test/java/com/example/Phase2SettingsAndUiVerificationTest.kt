@@ -48,6 +48,29 @@ class Phase2SettingsAndUiVerificationTest {
     val composeTestRule = createComposeRule()
 
     @Test
+    fun personalUsageDoesNotMixAccounts() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = PreferencesRepository(context)
+        val a = java.util.UUID.randomUUID().toString()
+        val b = java.util.UUID.randomUUID().toString()
+        repo.recordAiUsage(com.example.data.ai.AiUsageEvent("model", "question", 3, 4, 7), a)
+        assertEquals(1L to 7L, repo.personalUsage(a).first())
+        assertEquals(0L to 0L, repo.personalUsage(b).first())
+    }
+
+    @Test
+    fun deletionNeverStartsBeforeSevenDaysOrWithAnOldSignIn() {
+        val deletion = com.example.data.remote.AccountDeletion
+        val request = 1800000000000L
+        val deadline = request + deletion.GRACE
+        assertEquals(604800000L, deletion.GRACE)
+        assertFalse(deletion.eligible(deadline, deadline - 1, deadline - 1))
+        assertFalse(deletion.eligible(deadline, deadline, request))
+        assertFalse(deletion.eligible(0L, deadline, deadline))
+        assertTrue(deletion.eligible(deadline, deadline, deadline))
+    }
+
+    @Test
     fun academicLanguagesPersistTogetherWithoutChangingTheInterface() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = PreferencesRepository(context)
@@ -217,7 +240,7 @@ class Phase2SettingsAndUiVerificationTest {
         }
 
         composeTestRule.onNodeWithTag("pen_settings_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertDoesNotExist()
         composeTestRule.onNodeWithTag("pen_sensitivity_slider").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("eraser_sensitivity_slider").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").performScrollTo().assertIsDisplayed()

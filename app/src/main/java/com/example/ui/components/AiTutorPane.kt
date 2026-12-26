@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -143,6 +146,7 @@ fun AiTutorPane(
     onSelectScopeFile: (String?) -> Unit,
     onClearSnippet: () -> Unit,
     onSendQuestion: (String) -> Unit,
+    onSendImage: ((String, ByteArray) -> Unit)? = null,
     onAskAboutVisiblePdfPage: () -> Unit = {},
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
     onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null,
@@ -173,6 +177,25 @@ fun AiTutorPane(
     onRateFlashcardSm2: (cardId: String, quality: RecallQuality) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val photoContext = androidx.compose.ui.platform.LocalContext.current
+    val photoScope = androidx.compose.runtime.rememberCoroutineScope()
+    var attached by remember { mutableStateOf<ByteArray?>(null) }
+    var loadingPhoto by remember { mutableStateOf(false) }
+    val arPhoto = language == AppLanguage.AR
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) photoScope.launch {
+            loadingPhoto = true
+            try {
+                attached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    readTutorPhoto(photoContext, uri)
+                }
+                if (attached == null) android.widget.Toast.makeText(photoContext,
+                    if (arPhoto) "تعذر فتح الصورة" else "Could not open image", android.widget.Toast.LENGTH_SHORT).show()
+            } finally { loadingPhoto = false }
+        }
+    }
     var inputText by remember { mutableStateOf("") }
     var showScopeMenu by remember { mutableStateOf(false) }
     var showStyleMenu by remember { mutableStateOf(false) }
@@ -984,6 +1007,23 @@ fun AiTutorPane(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            if (onSendImage != null) {
+                IconButton(enabled = !isResponding && !loadingPhoto, onClick = {
+                    if (attached != null) attached = null else picker.launch("image/*")
+                }, modifier = Modifier.testTag("tutor_attach_image")) {
+                    if (loadingPhoto) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp))
+                    else if (attached == null) Icon(Icons.Rounded.Image, if (isAr) "إرفاق صورة" else "Attach image")
+                    else {
+                        val preview = remember(attached) {
+                            val data = requireNotNull(attached)
+                            android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size,
+                                android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 })
+                        }
+                        if (preview != null) androidx.compose.foundation.Image(preview.asImageBitmap(),
+                            if (isAr) "إزالة الصورة" else "Remove photo", Modifier.size(38.dp))
+                    }
+                }
+            }
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
@@ -996,18 +1036,23 @@ fun AiTutorPane(
             )
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = if (inputText.isNotBlank() && !isResponding) MaterialTheme.colorScheme.primary
+                color = if ((inputText.isNotBlank() || attached != null) && !loadingPhoto && !isResponding) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceVariant
             ) {
                 IconButton(
                     onClick = {
                         val q = inputText.trim()
-                        if (q.isNotEmpty() && !isResponding) {
+                        val photo = attached
+                        if (photo != null && onSendImage != null && !isResponding) {
+                            onSendImage(q.ifBlank { if (isAr) "اشرح الصورة المرفقة" else "Explain the attached image" }, photo)
+                            attached = null
+                            inputText = ""
+                        } else if (q.isNotEmpty() && !isResponding) {
                             inputText = ""
                             onSendQuestion(q)
                         }
                     },
-                    enabled = inputText.isNotBlank() && !isResponding,
+                    enabled = (inputText.isNotBlank() || attached != null) && !loadingPhoto && !isResponding,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("tutor_send_button")
@@ -1015,7 +1060,7 @@ fun AiTutorPane(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = strings.send,
-                        tint = if (inputText.isNotBlank() && !isResponding) MaterialTheme.colorScheme.onPrimary
+                        tint = if ((inputText.isNotBlank() || attached != null) && !loadingPhoto && !isResponding) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1557,3 +1602,23 @@ internal fun hydrateStructuredCardFromHistory(
         generatedMarkdown = content
     )
 }
+
+private fun readTutorPhoto(context: android.content.Context, uri: android.net.Uri): ByteArray? = runCatching {
+    val resolver = context.contentResolver
+    require(resolver.getType(uri)?.startsWith("image/") == true)
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+    require(bounds.outWidth > 0 && bounds.outHeight > 0)
+    val opts = android.graphics.BitmapFactory.Options().apply {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 1600) inSampleSize *= 2
+    }
+    val bitmap = requireNotNull(resolver.openInputStream(uri)?.use {
+        android.graphics.BitmapFactory.decodeStream(it, null, opts)
+    })
+    try {
+        java.io.ByteArrayOutputStream().use {
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it))
+            it.toByteArray()
+        }
+    } finally { bitmap.recycle() }
+}.getOrNull()

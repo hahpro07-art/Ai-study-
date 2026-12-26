@@ -1,5 +1,11 @@
 package com.example.ui.components.settings
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.example.data.remote.AccountDeletion
+import kotlinx.coroutines.launch
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -355,6 +361,9 @@ fun SettingsAccountDetailContent(
                 }
             }
         }
+        if (isSignedIn && backupUiState.firebaseUid.isNotBlank()) {
+            AccountRemovalControl(backupUiState.firebaseUid, backupUiState.userEmail, isAr)
+        }
     }
 }
 
@@ -529,11 +538,11 @@ fun SettingsAiMemoryContent(
         ScholarGroupedContainer {
             SettingsActionRow(
                 icon = Icons.Rounded.Psychology,
-                title = if (isAr) "الذاكرة والتعليمات" else "Memory & Instructions",
+                title = if (isAr) "الذاكرة العامة" else "Global memory",
                 subtitle = when {
                     !hasActiveGlobalMemory -> if (isAr) "متوقفة" else "Paused"
                     globalInstructionsPreview.isNotBlank() -> globalInstructionsPreview.take(90)
-                    else -> if (isAr) "إدارة أسلوب الشرح والملاحظات" else "Manage study preferences & notes"
+                    else -> if (isAr) "تعليمات المعلّم" else "Tutor instructions"
                 },
                 badgeText = if (hasActiveGlobalMemory) {
                     if (isAr) "مفعّلة" else "Active"
@@ -906,4 +915,73 @@ fun SettingsActionRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+@Composable
+private fun AccountRemovalControl(uid: String, email: String, ar: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val store = remember(uid) { AccountDeletion.prefs(context, uid) }
+    var due by remember(uid) { mutableStateOf(AccountDeletion.due(context, uid)) }
+    var started by remember(uid) { mutableStateOf(AccountDeletion.started(context, uid)) }
+    var confirm by remember(uid) { mutableStateOf(false) }
+    var local by remember(uid) { mutableStateOf(false) }
+    var failed by remember(uid) { mutableStateOf(false) }
+    var saving by remember(uid) { mutableStateOf(false) }
+    DisposableEffect(uid) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            due = AccountDeletion.due(context, uid)
+            started = AccountDeletion.started(context, uid)
+        }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { store.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    if (due == 0L) {
+        TextButton(onClick = { confirm = true }, enabled = !saving) {
+            Text(if (ar) "حذف الحساب نهائيًا" else "Delete account permanently", color = MaterialTheme.colorScheme.error)
+        }
+    } else {
+        val deadline = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(due))
+        Text(if (ar) "موعد الحذف: $deadline" else "Deletion scheduled for $deadline")
+        if (store.getBoolean("eraseLocal", false)) Text(if (ar) "يشمل بيانات التطبيق المحلية" else "Includes local app data")
+        if (System.currentTimeMillis() >= due || started) {
+            Text(if (ar) "لإكمال الحذف، أعد تسجيل الدخول بنفس الحساب وتأكد من ربط Drive ثم اضغط متابعة."
+                else "To finish, sign in again with this account, reconnect Drive and tap Continue.")
+            TextButton(onClick = { AccountDeletion.enqueue(context, uid) }) { Text(if (ar) "متابعة الحذف" else "Continue deletion") }
+        }
+        if (!started) TextButton(onClick = {
+            failed = !AccountDeletion.cancel(context, uid)
+            due = AccountDeletion.due(context, uid)
+        }) { Text(if (ar) "إلغاء الحذف والاحتفاظ بالحساب" else "Cancel deletion and keep account") }
+    }
+    if (failed) Text(if (ar) "تعذر تحديث الطلب، تحقق من اتصالك وأعد المحاولة." else "Could not update request. Check your connection and retry.")
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(if (ar) "حذف الحساب بعد 7 أيام؟" else "Delete account after 7 days?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(email)
+                Text(if (ar) "سيُحذف حساب التطبيق وسجلاته السحابية ونسخه المرتبطة على Drive. يمكنك إلغاء الطلب من هذا الجهاز خلال 7 أيام. بعدها يصبح الحذف نهائيًا وقد يُطلب تسجيل الدخول مجددًا. أبقِ التطبيق مثبّتًا ومتصلاً."
+                    else "This removes your app account, cloud records and linked Drive backups. Cancel here within 7 days. After that, deletion is permanent and may require signing in again. Keep this app installed and connected.")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = local, onCheckedChange = { local = it })
+                    Text(if (ar) "مسح كل ملفات التطبيق وإعداداته على هذا الجهاز أيضًا" else "Also clear all app files and settings on this device")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            confirm = false
+            saving = true
+            scope.launch {
+                failed = runCatching {
+                    val user = requireNotNull(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser)
+                    check(user.uid == uid)
+                    AccountDeletion.request(context, user, local)
+                    due = AccountDeletion.due(context, uid)
+                }.isFailure
+                saving = false
+            }
+        }) { Text(if (ar) "جدولة الحذف" else "Schedule deletion", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(if (ar) "رجوع" else "Back") } }
+    )
 }

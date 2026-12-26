@@ -868,6 +868,7 @@ fun Modifier.drawDirectPdfInk(
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
     bakedInkCachePool: DocumentBakedInkCachePool? = null,
+    documentSize: androidx.compose.ui.geometry.Size? = null,
     smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM
 ): Modifier = composed {
     var frameNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -939,8 +940,8 @@ fun Modifier.drawDirectPdfInk(
         @Suppress("UNUSED_VARIABLE")
         val tick = liveDrawingState.pageDrawTick(pageNumber)
 
-        val w = size.width
-        val h = size.height
+        val w = documentSize?.width ?: size.width
+        val h = documentSize?.height ?: size.height
         if (w <= 1f || h <= 1f) return@drawWithContent
 
         // 2. AI Source Anchor highlight boxes (drawn softly below user ink)
@@ -1201,11 +1202,13 @@ fun PdfAnnotationLayer(
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
     smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
+    documentSize: androidx.compose.ui.geometry.Size? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier.drawDirectPdfInk(
             pageNumber = pageNumber,
+            documentSize = documentSize,
             savedAnnotations = savedAnnotations,
             liveDrawingState = liveDrawingState,
             lassoSelection = lassoSelection,

@@ -49,6 +49,23 @@ class StudyCloudRepository(
         )
     )
 
+    internal suspend fun deleteOwnedRecords(uid: String) {
+        val collections = listOf("artifacts", "flashcards", "quizResults", "chatMessages", "activities",
+            "knowledgeMaps", "knowledgeTopics", "documentCoverage", "topicExplanations", "subjects")
+        for (name in collections) {
+            while (true) {
+                check(requireUserId() == uid)
+                val docs = userRoot(uid).collection(name).limit(200)
+                    .get(com.google.firebase.firestore.Source.SERVER).await().documents
+                if (docs.isEmpty()) break
+                val batch = db.batch()
+                docs.forEach { batch.delete(it.reference) }
+                check(requireUserId() == uid)
+                batch.commit().await()
+            }
+        }
+    }
+
     private fun requireUserId(): String {
         return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")

@@ -99,6 +99,7 @@ import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.MarkupSubTool
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PageViewportRect
+import androidx.compose.ui.draw.drawWithContent
 import com.example.domain.pdf.PdfAnnotationGeometry
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfFloatingCorner
@@ -447,6 +448,8 @@ fun PdfViewerPane(
     val pageSpacingDp = 8.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
+    val officeOptions = remember(selectedFile?.id) { mutableStateOf(false) }
+    val supportsOfficeInk = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
     val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
     Surface(
         modifier = modifier
@@ -459,6 +462,8 @@ fun PdfViewerPane(
         Column(modifier = Modifier.fillMaxSize()) {
             if (!isFullscreen) {
                 PdfViewerTopBar(
+                    supportsOfficeInk = supportsOfficeInk,
+                    officeOptions = if (supportsOfficeInk || selectedFile?.docFormat?.uppercase() in setOf("IMAGE", "IMG")) ({ officeOptions.value = true }) else null,
                     hasNativeViewer = isOfficeVisualFormat,
                     documentTitle = selectedFile?.displayName,
                     hasDocument = selectedFile != null,
@@ -499,7 +504,6 @@ fun PdfViewerPane(
                     },
                     onExplainCurrentPage = onExplainThisPage,
                     onOpenAddToKnowledgeBase = { ui.showAddToKbDialog = true },
-                    onOpenStylusSettings = { ui.showStylusSettingsDialog = true },
                     onPinStickyNote = {
                         ui.pendingStickyNoteAnchor = Triple(currentPageNumber, NormalizedStrokePoint(0.78f, 0.18f), "")
                     },
@@ -628,13 +632,50 @@ fun PdfViewerPane(
                     if (prevWidth > 1f && abs(viewportWidthPx - prevWidth) > 24f) {
                         ui.layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 380L
                         val anchorIdx = (currentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
-                        if (listState.firstVisibleItemIndex != anchorIdx) {
+                        if (!isOfficeVisualFormat && listState.layoutInfo.totalItemsCount > 0 && listState.firstVisibleItemIndex != anchorIdx) {
                             ui.programmaticScrollTarget = currentPageNumber
                             runCatching { listState.scrollToItem(anchorIdx) }
                             ui.programmaticScrollTarget = -1
                         }
                     }
                     doc.lastAnchoredViewportWidthPx = viewportWidthPx
+                }
+
+                val readingSurface: @Composable (PdfFileEntity, PageViewportRect?) -> Unit = { file, officeRect ->
+                    PdfViewerContinuousReadingList(
+                        selectedFile = file,
+                        officeRect = officeRect,
+                        currentPageNumber = currentPageNumber,
+                        safeTotalPages = safeTotalPages,
+                        basePageWidthDp = basePageWidthDp,
+                        viewportWidthPx = viewportWidthPx,
+                        basePageWidthPx = basePageWidthPx,
+                        pageSpacingDp = pageSpacingDp,
+                        effectivePdfLocalFile = effectivePdfLocalFile,
+                        pdfPageRenderer = pdfPageRenderer,
+                        renderedBitmap = renderedBitmap,
+                        isRendering = isRendering,
+                        pagesByNumber = pagesByNumber,
+                        fileAnnotations = fileAnnotations,
+                        toolSettingsMap = toolSettingsMap,
+                        handwritingSettings = handwritingSettings,
+                        activeToolSettings = activeToolSettings,
+                        effectiveTool = effectiveTool,
+                        activeSourceHighlight = activeSourceHighlight,
+                        isAr = isAr,
+                        gestureState = gestureState,
+                        liveDrawingState = liveDrawingState,
+                        bakedInkCachePool = bakedInkCachePool,
+                        listState = listState,
+                        coroutineScope = coroutineScope,
+                        ui = ui,
+                        doc = doc,
+                        onAddAnnotation = onAddAnnotation,
+                        onDeleteAnnotations = onDeleteAnnotations,
+                        onReplaceAnnotations = onReplaceAnnotations,
+                        executeStylusTrigger = executeStylusTrigger,
+                        onAspectRatioMeasuredCallback = onAspectRatioMeasuredCallback
+                    )
                 }
 
                 when {
@@ -654,16 +695,29 @@ fun PdfViewerPane(
 
                     isOfficeVisualFormat -> {
                         val officeFile = effectivePdfLocalFile
-                        OfficeDocumentViewer(
-                            file = officeFile,
-                            docFormat = selectedFile.docFormat,
-                            currentPageNumber = currentPageNumber,
-                            isAr = isAr,
-                            onSelectPage = onSelectPage,
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = onToggleFullscreen,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        val ink: @Composable (com.example.ui.components.office.OfficeViewport) -> Unit = { area ->
+                            val sheet = if (selectedFile.docFormat.equals("XLSX", true)) currentPageNumber.coerceAtLeast(1) else 1
+                            val rect = PageViewportRect(sheet, area.left, area.top, area.width, area.height)
+                            if (gestureState.interactionMode != PdfInteractionMode.READ || fileAnnotations.isNotEmpty()) {
+                                readingSurface(selectedFile, rect)
+                            }
+                        }
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            com.example.ui.components.office.LocalOfficeOptions provides officeOptions,
+                            com.example.ui.components.office.LocalOfficeWriting provides (gestureState.interactionMode != PdfInteractionMode.READ),
+                            com.example.ui.components.office.LocalOfficeInk provides ink
+                        ) {
+                            OfficeDocumentViewer(
+                                file = officeFile,
+                                docFormat = selectedFile.docFormat,
+                                currentPageNumber = currentPageNumber,
+                                isAr = isAr,
+                                onSelectPage = onSelectPage,
+                                isFullscreen = isFullscreen,
+                                onToggleFullscreen = onToggleFullscreen,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
 
                     doc.pdfReadingMode == com.example.domain.ecosystem.PdfReadingMode.SINGLE_PAGE &&
@@ -699,39 +753,7 @@ fun PdfViewerPane(
                     }
 
                     else -> {
-                        PdfViewerContinuousReadingList(
-                            selectedFile = selectedFile,
-                            currentPageNumber = currentPageNumber,
-                            safeTotalPages = safeTotalPages,
-                            basePageWidthDp = basePageWidthDp,
-                            viewportWidthPx = viewportWidthPx,
-                            basePageWidthPx = basePageWidthPx,
-                            pageSpacingDp = pageSpacingDp,
-                            effectivePdfLocalFile = effectivePdfLocalFile,
-                            pdfPageRenderer = pdfPageRenderer,
-                            renderedBitmap = renderedBitmap,
-                            isRendering = isRendering,
-                            pagesByNumber = pagesByNumber,
-                            fileAnnotations = fileAnnotations,
-                            toolSettingsMap = toolSettingsMap,
-                            handwritingSettings = handwritingSettings,
-                            activeToolSettings = activeToolSettings,
-                            effectiveTool = effectiveTool,
-                            activeSourceHighlight = activeSourceHighlight,
-                            isAr = isAr,
-                            gestureState = gestureState,
-                            liveDrawingState = liveDrawingState,
-                            bakedInkCachePool = bakedInkCachePool,
-                            listState = listState,
-                            coroutineScope = coroutineScope,
-                            ui = ui,
-                            doc = doc,
-                            onAddAnnotation = onAddAnnotation,
-                            onDeleteAnnotations = onDeleteAnnotations,
-                            onReplaceAnnotations = onReplaceAnnotations,
-                            executeStylusTrigger = executeStylusTrigger,
-                            onAspectRatioMeasuredCallback = onAspectRatioMeasuredCallback
-                        )
+                        readingSurface(selectedFile, null)
                     }
                 }
 
@@ -1184,8 +1206,6 @@ private fun handlePenModeButtonToggle(
     if (gestureState.interactionMode == PdfInteractionMode.READ) {
         gestureState.interactionMode = PdfInteractionMode.PEN
         ui.showPenStripExpanded = true
-    } else if (ui.showPenStripExpanded) {
-        ui.showPenStripExpanded = false
     } else {
         gestureState.interactionMode = PdfInteractionMode.READ
         ui.lassoSelection = null
@@ -1511,6 +1531,7 @@ private fun PdfViewerScrollAndPositionEffects(
 
 @Composable
 private fun PdfViewerContinuousReadingList(
+    officeRect: PageViewportRect? = null,
     selectedFile: PdfFileEntity,
     currentPageNumber: Int,
     safeTotalPages: Int,
@@ -1553,6 +1574,7 @@ private fun PdfViewerContinuousReadingList(
     val annotationsByPage = remember(fileAnnotations) {
         fileAnnotations.groupBy { it.pageNumber }
     }
+    val latestOffice by rememberUpdatedState(officeRect)
     val latestAnnotationsByPage by rememberUpdatedState(annotationsByPage)
     val latestSelectedFile by rememberUpdatedState(selectedFile)
     val latestActiveTool by rememberUpdatedState(ui.activeTool)
@@ -1573,13 +1595,14 @@ private fun PdfViewerContinuousReadingList(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = if (officeRect != null && gestureState.interactionMode == PdfInteractionMode.READ) Modifier.fillMaxSize()
+        else Modifier.fillMaxSize()
             .pdfDocumentStylusDispatcher(
                 gestureState = gestureState,
                 handwritingSettings = handwritingSettings,
                 allowCrossPageContinuation = allowCrossPageForTool,
                 getVisiblePageRects = {
+                    latestOffice?.let { return@pdfDocumentStylusDispatcher listOf(it) }
                     val visibleItems = listState.layoutInfo.visibleItemsInfo
                     if (visibleItems.isNotEmpty()) {
                         val pageW = (basePageWidthPx * gestureState.zoomScale).coerceAtLeast(1f)
@@ -1595,7 +1618,7 @@ private fun PdfViewerContinuousReadingList(
                         }
                     } else emptyList()
                 },
-                onAutoEdgeScroll = { deltaPx -> listState.dispatchRawDelta(deltaPx) },
+                onAutoEdgeScroll = { deltaPx -> if (latestOffice == null) listState.dispatchRawDelta(deltaPx) },
                 onPageActivated = { activatedPage -> liveDrawingState.activePageNumber = activatedPage },
                 onStylusTrigger = executeStylusTrigger,
                 onHardwareEraserActive = { isHwEraser ->
@@ -1769,7 +1792,28 @@ private fun PdfViewerContinuousReadingList(
                 }
             )
     ) {
-        LazyColumn(
+        if (officeRect != null) {
+            val page = officeRect.pageNumber
+            PdfAnnotationLayer(
+                pageNumber = page,
+                savedAnnotations = annotationsByPage[page].orEmpty(),
+                liveDrawingState = liveDrawingState,
+                lassoSelection = ui.lassoSelection?.takeIf { it.pageNumber == page },
+                eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
+                laserStrokes = ui.laserStrokes.filter { it.pageNumber == page },
+                activeSourceHighlight = null,
+                onExpireLaserStrokes = { now -> ui.laserStrokes.removeAll { it.isExpired(now) } },
+                smoothingLevel = handwritingSettings.smoothingLevel,
+                documentSize = androidx.compose.ui.geometry.Size(officeRect.widthPx, officeRect.heightPx),
+                modifier = Modifier.fillMaxSize().clipToBounds().drawWithContent {
+                    drawContext.canvas.save()
+                    try {
+                        drawContext.canvas.translate(officeRect.leftPx, officeRect.topPx)
+                        drawContent()
+                    } finally { drawContext.canvas.restore() }
+                }
+            )
+        } else LazyColumn(
             state = listState,
             userScrollEnabled = allowListSingleFingerScroll,
             contentPadding = PaddingValues(top = 8.dp, bottom = 76.dp),
@@ -2321,17 +2365,6 @@ private fun PdfViewerFloatingOverlays(
                             PdfInteractionMode.MARKUP
                         }
                     },
-                    onBackClick = onBack,
-                    onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
-                    onToggleTextOverlay = { ui.showTextOverlay = !ui.showTextOverlay },
-                    showTextOverlay = ui.showTextOverlay,
-                    onOpenSearch = {
-                        ui.inDocSearchInitialQuery = ""
-                        ui.showInDocSearchDialog = true
-                    },
-                    onExplainCurrentPage = onExplainThisPage,
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = onToggleFullscreen,
                     dockScale = ui.penDockScale,
                     onCycleDockSize = {
                         ui.penDockScale = when {
@@ -2502,7 +2535,13 @@ private fun PdfViewerFloatingOverlays(
                     )
                 },
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
+                    // The pen dock uses zIndex 30. Keep the exit target on the opposite edge.
+                    .zIndex(31f)
+                    .align(
+                        if (isAnnotationToolbarVisible && ui.floatingToolbarOffsetY < viewportHeightPx / 2f)
+                            Alignment.BottomEnd
+                        else Alignment.TopEnd
+                    )
                     .padding(12.dp)
             )
         }

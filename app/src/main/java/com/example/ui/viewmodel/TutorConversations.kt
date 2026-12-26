@@ -258,6 +258,7 @@ internal fun StudySession.sendTutorQuestionInternal(
     skipPersistingUserMessage: Boolean = false,
     intentOverride: AssistantIntentKind? = null,
     selectedFileNameOverride: String? = null,
+    attachedImage: ByteArray? = null,
     selectedPageOverride: Int? = null
 ) {
     val cleanQuestion = questionText.trim()
@@ -569,7 +570,8 @@ internal fun StudySession.sendTutorQuestionInternal(
                 selectedSnippet = snippet,
                 scopeFileName = scopeName.ifBlank { null },
                 pdfSources = pdfSources,
-                pageSnapshots = pageSnapshots,
+                pageSnapshots = if (attachedImage == null) pageSnapshots else
+                    listOf(com.example.data.ai.PdfPageSnapshot("Student image", 1, attachedImage)) + pageSnapshots,
                 retrievedChunks = relevantChunks,
                 recentHistory = if (useSessionContext) contextBundle.trimmedRecentHistory else emptyList(),
                 language = preferences.value.language,
