@@ -214,7 +214,7 @@ class PdfGestureState(
 
     companion object {
         const val MIN_ZOOM = 1.0f
-        const val MAX_ZOOM = 4.0f
+        const val MAX_ZOOM = 15.0f
 
         val Saver = listSaver<PdfGestureState, Any>(
             save = { state ->

@@ -101,7 +101,7 @@ internal fun OfficeWpsWebView(
     }
 
     val ink = LocalOfficeInk.current
-    var bounds by remember { mutableStateOf<OfficeViewport?>(null) }
+    var bounds by remember(htmlKey) { mutableStateOf<OfficeViewport?>(null) }
     var generation by remember { mutableStateOf(0) }
     val output = LocalOfficeOutput.current
     val writing = LocalOfficeWriting.current
@@ -158,6 +158,7 @@ internal fun OfficeWpsWebView(
                                 safeBrowsingEnabled = true
                             }
                         }
+                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
                         isHorizontalScrollBarEnabled = true
                         isVerticalScrollBarEnabled = true
                         addJavascriptInterface(jsBridge, "OfficeBridge")
@@ -225,6 +226,7 @@ internal fun OfficeWpsWebView(
                 update = { wv ->
                     if (lastLoadedKey != htmlKey) {
                         isPageLoaded = false
+                        bounds = null
                         wv.loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
                         lastLoadedKey = htmlKey
                     }
@@ -246,19 +248,30 @@ internal val LocalOfficeInk = androidx.compose.runtime.compositionLocalOf<(@Comp
 internal val LocalOfficeOptions = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
 internal val LocalOfficeWriting = androidx.compose.runtime.compositionLocalOf { false }
 
-private class DocumentWebView(
+internal class DocumentWebView(
     context: android.content.Context, private val report: (OfficeViewport) -> Unit
 ) : WebView(context) {
     private var previous: OfficeViewport? = null
 
-    override fun onDraw(canvas: android.graphics.Canvas) {
-        super.onDraw(canvas)
-        val next = OfficeViewport(-scrollX.toFloat(), -scrollY.toFloat(),
-            maxOf(width, computeHorizontalScrollRange()).toFloat(),
-            maxOf(height, computeVerticalScrollRange()).toFloat())
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        publishBounds()
+    }
+
+    fun currentBounds(): OfficeViewport = OfficeViewport(-scrollX.toFloat(), -scrollY.toFloat(),
+        maxOf(width, computeHorizontalScrollRange()).toFloat(),
+        maxOf(height, computeVerticalScrollRange()).toFloat())
+
+    private fun publishBounds() {
+        val next = currentBounds()
         if (next != previous && next.width > 0 && next.height > 0) {
             previous = next
-            post { if (isAttachedToWindow && previous == next) report(next) }
+            report(next)
         }
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        publishBounds()
     }
 }

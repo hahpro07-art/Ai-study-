@@ -1,6 +1,8 @@
 package com.example.data.backup
 
+import android.accounts.Account
 import android.content.Context
+import com.google.firebase.auth.FirebaseAuth
 import android.content.Intent
 import android.content.IntentSender
 import com.example.core.AppLogger
@@ -30,21 +32,31 @@ object GoogleDriveAuthManager {
     const val DRIVE_FILE_SCOPE_URI = "https://www.googleapis.com/auth/drive.file"
     private const val TOKEN_SOFT_TTL_MS = 45L * 60L * 1000L // refresh proactively after 45 min
 
-    @Volatile
-    private var cachedAccessToken: String? = null
+    private data class CachedToken(val uid: String, val token: String, val acquiredAt: Long)
+    @Volatile private var cached: CachedToken? = null
+    @Volatile private var consentUid: String? = null
 
-    @Volatile
-    private var tokenAcquiredAtMillis: Long = 0L
-
-    fun hasCachedToken(): Boolean {
-        val tok = cachedAccessToken
-        val age = System.currentTimeMillis() - tokenAcquiredAtMillis
-        return !tok.isNullOrBlank() && age in 0..TOKEN_SOFT_TTL_MS
+    private fun authorizationRequest(): Pair<String, AuthorizationRequest>? {
+        val user = FirebaseAuth.getInstance().currentUser ?: return null
+        val email = user.email?.takeIf { it.isNotBlank() } ?: return null
+        return user.uid to AuthorizationRequest.builder()
+            .setAccount(Account(email, "com.google"))
+            .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE_URI)))
+            .build()
     }
 
+    private fun currentCachedToken(): String? {
+        val session = cached ?: return null
+        val age = System.currentTimeMillis() - session.acquiredAt
+        return session.token.takeIf { age in 0..TOKEN_SOFT_TTL_MS &&
+            session.uid == FirebaseAuth.getInstance().currentUser?.uid }
+    }
+
+    fun hasCachedToken(): Boolean = currentCachedToken() != null
+
     fun clearCachedToken() {
-        cachedAccessToken = null
-        tokenAcquiredAtMillis = 0L
+        cached = null
+        consentUid = null
         AppLogger.i(TAG, "Cleared in-memory Google Drive access token cache.")
     }
 
@@ -54,16 +66,18 @@ object GoogleDriveAuthManager {
      */
     suspend fun requestDriveAuthorization(context: Context): DriveAuthOutcome = withContext(Dispatchers.IO) {
         try {
-            val request = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE_URI)))
-                .build()
+            val (uid, request) = authorizationRequest() ?: return@withContext DriveAuthOutcome.Failed(
+                "سجل الدخول بحساب Google أولاً.", "Sign in with Google first.")
             val result = Identity.getAuthorizationClient(context.applicationContext)
                 .authorize(request)
                 .await()
 
+            if (FirebaseAuth.getInstance().currentUser?.uid != uid) return@withContext DriveAuthOutcome.Failed(
+                "تغير الحساب أثناء الاتصال.", "The account changed during authorization.")
             if (result.hasResolution()) {
                 val sender = result.pendingIntent?.intentSender
                 if (sender != null) {
+                    consentUid = uid
                     AppLogger.i(TAG, "Google Drive authorization requires user consent dialog.")
                     return@withContext DriveAuthOutcome.NeedsUserConsent(sender)
                 }
@@ -71,8 +85,7 @@ object GoogleDriveAuthManager {
 
             val token = result.accessToken
             if (!token.isNullOrBlank()) {
-                cachedAccessToken = token
-                tokenAcquiredAtMillis = System.currentTimeMillis()
+                cached = CachedToken(uid, token, System.currentTimeMillis())
                 AppLogger.i(TAG, "Google Drive drive.file scope authorized successfully.")
                 DriveAuthOutcome.Authorized(token)
             } else {
@@ -98,7 +111,10 @@ object GoogleDriveAuthManager {
      * Completes interactive Google Drive consent returned from `ActivityResultContracts.StartIntentSenderForResult`.
      */
     fun handleAuthorizationActivityResult(context: Context, data: Intent?): DriveAuthOutcome {
-        if (data == null) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        val expectedUid = consentUid
+        consentUid = null
+        if (uid == null || uid != expectedUid || data == null) {
             return DriveAuthOutcome.Failed(
                 errorMessageAr = "تم إلغاء منح صلاحية Google Drive.",
                 errorMessageEn = "Google Drive authorization was cancelled."
@@ -109,8 +125,7 @@ object GoogleDriveAuthManager {
                 .getAuthorizationResultFromIntent(data)
             val token = result.accessToken
             if (!token.isNullOrBlank()) {
-                cachedAccessToken = token
-                tokenAcquiredAtMillis = System.currentTimeMillis()
+                cached = CachedToken(uid, token, System.currentTimeMillis())
                 AppLogger.i(TAG, "Google Drive interactive consent granted.")
                 DriveAuthOutcome.Authorized(token)
             } else {
@@ -136,25 +151,21 @@ object GoogleDriveAuthManager {
         context: Context,
         forceRefresh: Boolean = false
     ): String? = withContext(Dispatchers.IO) {
-        if (!forceRefresh && hasCachedToken()) {
-            return@withContext cachedAccessToken
-        }
+        if (!forceRefresh) currentCachedToken()?.let { return@withContext it }
         try {
-            val request = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE_URI)))
-                .build()
+            val (uid, request) = authorizationRequest() ?: return@withContext null
             val result = Identity.getAuthorizationClient(context.applicationContext)
                 .authorize(request)
                 .await()
+            if (FirebaseAuth.getInstance().currentUser?.uid != uid) return@withContext null
             if (result.hasResolution()) {
-                cachedAccessToken = null
+                cached = null
                 AppLogger.w(TAG, "Silent Drive token refresh requires interactive user re-consent.")
                 return@withContext null
             }
             val token = result.accessToken?.takeIf { it.isNotBlank() }
             if (token != null) {
-                cachedAccessToken = token
-                tokenAcquiredAtMillis = System.currentTimeMillis()
+                cached = CachedToken(uid, token, System.currentTimeMillis())
             }
             token
         } catch (e: CancellationException) {

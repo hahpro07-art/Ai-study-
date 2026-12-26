@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -556,7 +557,11 @@ fun SubjectWorkspaceScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val subjectFade = remember(data.subject.id) { androidx.compose.animation.core.Animatable(0.72f) }
+    LaunchedEffect(subjectFade) {
+        subjectFade.animateTo(1f, androidx.compose.animation.core.tween(130))
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = subjectFade.value }) {
         val shortLandscape = maxHeight < 480.dp && maxWidth > maxHeight
         val showProgressCard = maxHeight >= 400.dp
         val isWideWorkspace = maxWidth >= 720.dp && maxHeight >= 480.dp

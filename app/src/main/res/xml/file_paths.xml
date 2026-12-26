@@ -12,6 +12,7 @@
     <files-path
         name="internal_apk_updates"
         path="apk_updates/" />
+    <cache-path name="annotated_exports" path="exported_annotated_pdfs/" />
     <cache-path
         name="incoming_docs"
         path="incoming_docs/" />

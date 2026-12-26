@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val VM_TAG = "StudyAppVM"
-internal const val CONVERSATION_PAGE_SIZE = 50
+internal const val CONVERSATION_PAGE_SIZE = 5
 
 /** State and jobs owned by one StudyAppViewModel for its entire lifetime. */
 @OptIn(ExperimentalCoroutinesApi::class)

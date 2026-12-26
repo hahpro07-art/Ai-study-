@@ -114,6 +114,52 @@ data class BackupManifest(
     }
 }
 
+/** First-login restoration must distinguish cloud subject placeholders from complete study data. */
+internal object BackupInitializationPolicy {
+    private fun BackupSnapshotEntry.hasStudyContent() =
+        documentCount > 0 || conversationCount > 0 || messageCount > 0 || assetCount > 0
+
+    fun preferredSnapshot(manifest: BackupManifest): BackupSnapshotEntry? {
+        val snapshots = manifest.allAvailableSnapshots()
+        val latest = snapshots.firstOrNull() ?: return null
+        // Recover older complete data after a legacy metadata-only backup, but never override
+        // explicit deletion intent. Tombstones are applied again by the restorer.
+        if (!latest.hasStudyContent() && manifest.deletedPdfIds.isEmpty() && manifest.deletedSubjectIds.isEmpty()) {
+            return snapshots.firstOrNull { it.hasStudyContent() } ?: latest
+        }
+        return latest
+    }
+
+    fun shouldRestore(
+        initialized: Boolean,
+        localDocumentCount: Int,
+        localPresentDocuments: Int,
+        localHasDeletions: Boolean,
+        candidate: BackupSnapshotEntry
+    ): Boolean = !initialized ||
+        (candidate.documentCount > 0 && ((localDocumentCount == 0 && !localHasDeletions) ||
+            (localDocumentCount > 0 && localPresentDocuments < localDocumentCount)))
+
+    fun wouldReplaceWithIncompleteBackup(
+        manifest: BackupManifest?,
+        localDocumentCount: Int,
+        localDocumentAssets: Int,
+        deletedPdfIds: Set<String>,
+        deletedSubjectIds: Set<String>,
+        localRecordedDocumentCount: Int = localDocumentCount
+    ): Boolean {
+        if (localDocumentCount > localDocumentAssets) return true
+        val remote = manifest?.let(::preferredSnapshot) ?: return false
+        // An explicit delete may legitimately leave no documents. A new phone with names only
+        // or metadata but no files must never promote a blank replacement of the full snapshot.
+        val missingDocuments = localRecordedDocumentCount == 0 && remote.documentCount > 0
+        return missingDocuments && deletedPdfIds.isEmpty() && deletedSubjectIds.isEmpty()
+    }
+
+    fun restoreVerified(result: RestoreResult) =
+        result.success && result.missingBinaryFiles == 0 && result.corruptedBinaryFiles == 0
+}
+
 data class RemoteFolderIds(
     val rootFolderId: String = "",
     val backupsFolderId: String = "",
@@ -204,7 +250,8 @@ data class CloudBackupUiState(
     val oneDriveEmail: String = "",
     val oneDriveConfigured: Boolean = false,
     val accountSwitchNotice: AccountSwitchNotice? = null,
-    val hasPendingLocalChanges: Boolean = false
+    val hasPendingLocalChanges: Boolean = false,
+    val initialRestorePending: Boolean = false
 )
 
 /**

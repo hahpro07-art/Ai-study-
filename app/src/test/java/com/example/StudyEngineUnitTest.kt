@@ -2442,17 +2442,38 @@ class StudyEngineUnitTest {
     }
 
     @Test
-    fun pdfGestureStateSupportsFourXZoomFocalAnchoringAndBoundsClamping() {
+    fun embeddedImageErasesAsSingleObjectEvenAwayFromDiagonal() {
+        val image = com.example.domain.pdf.PdfPageAnnotation(subjectId = "s", pdfFileId = "d", pageNumber = 1,
+            noteTitle = com.example.domain.pdf.IMAGE_NOTE_MARKER, anchoredText = "image",
+            points = listOf(com.example.domain.pdf.NormalizedStrokePoint(.1f, .1f),
+                com.example.domain.pdf.NormalizedStrokePoint(.6f, .6f)))
+        assertTrue(image.isInlineImage)
+        assertTrue(com.example.domain.pdf.PdfAnnotationGeometry.hitTestStroke(image, .12f, .56f))
+        assertTrue(com.example.domain.pdf.PdfAnnotationGeometry.erasePartially(image, .12f, .56f).isEmpty())
+        assertEquals(listOf(image), com.example.domain.pdf.PdfAnnotationGeometry.erasePartially(image, .9f, .9f))
+    }
+
+    @Test
+    fun pdfReadingPositionRetainsHighZoomWithoutChangingKnowledgeBaseLimit() {
+        val position = com.example.data.local.PdfReadingPositionEntity("pdf", "subject", zoomScale = 14f)
+        val validator = com.example.data.local.ReadingPositionValidator
+        assertEquals(14f, validator.clampPdfPosition(position, 8).zoomScale, 0.01f)
+        assertEquals(15f, validator.clampPdfPosition(position.copy(zoomScale = 30f), 8).zoomScale, 0.01f)
+        assertEquals(4f, validator.MAX_ZOOM, 0.01f)
+    }
+
+    @Test
+    fun pdfGestureStateSupportsFifteenXZoomFocalAnchoringAndBoundsClamping() {
         val gestureState = com.example.ui.components.PdfGestureState()
         gestureState.updateViewportSize(widthPx = 1000f, heightPx = 1400f, pageBaseWidthPx = 960f)
 
-        // Zoom in up to 4.0x
+        // Zoom in up to 15.0x
         gestureState.applyFocalZoomAndPanX(
-            zoomMultiplier = 4.5f,
+            zoomMultiplier = 16f,
             panDeltaX = 0f,
             focalViewportX = 700f
         )
-        assertEquals(4.0f, gestureState.zoomScale, 0.01f)
+        assertEquals(15.0f, gestureState.zoomScale, 0.01f)
         // Focal point right of center shifts page left (negative panOffsetX) to keep focal point anchored
         assertTrue(gestureState.panOffsetX < 0f)
 

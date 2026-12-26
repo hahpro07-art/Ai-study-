@@ -59,6 +59,12 @@ class BackupUploader(
 
             val existingManifest = provider.readManifest(folderIds).getOrThrow()
             check(existingManifest == null || existingManifest.firebaseUid == firebaseUid)
+            val activeDocs = collected.databaseSnapshot.pdfFiles.filterNot { it.isTrashed }
+            val localDocumentPaths = collected.assets.map { it.metadata.relativePath }.toSet()
+            check(!BackupInitializationPolicy.wouldReplaceWithIncompleteBackup(
+                existingManifest, activeDocs.size, activeDocs.count { it.localPath in localDocumentPaths },
+                deletedPdfIds, deletedSubjectIds, collected.databaseSnapshot.pdfFiles.size
+            )) { "Cloud backup contains study data; complete restoration before uploading an incomplete device snapshot." }
             val localAssetMetas = collected.assets.map { it.metadata }
             val localAssetFileById = collected.assets.associate { it.metadata.assetId to it.localFile }
             val incrementalPlan = BackupManifestManager.computeIncrementalPlan(localAssetMetas, existingManifest)

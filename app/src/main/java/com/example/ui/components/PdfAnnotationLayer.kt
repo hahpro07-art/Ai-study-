@@ -1001,7 +1001,7 @@ fun Modifier.drawDirectPdfInk(
         //    baked GPU bitmap blit for dense handwritten pages >= 14 strokes — 0ms per-frame CPU outline math!)
         val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, savedAnnotations)
         if (effectiveAnnotations.isNotEmpty()) {
-            if (effectiveAnnotations.size < 14) {
+            if (effectiveAnnotations.size < 14 || documentSize != null || w * h > 8_000_000f) {
                 // Zero bitmap allocation, zero GC pause, cached Path geometry, 100% vector-sharp at any zoom!
                 bakedInkCachePool?.releaseForPage(pageNumber)
                 localFallbackCache?.release()
@@ -1286,6 +1286,8 @@ internal fun drawAnnotationToAndroidCanvas(
     val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.6f, 76f)
     val rawArgb = annotation.colorArgb.toInt()
     val alphaInt = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).roundToInt().coerceIn(18, 255)
+
+    if (com.example.domain.pdf.drawInlineImage(canvas, annotation, canvasW, canvasH)) return
 
     // Render Sticky Notes or inline Text Notes directly on the PDF page
     if (annotation.isStickyNote) {
@@ -1659,6 +1661,10 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
     val pts = annotation.points
     if (pts.isEmpty()) return
 
+    if (annotation.isInlineImage) {
+        drawIntoCanvas { com.example.domain.pdf.drawInlineImage(it.nativeCanvas, annotation, canvasW, canvasH) }
+        return
+    }
     if (annotation.isStickyNote) {
         drawIntoCanvas { canvas ->
             drawStickyNoteOnAndroidCanvas(
@@ -1819,6 +1825,10 @@ private fun DrawScope.drawLivePdfAnnotation(
 ) {
     if (pointsOverride.isEmpty()) return
 
+    if (annotation.isInlineImage) {
+        drawIntoCanvas { com.example.domain.pdf.drawInlineImage(it.nativeCanvas, annotation.copy(points = pointsOverride), canvasW, canvasH) }
+        return
+    }
     // Render Sticky Notes or inline Text Notes cleanly in Compose draw phase
     if (annotation.isStickyNote) {
         drawIntoCanvas { canvas ->

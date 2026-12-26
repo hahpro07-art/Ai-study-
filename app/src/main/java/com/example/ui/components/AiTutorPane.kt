@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.animation.AnimatedVisibility
@@ -281,12 +283,27 @@ fun AiTutorPane(
         else messages.subList(messages.size - visibleMessageWindow, messages.size)
     }
 
-    LaunchedEffect(messages.size, isResponding) {
+    val newestMessageKey = messages.lastOrNull()?.id
+    LaunchedEffect(newestMessageKey, isResponding) {
         val totalItems = visibleMessages.size +
             (if (hiddenEarlierCount > 0) 1 else 0) +
             (if (isResponding || !streamingReply.isNullOrBlank()) 1 else 0)
         if (totalItems > 0) {
             runCatching { listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0)) }
+        }
+    }
+
+    LaunchedEffect(activeConversationId, hiddenEarlierCount, hasOlderMessages, messages.size) {
+        if (hiddenEarlierCount > 0 || hasOlderMessages) {
+            androidx.compose.runtime.snapshotFlow {
+                listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 &&
+                    listState.isScrollInProgress
+            }.collect { atTop ->
+                if (atTop) {
+                    visibleMessageWindow += DEFAULT_VISIBLE_CHAT_WINDOW
+                    if (hiddenEarlierCount == 0) onLoadOlderMessages()
+                }
+            }
         }
     }
 
@@ -761,6 +778,19 @@ fun AiTutorPane(
             }
 
             items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
+                var collapsed by rememberSaveable(msg.id) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    IconButton(onClick = { collapsed = !collapsed },
+                        modifier = Modifier.size(36.dp).testTag("tutor_fold_${msg.id}")) {
+                        Icon(if (collapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                            if (collapsed) (if (isAr) "توسيع الرسالة" else "Expand message")
+                            else (if (isAr) "طي الرسالة" else "Collapse message"))
+                    }
+                }
+                if (collapsed) {
+                    Text(msg.content.replace('\n', ' '), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                } else {
                 val structured = remember(msg.id, msg.content, msg.citations, language, pdfFiles) {
                     if (msg.senderRole != "TUTOR") null
                     else hydrateStructuredCardFromHistory(msg, language, pdfFiles)
@@ -790,6 +820,7 @@ fun AiTutorPane(
                 }
             }
 
+            }
             // Lightweight single-shot progress card while Gemini generates the complete answer in background
             if (isResponding) {
                 item(key = "tutor_generating_card") {
@@ -1135,7 +1166,7 @@ fun AiTutorPane(
     }
 }
 
-private const val DEFAULT_VISIBLE_CHAT_WINDOW = 14
+private const val DEFAULT_VISIBLE_CHAT_WINDOW = 5
 
 @Composable
 private fun ConversationHistoryDialog(
@@ -1605,11 +1636,13 @@ internal fun hydrateStructuredCardFromHistory(
 
 private fun readTutorPhoto(context: android.content.Context, uri: android.net.Uri): ByteArray? = runCatching {
     val resolver = context.contentResolver
-    require(resolver.getType(uri)?.startsWith("image/") == true)
+    val type = resolver.getType(uri)
+    require(type == null || type.startsWith("image/") || type == "application/octet-stream")
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
     require(bounds.outWidth > 0 && bounds.outHeight > 0)
     val opts = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 1600) inSampleSize *= 2
     }
     val bitmap = requireNotNull(resolver.openInputStream(uri)?.use {

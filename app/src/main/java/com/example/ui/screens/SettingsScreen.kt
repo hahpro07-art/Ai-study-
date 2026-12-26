@@ -284,7 +284,7 @@ fun SettingsScreen(
                                 if (isAr) "متوقفة" else "Off"
                             },
                             selected = selectedTabletCategory == SettingsCategory.AI_MEMORY,
-                            onClick = { showAiMemoryDialog = true },
+                            onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
                             testTag = "settings_nav_ai_memory"
                         )
 
@@ -328,7 +328,10 @@ fun SettingsScreen(
                                 onUpdateNotificationPrefs = onUpdateNotificationPrefs,
                                 onRequestNotificationPermission = onRequestNotificationPermission
                             )
-                            SettingsCategory.AI_MEMORY -> Unit
+                            SettingsCategory.AI_MEMORY -> AiMemorySheetDialog(
+                                language = language, globalMemory = globalAiMemory,
+                                onUpdateGlobalMemory = onUpdateGlobalAiMemory, onDismiss = {}, embedded = true
+                            )
                             SettingsCategory.PEN_SETTINGS -> PenSettingsScreen(
                                 language = language,
                                 settings = handwritingSettings,

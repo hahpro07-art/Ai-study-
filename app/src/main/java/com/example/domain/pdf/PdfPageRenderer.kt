@@ -215,6 +215,34 @@ class PdfPageRenderer(
         return acquired
     }
 
+    /** Rasterize only a visible region at the actual screen scale, not the whole zoomed page. */
+    suspend fun renderVisibleRegion(file: File, pageNumber: Int, pageWidth: Int, pageHeight: Int,
+                                    region: android.graphics.Rect): Bitmap? = withContext(Dispatchers.IO) {
+        if (region.width() !in 1..3072 || region.height() !in 1..3072 ||
+            pageWidth <= 0 || pageHeight <= 0) return@withContext null
+        val session = acquireSession(file) ?: return@withContext null
+        session.pageMutex.withLock {
+            if (session.isClosed.get() || pageNumber !in 1..session.renderer.pageCount) return@withLock null
+            currentCoroutineContext().ensureActive()
+            session.renderer.openPage(pageNumber - 1).use { page ->
+                val bitmap = Bitmap.createBitmap(region.width(), region.height(), Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(Color.WHITE)
+                    val matrix = android.graphics.Matrix().apply {
+                        setScale(pageWidth.toFloat() / page.width, pageHeight.toFloat() / page.height)
+                        postTranslate(-region.left.toFloat(), -region.top.toFloat())
+                    }
+                    page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
+                } catch (failure: Exception) {
+                    bitmap.recycle()
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                    null
+                }
+            }
+        }
+    }
+
     suspend fun closeSession(file: File) {
         val key = fileSessionKey(file)
         val removed = poolMutex.withLock {

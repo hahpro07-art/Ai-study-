@@ -71,6 +71,7 @@ class ScholarAiLongTaskWorker(
     private val lastProgressEmitMs = AtomicLong(0L)
 
     override suspend fun doWork(): Result {
+        com.example.core.configureAppCheck(applicationContext, null)
         val taskId = inputData.getString(BackgroundTaskCoordinator.KEY_TASK_ID)?.trim().orEmpty()
         if (taskId.isBlank()) return Result.failure()
 
@@ -359,6 +360,7 @@ class ScholarAiLongTaskWorker(
                 fallbackEn = "Background task paused on error. Completed checkpoints were saved."
             )
             val diagnosticText = "${e.message.orEmpty()} ${e.cause?.message.orEmpty()} $rawMessage"
+            if (StudyErrorFormatter.isAppCheckError(e)) com.example.core.markAppCheckFallbackRejected()
             val decision = BackgroundTaskCoordinator.classifyErrorForRetry(
                 errorMessage = diagnosticText,
                 retryCount = runAttemptCount,

@@ -469,92 +469,9 @@ fun InteractiveKnowledgeMapSection(
                 isAr = isAr,
                 hasFiles = hasFiles,
                 onBuildOrResumeMap = onBuildOrResumeMap,
-                onCancelIndexing = onCancelIndexing
-            )
-        }
-
-        // Indexing or Teaching Error (including persisted map.lastError so errors are NEVER hidden!)
-        val errMsg = state.indexingError
-            ?: state.teachingError
-            ?: activeMap?.lastError?.takeIf { it.isNotBlank() && !state.isIndexing }
-        if (!errMsg.isNullOrBlank()) {
-            item {
-                AiActionableErrorCard(
-                    message = errMsg,
-                    language = language,
-                    onOpenAiEngineClick = onOpenAiEngineClick,
-                    onRetry = if (hasFiles && !state.isIndexing) {
-                        { onBuildOrResumeMap(activeFile?.id, false) }
-                    } else null
-                )
-            }
-        }
-
-        // Active Teaching Progress Banner with instant Cancel button
-        if (state.isTeachingTopic) {
-            item {
-                val prog = state.teachingProgress
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
-                            Text(
-                                text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "Assembling full-document knowledge & generating deep teaching...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedButton(
-                                onClick = onCancelTeaching,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("cancel_deep_teaching_button")
-                            ) {
-                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (isAr) "إيقاف" else "Cancel",
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                        }
-                        if (prog != null && prog.totalSections > 1) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                LinearProgressIndicator(
-                                    progress = { (prog.currentSection.toFloat() / prog.totalSections.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "${prog.currentSection}/${prog.totalSections}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Compact Search + Quick Study Action Row
-        if (hasFiles) {
-            item {
+                onCancelIndexing = onCancelIndexing,
+                actions = {
+                    if (hasFiles) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -664,6 +581,88 @@ fun InteractiveKnowledgeMapSection(
                                 Text(
                                     text = if (isAr) "شرح ص $currentPageNumber" else "Explain p.$currentPageNumber",
                                     style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                    }
+                }
+            )
+        }
+
+        // Indexing or Teaching Error (including persisted map.lastError so errors are NEVER hidden!)
+        val errMsg = state.indexingError
+            ?: state.teachingError
+            ?: activeMap?.lastError?.takeIf { it.isNotBlank() && !state.isIndexing }
+        if (!errMsg.isNullOrBlank()) {
+            item {
+                AiActionableErrorCard(
+                    message = errMsg,
+                    language = language,
+                    onOpenAiEngineClick = onOpenAiEngineClick,
+                    onRetry = if (hasFiles && !state.isIndexing) {
+                        { onBuildOrResumeMap(activeFile?.id, false) }
+                    } else null
+                )
+            }
+        }
+
+        // Active Teaching Progress Banner with instant Cancel button
+        if (state.isTeachingTopic) {
+            item {
+                val prog = state.teachingProgress
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                            Text(
+                                text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "Assembling full-document knowledge & generating deep teaching...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onCancelTeaching,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("cancel_deep_teaching_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAr) "إيقاف" else "Cancel",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                        if (prog != null && prog.totalSections > 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { (prog.currentSection.toFloat() / prog.totalSections.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${prog.currentSection}/${prog.totalSections}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
                         }
@@ -788,38 +787,6 @@ fun InteractiveKnowledgeMapSection(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // 4. Document Overview if available
-        if (activeMap != null && activeMap.overview.isNotBlank()) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = if (isAr) "نظرة شاملة على بنية المستند" else "Document Structural Overview",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        BilingualEducationalText(
-                            rawText = activeMap.overview,
-                            language = language,
-                            bodyStyle = MaterialTheme.typography.bodyMedium,
-                            pdfFiles = pdfFiles,
-                            onNavigateToSourceAnchor = { anchor ->
-                                onJumpToPage(activeMap.documentId, anchor.pageNumber)
-                            }
-                        )
                     }
                 }
             }
@@ -1018,7 +985,8 @@ private fun KnowledgeMapHeaderCard(
     isAr: Boolean,
     hasFiles: Boolean,
     onBuildOrResumeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit,
-    onCancelIndexing: () -> Unit
+    onCancelIndexing: () -> Unit,
+    actions: @Composable () -> Unit = {}
 ) {
     val status = activeMap?.status ?: "PENDING"
     val pendingOcr = (activeCoverage?.ocrPendingPages ?: 0) + (activeCoverage?.failedPages ?: 0)
@@ -1055,7 +1023,7 @@ private fun KnowledgeMapHeaderCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (activeMap != null || pendingOcr > 0) {
+                if ((activeMap != null || pendingOcr > 0) && (status != "COMPLETED" || pendingOcr > 0 || state.isIndexing)) {
                     val statusColor = when {
                         status == "COMPLETED" && pendingOcr == 0 -> MaterialTheme.colorScheme.primary
                         status == "IN_PROGRESS" || state.isIndexing -> MaterialTheme.colorScheme.secondary
@@ -1191,6 +1159,17 @@ private fun KnowledgeMapHeaderCard(
                     }
                 }
             }
+            actions()
+            var showSourceLegend by remember { mutableStateOf(false) }
+            TextButton(onClick = { showSourceLegend = !showSourceLegend }) {
+                Text(if (isAr) "معنى رموز المصادر (A–C)" else "Source labels (A–C)")
+            }
+            if (showSourceLegend) Text(
+                if (isAr) "A: حقائق من المستند • B: شرح المعلّم • C: إثراء من خارج الملف. لا يوجد تصنيف D معتمد."
+                else "A: document facts • B: AI explanation • C: external context. D is not a defined category.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -1250,7 +1229,7 @@ private fun KnowledgeTopicNodeCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    if (topic.summary.isNotBlank()) {
+                    if (isExpanded && topic.summary.isNotBlank()) {
                         BilingualInlineText(
                             rawText = topic.summary,
                             language = lang,
@@ -1504,14 +1483,6 @@ private fun KnowledgeTopicNodeCard(
                                                     )
                                                 }
                                             }
-                                        }
-                                        if (sub.summary.isNotBlank()) {
-                                            BilingualInlineText(
-                                                rawText = sub.summary,
-                                                language = lang,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                         if (subPages.isNotEmpty()) {
                                             FlowRow(

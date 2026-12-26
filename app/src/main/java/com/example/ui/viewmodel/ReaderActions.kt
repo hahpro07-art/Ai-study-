@@ -462,7 +462,7 @@ internal fun StudySession.onReadingViewportChanged(
         scrollOffsetPx = scrollOffsetPx.coerceAtLeast(0),
         scrollOffsetFraction = scrollOffsetFraction.coerceIn(0f, 1f),
         horizontalOffsetPx = horizontalOffsetPx,
-        zoomScale = zoomScale.coerceIn(1f, 4f),
+        zoomScale = zoomScale.coerceIn(1f, 15f),
         lastOpenedAtMillis = System.currentTimeMillis()
     )
     if (immediate) {
@@ -503,7 +503,7 @@ internal fun StudySession.updateKnowledgeBasePosition(
         firstVisibleItemScrollOffset = firstVisibleItemScrollOffset.coerceAtLeast(0),
         lastOpenedTopicId = lastOpenedTopicId,
         lastOpenedExplanationId = lastOpenedExplanationId,
-        zoomScale = zoomScale.coerceIn(1f, 4f),
+        zoomScale = zoomScale.coerceIn(1f, 15f),
         lastReadAtMillis = System.currentTimeMillis()
     )
     _kbPositionsByScope.update { it + (scopeKey to entry) }
@@ -540,7 +540,7 @@ internal fun StudySession.updateTopicReadingPosition(
         sectionId = sectionId,
         sectionTitle = sectionTitle,
         sectionIndex = sectionIndex.coerceAtLeast(0),
-        zoomScale = zoomScale.coerceIn(1f, 4f),
+        zoomScale = zoomScale.coerceIn(1f, 15f),
         lastReadAtMillis = System.currentTimeMillis()
     )
     _topicPositionsByKey.update { it + (topicKey to entry) }
@@ -808,11 +808,7 @@ internal fun StudySession.exportCurrentAnnotatedPdf(onExportedFileReady: (File) 
             _workspace.update {
                 it.copy(
                     isExportingAnnotatedPdf = false,
-                    statusBannerMessage = if (lang == AppLanguage.AR) {
-                        "تم تصدير ملف PDF مع شروحك وملاحظاتك بنجاح: ${exportedFile.name}"
-                    } else {
-                        "Successfully exported annotated PDF: ${exportedFile.name}"
-                    }
+                    statusBannerMessage = null
                 )
             }
             onExportedFileReady(exportedFile)

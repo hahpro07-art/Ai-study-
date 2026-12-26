@@ -106,6 +106,7 @@ data class TopicReadingPositionEntity(
 object ReadingPositionValidator {
     const val MIN_ZOOM = 1.0f
     const val MAX_ZOOM = 4.0f
+    const val MAX_PDF_ZOOM = 15.0f
     const val KB_ITEMS_PER_LOGICAL_PAGE = 5
 
     fun clampPdfPosition(
@@ -118,7 +119,7 @@ object ReadingPositionValidator {
         val safePage = rawPage.coerceIn(1, safeTotal)
         val safeVisiblePage = position.visiblePageNumber.coerceIn(1, safeTotal)
         val safeZoom = if (position.zoomScale.isFinite()) {
-            position.zoomScale.coerceIn(MIN_ZOOM, MAX_ZOOM)
+            position.zoomScale.coerceIn(MIN_ZOOM, MAX_PDF_ZOOM)
         } else {
             1.0f
         }

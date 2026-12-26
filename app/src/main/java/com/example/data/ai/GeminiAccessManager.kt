@@ -132,14 +132,7 @@ class GeminiAccessManager(
                     } else {
                         val (tokenOk, tokenErr) = tokenProbe()
                         if (!tokenOk) {
-                            val errLower = tokenErr.orEmpty().lowercase()
-                            if (errLower.contains("403") ||
-                                errLower.contains("attestation") ||
-                                errLower.contains("invalid") ||
-                                errLower.contains("unregistered")
-                            ) {
-                                runCatching { markAppCheckFallbackRejected() }
-                            }
+                            markAppCheckFallbackRejected()
                             buildState(
                                 status = GeminiAccessStatus.UNAVAILABLE_APP_CHECK,
                                 uid = normalizedUid,

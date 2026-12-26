@@ -127,6 +127,7 @@ internal fun StudySession.clearActiveHomework() {
 internal fun StudySession.selectConversation(conversationId: String) {
     val subjectId = _workspace.value.activeSubjectId ?: return
     if (conversationId.isBlank()) return
+    if (activeConversationId.value != conversationId) _olderMessagesByConversation.update { emptyMap() }
     _activeConversationIdBySubject.update { it + (subjectId to conversationId) }
     _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
     viewModelScope.launch(Dispatchers.IO) {
@@ -204,7 +205,7 @@ internal fun StudySession.loadOlderMessagesForActiveConversation() {
         )
         val total = runCatching { cloudRepo.countConversationMessages(convId) }.getOrDefault(currentLoaded.size)
         _totalMessageCountByConversation.update { it + (convId to total) }
-        if (olderBatch.isNotEmpty()) {
+        if (olderBatch.isNotEmpty() && activeConversationId.value == convId) {
             _olderMessagesByConversation.update { map ->
                 val merged = (olderBatch + map[convId].orEmpty())
                     .distinctBy { it.id }
@@ -343,7 +344,11 @@ internal fun StudySession.sendTutorQuestionInternal(
             val allFiles = localDao.getPdfFiles(subjectId)
             val allPages = localDao.getPagesForSubject(subjectId)
             val allChunks = knowledge.chunks(subjectId)
-            val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
+            // The multimodal service prioritizes full PDFs over page snapshots. A student photo
+            // must be the actual image payload; indexed course text remains available through RAG.
+            val (pdfSources, pageSnapshots) = if (attachedImage != null) {
+                emptyList<com.example.data.ai.PdfInlineSource>() to emptyList<com.example.data.ai.PdfPageSnapshot>()
+            } else resolveSelectiveMultimodalContext(
                 subjectId = subjectId,
                 scopeFileId = scopeId,
                 files = allFiles,
@@ -558,6 +563,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                 if (coverageDirective.isNotBlank()) appendLine(coverageDirective)
                 if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
                 appendLine(groundedOrchestratorDirectives)
+                if (attachedImage != null) appendLine("The uploaded student photo is the primary evidence for this question. Inspect and answer its visible content even when no indexed document matches; do not invent a document citation.")
             }.trim()
 
             val requestedModelId = preferences.value.selectedModel.modelId

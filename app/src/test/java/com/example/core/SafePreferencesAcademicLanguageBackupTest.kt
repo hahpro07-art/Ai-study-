@@ -6,6 +6,44 @@ import org.junit.Test
 class SafePreferencesAcademicLanguageBackupTest {
 
     @Test
+    fun backupRestoresReaderNotificationsAndBackupOptionsWithoutCopyingDeviceCredentials() {
+        val source = AppPreferences(
+            readerPrefs = com.example.domain.ecosystem.ReaderPreferences(pdfNightMode = true, docxPaginatedMode = false),
+            notificationPrefs = com.example.domain.ecosystem.NotificationPreferences(
+                flashcardRemindersEnabled = false, quietHoursStartHour = 15),
+            cloudBackup = CloudBackupPreferences(googleDriveConnected = true,
+                googleDriveRootFolderId = "remote-folder", initialRestoreDoneForUid = "other-device",
+                autoBackupEnabled = false, wifiOnly = false, frequencyKey = "WEEKLY"),
+            customGeminiApiKey = "never-copy"
+        )
+        val exported = SafePreferencesBackupCodec.toSafeExportMap(source)
+        val baseline = AppPreferences(cloudBackup = CloudBackupPreferences(googleDriveRootFolderId = "local-folder"))
+        val restored = SafePreferencesBackupCodec.applySafeExportMap(baseline, exported)
+        assertEquals(true, restored.readerPrefs.pdfNightMode)
+        assertEquals(false, restored.readerPrefs.docxPaginatedMode)
+        assertEquals(false, restored.notificationPrefs.flashcardRemindersEnabled)
+        assertEquals(15, restored.notificationPrefs.quietHoursStartHour)
+        assertEquals(false, restored.cloudBackup.autoBackupEnabled)
+        assertEquals(false, restored.cloudBackup.wifiOnly)
+        assertEquals("WEEKLY", restored.cloudBackup.frequencyKey)
+        assertEquals("local-folder", restored.cloudBackup.googleDriveRootFolderId)
+        assertEquals("", restored.cloudBackup.initialRestoreDoneForUid)
+        assertEquals(false, restored.cloudBackup.googleDriveConnected)
+        assertEquals("", restored.customGeminiApiKey)
+        assertEquals(false, exported.values.any { it == "never-copy" || it == "remote-folder" || it == "other-device" })
+    }
+
+    @Test
+    fun semesterFolderMembershipSurvivesBackupAndLegacyRestore() {
+        val folders = """[{"id":"fall","name":"الفصل الأول","subjects":["anatomy","physics"]}]"""
+        val original = AppPreferences(semesterFolders = folders)
+        val exported = SafePreferencesBackupCodec.toSafeExportMap(original)
+        assertEquals(folders, exported["semester_folders"])
+        assertEquals(folders, SafePreferencesBackupCodec.applySafeExportMap(AppPreferences(), exported).semesterFolders)
+        assertEquals(folders, SafePreferencesBackupCodec.applySafeExportMap(original, emptyMap()).semesterFolders)
+    }
+
+    @Test
     fun safeBackupCodecExportsAndRestoresAllThreeIndependentAcademicLanguages() {
         val original = AppPreferences(
             language = AppLanguage.AR,

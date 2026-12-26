@@ -119,15 +119,18 @@ class BackupRestorer(
         onProgress: (BackupProgress) -> Unit,
         folderIds: RemoteFolderIds = RemoteFolderIds(),
         localDeletedSubjectIds: Set<String> = emptySet(),
-        localDeletedPdfIds: Set<String> = emptySet()
+        localDeletedPdfIds: Set<String> = emptySet(),
+        isAuthorized: () -> Boolean = { true }
     ): RestoreResult = withContext(Dispatchers.IO) {
         val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(8)}")
         val rollbackFilesDir = File(stagingDir, "rollback_files")
+        var databaseCommitted = false
         val overwrittenTargets = mutableListOf<Pair<File, File?>>() // target -> backupCopy (null if newly created)
         stagingDir.mkdirs()
         rollbackFilesDir.mkdirs()
 
         try {
+            check(isAuthorized()) { "Account changed during restore" }
             BackupVerifier.validateManifestCompatibility(manifest).getOrThrow()
             BackupVerifier.validateSnapshotSchema(snapshot).getOrThrow()
 
@@ -168,6 +171,7 @@ class BackupRestorer(
                 throw IllegalStateException("Corrupted backup archive: database_export.json missing.")
             }
             val remoteDbSnapshot = BackupSerializer.readDatabaseSnapshotFromFile(dbExportFile)
+            check(remoteDbSnapshot.firebaseUid == manifest.firebaseUid) { "Backup belongs to a different account" }
             val prefsExportFile = File(extractedDir, "preferences_export.json")
             val safePrefsMap = if (prefsExportFile.exists()) {
                 BackupJsonCodec.decodeStringMap(prefsExportFile.readText(Charsets.UTF_8))
@@ -375,6 +379,7 @@ class BackupRestorer(
             val docIntelDao = database.documentIntelligenceDao()
 
             database.withTransaction {
+                check(isAuthorized()) { "Account changed during restore" }
                 if (strategy == ConflictResolutionStrategy.REPLACE_LOCAL) {
                     // Delete child tables before parent tables (pdf_files has FK children)
                     docIntelDao.deleteAllBlocks()
@@ -461,8 +466,11 @@ class BackupRestorer(
                 if (mergedSnapshot.teachingLearningProgress.isNotEmpty()) docIntelDao.upsertLearningProgressList(mergedSnapshot.teachingLearningProgress)
                 if (mergedSnapshot.teachingSectionProgress.isNotEmpty()) docIntelDao.upsertSectionProgressList(mergedSnapshot.teachingSectionProgress)
                 if (mergedSnapshot.teachingDuplicateFindings.isNotEmpty()) docIntelDao.upsertDuplicateFindings(mergedSnapshot.teachingDuplicateFindings)
+                check(isAuthorized()) { "Account changed during restore" }
             }
 
+            databaseCommitted = true
+            check(isAuthorized()) { "Account changed during restore" }
             // Step 8: Restore safe user preferences & persist merged deletion tombstones
             if (safePrefsMap.isNotEmpty()) {
                 preferencesRepository.applyRestoredSafePreferences(safePrefsMap)
@@ -516,17 +524,17 @@ class BackupRestorer(
                 corruptedBinaryFiles = corruptedBinaryFiles
             )
         } catch (e: CancellationException) {
-            rollbackOverwrittenFiles(overwrittenTargets)
+            if (!databaseCommitted) rollbackOverwrittenFiles(overwrittenTargets)
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Restore failed — rolling back restored files & Room transaction: ${e.javaClass.simpleName}: ${e.message}")
-            rollbackOverwrittenFiles(overwrittenTargets)
+            if (!databaseCommitted) rollbackOverwrittenFiles(overwrittenTargets)
             val detail = e.localizedMessage?.take(160).orEmpty()
             RestoreResult(
                 success = false,
-                rolledBackOnFailure = true,
-                errorMessageAr = "تعذّرت الاستعادة ($detail). تم التراجع تلقائياً والحفاظ على بياناتك المحلية الحالية سليمة.",
-                errorMessageEn = "Restore failed ($detail). Automatically rolled back; your existing local data is intact."
+                rolledBackOnFailure = !databaseCommitted,
+                errorMessageAr = if (databaseCommitted) "لم تكتمل الاستعادة ($detail). البيانات المستعادة محفوظة والنسخ الاحتياطي متوقف." else "تعذّرت الاستعادة ($detail). تم التراجع للحفاظ على بياناتك المحلية.",
+                errorMessageEn = if (databaseCommitted) "Restore incomplete ($detail). Restored data is retained and backup remains paused." else "Restore failed ($detail). Rolled back to protect existing local data."
             )
         } finally {
             stagingDir.deleteRecursively()

@@ -7,8 +7,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
-import android.graphics.pdf.PdfDocument
+import android.graphics.Bitmap
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.util.Matrix
 import com.example.domain.pdf.FreehandInkEngine
 import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.NormalizedStrokePoint
@@ -33,7 +36,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
 
@@ -266,75 +268,48 @@ class PdfAnnotationRepository(
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             require(sourcePdfFile.exists()) { "ملف PDF الأصلي غير موجود" }
-            val pageCount = pdfPageRenderer.getPageCount(sourcePdfFile)
-            require(pageCount > 0) { "ملف PDF فارغ أو تالف" }
-
-            val allAnnotations = getAnnotationsForFile(pdfFileId)
-            val annotationsByPage = allAnnotations.groupBy { it.pageNumber }
-
-            val pdfDocument = PdfDocument()
+            val notes = getAnnotationsForFile(pdfFileId).groupBy { it.pageNumber }
+            val exportDir = File(context.cacheDir, "exported_annotated_pdfs").apply { mkdirs() }
+            val outFile = File.createTempFile("annotated-", ".pdf", exportDir)
             try {
-                for (pageIndex in 0 until pageCount) {
-                    currentCoroutineContext().ensureActive()
-                    val pageNumber = pageIndex + 1
-                    val dims = pdfPageRenderer.getPageDimensions(sourcePdfFile, pageIndex)
-                    val pageWidth = dims?.widthPoints?.coerceAtLeast(595) ?: 1080
-                    val pageHeight = dims?.heightPoints?.coerceAtLeast(842) ?: 1527
-                    val renderWidth = max(1440, pageWidth * 2)
-
-                    val pageBitmap = pdfPageRenderer.renderPageToBitmap(
-                        file = sourcePdfFile,
-                        pageNumber = pageNumber,
-                        maxDimension = renderWidth,
-                        zoomScale = 1.5f,
-                        useCache = false
-                    )
-
-                    val outWidth = pageBitmap?.width ?: pageWidth
-                    val outHeight = pageBitmap?.height ?: pageHeight
-
-                    val pageInfo = PdfDocument.PageInfo.Builder(outWidth, outHeight, pageNumber).create()
-                    val page = pdfDocument.startPage(pageInfo)
-                    val canvas = page.canvas
-
-                    canvas.drawColor(Color.WHITE)
-                    if (pageBitmap != null && !pageBitmap.isRecycled) {
-                        canvas.drawBitmap(
-                            pageBitmap,
-                            null,
-                            Rect(0, 0, outWidth, outHeight),
-                            null
-                        )
+                PDDocument.load(sourcePdfFile).use { document ->
+                    require(document.numberOfPages > 0)
+                    for ((number, annotations) in notes) {
+                        currentCoroutineContext().ensureActive()
+                        if (number !in 1..document.numberOfPages || annotations.isEmpty()) continue
+                        val page = document.getPage(number - 1)
+                        val crop = page.cropBox
+                        val rotation = ((page.rotation % 360) + 360) % 360
+                        val rotated = rotation == 90 || rotation == 270
+                        val w = if (rotated) crop.height else crop.width
+                        val h = if (rotated) crop.width else crop.height
+                        require(w > 0 && h > 0)
+                        val scale = 2400f / max(w, h)
+                        val bitmap = Bitmap.createBitmap((w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        try {
+                            drawAnnotationsOnAndroidCanvas(Canvas(bitmap), annotations, bitmap.width.toFloat(), bitmap.height.toFloat())
+                            val image = LosslessFactory.createFromImage(document, bitmap)
+                            val x = crop.lowerLeftX
+                            val y = crop.lowerLeftY
+                            PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
+                                stream.transform(when (rotation) {
+                                    90 -> Matrix(0f, 1f, -1f, 0f, x + crop.width, y)
+                                    180 -> Matrix(-1f, 0f, 0f, -1f, x + crop.width, y + crop.height)
+                                    270 -> Matrix(0f, -1f, 1f, 0f, x, y + crop.height)
+                                    else -> Matrix(1f, 0f, 0f, 1f, x, y)
+                                })
+                                stream.drawImage(image, 0f, 0f, w, h)
+                            }
+                        } finally { bitmap.recycle() }
                     }
-
-                    val pageAnnotations = annotationsByPage[pageNumber].orEmpty()
-                    if (pageAnnotations.isNotEmpty()) {
-                        drawAnnotationsOnAndroidCanvas(
-                            canvas = canvas,
-                            annotations = pageAnnotations,
-                            widthPx = outWidth.toFloat(),
-                            heightPx = outHeight.toFloat()
-                        )
-                    }
-
-                    pdfDocument.finishPage(page)
+                    document.save(outFile)
                 }
-
-                val safeStem = originalFileName
-                    .removeSuffix(".pdf")
-                    .removeSuffix(".PDF")
-                    .replace(Regex("[^a-zA-Z0-9_\\-\\u0600-\\u06FF ]"), "_")
-                    .trim()
-                    .ifBlank { "document" }
-
-                val exportDir = File(context.cacheDir, "exported_annotated_pdfs").apply { mkdirs() }
-                val outFile = File(exportDir, "${safeStem}_annotated_${System.currentTimeMillis()}.pdf")
-                FileOutputStream(outFile).use { outStream ->
-                    pdfDocument.writeTo(outStream)
-                }
+                // Preserve the original content, text layer and vector quality.
                 outFile
-            } finally {
-                pdfDocument.close()
+            } catch (failure: Throwable) {
+                outFile.delete()
+                throw failure
             }
         }
     }
@@ -350,6 +325,7 @@ class PdfAnnotationRepository(
             val pts = annotation.points
             if (pts.isEmpty()) continue
 
+            if (com.example.domain.pdf.drawInlineImage(canvas, annotation, widthPx, heightPx)) continue
             val rawArgb = annotation.colorArgb.toInt()
             val effectiveAlpha = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).toInt().coerceIn(15, 255)
             val colorWithAlpha = Color.argb(

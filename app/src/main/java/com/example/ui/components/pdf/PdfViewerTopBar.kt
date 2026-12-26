@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -136,6 +137,8 @@ fun PdfViewerTopBar(
     onOpenBatchedExam: (() -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
+    onSharePageImage: (() -> Unit)? = null,
+    onExtractImages: (() -> Unit)? = null,
     supportsOfficeInk: Boolean = false,
     officeOptions: (() -> Unit)? = null,
     hasNativeViewer: Boolean = false
@@ -160,6 +163,10 @@ fun PdfViewerTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(0.5.dp, MaterialTheme.scholarColors.hairlineBorder, RoundedCornerShape(24.dp))
                     .padding(
                         start = if (onBack != null) 2.dp else 10.dp,
                         end = 2.dp,
@@ -447,7 +454,7 @@ fun PdfViewerTopBar(
                     testTag = "explain_current_pdf_page_button"
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Psychology,
+                        imageVector = Icons.Rounded.Lightbulb,
                         contentDescription = if (isAr) "اشرح الصفحة $safePage" else "Explain Page $safePage",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)
@@ -569,6 +576,8 @@ fun PdfViewerTopBar(
                         onRequestClearPageAnnotations = onRequestClearPageAnnotations,
                         onShareDocument = onShareDocument,
                         onPrintDocument = onPrintDocument,
+                        onSharePageImage = onSharePageImage,
+                        onExtractImages = onExtractImages,
                     onExportAnnotatedPdf = if (hasNativeViewer && !supportsOfficeInk) null else onExportAnnotatedPdf
                     )
                 }
@@ -656,6 +665,8 @@ private fun PdfDocumentActionsMenu(
     onRequestClearPageAnnotations: () -> Unit,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
+    onSharePageImage: (() -> Unit)? = null,
+    onExtractImages: (() -> Unit)? = null,
     onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
     DropdownMenu(
@@ -689,6 +700,22 @@ private fun PdfDocumentActionsMenu(
                         onExportAnnotatedPdf()
                     },
                     modifier = Modifier.testTag("pdf_menu_export_annotated")
+                )
+            }
+            if (onSharePageImage != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "مشاركة الصفحة كصورة" else "Share page as image") },
+                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onSharePageImage() },
+                    modifier = Modifier.testTag("reader_share_page_image")
+                )
+            }
+            if (onExtractImages != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "استخراج الصور المضمّنة" else "Extract embedded images") },
+                    leadingIcon = { Icon(Icons.Rounded.Collections, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onExtractImages() },
+                    modifier = Modifier.testTag("reader_extract_images")
                 )
             }
             if (onPrintDocument != null) {

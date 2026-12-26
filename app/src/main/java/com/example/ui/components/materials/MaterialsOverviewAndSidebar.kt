@@ -1,5 +1,6 @@
 package com.example.ui.components.materials
 
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,6 +79,7 @@ import com.example.core.StudyStrings
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.UNFILED_SUBJECT_ID
 import com.example.data.remote.StudySubject
+import com.example.domain.core.SemesterFolder
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
@@ -484,18 +486,6 @@ fun MaterialsFolderSidebar(
                                             onOpenSubjectWorkspace(subject)
                                         }
                                     )
-                                    if (onOpenSubjectTools != null) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(if (isAr) "الاختبارات والمراجعة" else "Exams & Review")
-                                            },
-                                            leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null) },
-                                            onClick = {
-                                                showMenu = false
-                                                onOpenSubjectTools(subject)
-                                            }
-                                        )
-                                    }
                                     DropdownMenuItem(
                                         text = { Text(strings.editSubjectTitle) },
                                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
@@ -967,4 +957,52 @@ fun ConfirmDeleteFolderDialog(
             }
         }
     )
+}
+
+@Composable
+internal fun SemesterFolderBar(folders: List<SemesterFolder>, selectedId: String?, isAr: Boolean,
+    onSelect: (String?) -> Unit, onEdit: (SemesterFolder) -> Unit, onCreate: () -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selectedId == null, { onSelect(null) }, { Text(if (isAr) "كل المواد" else "All subjects") })
+        folders.forEach { folder ->
+            FilterChip(selectedId == folder.id, { onSelect(folder.id) }, { Text(folder.name) },
+                leadingIcon = { Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)) })
+            if (selectedId == folder.id) IconButton(onClick = { onEdit(folder) }) {
+                Icon(Icons.Rounded.Edit, if (isAr) "إدارة المجلد" else "Manage folder")
+            }
+        }
+        IconButton(onClick = onCreate, modifier = Modifier.testTag("semester_create_button")) {
+            Icon(Icons.Rounded.CreateNewFolder, if (isAr) "مجلد فصل دراسي" else "New semester folder")
+        }
+    }
+}
+
+@Composable
+internal fun SemesterFolderEditor(folder: SemesterFolder, subjects: List<StudySubject>, isAr: Boolean,
+    onDismiss: () -> Unit, onSave: (SemesterFolder) -> Unit, onDelete: (() -> Unit)?) {
+    var name by remember(folder.id) { mutableStateOf(folder.name) }
+    var members by remember(folder.id) { mutableStateOf(folder.subjectIds) }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "مجلد المواد" else "Subject folder") },
+        text = {
+            Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                androidx.compose.material3.OutlinedTextField(name, { name = it.take(80) }, singleLine = true,
+                    label = { Text(if (isAr) "اسم الفصل" else "Semester name") })
+                subjects.forEach { subject ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(subject.id in members, {
+                            members = if (it) members + subject.id else members - subject.id
+                        })
+                        Text(subject.title)
+                    }
+                }
+                if (onDelete != null) TextButton(onClick = onDelete) {
+                    Text(if (isAr) "حذف المجلد فقط (تبقى المواد)" else "Delete folder only (keep subjects)")
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.Button({ onSave(folder.copy(name = name.trim(), subjectIds = members)) },
+            enabled = name.isNotBlank()) { Text(if (isAr) "حفظ" else "Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "Cancel") } })
 }

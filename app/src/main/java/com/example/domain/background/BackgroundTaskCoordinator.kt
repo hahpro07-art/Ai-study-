@@ -90,6 +90,17 @@ object BackgroundTaskCoordinator {
         }
         val normalized = errorMessage.lowercase()
 
+        // A real App Check rejection can be caused by an expired or temporarily unavailable
+        // attestation. Allow one backed-off refresh only; persistent rejection remains terminal.
+        val appCheckRejection = listOf("app check", "appcheck", "firebase token", "attestation")
+            .any { normalized.contains(it) }
+        val permanentAppCheck = listOf("not configured", "not registered", "unregistered", "missing recaptcha")
+            .any { normalized.contains(it) }
+        if (appCheckRejection) {
+            return if (!permanentAppCheck && retryCount == 0) BackgroundRetryDecision.RETRY_BACKOFF
+            else BackgroundRetryDecision.FAIL_TERMINAL
+        }
+
         // Fatal non-retryable errors: invalid auth/key, quota/billing exhaustion, missing local source, invalid request
         val fatalMarkers = listOf(
             "401", "403", "unauthorized", "permission_denied", "permission denied",

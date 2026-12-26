@@ -313,6 +313,11 @@ internal class PageVisionRequests(private val service: StudyAiService) {
             }
         }
 
+        try {
+            com.example.core.prepareFirebaseAppCheckForRequest()
+        } catch (e: IllegalStateException) {
+            throw customKeyPrimaryError ?: e
+        }
         // Firebase AI Logic SDK OCR cascade (strictly bounded to MAX_CASCADE_CANDIDATES within unified budget)
         var lastError: Throwable? = customKeyPrimaryError
         for ((idx, ocrModelId) in ocrCandidates.take(MAX_CASCADE_CANDIDATES).withIndex()) {
