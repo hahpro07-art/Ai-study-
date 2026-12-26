@@ -1626,7 +1626,8 @@ private fun StudyAppShell(
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                val isWideTablet = maxWidth >= 840.dp
+                val shortLandscape = maxWidth > maxHeight && maxHeight < 480.dp
+                val isWideTablet = maxWidth >= 840.dp && !shortLandscape
                 val isArShell = prefs.language == com.example.core.AppLanguage.AR
 
                 Scaffold(
@@ -1711,7 +1712,11 @@ private fun StudyAppShell(
                                     thickness = 0.75.dp,
                                     color = MaterialTheme.colorScheme.outlineVariant
                                 )
-                                NavigationBar(
+                                if (shortLandscape) {
+                                    com.example.ui.screens.workspace.CompactStudyNavigation(
+                                        navItems, activeNavTab, "nav_tab_"
+                                    ) { activeNavTab = it }
+                                } else NavigationBar(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     tonalElevation = 0.dp,
                                     windowInsets = WindowInsets(0, 0, 0, 0)

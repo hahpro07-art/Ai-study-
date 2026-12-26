@@ -557,6 +557,8 @@ fun SubjectWorkspaceScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val shortLandscape = maxHeight < 480.dp && maxWidth > maxHeight
+        val showProgressCard = maxHeight >= 400.dp
         val isWideWorkspace = maxWidth >= 720.dp && maxHeight >= 480.dp
 
         Column(
@@ -565,7 +567,7 @@ fun SubjectWorkspaceScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(top = 2.dp, bottom = 2.dp)
         ) {
-            if (workspace.ingestionProgress != null && maxHeight >= 400.dp) {
+            if (workspace.ingestionProgress != null && showProgressCard) {
                 IngestionProgressCard(
                     strings = strings,
                     progress = workspace.ingestionProgress,
@@ -738,6 +740,7 @@ fun SubjectWorkspaceScreen(
                     }
 
                     if (!isPdfFullscreen) WorkspaceBottomNavBar(
+                        compact = shortLandscape,
                         activeDestination = phoneDestination,
                         strings = strings,
                         language = language,
