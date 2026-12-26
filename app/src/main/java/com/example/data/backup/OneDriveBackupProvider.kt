@@ -25,11 +25,12 @@ import java.net.URLEncoder
 class OneDriveBackupProvider : CloudStorageProvider {
 
     companion object {
-        private const val TAG = "ScholarAI_OneDrive"
+        private const val TAG = "KNOWRA_OneDrive"
         private const val GRAPH_DRIVE_ROOT = "https://graph.microsoft.com/v1.0/me/drive/special/approot"
         private const val GRAPH_DRIVE_ITEMS = "https://graph.microsoft.com/v1.0/me/drive/items"
         private const val GRAPH_DRIVE_META = "https://graph.microsoft.com/v1.0/me/drive"
-        private const val ROOT_FOLDER_NAME = "ScholarAI Backup"
+        private const val ROOT_FOLDER_NAME = "KNOWRA Backup"
+        private val LEGACY_ROOT_FOLDER_NAMES = listOf("ScholarAI Backup", "AI School Backup")
         private const val MANIFEST_FILE_NAME = "manifest.json"
         private const val SIMPLE_UPLOAD_LIMIT_BYTES = 4L * 1024L * 1024L
         private const val CHUNK_SIZE_BYTES = 320 * 1024 * 4 // 1.28 MiB (multiple of 320 KiB per Graph spec)
@@ -64,7 +65,25 @@ class OneDriveBackupProvider : CloudStorageProvider {
         withContext(Dispatchers.IO) {
             runCatching {
                 val token = requireMicrosoftToken()
-                val rootId = ensureGraphFolder(parentItemId = null, folderName = ROOT_FOLDER_NAME, token = token)
+                // Discover legacy roots before creating anything new. Reuse the existing item ID
+                // so all previously uploaded backup content and manifest remain reachable.
+                val rootChildren = listGraphFolders(parentItemId = null, token = token)
+                val existingRoots = rootChildren.filter { (_, name) ->
+                    name == ROOT_FOLDER_NAME || name in LEGACY_ROOT_FOLDER_NAMES
+                }
+                val selectedRoot = existingRoots.firstOrNull { (id, _) ->
+                    graphChildExists(id, MANIFEST_FILE_NAME, token)
+                } ?: existingRoots.firstOrNull()
+                val rootId = if (selectedRoot != null) {
+                    val (id, oldName) = selectedRoot
+                    val newRootExists = existingRoots.any { it.second == ROOT_FOLDER_NAME && it.first != id }
+                    if (oldName != ROOT_FOLDER_NAME && !newRootExists) {
+                        renameGraphItem(id, ROOT_FOLDER_NAME, token)
+                    }
+                    id
+                } else {
+                    ensureGraphFolder(parentItemId = null, folderName = ROOT_FOLDER_NAME, token = token)
+                }
                 val backupsId = ensureGraphFolder(parentItemId = rootId, folderName = "backups", token = token)
                 val latestId = ensureGraphFolder(parentItemId = backupsId, folderName = "latest", token = token)
                 val previousId = ensureGraphFolder(parentItemId = backupsId, folderName = "previous", token = token)
@@ -335,6 +354,47 @@ class OneDriveBackupProvider : CloudStorageProvider {
         }
     }
 
+    private fun listGraphFolders(parentItemId: String?, token: String): List<Pair<String, String>> {
+        val url = if (parentItemId.isNullOrBlank()) "$GRAPH_DRIVE_ROOT/children" else "$GRAPH_DRIVE_ITEMS/${urlEncode(parentItemId)}/children"
+        val conn = openGraphConnection(url, "GET", token)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("OneDrive folder lookup HTTP $code")
+            val root = MiniJsonParser(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }).parseValue() as? Map<*, *> ?: return emptyList()
+            val values = root["value"] as? List<*> ?: return emptyList()
+            return values.mapNotNull { item ->
+                val map = item as? Map<*, *> ?: return@mapNotNull null
+                val id = (map["id"] as? String).orEmpty()
+                val name = (map["name"] as? String).orEmpty()
+                if (id.isBlank() || map["folder"] !is Map<*, *>) null else id to name
+            }
+        } finally { conn.disconnect() }
+    }
+
+    private fun graphChildExists(parentId: String, childName: String, token: String): Boolean {
+        val url = "$GRAPH_DRIVE_ITEMS/${urlEncode(parentId)}:/${urlEncode(childName)}"
+        val conn = openGraphConnection(url, "GET", token)
+        try {
+            return when (val code = conn.responseCode) {
+                in 200..299 -> true
+                404 -> false
+                else -> throw IOException("OneDrive child lookup HTTP $code")
+            }
+        } finally { conn.disconnect() }
+    }
+
+    private fun renameGraphItem(itemId: String, newName: String, token: String) {
+        val payload = "{\\"name\\":\\"${BackupJsonCodec.escapeJson(newName)}\\"}".toByteArray(Charsets.UTF_8)
+        val conn = openGraphConnection("$GRAPH_DRIVE_ITEMS/${urlEncode(itemId)}", "PATCH", token)
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setFixedLengthStreamingMode(payload.size)
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("OneDrive folder rename HTTP $code")
+        } finally { conn.disconnect() }
+    }
     private fun ensureGraphFolder(parentItemId: String?, folderName: String, token: String): String {
         val url = if (parentItemId.isNullOrBlank()) {
             "$GRAPH_DRIVE_ROOT/children"
