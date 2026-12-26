@@ -212,8 +212,8 @@ object ShapeRecognitionEngine {
 
         val cx = (minX + maxX) * 0.5f
         val cy = (minY + maxY) * 0.5f
-        val rx = (boxW * 0.5f).coerceAtLeast(0.01f)
-        val ry = (boxH * 0.5f).coerceAtLeast(0.01f)
+        val rx = boxW * 0.5f
+        val ry = boxH * 0.5f
 
         // Measure ellipse fit error: normalized radial distance from unit ellipse should hover near 1.0
         var radialErrSum = 0f
@@ -260,14 +260,6 @@ object ShapeRecognitionEngine {
         if (areaFraction in 0.35f..0.61f) return buildTriangle(minX, minY, maxX, maxY)
         if (avgRectErr < 0.12f && areaFraction > 0.68f) {
             return buildRectangle(minX, minY, maxX, maxY)
-        }
-
-        // Check triangle fit (3 prominent corners / area ratio near 0.5 of bounding box)
-        val polyArea = abs(computePolygonArea(rawPoints))
-        val boxArea = (boxW * boxH).coerceAtLeast(1e-6f)
-        val fillRatio = polyArea / boxArea
-        if (fillRatio in 0.34f..0.60f) {
-            return buildTriangle(minX, minY, maxX, maxY)
         }
 
         return null

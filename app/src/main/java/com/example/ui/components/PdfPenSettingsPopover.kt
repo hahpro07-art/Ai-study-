@@ -48,92 +48,92 @@ fun PdfPenSettingsPopover(
     val isAr = language == AppLanguage.AR
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF82C6FF), surface = Color(0xFF17191F))) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-        Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
-            .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (isAr) activeTool.titleAr else activeTool.titleEn, Modifier.weight(1f), color = Color.White)
-                IconButton(onClick = onOpenStylusSettings) {
-                    Icon(Icons.Default.Settings, if (isAr) "إعدادات الكتابة" else "Writing settings")
-                }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, if (isAr) "إغلاق" else "Close") }
-            }
-            if (activeTool == PdfAnnotationTool.ERASER) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EraserBehaviorMode.entries.forEach { mode ->
-                        FilterChip(eraserBehaviorMode == mode, { onSelectEraserBehavior(mode) },
-                            { Text(if (isAr) mode.titleAr else mode.titleEn) },
-                            Modifier.testTag("pdf_eraser_mode_${mode.name.lowercase()}"))
+            Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
+                .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (isAr) activeTool.titleAr else activeTool.titleEn, Modifier.weight(1f), color = Color.White)
+                    IconButton(onClick = onOpenStylusSettings) {
+                        Icon(Icons.Default.Settings, if (isAr) "إعدادات الكتابة" else "Writing settings")
                     }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, if (isAr) "إغلاق" else "Close") }
                 }
-                PenSlider(if (isAr) "حجم الممحاة" else "Eraser", handwritingSettings.eraserSensitivity,
-                    HandwritingToolSettings.MIN_ERASER_SENSITIVITY..HandwritingToolSettings.MAX_ERASER_SENSITIVITY,
-                    "toolbar_eraser_sensitivity_slider") {
-                    onUpdateHandwritingSettings(handwritingSettings.copy(eraserSensitivity = it))
-                }
-                TextButton(onClick = onClearCurrentPageAnnotations) {
-                    Text(if (isAr) "مسح حبر الصفحة" else "Clear page ink")
-                }
-            } else if (activeTool != PdfAnnotationTool.LASSO) {
-                if (activeTool in PdfAnnotationTool.INK_STYLES) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        PdfAnnotationTool.INK_STYLES.forEach { ink ->
-                            FilterChip(activeTool == ink, { onSelectInk(ink) },
-                                { Text(if (isAr) ink.titleAr else ink.titleEn) })
+                if (activeTool == PdfAnnotationTool.ERASER) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EraserBehaviorMode.entries.forEach { mode ->
+                            FilterChip(eraserBehaviorMode == mode, { onSelectEraserBehavior(mode) },
+                                { Text(if (isAr) mode.titleAr else mode.titleEn) },
+                                Modifier.testTag("pdf_eraser_mode_${mode.name.lowercase()}"))
                         }
                     }
-                }
-                if (activeTool == PdfAnnotationTool.SHAPE_TOOL) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ShapeToolKind.entries.forEach { kind ->
-                            FilterChip(activeShapeKind == kind, { onSelectShapeKind(kind) },
-                                { Text(if (isAr) kind.titleAr else kind.titleEn) },
-                                Modifier.testTag("pdf_shape_kind_${kind.name.lowercase()}"))
+                    PenSlider(if (isAr) "حجم الممحاة" else "Eraser", handwritingSettings.eraserSensitivity,
+                        HandwritingToolSettings.MIN_ERASER_SENSITIVITY..HandwritingToolSettings.MAX_ERASER_SENSITIVITY,
+                        "toolbar_eraser_sensitivity_slider") {
+                        onUpdateHandwritingSettings(handwritingSettings.copy(eraserSensitivity = it))
+                    }
+                    TextButton(onClick = onClearCurrentPageAnnotations) {
+                        Text(if (isAr) "مسح حبر الصفحة" else "Clear page ink")
+                    }
+                } else if (activeTool != PdfAnnotationTool.LASSO) {
+                    if (activeTool in PdfAnnotationTool.INK_STYLES) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            PdfAnnotationTool.INK_STYLES.forEach { ink ->
+                                FilterChip(activeTool == ink, { onSelectInk(ink) },
+                                    { Text(if (isAr) ink.titleAr else ink.titleEn) })
+                            }
                         }
                     }
-                }
-                key(activeTool) {
-                    InkColors(activeToolSettings.colorArgb, isAr) {
-                        onUpdateToolSettings(activeToolSettings.copy(colorArgb = it))
-                    }
-                }
-                PenSlider(if (isAr) "السمك" else "Width", activeToolSettings.strokeWidthDp,
-                    activeTool.minWidthDp..activeTool.maxWidthDp, "pdf_pen_width_slider") {
-                    onUpdateToolSettings(activeToolSettings.copy(strokeWidthDp = it))
-                }
-                PenSlider(if (isAr) "العتامة" else "Opacity", activeToolSettings.opacity, 0.12f..1f, "pdf_pen_opacity_slider") {
-                    onUpdateToolSettings(activeToolSettings.copy(opacity = it))
-                }
-                if (activeTool in PdfAnnotationTool.PEN_FAMILY) {
-                    val correction = handwritingSettings.beautification
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isAr) "تثبيت الخط ومحاذاته" else "Steady & align", Modifier.weight(1f))
-                        Switch(correction.enabled, { onUpdateHandwritingSettings(handwritingSettings.copy(
-                            beautification = correction.copy(enabled = it, unifySizeAndSpacing = it))) })
-                    }
-                    if (correction.enabled) {
-                        PenSlider(if (isAr) "الثبات" else "Stability", correction.clampedIntensity,
-                            0.15f..0.95f, "pdf_pen_stabilization_slider") {
-                            onUpdateHandwritingSettings(handwritingSettings.copy(
-                                beautification = correction.copy(snappingIntensity = it, unifySizeAndSpacing = true)))
+                    if (activeTool == PdfAnnotationTool.SHAPE_TOOL) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            ShapeToolKind.entries.forEach { kind ->
+                                FilterChip(activeShapeKind == kind, { onSelectShapeKind(kind) },
+                                    { Text(if (isAr) kind.titleAr else kind.titleEn) },
+                                    Modifier.testTag("pdf_shape_kind_${kind.name.lowercase()}"))
+                            }
                         }
                     }
-                    if (activeTool.supportsPressure) {
+                    key(activeTool) {
+                        InkColors(activeToolSettings.colorArgb, isAr) {
+                            onUpdateToolSettings(activeToolSettings.copy(colorArgb = it))
+                        }
+                    }
+                    PenSlider(if (isAr) "السمك" else "Width", activeToolSettings.strokeWidthDp,
+                        activeTool.minWidthDp..activeTool.maxWidthDp, "pdf_pen_width_slider") {
+                        onUpdateToolSettings(activeToolSettings.copy(strokeWidthDp = it))
+                    }
+                    PenSlider(if (isAr) "العتامة" else "Opacity", activeToolSettings.opacity, 0.12f..1f, "pdf_pen_opacity_slider") {
+                        onUpdateToolSettings(activeToolSettings.copy(opacity = it))
+                    }
+                    if (activeTool in PdfAnnotationTool.PEN_FAMILY) {
+                        val correction = handwritingSettings.beautification
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isAr) "ضغط القلم" else "Pressure", Modifier.weight(1f))
-                            Switch(activeToolSettings.pressureSensitive, {
-                                onUpdateToolSettings(activeToolSettings.copy(pressureSensitive = it))
-                            })
+                            Text(if (isAr) "تثبيت الخط ومحاذاته" else "Steady & align", Modifier.weight(1f))
+                            Switch(correction.enabled, { onUpdateHandwritingSettings(handwritingSettings.copy(
+                                beautification = correction.copy(enabled = it, unifySizeAndSpacing = it))) })
                         }
-                        if (activeToolSettings.pressureSensitive) PenSlider(if (isAr) "الحساسية" else "Sensitivity",
-                            handwritingSettings.penSensitivity,
-                            HandwritingToolSettings.MIN_PEN_SENSITIVITY..HandwritingToolSettings.MAX_PEN_SENSITIVITY,
-                            "toolbar_pen_sensitivity_slider") {
-                            onUpdateHandwritingSettings(handwritingSettings.copy(penSensitivity = it))
+                        if (correction.enabled) {
+                            PenSlider(if (isAr) "الثبات" else "Stability", correction.clampedIntensity,
+                                0.15f..0.95f, "pdf_pen_stabilization_slider") {
+                                onUpdateHandwritingSettings(handwritingSettings.copy(
+                                    beautification = correction.copy(snappingIntensity = it, unifySizeAndSpacing = true)))
+                            }
+                        }
+                        if (activeTool.supportsPressure) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (isAr) "ضغط القلم" else "Pressure", Modifier.weight(1f))
+                                Switch(activeToolSettings.pressureSensitive, {
+                                    onUpdateToolSettings(activeToolSettings.copy(pressureSensitive = it))
+                                })
+                            }
+                            if (activeToolSettings.pressureSensitive) PenSlider(if (isAr) "الحساسية" else "Sensitivity",
+                                handwritingSettings.penSensitivity,
+                                HandwritingToolSettings.MIN_PEN_SENSITIVITY..HandwritingToolSettings.MAX_PEN_SENSITIVITY,
+                                "toolbar_pen_sensitivity_slider") {
+                                onUpdateHandwritingSettings(handwritingSettings.copy(penSensitivity = it))
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 }

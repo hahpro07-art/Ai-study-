@@ -308,59 +308,6 @@ fun HandwritingToolSettingsContent(
                         )
                     }
 
-                    ScholarHairlineDivider()
-
-                    // Ink Smoothing selector backed by existing HandwritingToolSettings.smoothingLevel
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
-                    ) {
-                        Text(
-                            text = if (isAr) "تنعيم الخط" else "Ink Smoothing",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            com.example.domain.pdf.InkSmoothingLevel.entries.forEach { level ->
-                                val selected = settings.smoothingLevel == level
-                                Surface(
-                                    onClick = { onUpdateSettings(settings.copy(smoothingLevel = level)) },
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(
-                                        width = if (selected) 1.25.dp else 0.75.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = ScholarSizes.minTouchTarget)
-                                        .testTag("pen_smoothing_${level.name.lowercase()}")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = if (isAr) level.titleAr else level.titleEn,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 // 2. Precision, Sensitivity & Pressure Eraser

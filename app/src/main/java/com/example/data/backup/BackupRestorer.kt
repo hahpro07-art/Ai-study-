@@ -186,7 +186,8 @@ class BackupRestorer(
             // Step 4: Download & verify required binary assets (skip orphaned/deleted documents)
             val filesRoot = context.applicationContext.filesDir
             val stagedAssetsDir = File(stagingDir, "staged_assets").apply { mkdirs() }
-            val assetsToRestore = manifest.assetIndex.values.filter { asset ->
+            val snapshotAssets = manifest.assetsFor(snapshot.snapshotId)
+            val assetsToRestore = snapshotAssets.values.filter { asset ->
                 if (asset.remoteFileId.isBlank()) return@filter false
                 if (asset.category.equals("documents", ignoreCase = true) && activeRemotePdfRelativePaths.isNotEmpty()) {
                     val fileName = asset.fileName
@@ -315,7 +316,7 @@ class BackupRestorer(
                                 rf.name.endsWith("_$expectedName", ignoreCase = true) ||
                                 rf.name.contains(pdf.id, ignoreCase = true) ||
                                 (pdf.displayName.isNotBlank() && rf.name.endsWith("_${pdf.displayName}", ignoreCase = true))
-                        } ?: manifest.assetIndex.values.firstOrNull { a ->
+                        } ?: snapshotAssets.values.firstOrNull { a ->
                             a.remoteFileId.isNotBlank() && (
                                 a.fileName.equals(expectedName, ignoreCase = true) ||
                                     a.relativePath.contains(pdf.id, ignoreCase = true)
@@ -328,7 +329,7 @@ class BackupRestorer(
                             runCatching {
                                 val tempRecovery = File(stagedAssetsDir, "fallback_${pdf.id}_${targetFile.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")}")
                                 provider.downloadFileStreaming(matchedRemote.id, tempRecovery).getOrThrow()
-                                val expectedSha = manifest.assetIndex.values.firstOrNull {
+                                val expectedSha = snapshotAssets.values.firstOrNull {
                                     it.remoteFileId == matchedRemote.id
                                 }?.sha256.orEmpty()
                                 val shaOk = expectedSha.isBlank() ||

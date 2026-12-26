@@ -128,7 +128,7 @@ class BackupUploader(
                     fileName = remoteFileName,
                     mimeType = guessMimeType(asset.fileName),
                     sourceFile = localFile,
-                    existingFileId = asset.remoteFileId.takeIf { it.isNotBlank() }
+                    existingFileId = null // Never overwrite content referenced by a retained snapshot.
                 ).getOrThrow()
                 uploadedBytesSoFar += asset.sizeBytes
                 finalAssetMap[asset.assetId] = asset.copy(remoteFileId = remoteId)
@@ -197,30 +197,15 @@ class BackupUploader(
             val manifestRemoteId = provider.writeManifest(folderIds, updatedManifest).getOrThrow()
             onFolderIdsResolved(folderIds.copy(manifestFileId = manifestRemoteId))
 
-            // Best-effort purge of deleted assets from remote storage ONLY after the new manifest commits safely
-            val activeRemoteIds = finalAssetMap.values.map { it.remoteFileId }.filter { it.isNotBlank() }.toSet()
-            val retained = updatedManifest.allAvailableSnapshots().map { it.archiveRemoteFileId }.toSet() +
-                activeRemoteIds + manifestRemoteId + folderIds.manifestFileId
-            existingManifest?.allAvailableSnapshots().orEmpty().map { it.archiveRemoteFileId }
-                .distinct().filter { it.isNotBlank() && it !in retained }.forEach { expired ->
-                    provider.deleteFile(expired).onFailure {
-                        Log.w(TAG, "Expired archive cleanup failed: ${it.javaClass.simpleName}")
-                    }
+            if (existingManifest != null) {
+                try {
+                    provider.removeExpiredBackupFiles(folderIds.copy(manifestFileId = manifestRemoteId),
+                        existingManifest, updatedManifest)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    Log.w(TAG, "Backup committed, remote cleanup incomplete: ${error.javaClass.simpleName}")
                 }
-            var deletedRemoteCount = 0
-            for (removedAssetId in incrementalPlan.removedAssetIds) {
-                val oldRemoteId = existingManifest?.assetIndex?.get(removedAssetId)?.remoteFileId.orEmpty()
-                if (oldRemoteId.isNotBlank() && oldRemoteId !in activeRemoteIds) {
-                    runCatching {
-                        provider.deleteFile(oldRemoteId)
-                        deletedRemoteCount++
-                    }.onFailure {
-                        Log.w(TAG, "Non-fatal remote asset delete warning ($removedAssetId): ${it.javaClass.simpleName}")
-                    }
-                }
-            }
-            if (deletedRemoteCount > 0) {
-                Log.i(TAG, "Removed $deletedRemoteCount deleted asset(s) from remote backup storage.")
             }
 
             Log.i(

@@ -119,7 +119,7 @@ fun PdfAnnotationToolbar(
         if (onToggleSettingsPanel != null) onToggleSettingsPanel(next) else internalShowSettings = next
         if (next) quickActions = false
     }
-    var inkStyle by remember { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
+    var inkStyle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
     val currentInk = if (activeTool in PdfAnnotationTool.INK_STYLES) activeTool else inkStyle
     val rulerActive = activeShapeKind == ShapeToolKind.LINE && activeTool == PdfAnnotationTool.SHAPE_TOOL
 

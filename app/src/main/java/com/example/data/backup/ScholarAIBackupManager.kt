@@ -471,17 +471,10 @@ class ScholarAIBackupManager private constructor(
                     val manifest = requireNotNull(googleDriveProvider.readManifest(folders).getOrThrow())
                     check(manifest.firebaseUid == uid)
                     val updated = manifest.editSnapshot(id, label)
-                    val archive = manifest.allAvailableSnapshots().first { it.snapshotId == id }.archiveRemoteFileId
                     check(Firebase.auth.currentUser?.uid == uid)
                     googleDriveProvider.writeManifest(folders, updated).getOrThrow()
                     liveSnapshots.value = updated.allAvailableSnapshots()
-                    if (label == null && archive.isNotBlank() &&
-                        updated.allAvailableSnapshots().none { it.archiveRemoteFileId == archive } &&
-                        updated.assetIndex.values.none { it.remoteFileId == archive } &&
-                        archive != folders.manifestFileId
-                    ) {
-                        googleDriveProvider.deleteFile(archive).getOrThrow()
-                    }
+                    if (label == null) googleDriveProvider.removeExpiredBackupFiles(folders, manifest, updated)
                 }
                 true
             } catch (e: CancellationException) {
@@ -882,7 +875,7 @@ class ScholarAIBackupManager private constructor(
             folders.attachmentsFolderId, folders.smartboardFolderId, folders.exportsFolderId)
             .flatMap { googleDriveProvider.listFilesInFolder(it).getOrThrow() }.associateBy { it.id }
         val targets = manifest.allAvailableSnapshots().associate { it.archiveRemoteFileId to it.archiveFileName } +
-            manifest.assetIndex.values.associate {
+            manifest.allAssets().associate {
                 it.remoteFileId to "${BackupVerifier.computeSha256(it.assetId.toByteArray()).take(8)}_${it.fileName}"
             }
         for ((id, expected) in targets) {

@@ -5,6 +5,9 @@ import com.example.core.AppPreferences
 import com.example.core.SafePreferencesBackupCodec
 import com.example.core.ThemePreference
 import com.example.data.ai.GeminiModelOption
+import com.example.data.backup.CloudStorageProvider
+import com.example.data.backup.RemoteFileInfo
+import com.example.data.backup.removeExpiredBackupFiles
 import com.example.data.backup.BackupCollector
 import com.example.data.backup.BackupCompressor
 import com.example.data.backup.BackupDatabaseSnapshot
@@ -320,7 +323,7 @@ class ScholarAiAuthAndBackupUnitTest {
         assertTrue(plan.assetsToUpload.any { it.assetId == pdfB.assetId && it.remoteFileId == "drive_file_B" })
         assertTrue(plan.assetsToUpload.any { it.assetId == boardC.assetId })
 
-        val snap2 = snap1.copy(snapshotId = "snap_2", createdAtMillis = 20_000L, archiveFileName = "snap_2.zip")
+        val snap2 = snap1.copy(snapshotId = "snap_2", createdAtMillis = 20_000L, archiveFileName = "snap_2.zip", archiveRemoteFileId = "remote_zip_2")
         val manifest2 = BackupManifestManager.promoteNewSnapshot(
             existingManifest = manifest1,
             firebaseUid = "uid_123",
@@ -342,6 +345,19 @@ class ScholarAiAuthAndBackupUnitTest {
         }
         assertEquals(listOf("snap_4", "snap_3", "snap_2"), rotated.allAvailableSnapshots().map { it.snapshotId })
         assertEquals(manifest2.assetIndex, rotated.assetIndex)
+        val deleted = mutableListOf<String>()
+        val storage = object : CloudStorageProvider by OneDriveBackupProvider() {
+            override suspend fun listFilesInFolder(folderId: String) = Result.success(listOf(
+                RemoteFileInfo("remote_zip_1", "snap_1.zip"), RemoteFileInfo("remote_zip_2", "snap_2.zip"),
+                RemoteFileInfo("unrelated", "snap_1.zip")
+            ))
+            override suspend fun deleteFile(remoteFileId: String): Result<Unit> {
+                deleted.add(remoteFileId)
+                return Result.success(Unit)
+            }
+        }
+        runBlocking { storage.removeExpiredBackupFiles(RemoteFolderIds(latestFolderId = "backups"), manifest2, rotated) }
+        assertEquals(listOf("remote_zip_1"), deleted)
 
         // Verify pure-Kotlin JSON round-trip of manifest
         val encoded = BackupJsonCodec.encodeManifest(manifest2)
@@ -351,6 +367,9 @@ class ScholarAiAuthAndBackupUnitTest {
         assertEquals("snap_2", decoded.latestSnapshot?.snapshotId)
         assertEquals("snap_1", decoded.previousSnapshot?.snapshotId)
         assertEquals(3, decoded.assetIndex.size)
+        assertEquals(pdfB.sha256, decoded.assetsFor("snap_1")[pdfB.assetId]?.sha256)
+        assertEquals(pdfBModified.sha256, decoded.assetsFor("snap_2")[pdfB.assetId]?.sha256)
+        assertEquals(setOf("snap_2", "snap_3"), rotated.historicalAssets.keys)
     }
 
     // -------------------------------------------------------------------------

@@ -37,7 +37,7 @@ object BackupManifestManager {
             if (matchesRemote) {
                 unchanged.add(local.copy(remoteFileId = prev.remoteFileId))
             } else {
-                // Keep existing remoteFileId if present so provider can update in place or replace cleanly
+                // Keep the old ID for change tracking. Upload changed content to a fresh ID.
                 toUpload.add(local.copy(remoteFileId = prev?.remoteFileId.orEmpty()))
             }
         }
@@ -92,6 +92,7 @@ object BackupManifestManager {
         val mergedDeletedSubjects = existingManifest?.deletedSubjectIds.orEmpty() + deletedSubjectIds
         val mergedDeletedPdfs = existingManifest?.deletedPdfIds.orEmpty() + deletedPdfIds
 
+        val kept = combinedHistory.values.take(MAX_HISTORY_ENTRIES)
         return BackupManifest(
             manifestVersion = BackupManifest.CURRENT_MANIFEST_VERSION,
             backupFormatVersion = BackupManifest.CURRENT_BACKUP_FORMAT_VERSION,
@@ -100,8 +101,10 @@ object BackupManifestManager {
             updatedAtMillis = nowMillis,
             latestSnapshot = promotedLatest,
             previousSnapshot = demotedPrevious,
-            history = combinedHistory.values
-                .take(MAX_HISTORY_ENTRIES),
+            history = kept,
+            historicalAssets = kept.drop(1).associate { old ->
+                old.snapshotId to existingManifest?.assetsFor(old.snapshotId).orEmpty()
+            },
             assetIndex = activeAssetIndex,
             deletedSubjectIds = mergedDeletedSubjects,
             deletedPdfIds = mergedDeletedPdfs

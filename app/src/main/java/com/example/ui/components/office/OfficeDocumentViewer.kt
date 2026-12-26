@@ -305,6 +305,7 @@ fun OfficeDocumentViewer(
                         )
                     }
                     DocxStyledDocumentViewer(
+                        currentPageNumber = currentPageNumber,
                         document = state.document,
                         isAr = isAr,
                         initialPaperTheme = initialDocxPaperTheme,
