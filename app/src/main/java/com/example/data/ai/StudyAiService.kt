@@ -634,6 +634,11 @@ class StudyAiService(
             throw customKeyError ?: java.io.IOException("Device is offline — internet connection is required.")
         }
 
+        try {
+            com.example.core.prepareFirebaseAppCheckForRequest()
+        } catch (e: IllegalStateException) {
+            throw customKeyError ?: e
+        }
         val candidateIds = AiFallbackPolicy.buildCandidateModelIds(effectiveGeminiModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
@@ -1362,6 +1367,7 @@ class StudyAiService(
     private suspend fun FlowCollector<String>.streamFirebaseSdkWithRecovery(
         ctx: StreamSessionContext
     ) {
+        com.example.core.prepareFirebaseAppCheckForRequest()
         val candidateIds = AiFallbackPolicy.buildCandidateModelIds(ctx.effectiveGeminiModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(ctx.pdfSources, ctx.pageSnapshots, ctx.textPrompt)
         val state = FirebaseStreamAccumState(candidateIds.first())

@@ -22,6 +22,7 @@ class ScholarAIBackupWorker(
     }
 
     override suspend fun doWork(): Result {
+        com.example.core.configureAppCheck(applicationContext, null)
         val reason = inputData.getString(BackupScheduler.KEY_TRIGGER_REASON) ?: "background"
         Log.i(TAG, "Starting background cloud backup work (reason=$reason, attempt=$runAttemptCount)")
         return try {

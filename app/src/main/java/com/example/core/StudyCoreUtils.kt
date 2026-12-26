@@ -715,9 +715,10 @@ object StudyErrorFormatter {
         return when (classifyError(error, hasCustomApiKey)) {
             StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN -> {
                 val hint = if (isArabic) {
-                    "تعذّر التحقق من رمز أمان Firebase App Check على هذا الجهاز (غالباً لأن التطبيق مثبّت كـ APK مباشر أو على جهاز Huawei). للعمل فوراً: افتح «محرك Gemini / مفتاح API» والصق مفتاح Google AI Studio المجاني (يبدأ بـ AIza...)."
+                    "تعذّر التحقق من أمان الجهاز (Firebase App Check). تحقق من الاتصال، وحدّث التطبيق وخدمات Google إن كانت متاحة، ثم استأنف المهمة. إذا تكرر الخطأ، أبلغ الدعم باسم الجهاز وإصدار التطبيق."
                 } else {
-                    "Firebase App Check token verification is inactive on this device (common on direct APK installs or Huawei devices). To connect immediately, open \"AI Engine / API Key\" and paste your free Google AI Studio key (starting with AIza...)."
+                    "Device verification failed (Firebase App Check). Check your connection, update the app and Google services if available, then resume. If it persists, report your device model and app version."
+
                 }
                 "$base\n$hint"
             }

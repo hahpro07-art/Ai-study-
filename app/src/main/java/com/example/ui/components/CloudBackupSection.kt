@@ -436,7 +436,17 @@ fun CloudBackupSection(
                     }
                 }
 
-                if (!backupUiState.googleDriveConnected || backupUiState.googleDriveNeedsReauth) {
+                if (backupUiState.initialRestorePending && !backupUiState.googleDriveNeedsReauth) {
+                    Button(onClick = onConnectGoogleDrive, enabled = !isBusy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isAr) "إتمام استعادة حسابك" else "Complete account restore")
+                    }
+                    Text(if (isAr) "النسخ متوقف حتى تكتمل الاستعادة حمايةً لملفاتك."
+                        else "Backups are paused until restoration is complete to protect your files.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { onRefreshBackupHistory(); showHistoryDialog = true }, enabled = !isBusy) {
+                        Text(if (isAr) "النسخ المتاحة" else "Available snapshots")
+                    }
+                } else if (!backupUiState.googleDriveConnected || backupUiState.googleDriveNeedsReauth) {
                     Button(
                         onClick = {
                             if (!backupUiState.isSignedIn) {

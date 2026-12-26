@@ -206,6 +206,16 @@ class Phase1InfrastructureVerificationTest {
     }
 
     @Test
+    fun backgroundTaskRetriesAppCheckOnlyOnceAndNeverWhenUnconfigured() {
+        assertEquals(BackgroundRetryDecision.RETRY_BACKOFF,
+            BackgroundTaskCoordinator.classifyErrorForRetry("HTTP 403 App Check attestation failed", 0, 3))
+        assertEquals(BackgroundRetryDecision.FAIL_TERMINAL,
+            BackgroundTaskCoordinator.classifyErrorForRetry("HTTP 403 App Check attestation failed", 1, 3))
+        assertEquals(BackgroundRetryDecision.FAIL_TERMINAL,
+            BackgroundTaskCoordinator.classifyErrorForRetry("Firebase App Check provider is not configured", 0, 3))
+    }
+
+    @Test
     fun backgroundTaskCoordinator_reconcilesAliveSucceededAndDeadTasksHonestly() {
         val now = 1_000_000L
         fun task(id: String, key: String, updatedAt: Long = now - 60_000L) = BackgroundTaskEntity(

@@ -69,7 +69,8 @@ data class CloudBackupPreferences(
     val oneDriveConnected: Boolean = false,
     val oneDriveEmail: String = "",
     val oneDriveRootFolderId: String = "",
-    val initialRestoreDoneForUid: String = ""
+    val initialRestoreDoneForUid: String = "",
+    val driveAutoConnectDisabledForUid: String = ""
 )
 
 data class AppPreferences(
@@ -229,6 +230,7 @@ class PreferencesRepository(private val context: Context) {
         val BACKUP_ONEDRIVE_EMAIL = stringPreferencesKey("backup_onedrive_email")
         val BACKUP_ONEDRIVE_ROOT_ID = stringPreferencesKey("backup_onedrive_root_id")
         val BACKUP_INITIAL_RESTORE_UID = stringPreferencesKey("backup_initial_restore_uid")
+        val BACKUP_AUTO_CONNECT_DISABLED_UID = stringPreferencesKey("backup_auto_connect_disabled_uid")
         val DELETED_SUBJECT_IDS = stringSetPreferencesKey("sync_deleted_subject_ids")
         val DELETED_PDF_IDS = stringSetPreferencesKey("sync_deleted_pdf_ids")
 
@@ -457,7 +459,8 @@ class PreferencesRepository(private val context: Context) {
             oneDriveConnected = prefs[Keys.BACKUP_ONEDRIVE_CONNECTED] ?: false,
             oneDriveEmail = prefs[Keys.BACKUP_ONEDRIVE_EMAIL].orEmpty(),
             oneDriveRootFolderId = prefs[Keys.BACKUP_ONEDRIVE_ROOT_ID].orEmpty(),
-            initialRestoreDoneForUid = prefs[Keys.BACKUP_INITIAL_RESTORE_UID].orEmpty()
+            initialRestoreDoneForUid = prefs[Keys.BACKUP_INITIAL_RESTORE_UID].orEmpty(),
+            driveAutoConnectDisabledForUid = prefs[Keys.BACKUP_AUTO_CONNECT_DISABLED_UID].orEmpty()
         )
         AppPreferences(
             language = lang,
@@ -1014,6 +1017,19 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun resetInitialRestoreForUid(uid: String) {
+        context.studyPrefsDataStore.edit { prefs ->
+            if (prefs[Keys.BACKUP_INITIAL_RESTORE_UID] == uid) prefs.remove(Keys.BACKUP_INITIAL_RESTORE_UID)
+        }
+    }
+
+    suspend fun setDriveAutoConnectDisabledForUid(uid: String?) {
+        context.studyPrefsDataStore.edit { prefs ->
+            if (uid.isNullOrBlank()) prefs.remove(Keys.BACKUP_AUTO_CONNECT_DISABLED_UID)
+            else prefs[Keys.BACKUP_AUTO_CONNECT_DISABLED_UID] = uid
+        }
+    }
+
     suspend fun getDeletedSubjectIdsNow(): Set<String> =
         context.studyPrefsDataStore.data.first()[Keys.DELETED_SUBJECT_IDS].orEmpty()
 
@@ -1073,6 +1089,10 @@ class PreferencesRepository(private val context: Context) {
         val current = getPreferencesNow()
         val restored = SafePreferencesBackupCodec.applySafeExportMap(current, map)
         setLanguage(restored.language)
+        setAcademicLanguageConfig(restored.academicLanguageConfig)
+        setNotificationPreferences(restored.notificationPrefs)
+        setReaderPreferences(restored.readerPrefs)
+        setBackupOptions(autoBackupEnabled = restored.cloudBackup.autoBackupEnabled, wifiOnly = restored.cloudBackup.wifiOnly, frequencyKey = restored.cloudBackup.frequencyKey)
         setTheme(restored.theme)
         setSelectedModel(restored.selectedModel)
         setKeepScreenOn(restored.keepScreenOn)
@@ -1141,6 +1161,34 @@ object SafePreferencesBackupCodec {
     }
 
     fun toSafeExportMap(prefs: AppPreferences): Map<String, String> = linkedMapOf(
+        "backup_auto_enabled" to prefs.cloudBackup.autoBackupEnabled.toString(),
+        "backup_wifi_only" to prefs.cloudBackup.wifiOnly.toString(),
+        "backup_frequency" to prefs.cloudBackup.frequencyKey,
+        "reader_pdf_night" to prefs.readerPrefs.pdfNightMode.toString(),
+        "reader_pdf_mode" to prefs.readerPrefs.pdfReadingMode.key,
+        "reader_zoom" to prefs.readerPrefs.pdfZoomPreset.key,
+        "reader_pdf_landscape" to prefs.readerPrefs.pdfLandscapeReading.toString(),
+        "reader_default_open" to prefs.readerPrefs.defaultPdfOpenBehavior.key,
+        "reader_docx_theme" to prefs.readerPrefs.docxPaperTheme.key,
+        "reader_docx_paginated" to prefs.readerPrefs.docxPaginatedMode.toString(),
+        "reader_pptx_notes" to prefs.readerPrefs.pptxShowSpeakerNotes.toString(),
+        "reader_background_playback" to prefs.readerPrefs.professorBackgroundPlaybackEnabled.toString(),
+        "notification_flashcards" to prefs.notificationPrefs.flashcardRemindersEnabled.toString(),
+        "notification_study" to prefs.notificationPrefs.studySessionRemindersEnabled.toString(),
+        "notification_exams" to prefs.notificationPrefs.examRemindersEnabled.toString(),
+        "notification_ai" to prefs.notificationPrefs.aiProcessingNotificationsEnabled.toString(),
+        "notification_professor" to prefs.notificationPrefs.professorPlaybackNotificationsEnabled.toString(),
+        "notification_summary" to prefs.notificationPrefs.dailySummaryEnabled.toString(),
+        "notification_missed_review" to prefs.notificationPrefs.missedReviewReminderEnabled.toString(),
+        "notification_quiet_hours" to prefs.notificationPrefs.quietHoursEnabled.toString(),
+        "notification_quiet_start" to prefs.notificationPrefs.quietHoursStartHour.toString(),
+        "notification_quiet_end" to prefs.notificationPrefs.quietHoursEndHour.toString(),
+        "notification_frequency" to prefs.notificationPrefs.reminderFrequency.key,
+        "notification_study_hour" to prefs.notificationPrefs.studyReminderHour.toString(),
+        "notification_study_minute" to prefs.notificationPrefs.studyReminderMinute.toString(),
+        "notification_summary_hour" to prefs.notificationPrefs.dailySummaryHour.toString(),
+        "notification_summary_minute" to prefs.notificationPrefs.dailySummaryMinute.toString(),
+        "notification_exam_reminders" to runCatching { com.example.domain.ecosystem.ExamReminderItem.encodeList(prefs.notificationPrefs.examReminders) }.getOrDefault("[]"),
         "semester_folders" to prefs.semesterFolders,
         "language" to prefs.language.code,
         "academic_learning_language" to prefs.academicLanguageConfig.learningLanguage.code,
@@ -1300,6 +1348,49 @@ object SafePreferencesBackupCodec {
             ?.let { name -> com.example.domain.pdf.PdfFloatingCorner.entries.firstOrNull { it.name == name } }
             ?: current.pdfUndoRedoFloatingCorner
 
+        fun bool(key: String, current: Boolean) = safeMap[key]?.toBooleanStrictOrNull() ?: current
+        fun hour(key: String, current: Int) = safeMap[key]?.toIntOrNull()?.coerceIn(0, 23) ?: current
+        fun minute(key: String, current: Int) = safeMap[key]?.toIntOrNull()?.coerceIn(0, 59) ?: current
+        val n = current.notificationPrefs
+        val restoredNotifications = n.copy(
+            flashcardRemindersEnabled = bool("notification_flashcards", n.flashcardRemindersEnabled),
+            studySessionRemindersEnabled = bool("notification_study", n.studySessionRemindersEnabled),
+            examRemindersEnabled = bool("notification_exams", n.examRemindersEnabled),
+            aiProcessingNotificationsEnabled = bool("notification_ai", n.aiProcessingNotificationsEnabled),
+            professorPlaybackNotificationsEnabled = bool("notification_professor", n.professorPlaybackNotificationsEnabled),
+            dailySummaryEnabled = bool("notification_summary", n.dailySummaryEnabled),
+            missedReviewReminderEnabled = bool("notification_missed_review", n.missedReviewReminderEnabled),
+            quietHoursEnabled = bool("notification_quiet_hours", n.quietHoursEnabled),
+            quietHoursStartHour = hour("notification_quiet_start", n.quietHoursStartHour),
+            quietHoursEndHour = hour("notification_quiet_end", n.quietHoursEndHour),
+            reminderFrequency = com.example.domain.ecosystem.ReminderFrequency.entries.firstOrNull { it.key == safeMap["notification_frequency"] } ?: n.reminderFrequency,
+            studyReminderHour = hour("notification_study_hour", n.studyReminderHour),
+            studyReminderMinute = minute("notification_study_minute", n.studyReminderMinute),
+            dailySummaryHour = hour("notification_summary_hour", n.dailySummaryHour),
+            dailySummaryMinute = minute("notification_summary_minute", n.dailySummaryMinute),
+            examReminders = safeMap["notification_exam_reminders"]?.let {
+                runCatching { com.example.domain.ecosystem.ExamReminderItem.decodeList(it) }.getOrNull()
+            } ?: n.examReminders
+        )
+        val r = current.readerPrefs
+        val restoredReader = r.copy(
+            pdfNightMode = bool("reader_pdf_night", r.pdfNightMode),
+            pdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.entries.firstOrNull { it.key == safeMap["reader_pdf_mode"] } ?: r.pdfReadingMode,
+            pdfZoomPreset = com.example.domain.ecosystem.PdfZoomPreset.entries.firstOrNull { it.key == safeMap["reader_zoom"] } ?: r.pdfZoomPreset,
+            pdfLandscapeReading = bool("reader_pdf_landscape", r.pdfLandscapeReading),
+            defaultPdfOpenBehavior = com.example.domain.ecosystem.DefaultPdfOpenBehavior.entries.firstOrNull { it.key == safeMap["reader_default_open"] } ?: r.defaultPdfOpenBehavior,
+            docxPaperTheme = com.example.domain.ecosystem.DocxPaperTheme.entries.firstOrNull { it.key == safeMap["reader_docx_theme"] } ?: r.docxPaperTheme,
+            docxPaginatedMode = bool("reader_docx_paginated", r.docxPaginatedMode),
+            pptxShowSpeakerNotes = bool("reader_pptx_notes", r.pptxShowSpeakerNotes),
+            professorBackgroundPlaybackEnabled = bool("reader_background_playback", r.professorBackgroundPlaybackEnabled)
+        )
+        val cb = current.cloudBackup
+        val restoredBackupOptions = cb.copy(
+            autoBackupEnabled = bool("backup_auto_enabled", cb.autoBackupEnabled),
+            wifiOnly = bool("backup_wifi_only", cb.wifiOnly),
+            frequencyKey = safeMap["backup_frequency"]?.takeIf { it in setOf("ON_CHANGES", "DAILY", "WEEKLY", "MANUAL_ONLY") } ?: cb.frequencyKey
+        )
+
         // Preserve all local provider API keys (Gemini/OpenAI/DeepSeek/Anthropic), accountIdentity, and cloudBackup untouched!
         return current.copy(
             language = lang,
@@ -1316,6 +1407,9 @@ object SafePreferencesBackupCodec {
             pdfPenFloatingCorner = restoredPenCorner,
             pdfUndoRedoFloatingCorner = restoredUndoCorner,
             semesterFolders = safeMap["semester_folders"] ?: current.semesterFolders,
+            notificationPrefs = restoredNotifications,
+            readerPrefs = restoredReader,
+            cloudBackup = restoredBackupOptions,
             academicLanguageConfig = restoredAcademic
         )
     }

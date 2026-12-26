@@ -64,16 +64,17 @@ class GoogleDriveBackupProvider(
     override suspend fun ensureBackupFolderStructure(cachedIds: RemoteFolderIds): Result<RemoteFolderIds> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val rootId = ensureFolder(ROOT_FOLDER_NAME, parentId = null, cachedId = cachedIds.rootFolderId)
-                val backupsId = ensureFolder("backups", parentId = rootId, cachedId = cachedIds.backupsFolderId)
-                val latestId = ensureFolder("latest", parentId = backupsId, cachedId = cachedIds.latestFolderId)
-                val previousId = ensureFolder("previous", parentId = backupsId, cachedId = cachedIds.previousFolderId)
-                val documentsId = ensureFolder("documents", parentId = rootId, cachedId = cachedIds.documentsFolderId)
-                val attachmentsId = ensureFolder("attachments", parentId = rootId, cachedId = cachedIds.attachmentsFolderId)
-                val smartboardId = ensureFolder("smartboard", parentId = rootId, cachedId = cachedIds.smartboardFolderId)
-                val exportsId = ensureFolder("exports", parentId = rootId, cachedId = cachedIds.exportsFolderId)
+                val rootId = resolveBackupRoot(cachedIds.rootFolderId)
+                val ids = if (cachedIds.rootFolderId == rootId) cachedIds else RemoteFolderIds(rootFolderId = rootId)
+                val backupsId = ensureFolder("backups", parentId = rootId, cachedId = ids.backupsFolderId)
+                val latestId = ensureFolder("latest", parentId = backupsId, cachedId = ids.latestFolderId)
+                val previousId = ensureFolder("previous", parentId = backupsId, cachedId = ids.previousFolderId)
+                val documentsId = ensureFolder("documents", parentId = rootId, cachedId = ids.documentsFolderId)
+                val attachmentsId = ensureFolder("attachments", parentId = rootId, cachedId = ids.attachmentsFolderId)
+                val smartboardId = ensureFolder("smartboard", parentId = rootId, cachedId = ids.smartboardFolderId)
+                val exportsId = ensureFolder("exports", parentId = rootId, cachedId = ids.exportsFolderId)
 
-                val existingManifestId = cachedIds.manifestFileId.takeIf { it.isNotBlank() && verifyFileExists(it) }
+                val existingManifestId = ids.manifestFileId.takeIf { it.isNotBlank() && verifyFileExists(it) }
                     ?: findFileByName(MANIFEST_FILE_NAME, parentId = rootId, isFolder = false)
                     ?: ""
 
@@ -102,7 +103,6 @@ class GoogleDriveBackupProvider(
                     val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(manifestId)}?alt=media", "GET", token)
                     try {
                         val code = conn.responseCode
-                        if (code == 404) return@executeWithAuthRetry null
                         if (code !in 200..299) {
                             throw HttpDriveException(code, readErrorBody(conn))
                         }
@@ -110,10 +110,10 @@ class GoogleDriveBackupProvider(
                     } finally {
                         conn.disconnect()
                     }
-                } ?: return@runCatching null
+                }
 
                 val json = bytes.toString(Charsets.UTF_8)
-                BackupJsonCodec.decodeManifest(json)
+                requireNotNull(BackupJsonCodec.decodeManifest(json)) { "Backup manifest is unreadable; refusing to create a new backup" }
             }
         }
 
@@ -391,6 +391,19 @@ class GoogleDriveBackupProvider(
         }
     }
 
+    /** Prefer a previously populated backup folder over duplicate empty folders from legacy clients. */
+    private suspend fun resolveBackupRoot(cachedId: String): String {
+        val roots = findMatchingFileIds(ROOT_FOLDER_NAME, null, true).toMutableList()
+        if (cachedId.isNotBlank() && verifyFileExists(cachedId)) {
+            roots.remove(cachedId)
+            roots.add(0, cachedId)
+        }
+        for (root in roots) {
+            if (findFileByName(MANIFEST_FILE_NAME, root, false) != null) return root
+        }
+        return roots.firstOrNull() ?: createFolder(ROOT_FOLDER_NAME, null)
+    }
+
     private suspend fun ensureFolder(name: String, parentId: String?, cachedId: String): String {
         if (cachedId.isNotBlank() && verifyFileExists(cachedId)) {
             return cachedId
@@ -402,25 +415,23 @@ class GoogleDriveBackupProvider(
         return createFolder(name = name, parentId = parentId)
     }
 
-    private suspend fun verifyFileExists(fileId: String): Boolean {
-        return runCatching {
-            executeWithAuthRetry { token ->
-                val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(fileId)}?fields=id,trashed", "GET", token)
-                try {
-                    val code = conn.responseCode
-                    if (code != 200) return@executeWithAuthRetry false
-                    val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                    val parsed = MiniJsonParser(body).parseValue() as? Map<*, *>
-                    val trashed = parsed?.get("trashed") as? Boolean ?: false
-                    !trashed && !(parsed?.get("id") as? String).isNullOrBlank()
-                } finally {
-                    conn.disconnect()
-                }
-            }
-        }.getOrDefault(false)
+    private suspend fun verifyFileExists(fileId: String): Boolean = executeWithAuthRetry { token ->
+        val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(fileId)}?fields=id,trashed", "GET", token)
+        try {
+            val code = conn.responseCode
+            if (code == 404) return@executeWithAuthRetry false
+            if (code != 200) throw HttpDriveException(code, readErrorBody(conn))
+            val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val parsed = requireNotNull(MiniJsonParser(body).parseValue() as? Map<*, *>)
+            val id = requireNotNull(parsed["id"] as? String)
+            parsed["trashed"] != true && id == fileId
+        } finally { conn.disconnect() }
     }
 
-    private suspend fun findFileByName(name: String, parentId: String?, isFolder: Boolean): String? {
+    private suspend fun findFileByName(name: String, parentId: String?, isFolder: Boolean): String? =
+        findMatchingFileIds(name, parentId, isFolder).firstOrNull()
+
+    private suspend fun findMatchingFileIds(name: String, parentId: String?, isFolder: Boolean): List<String> {
         val parentClause = if (!parentId.isNullOrBlank()) {
             " and '${escapeQueryValue(parentId)}' in parents"
         } else {
@@ -432,7 +443,7 @@ class GoogleDriveBackupProvider(
             " and mimeType != '$FOLDER_MIME'"
         }
         val q = "name = '${escapeQueryValue(name)}'$parentClause$mimeClause and trashed = false"
-        val url = "$DRIVE_API_BASE/files?q=${urlEncode(q)}&fields=files(id,name)&pageSize=5"
+        val url = "$DRIVE_API_BASE/files?q=${urlEncode(q)}&fields=files(id,name)&pageSize=100"
 
         return executeWithAuthRetry { token ->
             val conn = openConnection(url, "GET", token)
@@ -440,10 +451,9 @@ class GoogleDriveBackupProvider(
                 val code = conn.responseCode
                 if (code !in 200..299) throw HttpDriveException(code, readErrorBody(conn))
                 val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                val root = MiniJsonParser(body).parseValue() as? Map<*, *>
-                val files = root?.get("files") as? List<*>
-                val first = files?.firstOrNull() as? Map<*, *>
-                (first?.get("id") as? String)?.takeIf { it.isNotBlank() }
+                val root = requireNotNull(MiniJsonParser(body).parseValue() as? Map<*, *>)
+                val files = requireNotNull(root["files"] as? List<*>)
+                files.mapNotNull { (it as? Map<*, *>)?.get("id") as? String }.filter { it.isNotBlank() }
             } finally {
                 conn.disconnect()
             }

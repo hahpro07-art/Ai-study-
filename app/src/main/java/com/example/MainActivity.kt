@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
         com.example.core.PerformanceMonitor.markAppProcessCreate()
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Mandatory App Check configuration with launch Intent before UI/ViewModels
+        // Install App Check before UI/ViewModels; background workers also initialize it independently.
         configureAppCheck(this, intent)
 
         // Initialize WIP feature flags (isolated off by default; persisted only in debug builds)
@@ -1096,11 +1096,61 @@ private fun StudyAppShell(
 
     // Bind authenticated Google UID to local study ownership & enforce cross-account safety guard
     LaunchedEffect(currentUser?.uid) {
-        backupManager.onAuthUserChanged(
+        val consent = backupManager.onAuthUserChanged(
             user = currentUser,
             claimLocalOwnershipAndSync = { uid ->
                 viewModel.claimLocalOwnershipAndSync(uid)
             }
+        )
+        if (consent != null) driveConsentLauncher.launch(IntentSenderRequest.Builder(consent.intentSender).build())
+    }
+
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    if (backupUiState.initialRestorePending && backupUiState.progress.state in setOf(
+            com.example.data.backup.BackupState.RESTORING, com.example.data.backup.BackupState.VERIFYING)) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
+                "استعادة بيانات الحساب" else "Restoring account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { backupUiState.progress.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
+                        backupUiState.progress.messageAr else backupUiState.progress.messageEn)
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    var dismissedRestoreError by rememberSaveable(currentUser?.uid) { mutableStateOf(false) }
+    LaunchedEffect(backupUiState.progress.state) {
+        if (backupUiState.progress.state != com.example.data.backup.BackupState.ERROR) dismissedRestoreError = false
+    }
+    if (backupUiState.initialRestorePending && backupUiState.progress.state == com.example.data.backup.BackupState.ERROR &&
+        !dismissedRestoreError) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dismissedRestoreError = true },
+            title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
+                "لم تكتمل الاستعادة" else "Restore incomplete") },
+            text = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
+                "النسخ الاحتياطي متوقف لحماية ملفاتك السابقة. يمكنك المحاولة مجدداً." else
+                "Backups are paused to protect your existing files. You can retry restoration.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    dismissedRestoreError = true
+                    scope.launch {
+                        when (val outcome = backupManager.beginGoogleDriveConnect(context)) {
+                            is DriveAuthOutcome.NeedsUserConsent -> driveConsentLauncher.launch(IntentSenderRequest.Builder(outcome.intentSender).build())
+                            else -> Unit
+                        }
+                    }
+                }) { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "إعادة المحاولة" else "Retry") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { dismissedRestoreError = true }) {
+                androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "لاحقاً" else "Later")
+            } }
         )
     }
 
@@ -1116,7 +1166,6 @@ private fun StudyAppShell(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val aiUsageStats by viewModel.aiUsageStats.collectAsStateWithLifecycle()
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()

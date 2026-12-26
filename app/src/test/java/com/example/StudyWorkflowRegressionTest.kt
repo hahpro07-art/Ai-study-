@@ -62,6 +62,34 @@ class StudyWorkflowRegressionTest {
         assertTrue(runCatching { restored.editSnapshot("new", null) }.isFailure)
     }
 
+    @Test fun freshDeviceWithSubjectNamesMustRestoreBeforePublishing() {
+        val complete = BackupSnapshotEntry("full", "latest", 10L, "1", 15, 1, "zip", "id", "hash",
+            4L, 100L, 8, 23, 2, 10, 23)
+        val manifest = BackupManifest(firebaseUid = "user", latestSnapshot = complete)
+        assertTrue(BackupInitializationPolicy.shouldRestore(false, 0, 0, false, complete))
+        assertTrue(BackupInitializationPolicy.wouldReplaceWithIncompleteBackup(manifest, 0, 0, emptySet(), emptySet()))
+        assertTrue(BackupInitializationPolicy.wouldReplaceWithIncompleteBackup(manifest, 23, 0, emptySet(), emptySet()))
+        assertFalse(BackupInitializationPolicy.wouldReplaceWithIncompleteBackup(manifest, 23, 23, emptySet(), emptySet()))
+        assertFalse(BackupInitializationPolicy.shouldRestore(true, 23, 23, false, complete))
+        assertFalse(BackupInitializationPolicy.restoreVerified(RestoreResult(success = true, missingBinaryFiles = 1)))
+        assertFalse(BackupInitializationPolicy.restoreVerified(RestoreResult(success = false)))
+        assertTrue(BackupInitializationPolicy.restoreVerified(RestoreResult(success = true, verifiedBinaryFiles = 23)))
+    }
+
+    @Test fun oldMetadataOnlySnapshotRecoversPreviousCompleteBackupUnlessExplicitlyDeleted() {
+        val empty = BackupSnapshotEntry("empty", "latest", 20L, "1", 15, 1, "zip", "id", "hash",
+            1L, 0L, 8, 0, 0, 0, 0)
+        val full = empty.copy(snapshotId = "full", slot = "previous", createdAtMillis = 10L,
+            documentCount = 15, assetCount = 15, totalAssetSizeBytes = 100L)
+        val manifest = BackupManifest(firebaseUid = "user", latestSnapshot = empty, previousSnapshot = full)
+        assertEquals(full, BackupInitializationPolicy.preferredSnapshot(manifest))
+        assertTrue(BackupInitializationPolicy.shouldRestore(true, 0, 0, false, full))
+        assertEquals(empty, BackupInitializationPolicy.preferredSnapshot(manifest.copy(deletedPdfIds = setOf("doc"))))
+        assertFalse(BackupInitializationPolicy.shouldRestore(true, 0, 0, true, full))
+        assertFalse(BackupInitializationPolicy.wouldReplaceWithIncompleteBackup(manifest, 0, 0, setOf("doc"), emptySet()))
+        assertFalse(BackupInitializationPolicy.wouldReplaceWithIncompleteBackup(null, 0, 0, emptySet(), emptySet()))
+    }
+
     @Test fun learningLanguageControlsExplanationIndependentlyOfUi() {
         assertEquals(AppLanguage.EN, LearningLanguage.EN.proseLanguage)
         assertEquals(AppLanguage.AR, LearningLanguage.AR.proseLanguage)

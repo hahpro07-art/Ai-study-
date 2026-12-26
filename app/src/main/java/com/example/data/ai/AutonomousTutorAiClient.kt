@@ -989,6 +989,7 @@ class AutonomousTutorAiClient(
             )
         }
 
+        com.example.core.prepareFirebaseAppCheckForRequest()
         val imageModel = Firebase.ai.generativeModel(
             modelName = SCIENTIFIC_IMAGE_MODEL,
             generationConfig = generationConfig {
@@ -1108,6 +1109,7 @@ class AutonomousTutorAiClient(
 
         for (modelId in CLOUD_TTS_MODELS) {
             try {
+                com.example.core.prepareFirebaseAppCheckForRequest()
                 val ttsModel = Firebase.ai.generativeModel(
                     modelName = modelId,
                     generationConfig = generationConfig {
@@ -1356,6 +1358,11 @@ class AutonomousTutorAiClient(
         }
 
         // Resilient Firebase AI Logic bounded cascade (max 3 models, single pass each within unified budget)
+        try {
+            com.example.core.prepareFirebaseAppCheckForRequest()
+        } catch (e: IllegalStateException) {
+            throw customKeyError ?: e
+        }
         val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(effectiveGeminiModel).take(3)
         var lastError: Throwable? = customKeyError
 
@@ -1413,6 +1420,7 @@ class AutonomousTutorAiClient(
                 lastError = e
                 val cat = AiRequestRetryPolicy.classifyError(e)
                 AppLogger.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next Gemini version...")
+                if (cat == AiErrorCategory.APP_CHECK_ERROR) com.example.core.markAppCheckFallbackRejected()
                 if (cat == AiErrorCategory.AUTHENTICATION_ERROR ||
                     cat == AiErrorCategory.APP_CHECK_ERROR ||
                     cat == AiErrorCategory.INVALID_REQUEST ||

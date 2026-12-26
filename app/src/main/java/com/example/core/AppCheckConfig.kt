@@ -9,6 +9,8 @@ import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 
 private const val TAG = "AppCheckInit"
@@ -52,6 +54,10 @@ private var lastMissingRecaptchaInRelease: Boolean = false
 @Volatile
 private var appCheckRejectedAtRuntime: Boolean = false
 
+private val appCheckRefreshMutex = Mutex()
+private var lastFailedRefreshNanos: Long? = null
+private const val REFRESH_COOLDOWN_NANOS = 30_000_000_000L
+
 /**
  * Pure decision resolver determining which App Check provider should be installed:
  * 1) Inside AI Studio Simulator / test harness (`BuildConfig.DEBUG` with an intent-supplied
@@ -81,10 +87,10 @@ internal fun resolveAppCheckProviderDecision(
 
 /**
  * Returns true when Firebase App Check has a valid provider configured (`DEBUG_HARNESS` in simulator
- * or `RECAPTCHA_ENTERPRISE` on real devices in Debug or Release APKs) and has not been rejected at runtime.
+ * or `RECAPTCHA_ENTERPRISE` on real devices). Actual verification is performed by Firebase.
+ * A rejected token is recoverable; it must not permanently disable the configured provider.
  */
 fun isFirebaseAppCheckReadyForFallback(): Boolean {
-    if (appCheckRejectedAtRuntime) return false
     return activeProviderMode == AppCheckProviderMode.DEBUG_HARNESS ||
         activeProviderMode == AppCheckProviderMode.RECAPTCHA_ENTERPRISE
 }
@@ -98,6 +104,7 @@ internal fun resetAppCheckStateForTesting() {
     lastIntentHadDebugToken = false
     lastMissingRecaptchaInRelease = false
     appCheckRejectedAtRuntime = false
+    lastFailedRefreshNanos = null
 }
 
 fun hasAppCheckDebugTokenExtra(intent: Intent?): Boolean =
@@ -113,7 +120,12 @@ private fun resolveRecaptchaSiteKey(context: Context): String {
     return runCatching { context.getString(resId).trim() }.getOrDefault("")
 }
 
+@Synchronized
 fun configureAppCheck(context: Context, intent: Intent?) {
+    // Activity and background workers install the provider before Firebase requests.
+    // Only a debug-harness Intent may replace an already configured provider.
+    if (isFirebaseAppCheckReadyForFallback() &&
+        !(BuildConfig.DEBUG && hasAppCheckDebugTokenExtra(intent))) return
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
@@ -252,16 +264,43 @@ fun inspectAppCheckState(context: Context, hasCustomApiKey: Boolean): AppCheckDi
  * Performs an optional non-blocking probe against FirebaseAppCheck.getAppCheckToken(false)
  * to confirm whether Firebase returns a genuine attestation token or fails/times out.
  */
-suspend fun checkLiveAppCheckToken(timeoutMs: Long = 15_000L): Pair<Boolean, String?> =
+suspend fun checkLiveAppCheckToken(timeoutMs: Long = 30_000L): Pair<Boolean, String?> =
+    appCheckRefreshMutex.withLock {
+        val refreshingRejected = appCheckRejectedAtRuntime
+        val failedAt = lastFailedRefreshNanos
+        if (refreshingRejected && failedAt != null &&
+            System.nanoTime() - failedAt < REFRESH_COOLDOWN_NANOS) {
+            return@withLock false to "App Check temporarily unavailable; retry after verification cooldown"
+        }
+        val result = requestAppCheckToken(timeoutMs, refreshingRejected)
+        if (result.first) {
+            appCheckRejectedAtRuntime = false
+            lastFailedRefreshNanos = null
+        } else if (refreshingRejected) {
+            lastFailedRefreshNanos = System.nanoTime()
+        }
+        result
+    }
+
+/** The Firebase SDK attaches its real token to each call. After a rejection, recover once
+ * with a fresh token before starting another expensive AI task, without bypassing App Check. */
+suspend fun prepareFirebaseAppCheckForRequest() {
+    check(isFirebaseAppCheckReadyForFallback()) { "Firebase App Check provider is not configured" }
+    if (appCheckRejectedAtRuntime) {
+        val (ok, reason) = checkLiveAppCheckToken()
+        check(ok) { "Firebase App Check verification failed: ${reason.orEmpty()}" }
+    }
+}
+
+private suspend fun requestAppCheckToken(timeoutMs: Long, forceRefresh: Boolean): Pair<Boolean, String?> =
     withTimeoutOrNull(timeoutMs) {
         suspendCancellableCoroutine { cont ->
             try {
                 FirebaseAppCheck.getInstance()
-                    .getAppCheckToken(false)
+                    .getAppCheckToken(forceRefresh)
                     .addOnSuccessListener { result ->
                         if (cont.isActive) {
-                            val valid = result.token.isNotBlank()
-                            if (valid) appCheckRejectedAtRuntime = false
+                            val valid = result.token.isNotBlank() && result.expireTimeMillis > System.currentTimeMillis()
                             cont.resume(valid to if (valid) null else "Empty App Check token")
                         }
                     }
