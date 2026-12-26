@@ -175,11 +175,14 @@ These files are large and have multiple responsibilities. Their size is a signal
 ## 6. Findings to track — not all are immediate defects
 
 1. **Manual dependency graph duplication:** foreground and WorkManager construct similar services separately. Extract shared graph construction behind a small tested provider without coupling workers to Activity.
-2. **Large service/renderer files:** extract by responsibility behind existing public facades; preserve APIs and behavior first.
-3. **Worker integration boundary:** the Worker exists but is not the Android production AI/update route. Decide explicitly whether to integrate it or keep it as an independent service; do not leave ambiguous claims.
-4. **Documentation drift:** old ScholarAI titles and claims about experimental toggles remain in some docs/comments. User-facing branding is KNOWRA; technical IDs/classes can remain stable.
-5. **Tracked development asset:** a roughly 15.9 MB video remains in `public/assets/aistudio` although the directory is ignored and the secrets guide describes it as a development-artifact location. No code reference was found in the source search. Confirm ownership/use before deleting it or rewriting Git history.
-6. **Single-module build:** one Android module is simple to build but does not enforce layer boundaries. Consider feature/module extraction only after dependency mapping and test coverage are improved.
+2. **AI usage telemetry mapping:** foreground and WorkManager previously duplicated the same `AiUsageEvent` → `AiUsageLogEntity` mapping. The organization branch centralizes it in `data/ai/AiUsageLogMapper.kt` and adds mapping/fallback-ID tests; preserve this single mapping path.
+3. **Cross-layer model ownership:** `core/PreferencesRepository.kt` consumes `data.ai` and `domain.pdf` types; `domain/intelligence/SubjectKnowledge.kt` and `domain/rag/*` consume data entities/repositories; `domain/study/StudyQuizGrader.kt` consumes quiz DTOs from `data.ai`; `ui/viewmodel/StudyAppUiState.kt` exposes data-layer entities/DTOs. These are real compile-time links, not just package naming. Extract shared contracts before attempting separate Gradle modules.
+4. **Large service/renderer files:** extract by responsibility behind existing public facades; preserve APIs and behavior first.
+5. **Worker integration boundary:** the Worker exists but is not the Android production AI/update route. Decide explicitly whether to integrate it or keep it as an independent service; do not leave ambiguous claims.
+6. **Documentation drift:** old ScholarAI references remain in technical class names, persisted identifiers and some internal comments. These are not all user-facing branding; preserve compatibility identifiers and update comments selectively.
+7. **Tracked development asset:** a roughly 15.9 MB video remains in `public/assets/aistudio` although the directory is ignored and the secrets guide describes it as a development-artifact location. No code reference was found in the source search. Confirm ownership/use before deleting it or rewriting Git history.
+8. **Configuration artifact:** `firebase-blueprint.json` is not referenced by Firebase CLI configuration (`firebase.json` points to `firestore.rules`). It may still be used as an AI Studio blueprint, so verify its external use before deleting or regenerating it.
+9. **Single-module build:** one Android module is simple to build but does not enforce layer boundaries. Consider feature/module extraction only after dependency mapping and test coverage are improved.
 
 ## 7. Recommended organization sequence
 
