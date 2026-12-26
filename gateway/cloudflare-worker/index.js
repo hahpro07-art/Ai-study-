@@ -1,5 +1,5 @@
 /**
- * ScholarAI / KNOWRA Hybrid AI Gateway & Controlled Auto-Update Proxy — Cloudflare Workers
+ * KNOWRA Hybrid AI Gateway & Controlled Auto-Update Proxy — Cloudflare Workers
  *
  * Security & Architecture Guarantees:
  * - Zero API keys or Google Drive credentials are ever shipped in the Android APK.
@@ -472,7 +472,7 @@ export default {
     try {
       const url = new URL(request.url);
       if (request.method === "GET" && url.pathname === "/health") {
-        return jsonResponse({ status: "ok", service: "scholarai-hybrid-gateway" });
+        return jsonResponse({ status: "ok", service: "knowra-hybrid-gateway" });
       }
 
       const clientIp = getClientIp(request);
