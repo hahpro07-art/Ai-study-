@@ -14,6 +14,8 @@ It exists to make navigation, debugging, and incremental refactoring fast for en
 | **Presentation** | `com.example.ui` | Screens (`ui/screens`, `ui/screens/workspace`), modular Compose components (`ui/components/{home,materials,office,pdf,settings,solver,study,tutor}`), first-run onboarding (`KnowraOnboardingDialog`), Phase 8 import/temp reader UI (`ui/ecosystem`), theme (`ui/theme`), ViewModels/state/domain coordinators (`ui/viewmodel`). |
 | **Entry Point** | `com.example.MainActivity` | Edge-to-edge host, App Check initialization, Google Sign-In, deep link and inbound intent routing, permission launchers, OEM stylus input, and top-level Compose shell. |
 
+> **Boundary note:** These are package-level responsibility boundaries inside one Gradle module, not independently enforced Gradle modules. Existing cross-layer imports among `core`, `data`, and `domain` remain; see [docs/PROJECT_MAP.md](../docs/PROJECT_MAP.md) before moving a type or introducing a new dependency.
+
 ## 2. Key Architectural Hubs
 
 - **State & Orchestration**: `ui/viewmodel/StudyAppViewModel.kt` exposes immutable `StateFlow` snapshots defined in `ui/viewmodel/StudyAppUiState.kt` (alongside `DocumentIntelligenceUiState.kt`). `KnowraDomainCoordinators.kt` currently scopes library files and resolves unfiled PDFs. The ViewModel owns one internal StudySession and delegates commands to feature functions in ui/viewmodel. The session owns the jobs and shared state. ReaderActions, DocumentImport, InteractiveExams, TutorConversations and KnowledgeTeaching implement their respective workflows.
