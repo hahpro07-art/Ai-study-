@@ -512,9 +512,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          ROLLBACK_APK_NAME="ScholarAI-${BUILD_TYPE}-run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.apk"
-          VERSIONED_APK_NAME="ScholarAI-${APK_VERSION_NAME}.apk"
-          LATEST_NAME="ScholarAI-${BUILD_TYPE}-latest.apk"
+          ROLLBACK_APK_NAME="KNOWRA-${BUILD_TYPE}-run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.apk"
+          VERSIONED_APK_NAME="KNOWRA-${APK_VERSION_NAME}.apk"
+          LATEST_NAME="KNOWRA-${BUILD_TYPE}-latest.apk"
 
           echo "Creating Drive folder..."
           rclone mkdir "$DRIVE_DIR"
@@ -601,7 +601,7 @@ jobs:
           RELEASE_NOTES="${INPUT_RELEASE_NOTES:-$COMMIT_MSG}"
 
           if [ -z "$RELEASE_NOTES" ]; then
-            RELEASE_NOTES="ScholarAI update ${APK_VERSION_NAME} (build ${APK_VERSION_CODE})"
+            RELEASE_NOTES="KNOWRA update ${APK_VERSION_NAME} (build ${APK_VERSION_CODE})"
           fi
 
           MANIFEST_SIGNATURE=""
