@@ -131,7 +131,7 @@ internal fun XlsxSpreadsheetViewer(
     var selectedCellCoord by remember(docKey, activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
-    var showMoreMenu by (LocalOfficeOptions.current ?: remember(docKey) { mutableStateOf(false) })
+    val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
     var searchQuery by remember(docKey, activeSheetIdx) { mutableStateOf("") }
     var activeMatchIdx by remember(docKey, activeSheetIdx) { mutableIntStateOf(0) }
 
@@ -278,12 +278,12 @@ internal fun XlsxSpreadsheetViewer(
                     }
                     Box {
                         DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false }
+                            expanded = optionsMenu.value,
+                            onDismissRequest = { optionsMenu.value = false }
                         ) {
                                 ReaderLayoutItem(isAr, useWpsWebView, "xlsx", "شبكة", "Grid") {
                                     useWpsWebView = !useWpsWebView
-                                    showMoreMenu = false
+                                    optionsMenu.value = false
                                 }
                             DropdownMenuItem(
                                 text = { Text(if (isAr) "تكبير الجدول (+15%)" else "Zoom in (+15%)") },
@@ -315,7 +315,7 @@ internal fun XlsxSpreadsheetViewer(
                                         )
                                     },
                                     onClick = {
-                                        showMoreMenu = false
+                                        optionsMenu.value = false
                                         onOpenExternally()
                                     },
                                     modifier = Modifier.testTag("office_open_external_button")

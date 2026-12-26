@@ -136,7 +136,7 @@ internal fun DocxStyledDocumentViewer(
     var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
     var showOutline by remember(docKey) { mutableStateOf(false) }
-    var showMoreMenu by (LocalOfficeOptions.current ?: remember(docKey) { mutableStateOf(false) })
+    val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
     var searchQuery by remember(docKey) { mutableStateOf("") }
     var activeMatchCursor by remember(docKey) { mutableIntStateOf(0) }
     var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
@@ -261,8 +261,8 @@ internal fun DocxStyledDocumentViewer(
                         }
                         Box {
                             DropdownMenu(
-                                expanded = showMoreMenu,
-                                onDismissRequest = { showMoreMenu = false }
+                                expanded = optionsMenu.value,
+                                onDismissRequest = { optionsMenu.value = false }
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
@@ -288,7 +288,7 @@ internal fun DocxStyledDocumentViewer(
                                 }
                                 ReaderLayoutItem(isAr, useWpsWebView, "docx", "انسيابي", "Reflow") {
                                     useWpsWebView = !useWpsWebView
-                                    showMoreMenu = false
+                                    optionsMenu.value = false
                                 }
                                 listOf(
                                     DocxPaperTheme.LIGHT to (if (isAr) "ورقة فاتحة" else "Paper: Light"),
@@ -305,7 +305,7 @@ internal fun DocxStyledDocumentViewer(
                                         },
                                         onClick = {
                                             paperTheme = themeOpt
-                                            showMoreMenu = false
+                                            optionsMenu.value = false
                                         }
                                     )
                                 }
@@ -321,7 +321,7 @@ internal fun DocxStyledDocumentViewer(
                                             )
                                         },
                                         onClick = {
-                                            showMoreMenu = false
+                                            optionsMenu.value = false
                                             onOpenExternally()
                                         },
                                         modifier = Modifier.testTag("office_open_external_button")

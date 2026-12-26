@@ -544,21 +544,21 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
-                var more by (LocalOfficeOptions.current ?: remember(docKey) { mutableStateOf(false) })
+                val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
                 Box {
-                    androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    androidx.compose.material3.DropdownMenu(expanded = optionsMenu.value, onDismissRequest = { optionsMenu.value = false }) {
                         ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
                             useWpsWebView = !useWpsWebView
-                            more = false
+                            optionsMenu.value = false
                         }
                         if (zoomScale > 1.05f) androidx.compose.material3.DropdownMenuItem(
                             text = { Text(if (isAr) "إعادة ضبط التكبير" else "Reset zoom") },
-                            onClick = { zoomScale = 1f; panOffset = Offset.Zero; more = false }
+                            onClick = { zoomScale = 1f; panOffset = Offset.Zero; optionsMenu.value = false }
                         )
                         if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
                             text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
                             modifier = Modifier.testTag("office_open_external_button"),
-                            onClick = { more = false; onOpenExternally() }
+                            onClick = { optionsMenu.value = false; onOpenExternally() }
                         )
                     }
                 }

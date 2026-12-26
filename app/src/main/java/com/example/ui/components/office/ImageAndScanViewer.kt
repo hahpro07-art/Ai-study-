@@ -275,9 +275,9 @@ internal fun ImageAndScanViewer(
                             }
                         }
                     }
-                    var more by (LocalOfficeOptions.current ?: remember { mutableStateOf(false) })
+                    val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
                     Box {
-                        androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                        androidx.compose.material3.DropdownMenu(expanded = optionsMenu.value, onDismissRequest = { optionsMenu.value = false }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
@@ -307,7 +307,7 @@ internal fun ImageAndScanViewer(
                             if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
                                 modifier = Modifier.testTag("office_open_external_button"),
-                                onClick = { more = false; onOpenExternally() }
+                                onClick = { optionsMenu.value = false; onOpenExternally() }
                             )
                         }
                     }
