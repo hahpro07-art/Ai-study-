@@ -99,7 +99,7 @@ fun SubjectWorkspaceScreen(
     val language = data.language
     val isArabic = language == AppLanguage.AR
 
-    var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
+    var isPdfFullscreen by remember(workspace.selectedPdfFileId) { mutableStateOf(false) }
     var showFilesDrawer by rememberSaveable { mutableStateOf(false) }
     var showNotebookDialog by rememberSaveable { mutableStateOf(false) }
     var showWhiteboardDialog by rememberSaveable { mutableStateOf(false) }
@@ -334,13 +334,10 @@ fun SubjectWorkspaceScreen(
             modifier = panelModifier
         )
     }
-    val documentSaveableHolder = rememberSaveableStateHolder()
     val latestDocumentPanel by rememberUpdatedState(documentPanel)
     val movableDocumentPanel = remember {
         movableContentOf<Modifier> { panelMod ->
-            documentSaveableHolder.SaveableStateProvider("workspace_document_panel") {
-                latestDocumentPanel(panelMod)
-            }
+            latestDocumentPanel(panelMod)
         }
     }
 
@@ -390,6 +387,7 @@ fun SubjectWorkspaceScreen(
                     errorMessage = workspace.tutorError,
                     onSelectScopeFile = studyActions.onSelectScopeFile,
                     onClearSnippet = { tutorActions.onSetSelectedSnippet("") },
+                    onSendImage = tutorActions.onSendTutorImage,
                     onSendQuestion = tutorActions.onSendTutorQuestion,
                     onAskAboutVisiblePdfPage = openTutorAndExplainPage,
                     onJumpToCitation = { file, page ->

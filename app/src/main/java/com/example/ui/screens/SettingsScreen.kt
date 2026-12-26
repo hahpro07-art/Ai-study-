@@ -100,14 +100,8 @@ fun SettingsScreen(
     isSignedIn: Boolean,
     userEmail: String?,
     globalAiMemory: GlobalAiMemoryConfig = GlobalAiMemoryConfig(),
-    availableDocuments: List<PdfFileEntity> = emptyList(),
-    selectedMemoryPdfId: String? = null,
-    selectedDocumentAiMemory: DocumentAiMemory? = null,
-    onSelectMemoryPdfId: (String?) -> Unit = {},
+    personalUsage: Pair<Long, Long> = 0L to 0L,
     onUpdateGlobalAiMemory: (GlobalAiMemoryConfig) -> Unit = {},
-    onUpdateDocumentAiMemory: (pdfFileId: String, subjectId: String, instructions: String, isEnabled: Boolean) -> Unit = { _, _, _, _ -> },
-    onAddDocumentMemoryNote: (pdfFileId: String, subjectId: String, title: String, content: String, pageHint: Int?) -> Unit = { _, _, _, _, _ -> },
-    onDeleteDocumentMemoryNote: (pdfFileId: String, subjectId: String, noteId: String) -> Unit = { _, _, _ -> },
     subjectCount: Int,
     dueFlashcardsCount: Int,
     solvedHomeworkCount: Int,
@@ -162,11 +156,7 @@ fun SettingsScreen(
     var selectedTabletCategory by rememberSaveable { mutableStateOf(SettingsCategory.ACCOUNT) }
     var activePhoneSubpage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
 
-    val hasActiveGlobalMemory = remember(globalAiMemory) {
-        globalAiMemory.globalMemoryEnabled ||
-            globalAiMemory.documentMemoryEnabled ||
-            globalAiMemory.customNotesEnabled
-    }
+    val hasActiveGlobalMemory = globalAiMemory.globalMemoryEnabled && globalAiMemory.globalInstructions.isNotBlank()
 
     val execBackupStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
     val storageFormatted = remember(totalStorageBytes, isAr) {
@@ -246,8 +236,8 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = Icons.Rounded.NotificationsActive,
-                            title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader",
-                            valueSummary = if (isAr) "التنبيهات، PDF، الودجات والبلاطات" else "Alerts, PDF/Office, Widgets",
+                            title = if (isAr) "الإشعارات" else "Notifications",
+                            valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
                             selected = selectedTabletCategory == SettingsCategory.ECOSYSTEM_AND_READER,
                             onClick = { selectedTabletCategory = SettingsCategory.ECOSYSTEM_AND_READER },
                             testTag = "settings_nav_ecosystem_reader"
@@ -310,7 +300,8 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
                     ) {
                         when (selectedTabletCategory) {
-                            SettingsCategory.ACCOUNT -> SettingsAccountDetailContent(
+                            SettingsCategory.ACCOUNT -> Column {
+                            SettingsAccountDetailContent(
                                 strings = strings,
                                 language = language,
                                 isSignedIn = isSignedIn,
@@ -320,7 +311,10 @@ fun SettingsScreen(
                                 onClaimLocalForNewAccount = onClaimLocalForNewAccount,
                                 onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
                             )
-                            SettingsCategory.APPEARANCE -> SettingsAppearanceAndLanguageCard(
+                            com.example.ui.components.settings.PersonalUsage(isAr, personalUsage)
+                            }
+                            SettingsCategory.APPEARANCE -> Column {
+                            SettingsAppearanceAndLanguageCard(
                                 language = language,
                                 isDarkTheme = isDarkTheme,
                                 keepScreenOn = keepScreenOn,
@@ -328,12 +322,12 @@ fun SettingsScreen(
                                 onOpenLanguageSheet = { showLanguageSheet = true },
                                 onToggleKeepScreenOn = onToggleKeepScreenOn
                             )
+                            com.example.ui.components.settings.ReaderAppearance(language, readerPrefs, onUpdateReaderPrefs)
+                            }
                             SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
                                 language = language,
                                 notificationPrefs = notificationPrefs,
-                                readerPrefs = readerPrefs,
                                 onUpdateNotificationPrefs = onUpdateNotificationPrefs,
-                                onUpdateReaderPrefs = onUpdateReaderPrefs,
                                 onRequestNotificationPermission = onRequestNotificationPermission
                             )
                             SettingsCategory.AI_MEMORY -> SettingsAiMemoryContent(
@@ -392,7 +386,7 @@ fun SettingsScreen(
         } else if (activePhoneSubpage != null) {
             val currentPage = activePhoneSubpage!!
             val subpageTitle = when (currentPage) {
-                SettingsCategory.ECOSYSTEM_AND_READER -> if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader"
+                SettingsCategory.ECOSYSTEM_AND_READER -> if (isAr) "الإشعارات" else "Notifications"
                 SettingsCategory.AI_MEMORY -> if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory"
                 SettingsCategory.PEN_SETTINGS -> if (isAr) "إعدادات القلم" else "Pen Settings"
                 SettingsCategory.DATA_AND_BACKUP -> if (isAr) "البيانات والنسخ الاحتياطي" else "Data & Cloud Backup"
@@ -454,9 +448,7 @@ fun SettingsScreen(
                         SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
                             language = language,
                             notificationPrefs = notificationPrefs,
-                            readerPrefs = readerPrefs,
                             onUpdateNotificationPrefs = onUpdateNotificationPrefs,
-                            onUpdateReaderPrefs = onUpdateReaderPrefs,
                             onRequestNotificationPermission = onRequestNotificationPermission
                         )
                         SettingsCategory.AI_MEMORY -> SettingsAiMemoryContent(
@@ -526,6 +518,7 @@ fun SettingsScreen(
                     onClaimLocalForNewAccount = onClaimLocalForNewAccount,
                     onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
                 )
+                com.example.ui.components.settings.PersonalUsage(isAr, personalUsage)
 
                 // 2. Essential Quick Display Controls
                 SettingsAppearanceAndLanguageCard(
@@ -536,6 +529,7 @@ fun SettingsScreen(
                     onOpenLanguageSheet = { showLanguageSheet = true },
                     onToggleKeepScreenOn = onToggleKeepScreenOn
                 )
+                com.example.ui.components.settings.ReaderAppearance(language, readerPrefs, onUpdateReaderPrefs)
 
                 // 3. Organized Category Drilldowns
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -545,8 +539,8 @@ fun SettingsScreen(
 
                     SettingsCategoryRailRow(
                         icon = Icons.Rounded.NotificationsActive,
-                        title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader",
-                        valueSummary = if (isAr) "التنبيهات وإعدادات القراءة والودجات" else "Alerts, reader defaults & widgets",
+                        title = if (isAr) "الإشعارات" else "Notifications",
+                        valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
                         selected = false,
                         onClick = { activePhoneSubpage = SettingsCategory.ECOSYSTEM_AND_READER },
                         testTag = "settings_category_ecosystem_reader"
@@ -629,38 +623,10 @@ fun SettingsScreen(
     }
 
     if (showAiMemoryDialog) {
-        val activeMemDoc = remember(selectedMemoryPdfId, availableDocuments) {
-            availableDocuments.firstOrNull { it.id == selectedMemoryPdfId }
-                ?: availableDocuments.firstOrNull()
-        }
-        androidx.compose.runtime.LaunchedEffect(activeMemDoc?.id, selectedMemoryPdfId) {
-            if (activeMemDoc != null && activeMemDoc.id != selectedMemoryPdfId) {
-                onSelectMemoryPdfId(activeMemDoc.id)
-            }
-        }
         AiMemorySheetDialog(
             language = language,
             globalMemory = globalAiMemory,
-            activePdfFileId = activeMemDoc?.id,
-            activePdfFileName = activeMemDoc?.displayName,
-            currentPdfPageNumber = activeMemDoc?.lastReadPage?.coerceAtLeast(1) ?: 1,
-            documentMemory = selectedDocumentAiMemory,
             onUpdateGlobalMemory = onUpdateGlobalAiMemory,
-            onUpdateDocumentMemory = { instructions, isEnabled ->
-                activeMemDoc?.let { doc ->
-                    onUpdateDocumentAiMemory(doc.id, doc.subjectId, instructions, isEnabled)
-                }
-            },
-            onAddDocumentNote = { title, content, pageHint ->
-                activeMemDoc?.let { doc ->
-                    onAddDocumentMemoryNote(doc.id, doc.subjectId, title, content, pageHint)
-                }
-            },
-            onDeleteDocumentNote = { noteId ->
-                activeMemDoc?.let { doc ->
-                    onDeleteDocumentMemoryNote(doc.id, doc.subjectId, noteId)
-                }
-            },
             onDismiss = { showAiMemoryDialog = false }
         )
     }

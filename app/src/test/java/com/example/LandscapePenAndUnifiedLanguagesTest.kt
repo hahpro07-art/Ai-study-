@@ -71,7 +71,7 @@ class LandscapePenAndUnifiedLanguagesTest {
 
         // Must render PenSettingsScreen cleanly without IllegalStateException (nested verticalScroll)
         composeTestRule.onNodeWithTag("pen_settings_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pen_settings_summary_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertDoesNotExist()
         composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(false, updatedSettings?.palmRejectionStylusOnly)
         composeTestRule.onNodeWithTag("pen_sensitivity_slider").performScrollTo().assertIsDisplayed()

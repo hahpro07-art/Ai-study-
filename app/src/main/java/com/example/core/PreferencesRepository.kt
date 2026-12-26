@@ -464,7 +464,7 @@ class PreferencesRepository(private val context: Context) {
             customGeminiApiKey = customKey,
             keepScreenOn = keepOn,
             handwritingSettings = hwSettings,
-            globalAiMemory = globalMem,
+            globalAiMemory = globalMem.copy(documentMemoryEnabled = false, customNotesEnabled = false, sessionContextEnabled = false),
             customPenPresets = penPresets,
             favoritePenColors = favColors,
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
@@ -747,7 +747,12 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun recordAiUsage(event: AiUsageEvent) {
+    fun personalUsage(owner: String): Flow<Pair<Long, Long>> = context.studyPrefsDataStore.data.map { prefs ->
+        (prefs[longPreferencesKey("requests_by_user_$owner")] ?: 0L) to
+            (prefs[longPreferencesKey("tokens_by_user_$owner")] ?: 0L)
+    }
+
+    suspend fun recordAiUsage(event: AiUsageEvent, owner: String? = null) {
         val safePrompt = if (event.usageMetadataAvailable) event.promptTokens.coerceAtLeast(0) else 0
         val safeOutput = if (event.usageMetadataAvailable) event.outputTokens.coerceAtLeast(0) else 0
         val safeThoughts = if (event.usageMetadataAvailable) event.thoughtsTokens.coerceAtLeast(0) else 0
@@ -764,6 +769,12 @@ class PreferencesRepository(private val context: Context) {
         val isTruncated = finishUpper.contains("MAX_TOKENS") || statusUpper.contains("TRUNCAT")
 
         context.studyPrefsDataStore.edit { prefs ->
+            if (owner != null) {
+                val requests = longPreferencesKey("requests_by_user_$owner")
+                val tokens = longPreferencesKey("tokens_by_user_$owner")
+                prefs[requests] = (prefs[requests] ?: 0L) + apiCount
+                prefs[tokens] = (prefs[tokens] ?: 0L) + safeTotal
+            }
             prefs[Keys.TOTAL_REQUESTS] = (prefs[Keys.TOTAL_REQUESTS] ?: 0L) + apiCount.toLong()
             if (event.usedCache) {
                 prefs[Keys.CACHE_HIT_COUNT] = (prefs[Keys.CACHE_HIT_COUNT] ?: 0L) + 1L

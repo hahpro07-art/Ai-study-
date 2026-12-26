@@ -153,7 +153,18 @@ object HandwritingBeautifier {
             HandwritingStylePreset.CALLIGRAPHIC_NASKH -> 0.00042f + intensity * 0.00105f
             HandwritingStylePreset.SIMPLE_NOTE -> 0.00045f + intensity * 0.00120f
         }
-        var working = douglasPeucker(points, dpEpsilon)
+        // Smooth isolated hand tremor while keeping corners, endpoints and pressure.
+        val stabilized = points.mapIndexed { i, current ->
+            if (i == 0 || i == points.lastIndex) return@mapIndexed current
+            val before = points[i - 1]
+            val after = points[i + 1]
+            val dx = (before.x + after.x) * 0.5f - current.x
+            val dy = (before.y + after.y) * 0.5f - current.y
+            val offset = kotlin.math.sqrt(dx * dx + dy * dy)
+            val blend = intensity * 0.5f * (1f - offset / (dpEpsilon * 3f)).coerceIn(0f, 1f)
+            current.copy(x = current.x + blend * dx, y = current.y + blend * dy)
+        }
+        var working = douglasPeucker(stabilized, dpEpsilon)
 
         // 3. Style-aware Chaikin smoothing passes
         val smoothPasses = when (settings.writingFont) {
@@ -224,24 +235,33 @@ object HandwritingBeautifier {
         epsilon: Float
     ): List<NormalizedStrokePoint> {
         if (points.size <= 3) return points
-        var maxDist = 0f
-        var maxIdx = 0
-        val first = points.first()
-        val last = points.last()
-        for (i in 1 until points.lastIndex) {
-            val d = perpendicularDistance(points[i], first, last)
-            if (d > maxDist) {
-                maxDist = d
-                maxIdx = i
+        // Iterative subdivision keeps long, jagged strokes off the call stack.
+        val keep = BooleanArray(points.size)
+        val pending = ArrayDeque<IntRange>()
+        pending.add(points.indices)
+        while (pending.isNotEmpty()) {
+            val range = pending.removeLast()
+            val start = range.first
+            val end = range.last
+            keep[start] = true
+            keep[end] = true
+            if (end - start < 2) continue
+            var split = -1
+            var farthest = epsilon
+            for (i in start + 1 until end) {
+                val distance = perpendicularDistance(points[i], points[start], points[end])
+                if (distance > farthest) {
+                    split = i
+                    farthest = distance
+                }
+            }
+            if (split < 0) keep[(start + end + 1) / 2] = true
+            else {
+                pending.add(start..split)
+                pending.add(split..end)
             }
         }
-        return if (maxDist > epsilon) {
-            val left = douglasPeucker(points.subList(0, maxIdx + 1), epsilon)
-            val right = douglasPeucker(points.subList(maxIdx, points.size), epsilon)
-            left.dropLast(1) + right
-        } else {
-            listOf(first, points[points.size / 2], last)
-        }
+        return points.filterIndexed { i, _ -> keep[i] }
     }
 
     private fun perpendicularDistance(

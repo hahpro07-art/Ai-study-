@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
@@ -93,20 +94,14 @@ internal fun OfficeWpsWebView(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.let { wv ->
-                wv.removeJavascriptInterface("OfficeBridge")
-                wv.stopLoading()
-                wv.destroy()
-            }
-            webViewRef = null
-        }
-    }
-
+    val ink = LocalOfficeInk.current
+    var bounds by remember(htmlKey) { mutableStateOf<OfficeViewport?>(null) }
+    var generation by remember { mutableStateOf(0) }
+    androidx.compose.foundation.layout.Box(modifier) {
+    androidx.compose.runtime.key(generation) {
     AndroidView(
         factory = { ctx ->
-            WebView(ctx).apply {
+            DocumentWebView(ctx) { next -> bounds = next }.apply {
                 settings.apply {
                     javaScriptEnabled = true
                     javaScriptCanOpenWindowsAutomatically = false
@@ -179,10 +174,9 @@ internal fun OfficeWpsWebView(
                     ): Boolean {
                         com.example.core.AppLogger.w("OfficeWpsWebView", "WebView renderer process exited; preventing crash")
                         isPageLoaded = false
-                        webViewRef = null
-                        if (view != null) {
-                            runCatching { view.removeJavascriptInterface("OfficeBridge") }
-                            runCatching { view.destroy() }
+                        if (view === webViewRef) {
+                            webViewRef = null
+                            generation++
                         }
                         return true
                     }
@@ -200,6 +194,36 @@ internal fun OfficeWpsWebView(
                 lastLoadedKey = htmlKey
             }
         },
-        modifier = modifier.testTag(testTagName)
+        onRelease = { view ->
+            if (webViewRef === view) webViewRef = null
+            view.removeJavascriptInterface("OfficeBridge")
+            view.destroy()
+        },
+        modifier = Modifier.fillMaxSize().testTag(testTagName)
     )
+    }
+    if (isPageLoaded && ink != null) bounds?.let { ink(it) }
+    }
+}
+
+internal data class OfficeViewport(val left: Float, val top: Float, val width: Float, val height: Float)
+internal val LocalOfficeInk = androidx.compose.runtime.compositionLocalOf<(@Composable (OfficeViewport) -> Unit)?> { null }
+internal val LocalOfficeOptions = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
+internal val LocalOfficeWriting = androidx.compose.runtime.compositionLocalOf { false }
+
+private class DocumentWebView(
+    context: android.content.Context, private val report: (OfficeViewport) -> Unit
+) : WebView(context) {
+    private var previous: OfficeViewport? = null
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val next = OfficeViewport(-scrollX.toFloat(), -scrollY.toFloat(),
+            maxOf(width, computeHorizontalScrollRange()).toFloat(),
+            maxOf(height, computeVerticalScrollRange()).toFloat())
+        if (next != previous && next.width > 0 && next.height > 0) {
+            previous = next
+            post { if (isAttachedToWindow && previous == next) report(next) }
+        }
+    }
 }

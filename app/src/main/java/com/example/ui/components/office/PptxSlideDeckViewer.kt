@@ -148,6 +148,8 @@ internal fun PptxSlideDeckViewer(
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    val writing = LocalOfficeWriting.current
+    LaunchedEffect(writing) { if (writing && !isRobolectricRuntime()) useWpsWebView = true }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
@@ -543,11 +545,8 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
-                var more by remember(docKey) { mutableStateOf(false) }
+                var more by (LocalOfficeOptions.current ?: remember(docKey) { mutableStateOf(false) })
                 Box {
-                    IconButton(onClick = { more = true }, modifier = Modifier.testTag("pptx_more_menu_button")) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
-                    }
                     androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                         ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
                             useWpsWebView = !useWpsWebView

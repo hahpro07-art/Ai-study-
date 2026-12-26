@@ -118,6 +118,8 @@ internal fun XlsxSpreadsheetViewer(
     val defaultInkColor = if (isSystemDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
 
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    val writing = LocalOfficeWriting.current
+    LaunchedEffect(writing) { if (writing && !isRobolectricRuntime()) useWpsWebView = true }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
@@ -130,7 +132,7 @@ internal fun XlsxSpreadsheetViewer(
     var selectedCellCoord by remember(docKey, activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
-    var showMoreMenu by remember(docKey) { mutableStateOf(false) }
+    var showMoreMenu by (LocalOfficeOptions.current ?: remember(docKey) { mutableStateOf(false) })
     var searchQuery by remember(docKey, activeSheetIdx) { mutableStateOf("") }
     var activeMatchIdx by remember(docKey, activeSheetIdx) { mutableIntStateOf(0) }
 
@@ -276,16 +278,6 @@ internal fun XlsxSpreadsheetViewer(
                         }
                     }
                     Box {
-                        IconButton(
-                            onClick = { showMoreMenu = true },
-                            modifier = Modifier.testTag("xlsx_more_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
                         DropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false }

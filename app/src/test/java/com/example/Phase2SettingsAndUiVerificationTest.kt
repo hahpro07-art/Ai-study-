@@ -217,7 +217,7 @@ class Phase2SettingsAndUiVerificationTest {
         }
 
         composeTestRule.onNodeWithTag("pen_settings_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertDoesNotExist()
         composeTestRule.onNodeWithTag("pen_sensitivity_slider").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("eraser_sensitivity_slider").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").performScrollTo().assertIsDisplayed()

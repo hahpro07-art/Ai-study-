@@ -170,7 +170,6 @@ fun PdfAnnotationToolbar(
 
     var internalShowSettings by remember { mutableStateOf(false) }
     var internalShowBeautify by remember { mutableStateOf(false) }
-    var isQuickActionsExpanded by remember { mutableStateOf(false) }
     val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
     val isBeautifyExpanded = showBeautifyPanel ?: internalShowBeautify
     val setSettingsExpanded: (Boolean) -> Unit = { next ->
@@ -197,155 +196,6 @@ fun PdfAnnotationToolbar(
     }
     val iconMutedOnDark = Color(0xFFD1D5DB)
     val iconActiveBlue = Color(0xFF3B82F6)
-
-    val quickActionsStrip: @Composable () -> Unit = {
-        AnimatedVisibility(visible = isQuickActionsExpanded) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pdf_dock_quick_actions_strip"),
-                shape = RoundedCornerShape(24.dp),
-                color = obsidianSurface,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                tonalElevation = 8.dp,
-                shadowElevation = 14.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (onBackClick != null) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier.testTag("pdf_quick_action_back")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = if (isAr) "رجوع" else "Back",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    if (onOpenPageNavigator != null) {
-                        IconButton(
-                            onClick = onOpenPageNavigator,
-                            modifier = Modifier.testTag("pdf_quick_action_pages")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GridView,
-                                contentDescription = if (isAr) "شبكة الصفحات" else "Pages grid",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onUndo,
-                        enabled = canUndo,
-                        modifier = Modifier.testTag("pdf_quick_action_undo")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Undo,
-                            contentDescription = if (isAr) "تراجع" else "Undo",
-                            tint = if (canUndo) Color.White else Color.White.copy(alpha = 0.34f),
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onRedo,
-                        enabled = canRedo,
-                        modifier = Modifier.testTag("pdf_quick_action_redo")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Redo,
-                            contentDescription = if (isAr) "إعادة" else "Redo",
-                            tint = if (canRedo) Color.White else Color.White.copy(alpha = 0.34f),
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    if (onAddTextNote != null) {
-                        IconButton(
-                            onClick = {
-                                isQuickActionsExpanded = false
-                                onAddTextNote()
-                            },
-                            modifier = Modifier.testTag("pdf_quick_action_note")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.NoteAdd,
-                                contentDescription = if (isAr) "إضافة ملاحظة" else "Add note",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    if (onToggleTextOverlay != null) {
-                        IconButton(
-                            onClick = onToggleTextOverlay,
-                            modifier = Modifier.testTag("pdf_quick_action_layers")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Layers,
-                                contentDescription = if (isAr) "طبقة النص" else "Text layer",
-                                tint = if (showTextOverlay) Color(0xFF60A5FA) else Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    if (onOpenSearch != null) {
-                        IconButton(
-                            onClick = {
-                                isQuickActionsExpanded = false
-                                onOpenSearch()
-                            },
-                            modifier = Modifier.testTag("pdf_quick_action_search")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = if (isAr) "بحث داخل الملف" else "Search document",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    if (onExplainCurrentPage != null) {
-                        IconButton(
-                            onClick = {
-                                isQuickActionsExpanded = false
-                                onExplainCurrentPage()
-                            },
-                            modifier = Modifier.testTag("pdf_quick_action_explain")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Psychology,
-                                contentDescription = if (isAr) "اشرح هذه الصفحة" else "Explain page",
-                                tint = Color(0xFF93C5FD),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    if (onToggleFullscreen != null) {
-                        IconButton(
-                            onClick = onToggleFullscreen,
-                            modifier = Modifier.testTag("pdf_quick_action_fullscreen")
-                        ) {
-                            Icon(
-                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = if (isAr) "ملء الشاشة" else "Toggle fullscreen",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     val contextualPanels: @Composable () -> Unit = {
         // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
@@ -472,9 +322,6 @@ fun PdfAnnotationToolbar(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (preferExpandUpward) {
-            quickActionsStrip()
-        }
 
         Surface(
             modifier = Modifier
@@ -548,31 +395,6 @@ fun PdfAnnotationToolbar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        // Quick Actions toggle (reveals compact obsidian top strip capsule)
-                        IconButton(
-                            onClick = { isQuickActionsExpanded = !isQuickActionsExpanded },
-                            modifier = Modifier.testTag("pdf_quick_actions_toggle")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isQuickActionsExpanded) iconActiveBlue.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isQuickActionsExpanded) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.18f)
-                                ),
-                                modifier = Modifier.size((34f * dockScale).coerceIn(30f, 40f).dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Apps,
-                                        contentDescription = if (isAr) "أدوات سريعة" else "Quick actions",
-                                        tint = if (isQuickActionsExpanded) Color(0xFF93C5FD) else Color.White,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                        }
-
                         // Cobalt-circled [T] Markup mode toggle matching the dark capsule reference
                         if (onToggleMarkupMode != null) {
                             val isMarkup = interactionMode == PdfInteractionMode.MARKUP
@@ -1006,9 +828,6 @@ fun PdfAnnotationToolbar(
             }
         }
 
-        if (!preferExpandUpward) {
-            quickActionsStrip()
-        }
     }
 }
 
