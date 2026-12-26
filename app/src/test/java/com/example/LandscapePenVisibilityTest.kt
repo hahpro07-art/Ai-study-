@@ -426,9 +426,14 @@ class LandscapePenVisibilityTest {
 
         repeat(3) {
             composeTestRule.runOnIdle { fullscreen = true }
-            composeTestRule.onNodeWithTag("pdf_fullscreen_exit_fab").assertIsDisplayed().performClick()
+            val exit = composeTestRule.onNodeWithTag("pdf_fullscreen_exit_fab").assertIsDisplayed()
+            val exitBounds = exit.getUnclippedBoundsInRoot()
+            val penBounds = composeTestRule.onNodeWithTag("pdf_annotation_toolbar").getUnclippedBoundsInRoot()
+            assertTrue(exitBounds.top >= penBounds.bottom || exitBounds.bottom <= penBounds.top)
+            exit.performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("pdf_annotation_toolbar").assertIsDisplayed()
+            assertTrue(!fullscreen)
             composeTestRule.onNodeWithTag("pdf_tools_overflow_button").assertExists()
         }
 

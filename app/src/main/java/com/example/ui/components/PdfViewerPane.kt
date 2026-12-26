@@ -2535,7 +2535,13 @@ private fun PdfViewerFloatingOverlays(
                     )
                 },
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
+                    // The pen dock uses zIndex 30. Keep the exit target on the opposite edge.
+                    .zIndex(31f)
+                    .align(
+                        if (isAnnotationToolbarVisible && ui.floatingToolbarOffsetY < viewportHeightPx / 2f)
+                            Alignment.BottomEnd
+                        else Alignment.TopEnd
+                    )
                     .padding(12.dp)
             )
         }
