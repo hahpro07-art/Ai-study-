@@ -45,7 +45,7 @@ Processing rules         Room / DataStore / Firebase / HTTP
 - **Domain**: document intelligence, RAG, exam grading, PDF/Office processing, tutor orchestration, speech and background task behavior.
 - **Data**: Room and Firestore repositories, AI requests/transports, cloud backup providers and update download/security logic.
 
-The current `domain` package is pragmatic rather than a pure Kotlin-only domain layer: some engines use Android APIs. Avoid expanding that coupling without a deliberate extraction plan.
+The diagram above is a responsibility map, not a dependency graph enforced by Gradle. There are existing compile-time dependencies across `core`, `data` and `domain`: for example, `PreferencesRepository` in `core` consumes AI data and PDF/domain types; several domain engines consume Room/data models or repositories; and some AI data helpers consume domain policy types. The current `domain` package is also pragmatic rather than pure Kotlin: some engines use Android APIs. Treat these as known architecture debt. Do not add new cross-layer dependencies casually; extract contracts and move packages in small compatibility-preserving steps.
 
 ## 3. Application startup and dependency wiring
 
