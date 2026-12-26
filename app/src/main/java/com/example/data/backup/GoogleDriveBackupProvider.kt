@@ -424,7 +424,7 @@ class GoogleDriveBackupProvider(
     }
 
     private suspend fun renameFolderInPlace(folderId: String, newName: String) {
-        val payload = "{\\"name\\":\\"${BackupJsonCodec.escapeJson(newName)}\\"}".toByteArray(Charsets.UTF_8)
+        val payload = "{\"name\":\"${BackupJsonCodec.escapeJson(newName)}\"}".toByteArray(Charsets.UTF_8)
         executeWithAuthRetry { token ->
             val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(folderId)}?fields=id,name", "PATCH", token)
             try {
