@@ -335,6 +335,14 @@ class ScholarAiAuthAndBackupUnitTest {
         assertEquals("snap_1", manifest2.previousSnapshot?.snapshotId)
         assertEquals("previous", manifest2.previousSnapshot?.slot)
 
+        val rotated = (3..4).fold(manifest2) { current, number ->
+            BackupManifestManager.promoteNewSnapshot(current, "uid_123", "student@example.com",
+                snap1.copy(snapshotId = "snap_$number", createdAtMillis = number * 10000L,
+                    archiveRemoteFileId = "archive_$number"), current.assetIndex)
+        }
+        assertEquals(listOf("snap_4", "snap_3", "snap_2"), rotated.allAvailableSnapshots().map { it.snapshotId })
+        assertEquals(manifest2.assetIndex, rotated.assetIndex)
+
         // Verify pure-Kotlin JSON round-trip of manifest
         val encoded = BackupJsonCodec.encodeManifest(manifest2)
         val decoded = BackupJsonCodec.decodeManifest(encoded)

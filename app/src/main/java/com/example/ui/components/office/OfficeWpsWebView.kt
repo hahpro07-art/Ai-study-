@@ -9,6 +9,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.runtime.DisposableEffect
+import kotlin.math.roundToInt
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +63,7 @@ internal fun OfficeWpsWebView(
     jsCommandNonce: Long = 0L,
     onCellSelected: (row: Int, col: Int) -> Unit = { _, _ -> },
     onSearchResults: (total: Int, currentOneBased: Int) -> Unit = { _, _ -> },
+    printSheets: List<() -> String>? = null,
     testTagName: String = "office_wps_webview",
     modifier: Modifier = Modifier
 ) {
@@ -96,7 +103,36 @@ internal fun OfficeWpsWebView(
     val ink = LocalOfficeInk.current
     var bounds by remember { mutableStateOf<OfficeViewport?>(null) }
     var generation by remember { mutableStateOf(0) }
-    androidx.compose.foundation.layout.Box(modifier) {
+    val output = LocalOfficeOutput.current
+    val writing = LocalOfficeWriting.current
+    val penOnly = LocalOfficePenOnly.current
+    DisposableEffect(output, htmlKey, isPageLoaded, webViewRef) {
+        val web = webViewRef
+        if (web != null && isPageLoaded) {
+            output?.source = OfficeSource(web, printSheets ?: listOf({ htmlContent }))
+        }
+        onDispose { if (output?.source?.view === web) output?.source = null }
+    }
+    val pan = if (writing) Modifier.pointerInput(webViewRef, penOnly) {
+        awaitEachGesture {
+            var navigating = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val down = event.changes.filter { it.pressed }
+                val touches = down.all { it.type == PointerType.Touch }
+                if (touches && down.size >= (if (penOnly) 1 else 2)) {
+                    navigating = true
+                    val delta = event.calculatePan()
+                    webViewRef?.scrollBy((-delta.x).roundToInt(), (-delta.y).roundToInt())
+                    val zoom = event.calculateZoom()
+                    if (zoom.isFinite() && kotlin.math.abs(zoom - 1f) > .005f)
+                        webViewRef?.zoomBy(zoom.coerceIn(.75f, 1.33f))
+                }
+                if (touches && navigating) event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
+    } else Modifier
+    androidx.compose.foundation.layout.Box(modifier.then(pan)) {
         androidx.compose.runtime.key(generation) {
             AndroidView(
                 factory = { ctx ->

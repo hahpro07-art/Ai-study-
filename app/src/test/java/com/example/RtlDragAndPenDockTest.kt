@@ -111,6 +111,14 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
+    fun smallTriangleInTallDocumentKeepsItsApex() {
+        val apex = com.example.domain.pdf.NormalizedStrokePoint(.5f, .201f, 1f)
+        val base = (0..30).map { apex.copy(x = .54f - .08f * it / 30f, y = .206f) }
+        val snapped = com.example.domain.pdf.ShapeRecognitionEngine.trySnapFreehandToShape(listOf(apex) + base + apex)
+        assertTrue(snapped != null && snapped.count { it.y <= .20101f && kotlin.math.abs(it.x - .50f) < .001f } >= 1)
+    }
+
+    @Test
     fun penDockShowsPopupAndKeepsSizeControlsOffTheTray() {
         composeTestRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

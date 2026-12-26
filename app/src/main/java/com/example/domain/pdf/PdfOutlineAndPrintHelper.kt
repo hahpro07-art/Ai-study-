@@ -114,7 +114,8 @@ object PdfPrintAndShareHelper {
         if (!file.exists()) return false
         return runCatching {
             val authority = "${context.packageName}.fileprovider"
-            val uri = FileProvider.getUriForFile(context, authority, file)
+            val uri = FileProvider.getUriForFile(context, authority, file,
+                displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { file.name })
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)

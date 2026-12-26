@@ -197,15 +197,11 @@ fun SettingsAccountDetailContent(
     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
-        SettingsGroupTitle(
-            title = if (isAr) "الحساب" else "Account"
-        )
-
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_account_detail_card")) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenAccountClick)
+                    .clickable(onClickLabel = strings.settingsManageAccount, onClick = onOpenAccountClick)
                     .padding(ScholarSpacing.md)
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("settings_account_row"),
@@ -343,26 +339,10 @@ fun SettingsAccountDetailContent(
                 }
             }
 
-            ScholarHairlineDivider()
-
-            Row(Modifier.padding(ScholarSpacing.md), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(
-                    onClick = onOpenAccountClick,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = ScholarSizes.minTouchTarget)
-                        .testTag("settings_manage_account_button")
-                ) {
-                    Text(
-                        text = if (isSignedIn) strings.settingsManageAccount else strings.signInWithGoogle,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (isSignedIn && backupUiState.firebaseUid.isNotBlank()) {
-                    Column(Modifier.weight(0.55f, fill = false)) {
-                        AccountRemovalControl(backupUiState.firebaseUid, backupUiState.userEmail, isAr)
-                    }
+            if (isSignedIn && backupUiState.firebaseUid.isNotBlank()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = ScholarSpacing.md),
+                    horizontalAlignment = Alignment.End) {
+                    AccountRemovalControl(backupUiState.firebaseUid, backupUiState.userEmail, isAr)
                 }
             }
         }

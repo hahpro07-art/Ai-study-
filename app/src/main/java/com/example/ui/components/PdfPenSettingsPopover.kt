@@ -47,6 +47,7 @@ fun PdfPenSettingsPopover(
 ) {
     val isAr = language == AppLanguage.AR
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF82C6FF), surface = Color(0xFF17191F))) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
         Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
             .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -132,6 +133,7 @@ fun PdfPenSettingsPopover(
                     }
                 }
             }
+        }
         }
     }
 }

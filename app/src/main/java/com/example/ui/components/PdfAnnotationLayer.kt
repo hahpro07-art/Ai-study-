@@ -410,6 +410,7 @@ class PdfLiveDrawingState {
     ) {
         val effective = resolveEffectivePageAnnotations(pageNumber, savedPageAnnotations)
         activePageNumber = pageNumber
+        eraserCursorPoint = null
         erasingPageNumber = pageNumber
         eraserOriginalsById = effective.associateBy { it.id }
         eraserTouchedOriginalIds.clear()
@@ -425,7 +426,24 @@ class PdfLiveDrawingState {
         eraserRadiusNorm: Float,
         eraserMode: EraserBehaviorMode
     ): Boolean {
+        // Interpolate sparse motion events so a fast pass does not skip thin strokes.
+        val last = eraserCursorPoint
         eraserCursorPoint = point
+        var changed = false
+        if (last != null && eraserWorkingList.isNotEmpty()) {
+            val distance = hypot(point.x - last.x, point.y - last.y)
+            val steps = kotlin.math.ceil(distance / eraserRadiusNorm.coerceAtLeast(.001f)).toInt().coerceIn(1, 48)
+            for (i in 1 until steps) {
+                val u = i.toFloat() / steps
+                val sample = point.copy(x = last.x + (point.x - last.x) * u, y = last.y + (point.y - last.y) * u)
+                if (eraseSample(sample, eraserRadiusNorm, eraserMode)) changed = true
+            }
+        }
+        return eraseSample(point, eraserRadiusNorm, eraserMode) || changed
+    }
+
+    private fun eraseSample(point: NormalizedStrokePoint, eraserRadiusNorm: Float,
+        eraserMode: EraserBehaviorMode): Boolean {
         if (erasingPageNumber < 0 || eraserWorkingList.isEmpty()) {
             invalidatePage(erasingPageNumber)
             return false

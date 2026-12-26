@@ -569,7 +569,7 @@ fun PdfViewerTopBar(
                         onRequestClearPageAnnotations = onRequestClearPageAnnotations,
                         onShareDocument = onShareDocument,
                         onPrintDocument = onPrintDocument,
-                    onExportAnnotatedPdf = if (hasNativeViewer) null else onExportAnnotatedPdf
+                    onExportAnnotatedPdf = if (hasNativeViewer && !supportsOfficeInk) null else onExportAnnotatedPdf
                     )
                 }
             }
@@ -680,7 +680,7 @@ private fun PdfDocumentActionsMenu(
             }
             if (onExportAnnotatedPdf != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "تصدير مع الملاحظات" else "Export Annotated PDF") },
+                    text = { Text(if (isAr) "مشاركة PDF مع الملاحظات" else "Share annotated PDF") },
                     leadingIcon = {
                         Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
