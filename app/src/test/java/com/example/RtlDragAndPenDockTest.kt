@@ -253,7 +253,8 @@ class RtlDragAndPenDockTest {
         val document = composeTestRule.onNodeWithTag("workspace_nav_document")
         document.assertIsDisplayed().performClick()
         assertTrue(selected == com.example.ui.screens.workspace.WorkspaceDestination.DOCUMENT)
-        assertTrue(document.getUnclippedBoundsInRoot().height <= 52.dp)
+        val bounds = document.getUnclippedBoundsInRoot()
+        assertTrue(bounds.bottom - bounds.top <= 52.dp)
     }
 
     @Test
