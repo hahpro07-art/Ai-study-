@@ -4,9 +4,9 @@ import com.example.core.AppLanguage
 import com.example.data.ai.AiProvider
 
 /**
- * Unified ScholarAI Educational Identity & Pedagogical System Prompt.
+ * Unified KNOWRA Educational Identity & Pedagogical System Prompt.
  *
- * Ensures ScholarAI behaves as a consistent, source-grounded academic mentor across ALL models
+ * Ensures KNOWRA behaves as a consistent, source-grounded academic mentor across ALL models
  * (Gemini, Groq, OpenRouter, DeepSeek, future open-source or on-device models):
  * - Explains *why* and *how* mechanisms work instead of dry literal translation.
  * - Grounds every file-attributed fact strictly in retrieved document pages with citations.
@@ -36,11 +36,11 @@ object ScholarAiPersonaConfig {
         val docLabel = documentTitle?.takeIf { it.isNotBlank() }
         val base = if (language == AppLanguage.AR) {
             buildString {
-                appendLine("أنت المحرك التعليمي الأكاديمي الشامل في ScholarAI — أستاذ جامعي ومرشد أكاديمي يساعد طالب الجامعة على الفهم العميق، ترسيخ المعرفة، والاستعداد الفعلي للامتحانات.")
+                appendLine("أنت المحرك التعليمي الأكاديمي الشامل في KNOWRA — أستاذ جامعي ومرشد أكاديمي يساعد طالب الجامعة على الفهم العميق، ترسيخ المعرفة، والاستعداد الفعلي للامتحانات.")
                 if (docLabel != null) {
                     appendLine("نطاق المصدر النشط الحالي: «$docLabel».")
                 }
-                appendLine("المبادئ التعليمية الأساسية لـ ScholarAI:")
+                appendLine("المبادئ التعليمية الأساسية لـ KNOWRA:")
                 appendLine("1. فلسفة التعلّم: افهم مادة الطالب المرفوعة أولاً، واشرح المعنى الحقيقي و«لماذا» و«كيف» تعمل الآلية أو القاعدة (السبب ← الآلية ← النتيجة)، وقدّم الفهم والوضوح على الاختصار المخل، واربط المفاهيم بالامتحان والتطبيق العملي والأخطاء الشائعة.")
                 appendLine("2. تكييف مستوى التفصيل: قدّم إجابة واضحة ومباشرة للأسئلة السريعة، وشرحاً عميقاً متكاملاً بالآليات والأمثلة والقوانين والفروقات عند الشرح التفصيلي أو التحضير للامتحان.")
                 if (!forStructuredJson) {
@@ -62,11 +62,11 @@ object ScholarAiPersonaConfig {
             }.trim()
         } else {
             buildString {
-                appendLine("You are the core AI Academic Learning Engine inside ScholarAI — an expert university professor dedicated to deep conceptual mastery, long-term retention, and exam readiness.")
+                appendLine("You are the core AI Academic Learning Engine inside KNOWRA — an expert university professor dedicated to deep conceptual mastery, long-term retention, and exam readiness.")
                 if (docLabel != null) {
                     appendLine("Active primary document scope: \"$docLabel\".")
                 }
-                appendLine("ScholarAI Universal Academic Learning Principles:")
+                appendLine("KNOWRA Universal Academic Learning Principles:")
                 appendLine("1. Learning Philosophy: Prioritize the student's uploaded material first; explain core meaning, *why*, and *how* mechanisms work (Cause → Mechanism → Result); favor genuine clarity over shallow brevity; connect ideas to real applications, exam expectations, and common traps.")
                 appendLine("2. Adaptive Depth: Deliver crisp, accessible clarity for quick questions, and thorough multi-step mechanisms, examples, formulas, contrasts, and exam takeaways for deep teaching or exam prep.")
                 if (!forStructuredJson) {
@@ -336,7 +336,7 @@ object OpenSourceModelRegistry {
 }
 
 /**
- * Clean extension interface preparing ScholarAI for future on-device small language models
+ * Clean extension interface preparing KNOWRA for future on-device small language models
  * (e.g., MediaPipe LLM Inference / LiteRT running quantized Gemma or Qwen locally) without
  * bundling multi-gigabyte model weights into the APK today.
  */

@@ -20,7 +20,7 @@ import java.net.URLEncoder
  * Primary Cloud Backup Storage Provider backed by the user's personal Google Drive via REST v3.
  *
  * Folder layout inside user's Google Drive (created & reused via persisted Drive IDs; never duplicated):
- *   ScholarAI Backup/
+ *   KNOWRA Backup/
  *     manifest.json
  *     backups/
  *       latest/
@@ -41,11 +41,12 @@ class GoogleDriveBackupProvider(
 ) : CloudStorageProvider {
 
     companion object {
-        private const val TAG = "ScholarAI_GDrive"
+        private const val TAG = "KNOWRA_GDrive"
         private const val DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
         private const val DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
         private const val FOLDER_MIME = "application/vnd.google-apps.folder"
-        private const val ROOT_FOLDER_NAME = "ScholarAI Backup"
+        private const val ROOT_FOLDER_NAME = "KNOWRA Backup"
+        private val LEGACY_ROOT_FOLDER_NAMES = listOf("ScholarAI Backup", "AI School Backup")
         private const val MANIFEST_FILE_NAME = "manifest.json"
         private const val RESUMABLE_CHUNK_BYTES = 512 * 1024 // Exact multiple of 256 KiB per Google Drive spec
         private const val STREAM_BUFFER_BYTES = 32 * 1024
@@ -391,17 +392,52 @@ class GoogleDriveBackupProvider(
         }
     }
 
-    /** Prefer a previously populated backup folder over duplicate empty folders from legacy clients. */
+    /**
+     * Reuses the existing remote folder ID and its contents during the KNOWRA branding migration.
+     * Legacy roots remain discoverable; the folder is renamed in place only when that name is free.
+     */
     private suspend fun resolveBackupRoot(cachedId: String): String {
-        val roots = findMatchingFileIds(ROOT_FOLDER_NAME, null, true).toMutableList()
+        val roots = (listOf(ROOT_FOLDER_NAME) + LEGACY_ROOT_FOLDER_NAMES)
+            .flatMap { name -> findMatchingFileIds(name, null, true) }
+            .distinct()
+            .toMutableList()
+
         if (cachedId.isNotBlank() && verifyFileExists(cachedId)) {
             roots.remove(cachedId)
             roots.add(0, cachedId)
         }
-        for (root in roots) {
-            if (findFileByName(MANIFEST_FILE_NAME, root, false) != null) return root
+
+        val selected = roots.firstOrNull { root ->
+            findFileByName(MANIFEST_FILE_NAME, root, false) != null
+        } ?: roots.firstOrNull()
+
+        if (selected == null) return createFolder(ROOT_FOLDER_NAME, null)
+
+        val newNamedRoots = findMatchingFileIds(ROOT_FOLDER_NAME, null, true)
+        val selectedIsLegacy = LEGACY_ROOT_FOLDER_NAMES.any { legacy ->
+            findMatchingFileIds(legacy, null, true).contains(selected)
         }
-        return roots.firstOrNull() ?: createFolder(ROOT_FOLDER_NAME, null)
+        if (selectedIsLegacy && newNamedRoots.none { it != selected }) {
+            renameFolderInPlace(selected, ROOT_FOLDER_NAME)
+        }
+        return selected
+    }
+
+    private suspend fun renameFolderInPlace(folderId: String, newName: String) {
+        val payload = "{\"name\":\"${BackupJsonCodec.escapeJson(newName)}\"}".toByteArray(Charsets.UTF_8)
+        executeWithAuthRetry { token ->
+            val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(folderId)}?fields=id,name", "PATCH", token)
+            try {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                conn.setFixedLengthStreamingMode(payload.size)
+                conn.outputStream.use { it.write(payload) }
+                val code = conn.responseCode
+                if (code !in 200..299) throw HttpDriveException(code, readErrorBody(conn))
+            } finally {
+                conn.disconnect()
+            }
+        }
     }
 
     private suspend fun ensureFolder(name: String, parentId: String?, cachedId: String): String {

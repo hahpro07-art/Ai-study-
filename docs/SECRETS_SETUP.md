@@ -1,4 +1,4 @@
-# Secrets & Repository Hygiene Setup (KNOWRA / ScholarAI)
+# Secrets & Repository Hygiene Setup (KNOWRA)
 
 This guide documents how to keep sensitive credentials, signing keys, and Firebase config files out of Git while keeping local development, AI Studio builds, GitHub Actions CI, and Cloudflare Workers working cleanly.
 

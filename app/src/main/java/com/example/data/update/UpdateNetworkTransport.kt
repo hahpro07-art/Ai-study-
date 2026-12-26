@@ -273,7 +273,7 @@ class DefaultHttpUpdateNetworkTransport(
                 return ApkDownloadTransportResult.Failure(
                     category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
                     message = if (isSignIn) {
-                        "ملف التحديث APK على Google Drive خاص ويتطلب تسجيل الدخول. اجعل مجلد «ScholarAI Builds» أو ملف الـ APK مشتركاً كـ «أي شخص لديه الرابط ← عارض». / APK file on Google Drive is private (returned sign-in page)."
+                        "ملف التحديث APK على Google Drive خاص ويتطلب تسجيل الدخول. تأكد من مشاركة مجلد البناء الحالي أو ملف الـ APK مشتركاً كـ «أي شخص لديه الرابط ← عارض». / APK file on Google Drive is private (returned sign-in page)."
                     } else {
                         "Server returned an HTML page instead of an APK binary. Check Google Drive file sharing permissions or file ID."
                     },
@@ -446,7 +446,7 @@ class DefaultHttpUpdateNetworkTransport(
         conn.useCaches = false
         conn.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
         conn.setRequestProperty("Pragma", "no-cache")
-        conn.setRequestProperty("User-Agent", "ScholarAI-Android-AutoUpdater/1.0")
+        conn.setRequestProperty("User-Agent", "KNOWRA-Android-AutoUpdater/1.0")
         return conn
     }
 

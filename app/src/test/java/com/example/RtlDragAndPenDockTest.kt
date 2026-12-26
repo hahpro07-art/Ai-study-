@@ -327,7 +327,7 @@ class RtlDragAndPenDockTest {
             includeExternalContext = true,
             forStructuredJson = false
         )
-        assertTrue(arPrompt.contains("ScholarAI"))
+        assertTrue(arPrompt.contains("KNOWRA"))
         assertTrue(arPrompt.contains("Pathology_L2.pdf"))
         assertTrue(arPrompt.contains(com.example.domain.ai.ScholarAiPersonaConfig.EXTERNAL_CONTEXT_TAG_AR))
         assertTrue(arPrompt.contains("السبب"))
