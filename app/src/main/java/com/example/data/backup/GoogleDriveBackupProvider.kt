@@ -20,7 +20,7 @@ import java.net.URLEncoder
  * Primary Cloud Backup Storage Provider backed by the user's personal Google Drive via REST v3.
  *
  * Folder layout inside user's Google Drive (created & reused via persisted Drive IDs; never duplicated):
- *   ScholarAI Backup/
+ *   KNOWRA Backup/
  *     manifest.json
  *     backups/
  *       latest/
@@ -41,7 +41,7 @@ class GoogleDriveBackupProvider(
 ) : CloudStorageProvider {
 
     companion object {
-        private const val TAG = "ScholarAI_GDrive"
+        private const val TAG = "KNOWRA_GDrive"
         private const val DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
         private const val DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
         private const val FOLDER_MIME = "application/vnd.google-apps.folder"
