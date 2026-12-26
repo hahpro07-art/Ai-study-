@@ -157,6 +157,7 @@ data class WorkspaceDataBundle(
     val selectedModel: GeminiModelOption,
     val aiUsageStats: AiUsageStats,
     val keepScreenOn: Boolean = false,
+    val pdfNightMode: Boolean = false,
     val handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
     val globalAiMemory: GlobalAiMemoryConfig = GlobalAiMemoryConfig(),
     val activeDocumentAiMemory: DocumentAiMemory? = null,

@@ -226,6 +226,7 @@ fun SubjectWorkspaceScreen(
     val documentPanel: @Composable (Modifier) -> Unit = { panelModifier ->
         PdfViewerPane(
             selectedFile = selectedPdf,
+            initialNightMode = data.pdfNightMode,
             currentPageNumber = workspace.currentPageNumber,
             explicitPageNavNonce = workspace.explicitPageNavNonce,
             totalPages = totalPagesForSelectedPdf,
@@ -556,7 +557,9 @@ fun SubjectWorkspaceScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWideWorkspace = maxWidth >= 720.dp || maxWidth > maxHeight
+        val shortLandscape = maxHeight < 480.dp && maxWidth > maxHeight
+        val showProgressCard = maxHeight >= 400.dp
+        val isWideWorkspace = maxWidth >= 720.dp && maxHeight >= 480.dp
 
         Column(
             modifier = Modifier
@@ -564,7 +567,7 @@ fun SubjectWorkspaceScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(top = 2.dp, bottom = 2.dp)
         ) {
-            if (workspace.ingestionProgress != null) {
+            if (workspace.ingestionProgress != null && showProgressCard) {
                 IngestionProgressCard(
                     strings = strings,
                     progress = workspace.ingestionProgress,
@@ -737,6 +740,7 @@ fun SubjectWorkspaceScreen(
                     }
 
                     if (!isPdfFullscreen) WorkspaceBottomNavBar(
+                        compact = shortLandscape,
                         activeDestination = phoneDestination,
                         strings = strings,
                         language = language,

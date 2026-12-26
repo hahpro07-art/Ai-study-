@@ -12,6 +12,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -109,35 +111,27 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
-    fun modernPenDockShowsResizeAndSizeCycleControlsInRtl() {
-        var cycled = false
+    fun penDockShowsPopupAndKeepsSizeControlsOffTheTray() {
         composeTestRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 StudyCompanionTheme(darkTheme = true) {
                     PdfAnnotationToolbar(
                         interactionMode = PdfInteractionMode.PEN,
-                        activeTool = PdfAnnotationTool.SHAPE_TOOL,
-                        activeToolSettings = PenToolSettings.defaultFor(PdfAnnotationTool.SHAPE_TOOL),
+                        activeTool = PdfAnnotationTool.FOUNTAIN_PEN,
+                        activeToolSettings = PenToolSettings.defaultFor(PdfAnnotationTool.FOUNTAIN_PEN),
                         handwritingSettings = HandwritingToolSettings(),
                         eraserBehaviorMode = EraserBehaviorMode.PARTIAL_SPLIT,
-                        markupSubTool = MarkupSubTool.TEXT_HIGHLIGHT,
                         hasActiveLassoSelection = false,
-                        canUndo = true,
-                        canRedo = false,
                         onSelectTool = {},
                         onUpdateToolSettings = {},
                         onUpdateHandwritingSettings = {},
                         onSelectEraserBehavior = {},
-                        onSelectMarkupSubTool = {},
                         onClearCurrentPageAnnotations = {},
                         onDeleteLassoSelection = {},
                         onClearLassoSelection = {},
-                        onUndo = {},
-                        onRedo = {},
                         onOpenStylusSettings = {},
                         language = AppLanguage.AR,
                         dockScale = 1f,
-                        onCycleDockSize = { cycled = true }
                     )
                 }
             }
@@ -145,8 +139,19 @@ class RtlDragAndPenDockTest {
 
         composeTestRule.onNodeWithTag("pdf_toolbar_drag_handle").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_toolbar_resize_handle").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_toolbar_size_cycle_button").assertExists().performClick()
-        assertTrue(cycled)
+        composeTestRule.onNodeWithTag("pdf_toolbar_size_cycle_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_dock_markup_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_annotation_undo").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
+        composeTestRule.onNodeWithTag("pdf_dock_quick_actions_strip").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_open_stylus_settings_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
+        val pen = composeTestRule.onNodeWithTag("pdf_tool_fountain_pen")
+        pen.performClick()
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        pen.performTouchInput { doubleClick() }
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_pen_width_slider").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -230,6 +235,26 @@ class RtlDragAndPenDockTest {
         assertTrue("RTL leftward drag must increase widthFraction", rtlWiden.widthFraction > 0.60f)
         assertTrue("Downward drag must increase dockScale up to 1.25f", rtlWiden.dockScale in 1.05f..1.25f)
         assertTrue("Clamped X must stay >= edgeMarginPx", rtlWiden.offsetX >= 12f)
+    }
+
+    @Test
+    fun shortLandscapeNavigationKeepsTheDocumentAccessible() {
+        var selected = com.example.ui.screens.workspace.WorkspaceDestination.TUTOR
+        composeTestRule.setContent {
+            StudyCompanionTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column(Modifier.size(640.dp, 320.dp)) {
+                    com.example.ui.screens.workspace.WorkspaceBottomNavBar(
+                        activeDestination = selected, compact = true,
+                        onSelectDestination = { selected = it }
+                    )
+                }
+            }
+        }
+        val document = composeTestRule.onNodeWithTag("workspace_nav_document")
+        document.assertIsDisplayed().performClick()
+        assertTrue(selected == com.example.ui.screens.workspace.WorkspaceDestination.DOCUMENT)
+        val bounds = document.getUnclippedBoundsInRoot()
+        assertTrue(bounds.bottom - bounds.top <= 52.dp)
     }
 
     @Test

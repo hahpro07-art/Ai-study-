@@ -38,6 +38,43 @@ class LandscapePenAndUnifiedLanguagesTest {
     val composeTestRule = createComposeRule()
 
     @Test
+    @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun phoneOverviewGroupsAppearanceAndAccountWithoutReaderDefaults() {
+        var updatedSettings: HandwritingToolSettings? = null
+
+        composeTestRule.setContent {
+            StudyCompanionTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    SettingsScreen(
+                        strings = stringsFor(AppLanguage.AR),
+                        language = AppLanguage.AR,
+                        isDarkTheme = false,
+                        keepScreenOn = false,
+                        handwritingSettings = HandwritingToolSettings(palmRejectionStylusOnly = true),
+                        isSignedIn = false,
+                        userEmail = null,
+                        subjectCount = 2,
+                        dueFlashcardsCount = 5,
+                        solvedHomeworkCount = 3,
+                        onOpenAccountClick = {},
+                        onToggleTheme = {},
+                        onToggleLanguage = {},
+                        onToggleKeepScreenOn = {},
+                        onUpdateHandwritingSettings = { updatedSettings = it }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("settings_category_data_backup").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_language_row").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_category_appearance").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("settings_language_row").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_reader_night_mode").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_reader_defaults_card").assertDoesNotExist()
+    }
+
+    @Test
     @Config(qualifiers = "w1024dp-h600dp-land")
     fun landscapeSettingsScreenOpensPenSettingsWithoutNestedScrollCrash() {
         var updatedSettings: HandwritingToolSettings? = null

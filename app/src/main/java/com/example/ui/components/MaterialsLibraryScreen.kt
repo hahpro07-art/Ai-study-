@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.verticalScroll
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
@@ -431,7 +432,9 @@ fun MaterialsLibraryScreen(
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize()
         ) {
-            val isWideTablet = maxWidth >= 840.dp
+            val compactLandscape = maxWidth > maxHeight && maxHeight < 480.dp
+            val controlsHeight = (maxHeight * 0.38f).coerceAtLeast(56.dp)
+            val isWideTablet = maxWidth >= 840.dp && !compactLandscape
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isWideTablet) {
@@ -510,8 +513,10 @@ fun MaterialsLibraryScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .then(if (compactLandscape) Modifier.heightIn(max = controlsHeight)
+                            .verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(horizontal = ScholarSpacing.md, vertical = if (compactLandscape) 2.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -655,7 +660,7 @@ fun MaterialsLibraryScreen(
                     }
 
                     // Library Real Overview Metrics Strip (shown only in All Documents mode to keep folder views focused)
-                    if (showFilterSortBar && filterMode == LibraryFilterMode.ALL_DOCUMENTS) {
+                    if (!compactLandscape && showFilterSortBar && filterMode == LibraryFilterMode.ALL_DOCUMENTS) {
                         LibraryOverviewStrip(
                             stats = libraryStats,
                             language = language

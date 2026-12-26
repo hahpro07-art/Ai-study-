@@ -51,6 +51,34 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 
+/** Short landscape screens use a single 48dp row to keep the document visible. */
+@Composable
+internal fun <T : Enum<T>> CompactStudyNavigation(
+    items: List<Triple<T, String, androidx.compose.ui.graphics.vector.ImageVector>>,
+    selected: T,
+    prefix: String,
+    onSelect: (T) -> Unit
+) {
+    Row(Modifier.fillMaxWidth()) {
+        items.forEach { (tab, title, icon) ->
+            val active = selected == tab
+            Surface(
+                selected = active,
+                onClick = { onSelect(tab) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(prefix + tab.name.lowercase()),
+                color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+            ) {
+                Row(Modifier.padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
 /**
  * Canonical 4-destination bottom navigation bar for compact screens:
  * Document · AI Tutor · Exams · Knowledge.
@@ -60,6 +88,7 @@ fun WorkspaceBottomNavBar(
     activeDestination: WorkspaceDestination,
     strings: StudyStrings? = null,
     language: AppLanguage = AppLanguage.AR,
+    compact: Boolean = false,
     onSelectDestination: (WorkspaceDestination) -> Unit
 ) {
     val isAr = language == AppLanguage.AR
@@ -67,6 +96,16 @@ fun WorkspaceBottomNavBar(
         color = MaterialTheme.scholarColors.hairlineBorder,
         thickness = 0.75.dp
     )
+    val destinations = listOf(
+        Triple(WorkspaceDestination.DOCUMENT, if (isAr) "المستند" else "Document", Icons.Rounded.PictureAsPdf),
+        Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", Icons.Rounded.AutoAwesome),
+        Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", Icons.Rounded.Quiz),
+        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المعرفة" else "Knowledge", Icons.Rounded.AccountTree)
+    )
+    if (compact) {
+        CompactStudyNavigation(destinations, activeDestination, "workspace_nav_", onSelectDestination)
+        return
+    }
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
@@ -79,12 +118,6 @@ fun WorkspaceBottomNavBar(
             indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        val destinations = listOf(
-            Triple(WorkspaceDestination.DOCUMENT, if (isAr) "المستند" else "Document", Icons.Rounded.PictureAsPdf),
-            Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", Icons.Rounded.AutoAwesome),
-            Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", Icons.Rounded.Quiz),
-            Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المعرفة" else "Knowledge", Icons.Rounded.AccountTree)
         )
         destinations.forEach { (destination, label, icon) ->
             NavigationBarItem(

@@ -190,6 +190,7 @@ internal fun ActiveSubjectWorkspaceHost(
         selectedModel = prefs.selectedModel,
         aiUsageStats = aiUsageStats,
         keepScreenOn = prefs.keepScreenOn,
+        pdfNightMode = prefs.readerPrefs.pdfNightMode,
         handwritingSettings = prefs.handwritingSettings,
         globalAiMemory = prefs.globalAiMemory,
         activeDocumentAiMemory = activeDocumentAiMemory,
