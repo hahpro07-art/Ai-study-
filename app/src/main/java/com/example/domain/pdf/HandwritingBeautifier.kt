@@ -88,7 +88,7 @@ data class HandwritingBeautificationSettings(
      * Extra live stabilization contributed while writing so ink immediately feels refined.
      */
     val effectiveLiveSmoothingBoost: Float
-        get() = if (!enabled) 0f else (0.14f + clampedIntensity * 0.28f).coerceIn(0f, 0.48f)
+        get() = if (!enabled) 0f else (0.18f + clampedIntensity * 0.57f).coerceIn(0f, 0.72f)
 
     fun intensityLabel(isArabic: Boolean): String = when {
         clampedIntensity < 0.38f -> if (isArabic) "ضعيف" else "Weak"

@@ -23,7 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -406,7 +406,7 @@ fun PdfViewerTopBar(
 
             if (hasCreateOrImportActions) {
                 Box {
-                    if (!hasDocument) IconButton(
+                    IconButton(
                         onClick = { showCreateMenu = true },
                         modifier = Modifier.testTag("workspace_plus_create_button")
                     ) {
@@ -447,7 +447,7 @@ fun PdfViewerTopBar(
                     testTag = "explain_current_pdf_page_button"
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.Psychology,
                         contentDescription = if (isAr) "اشرح الصفحة $safePage" else "Explain Page $safePage",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)
@@ -521,14 +521,18 @@ fun PdfViewerTopBar(
                         fun action(title: String, tag: String, enabled: Boolean = true, run: () -> Unit) {
                             DropdownMenuItem(
                                 text = { Text(title) }, enabled = enabled,
+                                leadingIcon = { Icon(when (tag) {
+                                    "toggle_pdf_text_overlay_button" -> Icons.Rounded.Article
+                                    "reader_fullscreen" -> Icons.Rounded.Fullscreen
+                                    "pdf_add_to_knowledge_base_menu_item" -> Icons.Rounded.LibraryBooks
+                                    "analyze_page_ocr_button" -> Icons.Rounded.DocumentScanner
+                                    "pdf_menu_sticky_note" -> Icons.Rounded.NoteAdd
+                                    else -> Icons.Rounded.Tune
+                                }, null) },
                                 modifier = Modifier.testTag(tag),
                                 onClick = { onSetShowToolsMenu(false); run() }
                             )
                         }
-                        if (hasCreateOrImportActions) action(
-                            if (isAr) "إنشاء أو استيراد" else "Create or import",
-                            "workspace_plus_create_button"
-                        ) { showCreateMenu = true }
                         if (canAddPagesToKnowledgeBase) {
                             val label = when {
                                 isAddingPagesToKnowledgeBase -> if (isAr) "جارٍ الفهرسة…" else "Indexing…"
@@ -552,10 +556,6 @@ fun PdfViewerTopBar(
                             action(if (isAr) "استخراج نص الصفحة (OCR)" else "Scan page (OCR)", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
                             action(if (isAr) "إضافة ملاحظة" else "Add note", "pdf_menu_sticky_note", run = onPinStickyNote)
                         }
-                        if (onToggleKeepScreenOn != null) action(
-                            (if (keepScreenOn) "✓ " else "") + (if (isAr) "إبقاء الشاشة مضاءة" else "Keep screen awake"),
-                            "keep_screen_on_toggle_button", run = onToggleKeepScreenOn
-                        )
                     },
                         expanded = showToolsMenu,
                         isAr = isAr,
@@ -669,7 +669,7 @@ private fun PdfDocumentActionsMenu(
                 DropdownMenuItem(
                     text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
                     leadingIcon = {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                     onClick = {
                         onDismiss()
@@ -695,7 +695,7 @@ private fun PdfDocumentActionsMenu(
                 DropdownMenuItem(
                     text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
                     leadingIcon = {
-                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                     onClick = {
                         onDismiss()

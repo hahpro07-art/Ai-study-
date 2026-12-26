@@ -66,7 +66,6 @@ import com.example.ui.components.ConfigureUpdateEndpointDialog
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.settings.LanguageSelectionBottomSheet
 import com.example.ui.components.settings.SettingsAccountDetailContent
-import com.example.ui.components.settings.SettingsAiMemoryContent
 import com.example.ui.components.settings.SettingsAppearanceAndLanguageCard
 import com.example.ui.components.settings.SettingsCategory
 import com.example.ui.components.settings.SettingsCategoryRailRow
@@ -285,7 +284,7 @@ fun SettingsScreen(
                                 if (isAr) "متوقفة" else "Off"
                             },
                             selected = selectedTabletCategory == SettingsCategory.AI_MEMORY,
-                            onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
+                            onClick = { showAiMemoryDialog = true },
                             testTag = "settings_nav_ai_memory"
                         )
 
@@ -329,12 +328,7 @@ fun SettingsScreen(
                                 onUpdateNotificationPrefs = onUpdateNotificationPrefs,
                                 onRequestNotificationPermission = onRequestNotificationPermission
                             )
-                            SettingsCategory.AI_MEMORY -> SettingsAiMemoryContent(
-                                language = language,
-                                hasActiveGlobalMemory = hasActiveGlobalMemory,
-                                globalInstructionsPreview = globalAiMemory.globalInstructions,
-                                onOpenAiMemoryClick = { showAiMemoryDialog = true }
-                            )
+                            SettingsCategory.AI_MEMORY -> Unit
                             SettingsCategory.PEN_SETTINGS -> PenSettingsScreen(
                                 language = language,
                                 settings = handwritingSettings,
@@ -428,12 +422,7 @@ fun SettingsScreen(
                             onUpdateNotificationPrefs = onUpdateNotificationPrefs,
                             onRequestNotificationPermission = onRequestNotificationPermission
                         )
-                        SettingsCategory.AI_MEMORY -> SettingsAiMemoryContent(
-                            language = language,
-                            hasActiveGlobalMemory = hasActiveGlobalMemory,
-                            globalInstructionsPreview = globalAiMemory.globalInstructions,
-                            onOpenAiMemoryClick = { showAiMemoryDialog = true }
-                        )
+                        SettingsCategory.AI_MEMORY -> Unit
                         SettingsCategory.APPEARANCE -> appearance()
                         SettingsCategory.DATA_AND_BACKUP -> accountAndBackup()
                         SettingsCategory.UPDATES_AND_ABOUT -> SettingsUpdatesAndAboutContent(
@@ -500,7 +489,7 @@ fun SettingsScreen(
                             if (isAr) "متوقفة" else "Paused"
                         },
                         selected = false,
-                        onClick = { activePhoneSubpage = SettingsCategory.AI_MEMORY },
+                        onClick = { showAiMemoryDialog = true },
                         testTag = "settings_category_ai_memory"
                     )
 

@@ -14,7 +14,7 @@ data class IncrementalSyncPlan(
  *   retaining at least the latest 2 verified backups plus bounded history.
  */
 object BackupManifestManager {
-    private const val MAX_HISTORY_ENTRIES = 10
+    private const val MAX_HISTORY_ENTRIES = 3
 
     fun computeIncrementalPlan(
         localAssets: List<BackupFileAsset>,
@@ -73,7 +73,7 @@ object BackupManifestManager {
         val combinedHistory = LinkedHashMap<String, BackupSnapshotEntry>()
         combinedHistory[promotedLatest.snapshotId] = promotedLatest
         demotedPrevious?.let { combinedHistory[it.snapshotId] = it }
-        existingManifest?.history.orEmpty().forEach { entry ->
+        existingManifest?.allAvailableSnapshots().orEmpty().forEach { entry ->
             if (!combinedHistory.containsKey(entry.snapshotId)) {
                 combinedHistory[entry.snapshotId] = entry.copy(
                     slot = if (entry.snapshotId == demotedPrevious?.snapshotId) "previous" else "archive"
@@ -101,7 +101,6 @@ object BackupManifestManager {
             latestSnapshot = promotedLatest,
             previousSnapshot = demotedPrevious,
             history = combinedHistory.values
-                .sortedByDescending { it.createdAtMillis }
                 .take(MAX_HISTORY_ENTRIES),
             assetIndex = activeAssetIndex,
             deletedSubjectIds = mergedDeletedSubjects,

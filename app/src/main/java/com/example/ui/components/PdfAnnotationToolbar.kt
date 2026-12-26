@@ -23,7 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Gesture
@@ -94,8 +94,11 @@ fun PdfAnnotationToolbar(
     language: AppLanguage = AppLanguage.AR,
     showSettingsPanel: Boolean? = null,
     onToggleSettingsPanel: ((Boolean) -> Unit)? = null,
-    showBeautifyPanel: Boolean? = null,
-    onToggleBeautifyPanel: ((Boolean) -> Unit)? = null,
+    onToggleFullscreen: (() -> Unit)? = null,
+    onToggleKeepScreenOn: (() -> Unit)? = null,
+    keepScreenOn: Boolean = false,
+    night: Boolean = false,
+    onNight: (() -> Unit)? = null,
     onAddTextNote: (() -> Unit)? = null,
     onMinimizeToolbar: (() -> Unit)? = null,
     dragHandleModifier: Modifier = Modifier,
@@ -111,26 +114,17 @@ fun PdfAnnotationToolbar(
 
     var quickActions by remember { mutableStateOf(false) }
     var internalShowSettings by remember { mutableStateOf(false) }
-    var internalShowBeautify by remember { mutableStateOf(false) }
     val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
-    val isBeautifyExpanded = showBeautifyPanel ?: internalShowBeautify
     val setSettingsExpanded: (Boolean) -> Unit = { next ->
         if (onToggleSettingsPanel != null) onToggleSettingsPanel(next) else internalShowSettings = next
-        if (next) {
-            quickActions = false
-            if (onToggleBeautifyPanel != null) onToggleBeautifyPanel(false) else internalShowBeautify = false
-        }
+        if (next) quickActions = false
     }
-    val setBeautifyExpanded: (Boolean) -> Unit = { next ->
-        if (onToggleBeautifyPanel != null) onToggleBeautifyPanel(next) else internalShowBeautify = next
-        if (next) {
-            quickActions = false
-            if (onToggleSettingsPanel != null) onToggleSettingsPanel(false) else internalShowSettings = false
-        }
-    }
+    var inkStyle by remember { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
+    val currentInk = if (activeTool in PdfAnnotationTool.INK_STYLES) activeTool else inkStyle
+    val rulerActive = activeShapeKind == ShapeToolKind.LINE && activeTool == PdfAnnotationTool.SHAPE_TOOL
 
     val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
-    val anyPopoverOpen = quickActions || isSettingsExpanded || isBeautifyExpanded
+    val anyPopoverOpen = quickActions || isSettingsExpanded
 
     val obsidianSurface = Color(0xFF17191F).copy(alpha = 0.96f)
     val obsidianRim = if (anyPopoverOpen) {
@@ -163,36 +157,16 @@ fun PdfAnnotationToolbar(
                         Icon(Icons.AutoMirrored.Filled.StickyNote2, if (isAr) "ملاحظة" else "Note", tint = Color.White)
                     }
                 }
-                customPenPresets.take(3).forEach { preset ->
-                    val isActivePreset = activeTool == preset.settings.tool &&
-                        activeToolSettings.colorArgb == preset.settings.colorArgb &&
-                        kotlin.math.abs(activeToolSettings.strokeWidthDp - preset.settings.strokeWidthDp) < 0.35f
-                    IconButton(
-                        onClick = {
-                            setSettingsExpanded(false)
-                            quickActions = false
-                            onApplyCustomPenPreset(preset)
-                        }
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isActivePreset) Color.White.copy(alpha = 0.2f) else Color.Transparent,
-                            border = BorderStroke(
-                                width = if (isActivePreset) 1.6.dp else 1.dp,
-                                color = Color(preset.settings.colorArgb)
-                            ),
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(preset.settings.colorArgb))
-                                )
-                            }
-                        }
-                    }
+                if (onToggleFullscreen != null) IconButton(onClick = { quickActions = false; onToggleFullscreen() }) {
+                    Icon(Icons.Default.Fullscreen, if (isAr) "ملء الشاشة" else "Fullscreen", tint = Color.White)
+                }
+                if (onToggleKeepScreenOn != null) IconButton(onClick = onToggleKeepScreenOn) {
+                    Icon(Icons.Default.LightMode, if (isAr) "إبقاء الشاشة مضاءة" else "Keep awake",
+                        tint = if (keepScreenOn) Color.Cyan else Color.White)
+                }
+                if (onNight != null) IconButton(onClick = onNight) {
+                    Icon(Icons.Default.DarkMode, if (isAr) "قراءة ليلية" else "Night mode",
+                        tint = if (night) Color.Cyan else Color.White)
                 }
             }
         }
@@ -271,6 +245,7 @@ fun PdfAnnotationToolbar(
         // Expandable Auto-Closing Contextual Pen Settings Popover
         AnimatedVisibility(visible = isSettingsExpanded) {
             PdfPenSettingsPopover(
+                onSelectInk = { inkStyle = it; onSelectTool(it) },
                 interactionMode = interactionMode,
                 activeTool = activeTool,
                 activeToolSettings = activeToolSettings,
@@ -301,20 +276,6 @@ fun PdfAnnotationToolbar(
             )
         }
 
-        // Expandable Real-time Handwriting Beautification Popover
-        AnimatedVisibility(visible = isBeautifyExpanded) {
-            HandwritingBeautificationPopover(
-                settings = handwritingSettings.beautification,
-                language = language,
-                onUpdateSettings = { updatedBeautify ->
-                    onUpdateHandwritingSettings(
-                        handwritingSettings.copy(beautification = updatedBeautify)
-                    )
-                },
-                onDismiss = { setBeautifyExpanded(false) },
-                modifier = Modifier.heightIn(max = maxPopoverHeightDp)
-            )
-        }
     }
 
     Column(
@@ -394,49 +355,35 @@ fun PdfAnnotationToolbar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        PdfAnnotationTool.ALL_NINE_TOOLS.forEach { tool ->
-                            val isSelected = activeTool == tool
-                            val toolInk = if (tool.isDrawingTool) {
-                                Color(activeToolSettings.colorArgb.takeIf { isSelected } ?: tool.defaultColorArgb)
-                            } else {
-                                iconActiveBlue
+                        PdfAnnotationTool.DOCK_TOOLS.forEach { slot ->
+                            val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
+                            val selected = activeTool == tool && !rulerActive
+                            fun select(double: Boolean) {
+                                quickActions = false
+                                if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)
+                                    onSelectShapeKind(ShapeToolKind.AUTO)
+                                if (!selected) onSelectTool(tool)
+                                setSettingsExpanded(tool != PdfAnnotationTool.LASSO &&
+                                    if (selected) !isSettingsExpanded else double)
                             }
-                            StationeryPenItem(
-                                tool = tool,
-                                inkColor = toolInk,
-                                isSelected = isSelected,
-                                contentDescription = if (isAr) tool.titleAr else tool.titleEn,
-                                dockScale = dockScale,
-                                onClick = {
+                            StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
+                                selected, if (isAr) tool.titleAr else tool.titleEn, dockScale,
+                                onClick = { select(false) }, onDoubleClick = { select(true) })
+                            if (tool == PdfAnnotationTool.SHAPE_TOOL) {
+                                fun ruler() {
                                     quickActions = false
-                                    setBeautifyExpanded(false)
-                                    setSettingsExpanded(false)
-                                    onSelectTool(tool)
-                                },
-                                onDoubleClick = {
-                                    onSelectTool(tool)
-                                    setSettingsExpanded(true)
+                                    onSelectTool(PdfAnnotationTool.SHAPE_TOOL)
+                                    onSelectShapeKind(ShapeToolKind.LINE)
+                                    setSettingsExpanded(rulerActive && !isSettingsExpanded)
                                 }
-                            )
+                                StationeryPenItem(tool, iconActiveBlue, rulerActive,
+                                    if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
+                            }
                         }
-                    }
-
-                    IconButton(
-                        onClick = { setBeautifyExpanded(!isBeautifyExpanded) },
-                        modifier = Modifier.size(40.dp).testTag("pdf_beautify_toggle_button")
-                    ) {
-                        Icon(
-                            Icons.Default.AutoFixHigh,
-                            if (isAr) "تحسين الخط" else "Enhance writing",
-                            tint = if (handwritingSettings.beautification.enabled || isBeautifyExpanded)
-                                Color(0xFF71E2CE) else iconMutedOnDark,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                     IconButton(
                         onClick = {
                             setSettingsExpanded(false)
-                            setBeautifyExpanded(false)
                             quickActions = !quickActions
                         },
                         modifier = Modifier.size(40.dp).testTag("pdf_quick_actions_toggle")
@@ -453,7 +400,6 @@ fun PdfAnnotationToolbar(
                             Modifier.fillMaxSize().clip(CircleShape)
                                 .clickable(onClickLabel = if (isAr) "تصغير" else "Minimize") {
                                     setSettingsExpanded(false)
-                                    setBeautifyExpanded(false)
                                     quickActions = false
                                     onMinimizeToolbar?.invoke()
                                 }.semantics {

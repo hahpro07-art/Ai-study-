@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -9,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.domain.ai.GlobalAiMemoryConfig
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiMemorySheetDialog(
     language: AppLanguage,
@@ -23,7 +26,7 @@ fun AiMemorySheetDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (ar) "الذاكرة العامة" else "Global memory") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (ar) "استخدام التعليمات" else "Use instructions", Modifier.weight(1f))
                     Switch(enabled, { enabled = it })
@@ -33,6 +36,18 @@ fun AiMemorySheetDialog(
                     minLines = 3, maxLines = 7,
                     label = { Text(if (ar) "تعليماتي للمعلّم" else "My instructions") }
                 )
+                val suggestions = if (ar) listOf("اشرح خطوة بخطوة", "أعطني مثالًا عمليًا", "اختبرني بعد الشرح", "اكتب المصطلحات بالإنجليزية", "لخّص بنقاط")
+                    else listOf("Explain step by step", "Give a practical example", "Quiz me afterwards", "Use English terms", "Summarize in bullets")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    suggestions.forEach { hint ->
+                        val chosen = hint in draft.lines()
+                        FilterChip(selected = chosen, onClick = {
+                            draft = if (chosen) draft.lines().filterNot { it == hint }.joinToString("\n")
+                                else listOf(draft.trimEnd(), hint).filter { it.isNotEmpty() }.joinToString("\n")
+                            if (!chosen) enabled = true
+                        }, label = { Text(hint) })
+                    }
+                }
                 TextButton(onClick = { draft = "" }, enabled = draft.isNotEmpty()) {
                     Text(if (ar) "مسح" else "Clear")
                 }

@@ -57,7 +57,8 @@ class BackupUploader(
             val folderIds = provider.ensureBackupFolderStructure(cachedFolderIds).getOrThrow()
             onFolderIdsResolved(folderIds)
 
-            val existingManifest = provider.readManifest(folderIds).getOrNull()
+            val existingManifest = provider.readManifest(folderIds).getOrThrow()
+            check(existingManifest == null || existingManifest.firebaseUid == firebaseUid)
             val localAssetMetas = collected.assets.map { it.metadata }
             val localAssetFileById = collected.assets.associate { it.metadata.assetId to it.localFile }
             val incrementalPlan = BackupManifestManager.computeIncrementalPlan(localAssetMetas, existingManifest)
@@ -198,6 +199,14 @@ class BackupUploader(
 
             // Best-effort purge of deleted assets from remote storage ONLY after the new manifest commits safely
             val activeRemoteIds = finalAssetMap.values.map { it.remoteFileId }.filter { it.isNotBlank() }.toSet()
+            val retained = updatedManifest.allAvailableSnapshots().map { it.archiveRemoteFileId }.toSet() +
+                activeRemoteIds + manifestRemoteId + folderIds.manifestFileId
+            existingManifest?.allAvailableSnapshots().orEmpty().map { it.archiveRemoteFileId }
+                .distinct().filter { it.isNotBlank() && it !in retained }.forEach { expired ->
+                    provider.deleteFile(expired).onFailure {
+                        Log.w(TAG, "Expired archive cleanup failed: ${it.javaClass.simpleName}")
+                    }
+                }
             var deletedRemoteCount = 0
             for (removedAssetId in incrementalPlan.removedAssetIds) {
                 val oldRemoteId = existingManifest?.assetIndex?.get(removedAssetId)?.remoteFileId.orEmpty()

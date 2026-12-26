@@ -883,7 +883,7 @@ internal fun BackupHistoryDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isAr) "إدارة النسخ" else "Backups", fontWeight = FontWeight.Bold) },
+        title = { Text(if (isAr) "إدارة النسخ · آخر ٣ نسخ" else "Backups · Latest 3", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier

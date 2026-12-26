@@ -203,11 +203,9 @@ enum class PdfAnnotationTool(
     val titleEn: String get() = enLabel
 
     companion object {
-        val ALL_NINE_TOOLS: List<PdfAnnotationTool> = listOf(
+        val INK_STYLES = listOf(FOUNTAIN_PEN, BALLPOINT_PEN, TECHNICAL_PEN)
+        val DOCK_TOOLS = listOf(
             FOUNTAIN_PEN,
-            BALLPOINT_PEN,
-            TECHNICAL_PEN,
-            BRUSH_PEN,
             PENCIL,
             HIGHLIGHTER,
             MARKER,

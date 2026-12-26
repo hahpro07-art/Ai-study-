@@ -148,8 +148,12 @@ class RtlDragAndPenDockTest {
         composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
         val pen = composeTestRule.onNodeWithTag("pdf_tool_fountain_pen")
         pen.performClick()
-        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertIsDisplayed()
         pen.performTouchInput { doubleClick() }
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_tool_pencil").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertDoesNotExist()
+        pen.performScrollTo().performTouchInput { doubleClick() }
         composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_pen_width_slider").performScrollTo().assertIsDisplayed()
     }

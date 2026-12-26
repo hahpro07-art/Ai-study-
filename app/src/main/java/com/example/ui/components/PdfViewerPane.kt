@@ -740,6 +740,8 @@ fun PdfViewerPane(
                     safeTotalPages = safeTotalPages,
                     isFullscreen = isFullscreen,
                     isOfficeVisualFormat = isOfficeVisualFormat,
+                    keepScreenOn = keepScreenOn, onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    onNightModeChanged = onNightModeChanged,
                     isAr = isAr,
                     language = language,
                     viewportWidthPx = viewportWidthPx,
@@ -1006,7 +1008,6 @@ private class PdfViewerUiState(
     var showAddToKbDialog by mutableStateOf(false)
     var showClearPageConfirmDialog by mutableStateOf(false)
     var showToolSettingsPopover by mutableStateOf(false)
-    var showBeautifyPopover by mutableStateOf(false)
     var showPenStripExpanded by mutableStateOf(true)
     var showAddTextNoteDialog by mutableStateOf(false)
     var textNoteDraft by mutableStateOf("")
@@ -1611,7 +1612,6 @@ private fun PdfViewerContinuousReadingList(
                 onSingleTapDot = { _, exactPt -> liveDrawingState.collapseActiveStrokeToDot(exactPt) },
                 onStrokeStart = { pageNum, pt ->
                     if (ui.showToolSettingsPopover) ui.showToolSettingsPopover = false
-                    if (ui.showBeautifyPopover) ui.showBeautifyPopover = false
                     val file = latestSelectedFile
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
                     handlePenStrokeStart(
@@ -1927,6 +1927,10 @@ private fun PdfViewerFloatingOverlays(
     safeTotalPages: Int,
     isFullscreen: Boolean,
     isOfficeVisualFormat: Boolean,
+    keepScreenOn: Boolean,
+    onToggleKeepScreenOn: (() -> Unit)?,
+    onNightModeChanged: ((Boolean) -> Unit)?,
+
     isAr: Boolean,
     language: AppLanguage,
     viewportWidthPx: Float,
@@ -2272,13 +2276,12 @@ private fun PdfViewerFloatingOverlays(
                     showSettingsPanel = ui.showToolSettingsPopover,
                     onToggleSettingsPanel = { next ->
                         ui.showToolSettingsPopover = next
-                        if (next) ui.showBeautifyPopover = false
                     },
-                    showBeautifyPanel = ui.showBeautifyPopover,
-                    onToggleBeautifyPanel = { next ->
-                        ui.showBeautifyPopover = next
-                        if (next) ui.showToolSettingsPopover = false
-                    },
+                    onToggleFullscreen = onToggleFullscreen,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    keepScreenOn = keepScreenOn,
+                    night = doc.pdfNightMode,
+                    onNight = { doc.pdfNightMode = !doc.pdfNightMode; onNightModeChanged?.invoke(doc.pdfNightMode) },
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
                     onMinimizeToolbar = {
                         ui.localPenCorner = if (ui.localUndoRedoCorner == PdfFloatingCorner.BOTTOM_RIGHT)
