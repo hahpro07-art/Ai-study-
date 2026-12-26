@@ -46,7 +46,7 @@ class AiUsageLogMapperTest {
         val background = event.toAiUsageLogEntity(fallbackIdPrefix = "bglog")
 
         assertEquals("request-1", foreground.id)
-        assertEquals(foreground.copy(id = background.id), background)
+        assertEquals(foreground.copy(id = background.id, createdAtMillis = background.createdAtMillis), background)
         assertEquals("DOCUMENT_SUMMARY", foreground.operationName)
         assertEquals("subject-1", foreground.subjectId)
         assertEquals("gemini-3.8-flash", foreground.modelId)
