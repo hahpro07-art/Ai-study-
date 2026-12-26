@@ -183,6 +183,7 @@ These files are large and have multiple responsibilities. Their size is a signal
 7. **Tracked development asset:** a roughly 15.9 MB video remains in `public/assets/aistudio` although the directory is ignored and the secrets guide describes it as a development-artifact location. No code reference was found in the source search. Confirm ownership/use before deleting it or rewriting Git history.
 8. **Configuration artifact:** `firebase-blueprint.json` is not referenced by Firebase CLI configuration (`firebase.json` points to `firestore.rules`). It may still be used as an AI Studio blueprint, so verify its external use before deleting or regenerating it.
 9. **Single-module build:** one Android module is simple to build but does not enforce layer boundaries. Consider feature/module extraction only after dependency mapping and test coverage are improved.
+10. **CI build coverage:** PR checks currently run Android unit tests, backend/Firestore tests and a Room schema guard, but do not run `:app:assembleDebug` or Android Lint. Add build/lint validation after measuring runner time and ensuring the no-production-secrets PR build remains supported.
 
 ## 7. Recommended organization sequence
 
