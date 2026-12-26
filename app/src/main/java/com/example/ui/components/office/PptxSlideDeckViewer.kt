@@ -546,6 +546,7 @@ internal fun PptxSlideDeckViewer(
 
                 val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
                 Box {
+                    StandaloneViewOptions("pptx_more_menu_button", isAr) { optionsMenu.value = true }
                     androidx.compose.material3.DropdownMenu(expanded = optionsMenu.value, onDismissRequest = { optionsMenu.value = false }) {
                         ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
                             useWpsWebView = !useWpsWebView

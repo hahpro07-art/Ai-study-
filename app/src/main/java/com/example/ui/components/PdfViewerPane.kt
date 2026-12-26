@@ -632,13 +632,50 @@ fun PdfViewerPane(
                     if (prevWidth > 1f && abs(viewportWidthPx - prevWidth) > 24f) {
                         ui.layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 380L
                         val anchorIdx = (currentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
-                        if (listState.firstVisibleItemIndex != anchorIdx) {
+                        if (!isOfficeVisualFormat && listState.layoutInfo.totalItemsCount > 0 && listState.firstVisibleItemIndex != anchorIdx) {
                             ui.programmaticScrollTarget = currentPageNumber
                             runCatching { listState.scrollToItem(anchorIdx) }
                             ui.programmaticScrollTarget = -1
                         }
                     }
                     doc.lastAnchoredViewportWidthPx = viewportWidthPx
+                }
+
+                val readingSurface: @Composable (PdfFileEntity, PageViewportRect?) -> Unit = { file, officeRect ->
+                    PdfViewerContinuousReadingList(
+                        selectedFile = file,
+                        officeRect = officeRect,
+                        currentPageNumber = currentPageNumber,
+                        safeTotalPages = safeTotalPages,
+                        basePageWidthDp = basePageWidthDp,
+                        viewportWidthPx = viewportWidthPx,
+                        basePageWidthPx = basePageWidthPx,
+                        pageSpacingDp = pageSpacingDp,
+                        effectivePdfLocalFile = effectivePdfLocalFile,
+                        pdfPageRenderer = pdfPageRenderer,
+                        renderedBitmap = renderedBitmap,
+                        isRendering = isRendering,
+                        pagesByNumber = pagesByNumber,
+                        fileAnnotations = fileAnnotations,
+                        toolSettingsMap = toolSettingsMap,
+                        handwritingSettings = handwritingSettings,
+                        activeToolSettings = activeToolSettings,
+                        effectiveTool = effectiveTool,
+                        activeSourceHighlight = activeSourceHighlight,
+                        isAr = isAr,
+                        gestureState = gestureState,
+                        liveDrawingState = liveDrawingState,
+                        bakedInkCachePool = bakedInkCachePool,
+                        listState = listState,
+                        coroutineScope = coroutineScope,
+                        ui = ui,
+                        doc = doc,
+                        onAddAnnotation = onAddAnnotation,
+                        onDeleteAnnotations = onDeleteAnnotations,
+                        onReplaceAnnotations = onReplaceAnnotations,
+                        executeStylusTrigger = executeStylusTrigger,
+                        onAspectRatioMeasuredCallback = onAspectRatioMeasuredCallback
+                    )
                 }
 
                 when {
@@ -662,40 +699,7 @@ fun PdfViewerPane(
                             val sheet = if (selectedFile.docFormat.equals("XLSX", true)) currentPageNumber.coerceAtLeast(1) else 1
                             val rect = PageViewportRect(sheet, area.left, area.top, area.width, area.height)
                             if (gestureState.interactionMode != PdfInteractionMode.READ || fileAnnotations.isNotEmpty()) {
-                                PdfViewerContinuousReadingList(
-                            selectedFile = selectedFile,
-                            officeRect = rect,
-                            currentPageNumber = currentPageNumber,
-                            safeTotalPages = safeTotalPages,
-                            basePageWidthDp = basePageWidthDp,
-                            viewportWidthPx = viewportWidthPx,
-                            basePageWidthPx = basePageWidthPx,
-                            pageSpacingDp = pageSpacingDp,
-                            effectivePdfLocalFile = effectivePdfLocalFile,
-                            pdfPageRenderer = pdfPageRenderer,
-                            renderedBitmap = renderedBitmap,
-                            isRendering = isRendering,
-                            pagesByNumber = pagesByNumber,
-                            fileAnnotations = fileAnnotations,
-                            toolSettingsMap = toolSettingsMap,
-                            handwritingSettings = handwritingSettings,
-                            activeToolSettings = activeToolSettings,
-                            effectiveTool = effectiveTool,
-                            activeSourceHighlight = activeSourceHighlight,
-                            isAr = isAr,
-                            gestureState = gestureState,
-                            liveDrawingState = liveDrawingState,
-                            bakedInkCachePool = bakedInkCachePool,
-                            listState = listState,
-                            coroutineScope = coroutineScope,
-                            ui = ui,
-                            doc = doc,
-                            onAddAnnotation = onAddAnnotation,
-                            onDeleteAnnotations = onDeleteAnnotations,
-                            onReplaceAnnotations = onReplaceAnnotations,
-                            executeStylusTrigger = executeStylusTrigger,
-                            onAspectRatioMeasuredCallback = onAspectRatioMeasuredCallback
-                        )
+                                readingSurface(selectedFile, rect)
                             }
                         }
                         androidx.compose.runtime.CompositionLocalProvider(
@@ -749,39 +753,7 @@ fun PdfViewerPane(
                     }
 
                     else -> {
-                        PdfViewerContinuousReadingList(
-                            selectedFile = selectedFile,
-                            currentPageNumber = currentPageNumber,
-                            safeTotalPages = safeTotalPages,
-                            basePageWidthDp = basePageWidthDp,
-                            viewportWidthPx = viewportWidthPx,
-                            basePageWidthPx = basePageWidthPx,
-                            pageSpacingDp = pageSpacingDp,
-                            effectivePdfLocalFile = effectivePdfLocalFile,
-                            pdfPageRenderer = pdfPageRenderer,
-                            renderedBitmap = renderedBitmap,
-                            isRendering = isRendering,
-                            pagesByNumber = pagesByNumber,
-                            fileAnnotations = fileAnnotations,
-                            toolSettingsMap = toolSettingsMap,
-                            handwritingSettings = handwritingSettings,
-                            activeToolSettings = activeToolSettings,
-                            effectiveTool = effectiveTool,
-                            activeSourceHighlight = activeSourceHighlight,
-                            isAr = isAr,
-                            gestureState = gestureState,
-                            liveDrawingState = liveDrawingState,
-                            bakedInkCachePool = bakedInkCachePool,
-                            listState = listState,
-                            coroutineScope = coroutineScope,
-                            ui = ui,
-                            doc = doc,
-                            onAddAnnotation = onAddAnnotation,
-                            onDeleteAnnotations = onDeleteAnnotations,
-                            onReplaceAnnotations = onReplaceAnnotations,
-                            executeStylusTrigger = executeStylusTrigger,
-                            onAspectRatioMeasuredCallback = onAspectRatioMeasuredCallback
-                        )
+                        readingSurface(selectedFile, null)
                     }
                 }
 
@@ -1832,16 +1804,12 @@ private fun PdfViewerContinuousReadingList(
                 activeSourceHighlight = null,
                 onExpireLaserStrokes = { now -> ui.laserStrokes.removeAll { it.isExpired(now) } },
                 smoothingLevel = handwritingSettings.smoothingLevel,
-                modifier = Modifier.fillMaxSize().drawWithContent {
-                    val rect = officeRect
+                documentSize = androidx.compose.ui.geometry.Size(officeRect.widthPx, officeRect.heightPx),
+                modifier = Modifier.fillMaxSize().clipToBounds().drawWithContent {
                     drawContext.canvas.save()
                     try {
-                        drawContext.canvas.translate(rect.leftPx, rect.topPx)
-                        val oldSize = drawContext.size
-                        try {
-                            drawContext.size = androidx.compose.ui.geometry.Size(rect.widthPx, rect.heightPx)
-                            drawContent()
-                        } finally { drawContext.size = oldSize }
+                        drawContext.canvas.translate(officeRect.leftPx, officeRect.topPx)
+                        drawContent()
                     } finally { drawContext.canvas.restore() }
                 }
             )

@@ -11,7 +11,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,114 +94,114 @@ internal fun OfficeWpsWebView(
     }
 
     val ink = LocalOfficeInk.current
-    var bounds by remember(htmlKey) { mutableStateOf<OfficeViewport?>(null) }
+    var bounds by remember { mutableStateOf<OfficeViewport?>(null) }
     var generation by remember { mutableStateOf(0) }
     androidx.compose.foundation.layout.Box(modifier) {
-    androidx.compose.runtime.key(generation) {
-    AndroidView(
-        factory = { ctx ->
-            DocumentWebView(ctx) { next -> bounds = next }.apply {
-                settings.apply {
-                    javaScriptEnabled = true
-                    javaScriptCanOpenWindowsAutomatically = false
-                    domStorageEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    @Suppress("DEPRECATION")
-                    allowFileAccessFromFileURLs = false
-                    @Suppress("DEPRECATION")
-                    allowUniversalAccessFromFileURLs = false
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    setSupportZoom(true)
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    cacheMode = WebSettings.LOAD_NO_CACHE
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        safeBrowsingEnabled = true
-                    }
-                }
-                isHorizontalScrollBarEnabled = true
-                isVerticalScrollBarEnabled = true
-                addJavascriptInterface(jsBridge, "OfficeBridge")
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        isPageLoaded = true
-                        val pendingCmd = latestJsCommand
-                        if (view != null && !pendingCmd.isNullOrBlank()) {
-                            view.evaluateJavascript(pendingCmd, null)
-                        }
-                    }
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        val url = request?.url?.toString().orEmpty()
-                        val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                        if (scheme in setOf("http", "https", "mailto")) {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }.onFailure { err ->
-                                com.example.core.AppLogger.w("OfficeWpsWebView", "Failed to open external link", err)
+        androidx.compose.runtime.key(generation) {
+            AndroidView(
+                factory = { ctx ->
+                    DocumentWebView(ctx) { next -> bounds = next }.apply {
+                        settings.apply {
+                            javaScriptEnabled = true
+                            javaScriptCanOpenWindowsAutomatically = false
+                            domStorageEnabled = false
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            allowUniversalAccessFromFileURLs = false
+                            builtInZoomControls = true
+                            displayZoomControls = false
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            setSupportZoom(true)
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            cacheMode = WebSettings.LOAD_NO_CACHE
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                safeBrowsingEnabled = true
                             }
                         }
-                        return true
-                    }
+                        isHorizontalScrollBarEnabled = true
+                        isVerticalScrollBarEnabled = true
+                        addJavascriptInterface(jsBridge, "OfficeBridge")
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                isPageLoaded = true
+                                val pendingCmd = latestJsCommand
+                                if (view != null && !pendingCmd.isNullOrBlank()) {
+                                    view.evaluateJavascript(pendingCmd, null)
+                                }
+                            }
 
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                        return if (scheme == "http" || scheme == "https") {
-                            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                        } else {
-                            null
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val url = request?.url?.toString().orEmpty()
+                                val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                                if (scheme in setOf("http", "https", "mailto")) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }.onFailure { err ->
+                                        com.example.core.AppLogger.w("OfficeWpsWebView", "Failed to open external link", err)
+                                    }
+                                }
+                                return true
+                            }
+
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                                return if (scheme == "http" || scheme == "https") {
+                                    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                } else {
+                                    null
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: android.webkit.RenderProcessGoneDetail?
+                            ): Boolean {
+                                com.example.core.AppLogger.w("OfficeWpsWebView", "WebView renderer process exited; preventing crash")
+                                isPageLoaded = false
+                                if (view === webViewRef) {
+                                    webViewRef = null
+                                    generation++
+                                }
+                                return true
+                            }
                         }
-                    }
-
-                    override fun onRenderProcessGone(
-                        view: WebView?,
-                        detail: android.webkit.RenderProcessGoneDetail?
-                    ): Boolean {
-                        com.example.core.AppLogger.w("OfficeWpsWebView", "WebView renderer process exited; preventing crash")
                         isPageLoaded = false
-                        if (view === webViewRef) {
-                            webViewRef = null
-                            generation++
-                        }
-                        return true
+                        loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
+                        lastLoadedKey = htmlKey
+                        webViewRef = this
                     }
-                }
-                isPageLoaded = false
-                loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
-                lastLoadedKey = htmlKey
-                webViewRef = this
-            }
-        },
-        update = { wv ->
-            if (lastLoadedKey != htmlKey) {
-                isPageLoaded = false
-                wv.loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
-                lastLoadedKey = htmlKey
-            }
-        },
-        onRelease = { view ->
-            if (webViewRef === view) webViewRef = null
-            view.removeJavascriptInterface("OfficeBridge")
-            view.destroy()
-        },
-        modifier = Modifier.fillMaxSize().testTag(testTagName)
-    )
-    }
-    if (isPageLoaded && ink != null) bounds?.let { ink(it) }
+                },
+                update = { wv ->
+                    if (lastLoadedKey != htmlKey) {
+                        isPageLoaded = false
+                        wv.loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
+                        lastLoadedKey = htmlKey
+                    }
+                },
+                onRelease = { view ->
+                    if (webViewRef === view) webViewRef = null
+                    view.removeJavascriptInterface("OfficeBridge")
+                    view.destroy()
+                },
+                modifier = Modifier.fillMaxSize().testTag(testTagName)
+            )
+        }
+        if (isPageLoaded && ink != null) bounds?.let { ink(it) }
     }
 }
 

@@ -277,6 +277,7 @@ internal fun XlsxSpreadsheetViewer(
                         }
                     }
                     Box {
+                        StandaloneViewOptions("xlsx_more_menu_button", isAr) { optionsMenu.value = true }
                         DropdownMenu(
                             expanded = optionsMenu.value,
                             onDismissRequest = { optionsMenu.value = false }

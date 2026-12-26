@@ -277,6 +277,7 @@ internal fun ImageAndScanViewer(
                     }
                     val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
                     Box {
+                        StandaloneViewOptions("image_more_button", isAr) { optionsMenu.value = true }
                         androidx.compose.material3.DropdownMenu(expanded = optionsMenu.value, onDismissRequest = { optionsMenu.value = false }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(

@@ -1,5 +1,6 @@
 package com.example.ui.components.office
 
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -395,4 +396,16 @@ internal fun ReaderLayoutItem(
         modifier = Modifier.testTag("${format}_wps_mode_toggle_button"),
         onClick = onClick
     )
+}
+
+/** Standalone viewers need a trigger only when the workspace has no document menu. */
+@Composable
+internal fun StandaloneViewOptions(tag: String, isAr: Boolean, open: () -> Unit) {
+    if (LocalOfficeOptions.current != null) return
+    androidx.compose.material3.IconButton(onClick = open, modifier = Modifier.testTag(tag)) {
+        androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.Rounded.MoreVert,
+            contentDescription = if (isAr) "خيارات العرض" else "View options"
+        )
+    }
 }

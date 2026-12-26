@@ -260,6 +260,7 @@ internal fun DocxStyledDocumentViewer(
                             }
                         }
                         Box {
+                            StandaloneViewOptions("docx_more_menu_button", isAr) { optionsMenu.value = true }
                             DropdownMenu(
                                 expanded = optionsMenu.value,
                                 onDismissRequest = { optionsMenu.value = false }
