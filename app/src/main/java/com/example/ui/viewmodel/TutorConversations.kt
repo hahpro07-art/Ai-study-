@@ -557,6 +557,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                 if (contextBundle.targetedMemoryBlock.isNotBlank()) appendLine(contextBundle.targetedMemoryBlock)
                 if (coverageDirective.isNotBlank()) appendLine(coverageDirective)
                 if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
+                if (attachedImage != null) appendLine("The student attached a photo. Inspect it directly and answer the question about its visible content, even when no indexed document matches it. Clearly distinguish the photo from document sources.")
                 appendLine(groundedOrchestratorDirectives)
             }.trim()
 

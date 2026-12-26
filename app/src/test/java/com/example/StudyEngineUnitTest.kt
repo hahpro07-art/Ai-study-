@@ -2442,17 +2442,17 @@ class StudyEngineUnitTest {
     }
 
     @Test
-    fun pdfGestureStateSupportsFourXZoomFocalAnchoringAndBoundsClamping() {
+    fun pdfGestureStateSupportsFifteenXZoomFocalAnchoringAndBoundsClamping() {
         val gestureState = com.example.ui.components.PdfGestureState()
         gestureState.updateViewportSize(widthPx = 1000f, heightPx = 1400f, pageBaseWidthPx = 960f)
 
-        // Zoom in up to 4.0x
+        // Zoom in up to 15.0x
         gestureState.applyFocalZoomAndPanX(
-            zoomMultiplier = 4.5f,
+            zoomMultiplier = 16f,
             panDeltaX = 0f,
             focalViewportX = 700f
         )
-        assertEquals(4.0f, gestureState.zoomScale, 0.01f)
+        assertEquals(15.0f, gestureState.zoomScale, 0.01f)
         // Focal point right of center shifts page left (negative panOffsetX) to keep focal point anchored
         assertTrue(gestureState.panOffsetX < 0f)
 

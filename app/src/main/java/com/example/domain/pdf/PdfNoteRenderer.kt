@@ -143,3 +143,58 @@ internal fun drawStickyNoteOnAndroidCanvas(
         canvas.drawLine(lineLeft, top + badgeH * 0.76f, lineLeft + badgeW * 0.34f, top + badgeH * 0.76f, paint)
     }
 }
+
+private const val IMAGE_NOTE_MARKER = "scholar_image_v1"
+private val inlineImageCache = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.allocationByteCount
+}
+
+internal fun PdfPageAnnotation.isInlineImage() = noteTitle == IMAGE_NOTE_MARKER && anchoredText.isNotBlank()
+
+internal fun createInlineImageAnnotation(subjectId: String, documentId: String, page: Int, jpeg: ByteArray,
+    aspect: Float): PdfPageAnnotation = PdfPageAnnotation(
+    subjectId = subjectId, pdfFileId = documentId, pageNumber = page,
+    noteTitle = IMAGE_NOTE_MARKER, anchoredText = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP),
+    points = listOf(NormalizedStrokePoint(.12f, .18f, 1f),
+        NormalizedStrokePoint(.52f, (.18f + .40f / aspect.coerceIn(.5f, 3f)).coerceAtMost(.90f), 1f))
+)
+
+internal fun drawInlineImage(canvas: AndroidCanvas, annotation: PdfPageAnnotation, w: Float, h: Float): Boolean {
+    if (!annotation.isInlineImage()) return false
+    val key = annotation.id + ":" + annotation.anchoredText.hashCode()
+    val bitmap = inlineImageCache.get(key) ?: runCatching {
+        val bytes = android.util.Base64.decode(annotation.anchoredText, android.util.Base64.DEFAULT)
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }.getOrNull()?.also { inlineImageCache.put(key, it) } ?: return true
+    val box = annotation.boundingBox
+    val left = box.x * w
+    val top = box.y * h
+    val maxW = box.width * w
+    val maxH = box.height * h
+    val scale = min(maxW / bitmap.width, maxH / bitmap.height)
+    canvas.drawBitmap(bitmap, null, RectF(left, top, left + bitmap.width * scale, top + bitmap.height * scale),
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    return true
+}
+
+/** Read through the document provider and downsample before decoding. */
+internal fun readAnnotationImage(context: android.content.Context, uri: android.net.Uri): Pair<ByteArray, Float>? =
+    runCatching {
+        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+        require(opts.outWidth > 0 && opts.outHeight > 0)
+        val size = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = 1
+            while (max(opts.outWidth, opts.outHeight) / inSampleSize > 1000) inSampleSize *= 2
+        }
+        val image = requireNotNull(context.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, size)
+        })
+        try {
+            val out = java.io.ByteArrayOutputStream()
+            image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, out)
+            out.toByteArray() to (image.width.toFloat() / image.height)
+        } finally { image.recycle() }
+    }.getOrNull()
+
+internal fun isInlineImageForUi(annotation: PdfPageAnnotation) = annotation.isInlineImage()

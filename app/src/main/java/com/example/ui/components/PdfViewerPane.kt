@@ -451,6 +451,21 @@ fun PdfViewerPane(
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id) { OfficeOutput() }
+    val latestAnnotationCallback by rememberUpdatedState(onAddAnnotation)
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val file = selectedFile
+        val page = currentPageNumber
+        if (uri != null && file != null) coroutineScope.launch {
+            val photo = withContext(Dispatchers.IO) { com.example.domain.pdf.readAnnotationImage(context, uri) }
+            if (photo != null) {
+                val ann = com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, page, photo.first, photo.second)
+                liveDrawingState.commitStrokeOptimistically(ann)
+                latestAnnotationCallback(ann)
+            } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else "Could not read image", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     fun message(ar: String, en: String) {
         android.widget.Toast.makeText(context, if (isAr) ar else en, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -472,6 +487,51 @@ fun PdfViewerPane(
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
                 message("تعذر تجهيز الملف، أعد المحاولة", "Could not prepare document. Please try again.")
+            } finally { officeOutput.busy = false }
+        }
+    }
+    fun sharePageImage() {
+        if (officeOutput.busy) return
+        val doc = selectedFile ?: return
+        val localFile = effectivePdfLocalFile ?: return
+        val page = currentPageNumber
+        officeOutput.busy = true
+        coroutineScope.launch {
+            try {
+                val bitmap = when (doc.docFormat.uppercase()) {
+                    "PDF" -> pdfPageRenderer?.renderPageToBitmap(localFile, page, maxDimension = 1800, useCache = false)
+                    "IMAGE", "IMG" -> withContext(Dispatchers.IO) {
+                        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeFile(localFile.path, opts)
+                        val sample = android.graphics.BitmapFactory.Options().apply {
+                            inSampleSize = 1
+                            while (maxOf(opts.outWidth, opts.outHeight) / inSampleSize > 2000) inSampleSize *= 2
+                        }
+                        android.graphics.BitmapFactory.decodeFile(localFile.path, sample)
+                    }
+                    else -> officeOutput.source?.captureVisiblePage(fileAnnotations, page,
+                        doc.docFormat.equals("XLSX", true))
+                } ?: error("No page image")
+                val image = withContext(Dispatchers.IO) {
+                    try {
+                        if (doc.docFormat.equals("PDF", true)) {
+                            val canvas = android.graphics.Canvas(bitmap)
+                            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                            val path = android.graphics.Path()
+                            fileAnnotations.filter { it.pageNumber == page }.forEach {
+                                drawAnnotationToAndroidCanvas(canvas, it, bitmap.width.toFloat(), bitmap.height.toFloat(), paint, path)
+                            }
+                        }
+                        val destination = File.createTempFile("page-", ".png", File(context.cacheDir, "incoming_docs").apply { mkdirs() })
+                        destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        destination
+                    } finally { bitmap.recycle() }
+                }
+                check(PdfPrintAndShareHelper.shareDocumentFile(context, image,
+                    doc.displayName.substringBeforeLast('.') + "-$page.png", "image/png"))
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                message("تعذر تجهيز الصورة", "Could not export page image")
             } finally { officeOutput.busy = false }
         }
     }
@@ -570,6 +630,7 @@ fun PdfViewerPane(
                             com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(context, file, docName, mime)
                         }
                     },
+                    onSharePageImage = if (selectedFile != null) ({ sharePageImage() }) else null,
                     onPrintDocument = {
                         val file = effectivePdfLocalFile
                         val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
@@ -771,6 +832,7 @@ fun PdfViewerPane(
                     safeTotalPages = safeTotalPages,
                     isFullscreen = isFullscreen,
                     isOfficeVisualFormat = isOfficeVisualFormat,
+                    onInsertImage = { imagePicker.launch(arrayOf("image/*")) },
                     keepScreenOn = keepScreenOn, onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onNightModeChanged = onNightModeChanged,
                     isAr = isAr,
@@ -1331,7 +1393,7 @@ private fun PdfViewerScrollAndPositionEffects(
         ui.layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 340L
         try {
             gestureState.setViewportTransform(
-                targetZoom = saved.zoomScale.coerceIn(1f, 4f),
+                targetZoom = saved.zoomScale.coerceIn(1f, PdfGestureState.MAX_ZOOM),
                 targetPanX = saved.horizontalOffsetPx.toFloat(),
                 targetPanY = 0f
             )
@@ -1958,6 +2020,7 @@ private fun PdfViewerFloatingOverlays(
     safeTotalPages: Int,
     isFullscreen: Boolean,
     isOfficeVisualFormat: Boolean,
+    onInsertImage: () -> Unit,
     keepScreenOn: Boolean,
     onToggleKeepScreenOn: (() -> Unit)?,
     onNightModeChanged: ((Boolean) -> Unit)?,
@@ -2024,7 +2087,7 @@ private fun PdfViewerFloatingOverlays(
             }
             val minWidthDp = 210.dp.coerceAtMost(maxAllowedWidthDp)
             val targetWidthDp = (maxAllowedWidthDp * (if (ui.floatingToolbarInitialized) ui.penDockWidthFraction else 1f).coerceIn(0.48f, 1f))
-                .coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(860.dp))
+                .coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(580.dp))
             val actualW = toolbarSize.width.toFloat().coerceAtLeast(1f)
             val actualH = toolbarSize.height.toFloat().coerceAtLeast(1f)
             val clampedInitial = FloatingToolbarViewportMath.clampOffset(
@@ -2314,6 +2377,7 @@ private fun PdfViewerFloatingOverlays(
                     night = doc.pdfNightMode,
                     onNight = { doc.pdfNightMode = !doc.pdfNightMode; onNightModeChanged?.invoke(doc.pdfNightMode) },
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
+                    onInsertImage = onInsertImage,
                     onMinimizeToolbar = {
                         ui.localPenCorner = if (ui.localUndoRedoCorner == PdfFloatingCorner.BOTTOM_RIGHT)
                             PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT

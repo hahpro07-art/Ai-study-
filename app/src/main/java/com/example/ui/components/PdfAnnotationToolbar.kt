@@ -100,6 +100,7 @@ fun PdfAnnotationToolbar(
     night: Boolean = false,
     onNight: (() -> Unit)? = null,
     onAddTextNote: (() -> Unit)? = null,
+    onInsertImage: (() -> Unit)? = null,
     onMinimizeToolbar: (() -> Unit)? = null,
     dragHandleModifier: Modifier = Modifier,
     topGripModifier: Modifier = Modifier,
@@ -148,14 +149,6 @@ fun PdfAnnotationToolbar(
                     onOpenStylusSettings()
                 }, modifier = Modifier.testTag("pdf_open_stylus_settings_button")) {
                     Icon(Icons.Default.Gesture, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = Color.White)
-                }
-                if (onAddTextNote != null) {
-                    IconButton(onClick = {
-                        quickActions = false
-                        onAddTextNote()
-                    }, modifier = Modifier.testTag("pdf_add_text_note_button")) {
-                        Icon(Icons.AutoMirrored.Filled.StickyNote2, if (isAr) "ملاحظة" else "Note", tint = Color.White)
-                    }
                 }
                 if (onToggleFullscreen != null) IconButton(onClick = { quickActions = false; onToggleFullscreen() }) {
                     Icon(Icons.Default.Fullscreen, if (isAr) "ملء الشاشة" else "Fullscreen", tint = Color.White)
@@ -379,6 +372,14 @@ fun PdfAnnotationToolbar(
                                 StationeryPenItem(tool, iconActiveBlue, rulerActive,
                                     if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
                             }
+                        }
+                        if (onAddTextNote != null) IconButton(onClick = onAddTextNote,
+                            modifier = Modifier.size(44.dp).testTag("pdf_add_text_note_button")) {
+                            Icon(Icons.Default.TextFields, if (isAr) "إضافة نص" else "Add text", tint = Color.White)
+                        }
+                        if (onInsertImage != null) IconButton(onClick = onInsertImage,
+                            modifier = Modifier.size(44.dp).testTag("pdf_insert_image_button")) {
+                            Icon(Icons.Default.Image, if (isAr) "إضافة صورة" else "Insert image", tint = Color.White)
                         }
                     }
                     IconButton(

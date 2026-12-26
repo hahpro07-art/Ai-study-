@@ -17,22 +17,27 @@ fun AiMemorySheetDialog(
     language: AppLanguage,
     globalMemory: GlobalAiMemoryConfig,
     onUpdateGlobalMemory: (GlobalAiMemoryConfig) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    inline: Boolean = false
 ) {
     val ar = language == AppLanguage.AR
     var enabled by remember { mutableStateOf(globalMemory.globalMemoryEnabled) }
     var draft by remember { mutableStateOf(globalMemory.globalInstructions) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (ar) "الذاكرة العامة" else "Global memory") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val save = {
+        onUpdateGlobalMemory(globalMemory.copy(
+            globalInstructions = draft.trim(), globalMemoryEnabled = enabled,
+            documentMemoryEnabled = false, sessionContextEnabled = false, customNotesEnabled = false
+        ))
+        if (!inline) onDismiss()
+    }
+    val editor: @Composable () -> Unit = {
+            Column(if (inline) Modifier.fillMaxWidth() else Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (ar) "استخدام التعليمات" else "Use instructions", Modifier.weight(1f))
                     Switch(enabled, { enabled = it })
                 }
                 OutlinedTextField(
-                    value = draft, onValueChange = { draft = it },
+                    value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(),
                     minLines = 3, maxLines = 7,
                     label = { Text(if (ar) "تعليماتي للمعلّم" else "My instructions") }
                 )
@@ -52,16 +57,18 @@ fun AiMemorySheetDialog(
                     Text(if (ar) "مسح" else "Clear")
                 }
             }
-        },
-        confirmButton = {
-            Button(onClick = {
-                onUpdateGlobalMemory(globalMemory.copy(
-                    globalInstructions = draft.trim(), globalMemoryEnabled = enabled,
-                    documentMemoryEnabled = false, sessionContextEnabled = false, customNotesEnabled = false
-                ))
-                onDismiss()
-            }) { Text(if (ar) "حفظ" else "Save") }
-        },
+    }
+    if (inline) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (ar) "ذاكرة الذكاء الاصطناعي" else "AI memory", style = MaterialTheme.typography.titleLarge)
+            editor()
+            Button(onClick = save) { Text(if (ar) "حفظ" else "Save") }
+        }
+    } else AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (ar) "الذاكرة العامة" else "Global memory") },
+        text = editor,
+        confirmButton = { Button(onClick = save) { Text(if (ar) "حفظ" else "Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (ar) "إلغاء" else "Cancel") } }
     )
 }

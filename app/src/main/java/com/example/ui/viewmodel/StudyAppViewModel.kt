@@ -52,6 +52,7 @@ import com.example.domain.study.RecallQuality
 import com.example.domain.voice.CloudTtsResult
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -175,6 +176,12 @@ class StudyAppViewModel(
 
     fun toggleKeepScreenOn() = session.toggleKeepScreenOn()
 
+    fun updateSemesterFolders(value: String) {
+        viewModelScope.launch {
+            session.prefsRepo.setSemesterFolders(value)
+            session.onLocalDataMutated()
+        }
+    }
     fun setKeepScreenOn(enabled: Boolean) = session.setKeepScreenOn(enabled)
 
     fun updateHandwritingSettings(settings: com.example.domain.pdf.HandwritingToolSettings) = session.updateHandwritingSettings(settings)

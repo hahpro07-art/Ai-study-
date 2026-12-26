@@ -3,6 +3,12 @@ package com.example.ui.components.pdf
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -277,6 +283,21 @@ internal fun PdfContinuousPageSurface(
 
     val zoomedPageWidthDp = basePageWidthDp * gestureState.zoomScale
     val zoomedPageHeightDp = zoomedPageWidthDp / aspectRatio
+    var tileRegion by remember(pdfFileId, pageNumber) { mutableStateOf<android.graphics.Rect?>(null) }
+    var tilePageSize by remember(pdfFileId, pageNumber) { mutableStateOf(IntSize.Zero) }
+    val tileEnabled = gestureState.zoomScale >= 3.0f
+    val tile by produceState<Pair<android.graphics.Rect, Bitmap>?>(null, tileEnabled, tileRegion,
+        tilePageSize, pdfFileId, pageNumber, fileModified) {
+        val region = tileRegion
+        if (!tileEnabled || region == null || pdfLocalFile == null || pdfPageRenderer == null) {
+            value = null
+        } else {
+            delay(85)
+            val bitmap = pdfPageRenderer.renderVisibleRegion(pdfLocalFile, pageNumber,
+                tilePageSize.width, tilePageSize.height, region)
+            if (bitmap != null) value = android.graphics.Rect(region) to bitmap
+        }
+    }
     val paperHairline = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.55f)
 
     Box(
@@ -302,6 +323,24 @@ internal fun PdfContinuousPageSurface(
                     onLongPressDragExpand = { nx, ny -> onLongPressDragExpand(pageNumber, nx, ny) },
                     onFingerTap = { nx, ny -> onFingerTapPage(pageNumber, nx, ny) }
                 )
+                .onGloballyPositioned { coordinates ->
+                    if (tileEnabled) {
+                        val bounds = coordinates.boundsInWindow()
+                        val origin = coordinates.positionInWindow()
+                        val width = coordinates.size.width
+                        val height = coordinates.size.height
+                        fun start(value: Float, max: Int) = ((value.toInt() / 256) * 256 - 256).coerceIn(0, max)
+                        fun end(value: Float, max: Int) = (((value.toInt() + 255) / 256) * 256 + 256).coerceIn(0, max)
+                        val l = start(bounds.left - origin.x, width)
+                        val t = start(bounds.top - origin.y, height)
+                        val r = minOf(end(bounds.right - origin.x, width), l + 3072)
+                        val b = minOf(end(bounds.bottom - origin.y, height), t + 3072)
+                        val rect = if (r > l && b > t && bounds.width > 0f && bounds.height > 0f)
+                            android.graphics.Rect(l, t, r, b) else null
+                        tilePageSize = coordinates.size
+                        if (rect != tileRegion) tileRegion = rect
+                    }
+                }
                 .testTag("pdf_page_surface_$pageNumber")
         ) {
             val directInkModifier = Modifier
@@ -337,13 +376,25 @@ internal fun PdfContinuousPageSurface(
             }
 
             if (displayImageBitmap != null) {
-                Image(
-                    bitmap = displayImageBitmap,
-                    contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "PDF page $pageNumber",
-                    contentScale = ContentScale.FillBounds,
-                    colorFilter = nightModeFilter,
-                    modifier = directInkModifier
-                )
+                Box(directInkModifier) {
+                    Image(
+                        bitmap = displayImageBitmap,
+                        contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "PDF page $pageNumber",
+                        contentScale = ContentScale.FillBounds,
+                        colorFilter = nightModeFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    val highRes = tile
+                    if (tileEnabled && highRes != null && !highRes.second.isRecycled) {
+                        val image = remember(highRes.second) { highRes.second.asImageBitmap() }
+                        Canvas(Modifier.fillMaxSize()) {
+                            if (size.width.toInt() == tilePageSize.width && size.height.toInt() == tilePageSize.height) {
+                                drawImage(image, dstOffset = IntOffset(highRes.first.left, highRes.first.top),
+                                    dstSize = IntSize(highRes.first.width(), highRes.first.height()), colorFilter = nightModeFilter)
+                            }
+                        }
+                    }
+                }
             } else if (isPageRenderInFlight || isFallbackRendering || isRecoveringPdfFromCloud) {
                 Box(
                     modifier = directInkModifier,

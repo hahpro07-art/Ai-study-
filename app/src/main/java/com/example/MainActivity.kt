@@ -1802,7 +1802,8 @@ private fun StudyAppShell(
                                         viewModel.openSubject(sid, initialPdfFileId = fileId)
                                     },
                                     onOpenSubjectWorkspace = { viewModel.openSubject(it.id) },
-                                    onOpenSubjectTools = { subjectToolsTarget = it },
+                                    semesterFoldersJson = prefs.semesterFolders,
+                                    onChangeSemesterFolders = viewModel::updateSemesterFolders,
                                     onCreateFolder = { showCreateSubjectDialog = true },
                                     onEditFolder = { subjectToEdit = it },
                                     onDeleteFolder = { viewModel.deleteSubject(it.id) },

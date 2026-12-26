@@ -98,7 +98,8 @@ data class AppPreferences(
         com.example.domain.ecosystem.NotificationPreferences(),
     val readerPrefs: com.example.domain.ecosystem.ReaderPreferences =
         com.example.domain.ecosystem.ReaderPreferences(),
-    val academicLanguageConfig: AcademicLanguageConfig = AcademicLanguageConfig()
+    val academicLanguageConfig: AcademicLanguageConfig = AcademicLanguageConfig(),
+    val semesterFolders: String = "[]"
 ) {
     val providerApiKeys: com.example.data.ai.ProviderApiKeys
         get() = com.example.data.ai.ProviderApiKeys(
@@ -119,6 +120,7 @@ data class AppPreferences(
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
+        val SEMESTER_FOLDERS = stringPreferencesKey("semester_folders")
         val LANGUAGE = stringPreferencesKey("app_language")
         val THEME = stringPreferencesKey("theme_preference")
         val SELECTED_MODEL = stringPreferencesKey("selected_gemini_model")
@@ -465,6 +467,7 @@ class PreferencesRepository(private val context: Context) {
             keepScreenOn = keepOn,
             handwritingSettings = hwSettings,
             globalAiMemory = globalMem,
+            semesterFolders = prefs[Keys.SEMESTER_FOLDERS] ?: "[]",
             customPenPresets = penPresets,
             favoritePenColors = favColors,
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
@@ -636,6 +639,10 @@ class PreferencesRepository(private val context: Context) {
         context.studyPrefsDataStore.edit { prefs ->
             prefs[Keys.HIDE_REPEATED_INFORMATION] = hide
         }
+    }
+
+    suspend fun setSemesterFolders(value: String) {
+        context.studyPrefsDataStore.edit { it[Keys.SEMESTER_FOLDERS] = value }
     }
 
     suspend fun setGlobalAiMemory(config: com.example.domain.ai.GlobalAiMemoryConfig) {
@@ -1071,6 +1078,7 @@ class PreferencesRepository(private val context: Context) {
         setKeepScreenOn(restored.keepScreenOn)
         setHandwritingSettings(restored.handwritingSettings)
         setGlobalAiMemory(restored.globalAiMemory)
+        setSemesterFolders(restored.semesterFolders)
         setCustomPenPresets(restored.customPenPresets)
         setFavoritePenColors(restored.favoritePenColors)
         setWorkspaceSplitLayout(restored.workspaceSplitDisplayMode, restored.workspaceSplitRatio)
@@ -1133,6 +1141,7 @@ object SafePreferencesBackupCodec {
     }
 
     fun toSafeExportMap(prefs: AppPreferences): Map<String, String> = linkedMapOf(
+        "semester_folders" to prefs.semesterFolders,
         "language" to prefs.language.code,
         "academic_learning_language" to prefs.academicLanguageConfig.learningLanguage.code,
         "academic_exam_language" to prefs.academicLanguageConfig.examLanguage.code,
@@ -1306,6 +1315,7 @@ object SafePreferencesBackupCodec {
             hideRepeatedInformation = hideRepeatedInfo,
             pdfPenFloatingCorner = restoredPenCorner,
             pdfUndoRedoFloatingCorner = restoredUndoCorner,
+            semesterFolders = safeMap["semester_folders"] ?: current.semesterFolders,
             academicLanguageConfig = restoredAcademic
         )
     }

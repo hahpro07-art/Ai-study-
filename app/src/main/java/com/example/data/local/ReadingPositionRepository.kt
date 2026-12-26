@@ -164,7 +164,7 @@ class ReadingPositionRepository(
             visiblePageNumber = clampedVisible,
             scrollOffsetPx = entity.scrollOffsetPx.coerceAtLeast(0),
             scrollOffsetFraction = entity.scrollOffsetFraction.coerceIn(0f, 1f),
-            zoomScale = entity.zoomScale.coerceIn(1f, 4f)
+            zoomScale = entity.zoomScale.coerceIn(1f, 15f)
         )
     }
 }

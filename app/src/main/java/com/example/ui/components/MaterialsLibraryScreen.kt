@@ -131,6 +131,7 @@ import com.example.ui.components.materials.RenameDocumentDialog
 import com.example.ui.components.materials.computeLibraryStatsSummary
 import com.example.ui.components.materials.rememberDocumentKindMeta
 import com.example.ui.components.materials.subjectFolderColor
+import com.example.ui.components.materials.SemesterFolder
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
@@ -251,6 +252,8 @@ fun MaterialsLibraryScreen(
     initialSelectedFolderId: String? = null,
     hasExplicitNavigationSelection: Boolean = false,
     onNavigationStateChanged: ((LibraryFilterMode, String?) -> Unit)? = null,
+    semesterFoldersJson: String = "[]",
+    onChangeSemesterFolders: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -266,7 +269,23 @@ fun MaterialsLibraryScreen(
             else initialSelectedFolderId ?: subjects.firstOrNull()?.id
         )
     }
+    val semesterFolders = remember(semesterFoldersJson) { SemesterFolder.decode(semesterFoldersJson) }
+    var semester by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingSemester by remember { mutableStateOf<SemesterFolder?>(null) }
+    val semesterSubjects = remember(semester, semesterFolders, subjects) {
+        val selected = semesterFolders.firstOrNull { it.id == semester }
+        if (selected == null) subjects else subjects.filter { it.id in selected.subjectIds }
+    }
     var hasExplicitUserNav by rememberSaveable { mutableStateOf(hasExplicitNavigationSelection) }
+    fun selectSemester(id: String?) {
+        hasExplicitUserNav = true
+        semester = id
+        val first = if (id == null) subjects.firstOrNull()
+            else subjects.firstOrNull { it.id in semesterFolders.firstOrNull { group -> group.id == id }?.subjectIds.orEmpty() }
+        selectedFolderId = first?.id
+        filterMode = if (first != null) LibraryFilterMode.FOLDER else LibraryFilterMode.ALL_DOCUMENTS
+        onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+    }
     var isSidebarExpanded by rememberSaveable { mutableStateOf(true) }
     var hasInitializedInitialFolder by rememberSaveable { mutableStateOf(subjects.isNotEmpty() || hasExplicitNavigationSelection) }
     var layoutMode by rememberSaveable { mutableStateOf(LibraryLayoutMode.GRID) }
@@ -287,7 +306,7 @@ fun MaterialsLibraryScreen(
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     val dragDropState = remember { MaterialsDragDropState() }
 
-    LaunchedEffect(subjects, filterMode, selectedFolderId) {
+    LaunchedEffect(semesterSubjects, filterMode, selectedFolderId) {
         if (!hasExplicitUserNav && !hasInitializedInitialFolder && subjects.isNotEmpty()) {
             hasInitializedInitialFolder = true
             if (filterMode == LibraryFilterMode.UNFILED && allActivePdfFiles.none {
@@ -299,11 +318,11 @@ fun MaterialsLibraryScreen(
             }
         }
         if (filterMode == LibraryFilterMode.FOLDER) {
-            if (subjects.isEmpty()) {
-                filterMode = LibraryFilterMode.UNFILED
+            if (semesterSubjects.isEmpty()) {
+                filterMode = if (semester == null) LibraryFilterMode.UNFILED else LibraryFilterMode.ALL_DOCUMENTS
                 selectedFolderId = null
-            } else if (selectedFolderId == null || subjects.none { it.id == selectedFolderId }) {
-                selectedFolderId = subjects.first().id
+            } else if (selectedFolderId == null || semesterSubjects.none { it.id == selectedFolderId }) {
+                selectedFolderId = semesterSubjects.first().id
             }
         }
         if (hasExplicitUserNav) {
@@ -335,13 +354,13 @@ fun MaterialsLibraryScreen(
         else -> activeSubjectFolder?.id ?: UNFILED_SUBJECT_ID
     }
 
-    val scopeDocs = remember(filterMode, selectedFolderId, allActivePdfFiles, unfiledDocs, trashedPdfFiles) {
+    val scopeDocs = remember(filterMode, selectedFolderId, allActivePdfFiles, unfiledDocs, trashedPdfFiles, semester, semesterSubjects) {
         when (filterMode) {
             LibraryFilterMode.UNFILED -> unfiledDocs
-            LibraryFilterMode.ALL_DOCUMENTS -> allActivePdfFiles
+            LibraryFilterMode.ALL_DOCUMENTS -> if (semester == null) allActivePdfFiles else allActivePdfFiles.filter { doc -> semesterSubjects.any { it.id == doc.subjectId } }
             LibraryFilterMode.FOLDER -> {
                 val sid = selectedFolderId
-                if (sid == null) allActivePdfFiles else allActivePdfFiles.filter { it.subjectId == sid }
+                if (sid == null) allActivePdfFiles.filter { semester == null || semesterSubjects.any { sub -> sub.id == it.subjectId } } else allActivePdfFiles.filter { it.subjectId == sid }
             }
             LibraryFilterMode.TRASH -> trashedPdfFiles
         }
@@ -421,6 +440,26 @@ fun MaterialsLibraryScreen(
         else -> LibraryEmptyReason.EMPTY_LIBRARY
     }
 
+    editingSemester?.let { folder ->
+        com.example.ui.components.materials.SemesterFolderEditor(folder, subjects, isAr,
+            onDismiss = { editingSemester = null },
+            onSave = { updated ->
+                val next = semesterFolders.filterNot { it.id == updated.id }.map {
+                    it.copy(subjectIds = it.subjectIds - updated.subjectIds)
+                } + updated
+                onChangeSemesterFolders(SemesterFolder.encode(next))
+                semester = updated.id
+                selectedFolderId = subjects.firstOrNull { it.id in updated.subjectIds }?.id
+                filterMode = if (selectedFolderId == null) LibraryFilterMode.ALL_DOCUMENTS else LibraryFilterMode.FOLDER
+                editingSemester = null
+            },
+            onDelete = if (semesterFolders.any { it.id == folder.id }) ({
+                onChangeSemesterFolders(SemesterFolder.encode(semesterFolders.filterNot { it.id == folder.id }))
+                selectSemester(null)
+                editingSemester = null
+            }) else null)
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -450,7 +489,7 @@ fun MaterialsLibraryScreen(
                         MaterialsFolderSidebar(
                             strings = strings,
                             language = language,
-                            subjects = subjects,
+                            subjects = semesterSubjects,
                             allActiveCount = allActivePdfFiles.size,
                             unfiledCount = unfiledDocs.size,
                             trashedCount = trashedPdfFiles.size,
@@ -509,6 +548,12 @@ fun MaterialsLibraryScreen(
                     .weight(1f)
                     .fillMaxHeight()
             ) {
+                com.example.ui.components.materials.SemesterFolderBar(
+                    folders = semesterFolders, selectedId = semester, isAr = isAr,
+                    onSelect = ::selectSemester,
+                    onEdit = { editingSemester = it },
+                    onCreate = { editingSemester = SemesterFolder(java.util.UUID.randomUUID().toString(), "", emptySet()) }
+                )
                 // Header & Unified Library Controls
                 Column(
                     modifier = Modifier
@@ -672,7 +717,7 @@ fun MaterialsLibraryScreen(
                         MaterialsPhoneScopeAndFoldersBar(
                             strings = strings,
                             language = language,
-                            subjects = subjects,
+                            subjects = semesterSubjects,
                             allActiveCount = allActivePdfFiles.size,
                             unfiledCount = unfiledDocs.size,
                             trashedCount = trashedPdfFiles.size,
@@ -692,11 +737,11 @@ fun MaterialsLibraryScreen(
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.ALL_DOCUMENTS, null)
                             },
                             onSelectFoldersTab = {
-                                if (subjects.isNotEmpty()) {
+                                if (semesterSubjects.isNotEmpty()) {
                                     hasExplicitUserNav = true
                                     filterMode = LibraryFilterMode.FOLDER
-                                    if (selectedFolderId == null || subjects.none { it.id == selectedFolderId }) {
-                                        selectedFolderId = subjects.first().id
+                                    if (selectedFolderId == null || semesterSubjects.none { it.id == selectedFolderId }) {
+                                        selectedFolderId = semesterSubjects.first().id
                                     }
                                     onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, selectedFolderId)
                                 } else {
