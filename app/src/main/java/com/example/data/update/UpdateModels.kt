@@ -337,7 +337,7 @@ object UpdateManifestValidator {
                 versionCode = versionCode,
                 versionName = versionName.trim(),
                 apkFileId = resolvedDriveApkFileId.trim(),
-                apkFileName = "ScholarAI-${versionName.trim()}.apk",
+                apkFileName = "KNOWRA-${versionName.trim()}.apk",
                 sha256 = calculatedSha256.trim().lowercase()
             )
         )
