@@ -35,6 +35,7 @@ Before adding a class or file:
 - `core` must not depend on `ui`.
 - `data` must not import Compose UI or screen/view-model implementation classes.
 - `domain` must not depend on `ui`. Android framework dependencies currently exist in some domain engines; do not expand that coupling without a documented reason.
+- **Existing debt:** `core`, `data`, and `domain` currently have cross-layer imports (for example, preferences in `core` use data/domain types; some domain engines use Room/data models; AI data services use domain policy types). The table above is an ownership guide, not a fully enforced Gradle dependency graph. Do not add new cross-layer imports casually; extract shared contracts gradually and preserve compatibility facades.
 - UI renders state and sends actions; it must not duplicate grading, document-processing, persistence, retry, or sync rules.
 - Reuse canonical models and mappers. Do not create a second DTO/entity for the same concept without a migration/contract reason.
 - Keep network, disk, OCR, PDF parsing, compression, and hashing off the main thread.
