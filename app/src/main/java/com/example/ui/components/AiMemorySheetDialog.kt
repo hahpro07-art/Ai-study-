@@ -18,7 +18,7 @@ fun AiMemorySheetDialog(
     globalMemory: GlobalAiMemoryConfig,
     onUpdateGlobalMemory: (GlobalAiMemoryConfig) -> Unit,
     onDismiss: () -> Unit,
-    inline: Boolean = false
+    embedded: Boolean = false
 ) {
     val ar = language == AppLanguage.AR
     var enabled by remember { mutableStateOf(globalMemory.globalMemoryEnabled) }
@@ -28,10 +28,10 @@ fun AiMemorySheetDialog(
             globalInstructions = draft.trim(), globalMemoryEnabled = enabled,
             documentMemoryEnabled = false, sessionContextEnabled = false, customNotesEnabled = false
         ))
-        if (!inline) onDismiss()
+        if (!embedded) onDismiss()
     }
     val editor: @Composable () -> Unit = {
-            Column(if (inline) Modifier.fillMaxWidth() else Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(if (embedded) Modifier.fillMaxWidth() else Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (ar) "استخدام التعليمات" else "Use instructions", Modifier.weight(1f))
                     Switch(enabled, { enabled = it })
@@ -58,7 +58,7 @@ fun AiMemorySheetDialog(
                 }
             }
     }
-    if (inline) {
+    if (embedded) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (ar) "ذاكرة الذكاء الاصطناعي" else "AI memory", style = MaterialTheme.typography.titleLarge)
             editor()

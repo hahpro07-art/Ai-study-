@@ -6,6 +6,16 @@ import org.junit.Test
 class SafePreferencesAcademicLanguageBackupTest {
 
     @Test
+    fun semesterFolderMembershipSurvivesBackupAndLegacyRestore() {
+        val folders = """[{"id":"fall","name":"الفصل الأول","subjects":["anatomy","physics"]}]"""
+        val original = AppPreferences(semesterFolders = folders)
+        val exported = SafePreferencesBackupCodec.toSafeExportMap(original)
+        assertEquals(folders, exported["semester_folders"])
+        assertEquals(folders, SafePreferencesBackupCodec.applySafeExportMap(AppPreferences(), exported).semesterFolders)
+        assertEquals(folders, SafePreferencesBackupCodec.applySafeExportMap(original, emptyMap()).semesterFolders)
+    }
+
+    @Test
     fun safeBackupCodecExportsAndRestoresAllThreeIndependentAcademicLanguages() {
         val original = AppPreferences(
             language = AppLanguage.AR,

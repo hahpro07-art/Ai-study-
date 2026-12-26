@@ -138,6 +138,7 @@ fun PdfViewerTopBar(
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
     onSharePageImage: (() -> Unit)? = null,
+    onExtractImages: (() -> Unit)? = null,
     supportsOfficeInk: Boolean = false,
     officeOptions: (() -> Unit)? = null,
     hasNativeViewer: Boolean = false
@@ -576,6 +577,7 @@ fun PdfViewerTopBar(
                         onShareDocument = onShareDocument,
                         onPrintDocument = onPrintDocument,
                         onSharePageImage = onSharePageImage,
+                        onExtractImages = onExtractImages,
                     onExportAnnotatedPdf = if (hasNativeViewer && !supportsOfficeInk) null else onExportAnnotatedPdf
                     )
                 }
@@ -664,6 +666,7 @@ private fun PdfDocumentActionsMenu(
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
     onSharePageImage: (() -> Unit)? = null,
+    onExtractImages: (() -> Unit)? = null,
     onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
     DropdownMenu(
@@ -705,6 +708,14 @@ private fun PdfDocumentActionsMenu(
                     leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onSharePageImage() },
                     modifier = Modifier.testTag("reader_share_page_image")
+                )
+            }
+            if (onExtractImages != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "استخراج الصور المضمّنة" else "Extract embedded images") },
+                    leadingIcon = { Icon(Icons.Rounded.Collections, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onExtractImages() },
+                    modifier = Modifier.testTag("reader_extract_images")
                 )
             }
             if (onPrintDocument != null) {

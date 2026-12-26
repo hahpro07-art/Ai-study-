@@ -167,25 +167,34 @@ object PdfPrintAndShareHelper {
                         callback?.onWriteFailed("Missing output descriptor")
                         return
                     }
-                    try {
-                        FileInputStream(file).use { input ->
-                            FileOutputStream(destination.fileDescriptor).use { output ->
-                                val buf = ByteArray(16 * 1024)
-                                while (true) {
-                                    if (cancellationSignal?.isCanceled == true) {
-                                        callback?.onWriteCancelled()
-                                        return
+                    // PrintManager calls onWrite on the main thread. Large documents must not
+                    // block input while their data is copied to the print spooler.
+                    Thread({
+                        val main = android.os.Handler(android.os.Looper.getMainLooper())
+                        try {
+                            var cancelled = false
+                            FileInputStream(file).use { input ->
+                                FileOutputStream(destination.fileDescriptor).use { output ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        if (cancellationSignal?.isCanceled == true) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        val read = input.read(buf)
+                                        if (read <= 0) break
+                                        output.write(buf, 0, read)
                                     }
-                                    val read = input.read(buf)
-                                    if (read <= 0) break
-                                    output.write(buf, 0, read)
                                 }
                             }
+                            main.post {
+                                if (cancelled || cancellationSignal?.isCanceled == true) callback?.onWriteCancelled()
+                                else callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                            }
+                        } catch (e: Exception) {
+                            main.post { callback?.onWriteFailed(e.localizedMessage ?: "Print error") }
                         }
-                        callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-                    } catch (e: Exception) {
-                        callback?.onWriteFailed(e.localizedMessage ?: "Print error")
-                    }
+                    }, "document-print-writer").start()
                 }
             }
             printManager.print(jobName.ifBlank { file.name }, adapter, null)

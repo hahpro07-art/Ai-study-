@@ -152,11 +152,12 @@ private val inlineImageCache = object : android.util.LruCache<String, android.gr
 internal fun PdfPageAnnotation.isInlineImage() = noteTitle == IMAGE_NOTE_MARKER && anchoredText.isNotBlank()
 
 internal fun createInlineImageAnnotation(subjectId: String, documentId: String, page: Int, jpeg: ByteArray,
-    aspect: Float): PdfPageAnnotation = PdfPageAnnotation(
+    aspect: Float, anchor: NormalizedStrokePoint? = null): PdfPageAnnotation = PdfPageAnnotation(
     subjectId = subjectId, pdfFileId = documentId, pageNumber = page,
     noteTitle = IMAGE_NOTE_MARKER, anchoredText = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP),
-    points = listOf(NormalizedStrokePoint(.12f, .18f, 1f),
-        NormalizedStrokePoint(.52f, (.18f + .40f / aspect.coerceIn(.5f, 3f)).coerceAtMost(.90f), 1f))
+    points = listOf(anchor ?: NormalizedStrokePoint(.12f, .18f, 1f),
+        NormalizedStrokePoint(((anchor?.x ?: .12f) + .40f).coerceAtMost(1f),
+            ((anchor?.y ?: .18f) + .40f / aspect.coerceIn(.5f, 3f)).coerceAtMost(1f), 1f))
 )
 
 internal fun drawInlineImage(canvas: AndroidCanvas, annotation: PdfPageAnnotation, w: Float, h: Float): Boolean {

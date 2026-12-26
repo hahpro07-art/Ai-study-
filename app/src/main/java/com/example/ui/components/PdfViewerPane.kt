@@ -451,16 +451,25 @@ fun PdfViewerPane(
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id) { OfficeOutput() }
+    fun annotationPageNumber(): Int = if (selectedFile?.docFormat?.uppercase() in setOf("DOCX", "PPTX")) 1 else currentPageNumber
+    fun officeNoteAnchor(): NormalizedStrokePoint? {
+        val web = officeOutput.source?.view as? DocumentWebView ?: return null
+        val bounds = web.currentBounds()
+        if (bounds.width <= 0f || bounds.height <= 0f) return null
+        return NormalizedStrokePoint(((web.width * .15f - bounds.left) / bounds.width).coerceIn(0f, .95f),
+            ((web.height * .20f - bounds.top) / bounds.height).coerceIn(0f, .95f), 1f)
+    }
     val latestAnnotationCallback by rememberUpdatedState(onAddAnnotation)
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         val file = selectedFile
-        val page = currentPageNumber
+        val page = annotationPageNumber()
+        val anchor = officeNoteAnchor()
         if (uri != null && file != null) coroutineScope.launch {
             val photo = withContext(Dispatchers.IO) { com.example.domain.pdf.readAnnotationImage(context, uri) }
             if (photo != null) {
-                val ann = com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, page, photo.first, photo.second)
+                val ann = com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, page, photo.first, photo.second, anchor)
                 liveDrawingState.commitStrokeOptimistically(ann)
                 latestAnnotationCallback(ann)
             } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else "Could not read image", android.widget.Toast.LENGTH_SHORT).show()
@@ -499,7 +508,11 @@ fun PdfViewerPane(
         coroutineScope.launch {
             try {
                 val bitmap = when (doc.docFormat.uppercase()) {
-                    "PDF" -> pdfPageRenderer?.renderPageToBitmap(localFile, page, maxDimension = 1800, useCache = false)
+                    "PDF" -> pdfPageRenderer?.renderPageToBitmap(localFile, page, maxDimension = 1800, useCache = false)?.let { original ->
+                        if (original.isMutable) original else {
+                            try { original.copy(Bitmap.Config.ARGB_8888, true) } finally { original.recycle() }
+                        }
+                    }
                     "IMAGE", "IMG" -> withContext(Dispatchers.IO) {
                         val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         android.graphics.BitmapFactory.decodeFile(localFile.path, opts)
@@ -532,6 +545,23 @@ fun PdfViewerPane(
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
                 message("تعذر تجهيز الصورة", "Could not export page image")
+            } finally { officeOutput.busy = false }
+        }
+    }
+    fun extractImages() {
+        if (officeOutput.busy) return
+        val doc = selectedFile ?: return
+        val file = effectivePdfLocalFile ?: return
+        val page = currentPageNumber
+        officeOutput.busy = true
+        coroutineScope.launch {
+            try {
+                val images = com.example.domain.pdf.DocumentImageExport.extract(context, file, doc.docFormat, page)
+                if (images.isEmpty()) message("لا توجد صور مضمّنة قابلة للاستخراج", "No extractable embedded images")
+                else check(com.example.domain.pdf.DocumentImageExport.share(context, images))
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                message("تعذر استخراج الصور", "Could not extract images")
             } finally { officeOutput.busy = false }
         }
     }
@@ -631,6 +661,7 @@ fun PdfViewerPane(
                         }
                     },
                     onSharePageImage = if (selectedFile != null) ({ sharePageImage() }) else null,
+                    onExtractImages = if (selectedFile?.docFormat?.uppercase() in setOf("PDF", "DOCX", "PPTX", "XLSX")) ({ extractImages() }) else null,
                     onPrintDocument = {
                         val file = effectivePdfLocalFile
                         val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
@@ -931,6 +962,8 @@ fun PdfViewerPane(
         onDismissAddToKbDialog = { ui.showAddToKbDialog = false },
         onAddPagesToKnowledgeBase = onAddPagesToKnowledgeBase,
         showAddTextNoteDialog = ui.showAddTextNoteDialog,
+        textAnnotationPage = annotationPageNumber(),
+        textAnnotationAnchor = officeNoteAnchor(),
         textNoteDraft = ui.textNoteDraft,
         onTextNoteDraftChange = { ui.textNoteDraft = it },
         onDismissAddTextNoteDialog = { ui.showAddTextNoteDialog = false },

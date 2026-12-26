@@ -1160,6 +1160,16 @@ private fun KnowledgeMapHeaderCard(
                 }
             }
             actions()
+            var showSourceLegend by remember { mutableStateOf(false) }
+            TextButton(onClick = { showSourceLegend = !showSourceLegend }) {
+                Text(if (isAr) "معنى رموز المصادر (A–C)" else "Source labels (A–C)")
+            }
+            if (showSourceLegend) Text(
+                if (isAr) "A: حقائق من المستند • B: شرح المعلّم • C: إثراء من خارج الملف. لا يوجد تصنيف D معتمد."
+                else "A: document facts • B: AI explanation • C: external context. D is not a defined category.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

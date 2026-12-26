@@ -1595,12 +1595,16 @@ private fun StudyAppShell(
                 replacePdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
             },
             onExportAnnotatedPdf = {
+                val originalName = allActiveDocsForIncoming.firstOrNull { it.id == workspace.selectedPdfFileId }?.displayName
                 viewModel.exportCurrentAnnotatedPdf { exportedFile ->
-                    com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(
+                    val success = com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(
                         context = context,
                         file = exportedFile,
-                        displayName = exportedFile.name
+                        displayName = originalName?.substringBeforeLast('.')?.plus("_annotated.pdf") ?: exportedFile.name
                     )
+                    if (!success) android.widget.Toast.makeText(context,
+                        if (prefs.language == com.example.core.AppLanguage.AR) "تعذرت مشاركة الملف" else "Could not share the file",
+                        android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         )

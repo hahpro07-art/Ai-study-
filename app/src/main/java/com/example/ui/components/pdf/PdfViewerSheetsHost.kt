@@ -54,6 +54,8 @@ fun PdfViewerSheetsHost(
     onDismissAddToKbDialog: () -> Unit,
     onAddPagesToKnowledgeBase: ((List<Int>, Boolean) -> Unit)?,
     showAddTextNoteDialog: Boolean,
+    textAnnotationPage: Int = currentPageNumber,
+    textAnnotationAnchor: NormalizedStrokePoint? = null,
     textNoteDraft: String,
     onTextNoteDraftChange: (String) -> Unit,
     onDismissAddTextNoteDialog: () -> Unit,
@@ -232,20 +234,20 @@ fun PdfViewerSheetsHost(
                         val clean = textNoteDraft.trim()
                         if (clean.isNotEmpty()) {
                             val existingNotesOnPage = fileAnnotations.count {
-                                it.pageNumber == currentPageNumber && it.textOverlay.isNotBlank()
+                                it.pageNumber == textAnnotationPage && it.textOverlay.isNotBlank()
                             }
                             val anchorY = (0.14f + (existingNotesOnPage % 6) * 0.12f).coerceIn(0.08f, 0.84f)
                             val anchorX = (0.10f + ((existingNotesOnPage / 6) % 2) * 0.38f).coerceIn(0.06f, 0.56f)
                             val noteAnn = PdfPageAnnotation(
                                 subjectId = selectedFile.subjectId,
                                 pdfFileId = selectedFile.id,
-                                pageNumber = currentPageNumber,
+                                pageNumber = textAnnotationPage,
                                 tool = PdfAnnotationTool.STANDARD_PEN,
                                 colorArgb = activeToolColorArgb,
                                 strokeWidthNormalized = 0.004f,
                                 opacity = 1f,
                                 pressureSensitive = false,
-                                points = listOf(NormalizedStrokePoint(anchorX, anchorY, 1f)),
+                                points = listOf(textAnnotationAnchor ?: NormalizedStrokePoint(anchorX, anchorY, 1f)),
                                 textOverlay = clean
                             )
                             liveDrawingState.commitStrokeOptimistically(noteAnn)

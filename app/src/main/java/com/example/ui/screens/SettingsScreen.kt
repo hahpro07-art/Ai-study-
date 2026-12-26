@@ -330,7 +330,7 @@ fun SettingsScreen(
                             )
                             SettingsCategory.AI_MEMORY -> AiMemorySheetDialog(
                                 language = language, globalMemory = globalAiMemory,
-                                onUpdateGlobalMemory = onUpdateGlobalAiMemory, onDismiss = {}, inline = true
+                                onUpdateGlobalMemory = onUpdateGlobalAiMemory, onDismiss = {}, embedded = true
                             )
                             SettingsCategory.PEN_SETTINGS -> PenSettingsScreen(
                                 language = language,

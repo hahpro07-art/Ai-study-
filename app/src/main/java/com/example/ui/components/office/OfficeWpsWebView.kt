@@ -101,7 +101,7 @@ internal fun OfficeWpsWebView(
     }
 
     val ink = LocalOfficeInk.current
-    var bounds by remember { mutableStateOf<OfficeViewport?>(null) }
+    var bounds by remember(htmlKey) { mutableStateOf<OfficeViewport?>(null) }
     var generation by remember { mutableStateOf(0) }
     val output = LocalOfficeOutput.current
     val writing = LocalOfficeWriting.current
@@ -158,6 +158,7 @@ internal fun OfficeWpsWebView(
                                 safeBrowsingEnabled = true
                             }
                         }
+                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
                         isHorizontalScrollBarEnabled = true
                         isVerticalScrollBarEnabled = true
                         addJavascriptInterface(jsBridge, "OfficeBridge")

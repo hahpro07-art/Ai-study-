@@ -448,6 +448,7 @@ fun MaterialsLibraryScreen(
                     it.copy(subjectIds = it.subjectIds - updated.subjectIds)
                 } + updated
                 onChangeSemesterFolders(SemesterFolder.encode(next))
+                hasExplicitUserNav = true
                 semester = updated.id
                 selectedFolderId = subjects.firstOrNull { it.id in updated.subjectIds }?.id
                 filterMode = if (selectedFolderId == null) LibraryFilterMode.ALL_DOCUMENTS else LibraryFilterMode.FOLDER

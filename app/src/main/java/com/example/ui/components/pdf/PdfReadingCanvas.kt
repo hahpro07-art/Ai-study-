@@ -286,7 +286,7 @@ internal fun PdfContinuousPageSurface(
     var tileRegion by remember(pdfFileId, pageNumber) { mutableStateOf<android.graphics.Rect?>(null) }
     var tilePageSize by remember(pdfFileId, pageNumber) { mutableStateOf(IntSize.Zero) }
     val tileEnabled = gestureState.zoomScale >= 3.0f
-    val tile by produceState<Pair<android.graphics.Rect, Bitmap>?>(null, tileEnabled, tileRegion,
+    val tile by produceState<Triple<android.graphics.Rect, Bitmap, IntSize>?>(null, tileEnabled, tileRegion,
         tilePageSize, pdfFileId, pageNumber, fileModified) {
         val region = tileRegion
         if (!tileEnabled || region == null || pdfLocalFile == null || pdfPageRenderer == null) {
@@ -295,7 +295,7 @@ internal fun PdfContinuousPageSurface(
             delay(85)
             val bitmap = pdfPageRenderer.renderVisibleRegion(pdfLocalFile, pageNumber,
                 tilePageSize.width, tilePageSize.height, region)
-            if (bitmap != null) value = android.graphics.Rect(region) to bitmap
+            if (bitmap != null) value = Triple(android.graphics.Rect(region), bitmap, tilePageSize)
         }
     }
     val paperHairline = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.55f)
@@ -388,7 +388,7 @@ internal fun PdfContinuousPageSurface(
                     if (tileEnabled && highRes != null && !highRes.second.isRecycled) {
                         val image = remember(highRes.second) { highRes.second.asImageBitmap() }
                         Canvas(Modifier.fillMaxSize()) {
-                            if (size.width.toInt() == tilePageSize.width && size.height.toInt() == tilePageSize.height) {
+                            if (size.width.toInt() == highRes.third.width && size.height.toInt() == highRes.third.height) {
                                 drawImage(image, dstOffset = IntOffset(highRes.first.left, highRes.first.top),
                                     dstSize = IntSize(highRes.first.width(), highRes.first.height()), colorFilter = nightModeFilter)
                             }
