@@ -80,9 +80,8 @@ import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.studioHairlineBorder
 
 enum class SettingsCategory {
-    ACCOUNT,
     APPEARANCE,
-    ECOSYSTEM_AND_READER,
+    NOTIFICATIONS,
     AI_MEMORY,
     PEN_SETTINGS,
     DATA_AND_BACKUP,

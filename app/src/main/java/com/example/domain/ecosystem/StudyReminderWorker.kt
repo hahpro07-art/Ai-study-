@@ -24,17 +24,8 @@ class StudyReminderWorker(
             val notifPrefs = appPrefs.notificationPrefs
             val language = appPrefs.language
 
-            val examId = inputData.getString("exam_id")
-            if (examId != null) {
-                val exam = notifPrefs.examReminders.firstOrNull { it.id == examId && it.enabled }
-                    ?: return@runCatching Result.success()
-                val remaining = exam.examEpochMillis - System.currentTimeMillis()
-                if (notifPrefs.examRemindersEnabled && remaining in 1L..exam.remindHoursBefore * 3600000L) {
-                    StudyNotificationManager.showExamReminder(applicationContext, notifPrefs, language, exam,
-                        ((remaining + 3599999L) / 3600000L).coerceAtLeast(1L))
-                }
-                return@runCatching Result.success()
-            }
+            // Ignore old one-time requests already queued before the schedule was retired.
+            if (inputData.getString("exam_id") != null) return@runCatching Result.success()
             // Refresh home screen widgets lazily during periodic wakeups as well
             StudyWidgetUpdater.refreshAllNow(applicationContext)
 
@@ -101,22 +92,11 @@ class StudyReminderWorker(
 
         fun schedule(context: Context, prefs: NotificationPreferences) {
             val wm = WorkManager.getInstance(context.applicationContext)
-            val now = System.currentTimeMillis()
-            val scheduled = context.getSharedPreferences("scheduled_exam_work", Context.MODE_PRIVATE)
-            val active = prefs.examReminders.filter { prefs.examRemindersEnabled && it.enabled && it.examEpochMillis > now }
-            val ids = active.map { it.id }.toSet()
-            for (id in scheduled.getStringSet("ids", emptySet()).orEmpty() - ids) {
+            val legacy = context.getSharedPreferences("scheduled_exam_work", Context.MODE_PRIVATE)
+            legacy.getStringSet("ids", emptySet()).orEmpty().forEach { id ->
                 wm.cancelUniqueWork("exam_reminder_$id")
             }
-            active.forEach { exam ->
-                val wait = (exam.examEpochMillis - exam.remindHoursBefore * 3600000L - now).coerceAtLeast(0)
-                val reminder = androidx.work.OneTimeWorkRequestBuilder<StudyReminderWorker>()
-                    .setInputData(androidx.work.workDataOf("exam_id" to exam.id))
-                    .setInitialDelay(wait, TimeUnit.MILLISECONDS)
-                    .build()
-                wm.enqueueUniqueWork("exam_reminder_${exam.id}", androidx.work.ExistingWorkPolicy.REPLACE, reminder)
-            }
-            scheduled.edit().putStringSet("ids", ids).apply()
+            legacy.edit().remove("ids").apply()
             val anyEnabled = prefs.flashcardRemindersEnabled ||
                 prefs.studySessionRemindersEnabled ||
                 prefs.dailySummaryEnabled

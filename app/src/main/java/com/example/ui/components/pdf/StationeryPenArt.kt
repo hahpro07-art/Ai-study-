@@ -3,7 +3,7 @@ package com.example.ui.components.pdf
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -44,6 +44,7 @@ import com.example.domain.pdf.PdfAnnotationTool
  * Selected tools spring smoothly upward out of the capsule tray.
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun StationeryPenItem(
     tool: PdfAnnotationTool,
     inkColor: Color,
@@ -51,6 +52,7 @@ fun StationeryPenItem(
     contentDescription: String,
     dockScale: Float,
     onClick: () -> Unit,
+    onDoubleClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safeScale = dockScale.coerceIn(0.84f, 1.25f)
@@ -68,7 +70,7 @@ fun StationeryPenItem(
             .width(slotW)
             .height(slotH)
             .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .combinedClickable(role = Role.Button, onClick = onClick, onDoubleClick = onDoubleClick)
             .semantics {
                 this.selected = isSelected
                 this.contentDescription = contentDescription

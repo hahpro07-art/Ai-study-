@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -490,14 +491,6 @@ fun PdfViewerPane(
                             ui = ui
                         )
                     },
-                    onToggleMarkupMode = {
-                        if (gestureState.interactionMode == PdfInteractionMode.MARKUP) {
-                            gestureState.interactionMode = PdfInteractionMode.READ
-                        } else {
-                            gestureState.interactionMode = PdfInteractionMode.MARKUP
-                            ui.showPenStripExpanded = true
-                        }
-                    },
                     onOpenSearch = {
                         ui.inDocSearchInitialQuery = ""
                         ui.showInDocSearchDialog = true
@@ -536,23 +529,6 @@ fun PdfViewerPane(
                     keepScreenOn = keepScreenOn,
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onOpenBatchedExam = onOpenBatchedExam,
-                    pdfReadingMode = doc.pdfReadingMode,
-                    onSelectReadingMode = { nextMode ->
-                        doc.pdfReadingMode = nextMode
-                        onReadingModeChanged?.invoke(nextMode)
-                    },
-                    pdfZoomPreset = doc.pdfZoomPreset,
-                    onSelectZoomPreset = { nextPreset ->
-                        doc.pdfZoomPreset = nextPreset
-                        gestureState.resetZoomAndPan()
-                        onZoomPresetChanged?.invoke(nextPreset)
-                    },
-                    pdfNightMode = doc.pdfNightMode,
-                    onToggleNightMode = {
-                        val next = !doc.pdfNightMode
-                        doc.pdfNightMode = next
-                        onNightModeChanged?.invoke(next)
-                    },
                     onShareDocument = {
                         val file = effectivePdfLocalFile
                         val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
@@ -1038,7 +1014,7 @@ private class PdfViewerUiState(
     var floatingToolbarOffsetY by mutableFloatStateOf(0f)
     var floatingToolbarInitialized by mutableStateOf(false)
     var penDockScale by mutableFloatStateOf(1f)
-    var penDockWidthFraction by mutableFloatStateOf(0.92f)
+    var penDockWidthFraction by mutableFloatStateOf(1f)
     var localPenCorner by mutableStateOf(initialPenCorner)
     var localUndoRedoCorner by mutableStateOf(initialUndoRedoCorner)
     var stylusToastMessage by mutableStateOf<String?>(null)
@@ -2012,8 +1988,8 @@ private fun PdfViewerFloatingOverlays(
                 (viewportWidthPx - edgeMarginPx * 2f).coerceAtLeast(1f).toDp()
             }
             val minWidthDp = 210.dp.coerceAtMost(maxAllowedWidthDp)
-            val targetWidthDp = (maxAllowedWidthDp * ui.penDockWidthFraction.coerceIn(0.48f, 1f))
-                .coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(760.dp))
+            val targetWidthDp = (maxAllowedWidthDp * (if (ui.floatingToolbarInitialized) ui.penDockWidthFraction else 1f).coerceIn(0.48f, 1f))
+                .coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(860.dp))
             val actualW = toolbarSize.width.toFloat().coerceAtLeast(1f)
             val actualH = toolbarSize.height.toFloat().coerceAtLeast(1f)
             val clampedInitial = FloatingToolbarViewportMath.clampOffset(
@@ -2174,10 +2150,9 @@ private fun PdfViewerFloatingOverlays(
                 .onGloballyPositioned { coords -> resizeHandleCoords = coords }
                 .pointerInput("resize") {
                     awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial
-                        )
+                        val first = awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitLongPressOrCancellation(first.id) ?: return@awaitEachGesture
+                        down.consume()
                         val cCoords = containerCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                         val hCoords = resizeHandleCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                         val startPos = cCoords.localPositionOf(hCoords, down.position)
@@ -2255,10 +2230,7 @@ private fun PdfViewerFloatingOverlays(
                     activeToolSettings = activeToolSettings,
                     handwritingSettings = handwritingSettings,
                     eraserBehaviorMode = ui.eraserBehaviorMode,
-                    markupSubTool = ui.markupSubTool,
                     hasActiveLassoSelection = ui.lassoSelection != null,
-                    canUndo = canUndoAnnotation,
-                    canRedo = canRedoAnnotation,
                     onSelectTool = { tool ->
                         if (ui.activeTool != tool) ui.previousTool = ui.activeTool
                         ui.activeTool = tool
@@ -2268,7 +2240,6 @@ private fun PdfViewerFloatingOverlays(
                     onUpdateToolSettings = onUpdateToolSettings,
                     onUpdateHandwritingSettings = onUpdateHandwritingSettings,
                     onSelectEraserBehavior = { ui.eraserBehaviorMode = it },
-                    onSelectMarkupSubTool = { ui.markupSubTool = it },
                     onClearCurrentPageAnnotations = { ui.showClearPageConfirmDialog = true },
                     onDeleteLassoSelection = {
                         val sel = ui.lassoSelection ?: return@PdfAnnotationToolbar
@@ -2280,8 +2251,6 @@ private fun PdfViewerFloatingOverlays(
                         ui.lassoSelection = null
                     },
                     onClearLassoSelection = { ui.lassoSelection = null },
-                    onUndo = performSingleUndo,
-                    onRedo = performSingleRedo,
                     onOpenStylusSettings = { ui.showStylusSettingsDialog = true },
                     activeShapeKind = ui.activeShapeKind,
                     onSelectShapeKind = { ui.activeShapeKind = it },
@@ -2329,20 +2298,6 @@ private fun PdfViewerFloatingOverlays(
                             ui.stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "Pasted on p.$currentPageNumber"
                         }
                     },
-                    onQuickSwapPenEraser = {
-                        gestureState.interactionMode = PdfInteractionMode.PEN
-                        if (ui.activeTool == PdfAnnotationTool.ERASER) {
-                            val restore = ui.previousTool.takeIf { it != PdfAnnotationTool.ERASER }
-                                ?: PdfAnnotationTool.FOUNTAIN_PEN
-                            ui.activeTool = restore
-                            ui.stylusToastMessage = if (isAr) restore.titleAr else restore.titleEn
-                        } else {
-                            ui.previousTool = ui.activeTool
-                            ui.activeTool = PdfAnnotationTool.ERASER
-                            ui.lassoSelection = null
-                            ui.stylusToastMessage = if (isAr) "الممحاة" else "Eraser"
-                        }
-                    },
                     language = language,
                     showSettingsPanel = ui.showToolSettingsPopover,
                     onToggleSettingsPanel = { next ->
@@ -2355,29 +2310,13 @@ private fun PdfViewerFloatingOverlays(
                         if (next) ui.showToolSettingsPopover = false
                     },
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
-                    onMinimizeToolbar = { ui.showPenStripExpanded = false },
-                    onToggleMarkupMode = {
-                        ui.showToolSettingsPopover = false
-                        ui.showBeautifyPopover = false
-                        gestureState.interactionMode = if (gestureState.interactionMode == PdfInteractionMode.MARKUP) {
-                            PdfInteractionMode.PEN
-                        } else {
-                            PdfInteractionMode.MARKUP
-                        }
+                    onMinimizeToolbar = {
+                        ui.localPenCorner = if (ui.localUndoRedoCorner == PdfFloatingCorner.BOTTOM_RIGHT)
+                            PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT
+                        onPenFloatingCornerChanged(ui.localPenCorner)
+                        ui.showPenStripExpanded = false
                     },
-                    dockScale = ui.penDockScale,
-                    onCycleDockSize = {
-                        ui.penDockScale = when {
-                            ui.penDockScale < 0.95f -> 1f
-                            ui.penDockScale < 1.1f -> 1.18f
-                            else -> 0.88f
-                        }
-                        ui.penDockWidthFraction = when {
-                            ui.penDockScale > 1.1f -> 0.98f
-                            ui.penDockScale < 0.95f -> 0.72f
-                            else -> 0.90f
-                        }
-                    },
+                    dockScale = (ui.penDockScale * (targetWidthDp.value / 650f).coerceIn(0.85f, 1.12f)).coerceIn(0.84f, 1.25f),
                     preferExpandUpward = preferExpandUpward,
                     maxPopoverHeightDp = maxPopoverHeightDp,
                     dragHandleModifier = sideDragMod,
@@ -2397,8 +2336,7 @@ private fun PdfViewerFloatingOverlays(
             !ui.showPenStripExpanded
 
         val showFloatingUndoRedoPill = selectedFile != null &&
-            !isAnnotationToolbarVisible &&
-            (canUndoAnnotation || canRedoAnnotation) &&
+            (gestureState.interactionMode != PdfInteractionMode.READ || canUndoAnnotation || canRedoAnnotation) &&
             doc.activeSelection == null
 
         if (showCollapsedPenPill) {

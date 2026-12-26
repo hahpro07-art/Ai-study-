@@ -1,39 +1,32 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,18 +57,13 @@ import com.example.data.backup.BackupFrequency
 import com.example.data.backup.BackupSnapshotEntry
 import com.example.data.backup.CloudBackupUiState
 import com.example.data.backup.ConflictResolutionStrategy
-import com.example.data.local.PdfFileEntity
 import com.example.core.ThemePreference
 import com.example.data.update.UpdateUiState
-import com.example.domain.ai.DocumentAiMemory
 import com.example.domain.ai.GlobalAiMemoryConfig
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.ui.components.AiMemorySheetDialog
 import com.example.ui.components.ConfigureUpdateEndpointDialog
 import com.example.ui.components.ScholarBadgeTone
-import com.example.ui.components.ScholarSectionHeader
-import com.example.ui.components.materials.formatLibraryStorageBytes
-import com.example.ui.components.resolveBackupExecutiveStatus
 import com.example.ui.components.settings.LanguageSelectionBottomSheet
 import com.example.ui.components.settings.SettingsAccountDetailContent
 import com.example.ui.components.settings.SettingsAiMemoryContent
@@ -85,7 +73,6 @@ import com.example.ui.components.settings.SettingsCategoryRailRow
 import com.example.ui.components.settings.SettingsDataAndBackupContent
 import com.example.ui.components.settings.SettingsEcosystemAndReaderContent
 import com.example.ui.components.settings.SettingsUpdatesAndAboutContent
-import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.studioHairlineBorder
@@ -100,7 +87,6 @@ fun SettingsScreen(
     isSignedIn: Boolean,
     userEmail: String?,
     globalAiMemory: GlobalAiMemoryConfig = GlobalAiMemoryConfig(),
-    personalUsage: Pair<Long, Long> = 0L to 0L,
     onUpdateGlobalAiMemory: (GlobalAiMemoryConfig) -> Unit = {},
     subjectCount: Int,
     dueFlashcardsCount: Int,
@@ -153,15 +139,11 @@ fun SettingsScreen(
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
     var showUpdateEndpointDialog by remember { mutableStateOf(false) }
-    var selectedTabletCategory by rememberSaveable { mutableStateOf(SettingsCategory.ACCOUNT) }
+    var selectedTabletCategory by rememberSaveable { mutableStateOf(SettingsCategory.DATA_AND_BACKUP) }
     var activePhoneSubpage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
 
     val hasActiveGlobalMemory = globalAiMemory.globalMemoryEnabled && globalAiMemory.globalInstructions.isNotBlank()
 
-    val execBackupStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
-    val storageFormatted = remember(totalStorageBytes, isAr) {
-        formatLibraryStorageBytes(totalStorageBytes, isAr)
-    }
     val themeSummaryLabel = if (isDarkTheme) {
         if (isAr) "داكن" else "Dark"
     } else {
@@ -170,6 +152,57 @@ fun SettingsScreen(
 
     if (activePhoneSubpage != null) {
         BackHandler { activePhoneSubpage = null }
+    }
+
+    val accountAndBackup: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
+            SettingsAccountDetailContent(
+                strings = strings,
+                language = language,
+                isSignedIn = isSignedIn,
+                userEmail = userEmail,
+                backupUiState = backupUiState,
+                onOpenAccountClick = onOpenAccountClick,
+                onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
+            )
+            SettingsDataAndBackupContent(
+                strings = strings,
+                language = language,
+                subjectCount = subjectCount,
+                totalActiveDocsCount = totalActiveDocsCount,
+                trashedDocsCount = trashedDocsCount,
+                totalStorageBytes = totalStorageBytes,
+                backupUiState = backupUiState,
+                onOpenAccountClick = onOpenAccountClick,
+                onConnectGoogleDrive = onConnectGoogleDrive,
+                onDisconnectGoogleDrive = onDisconnectGoogleDrive,
+                onBackupNow = onBackupNow,
+                onRefreshBackupHistory = onRefreshBackupHistory,
+                onEditSnapshot = onEditSnapshot,
+                onRestoreSnapshot = onRestoreSnapshot,
+                onSetAutoBackupEnabled = onSetAutoBackupEnabled,
+                onSetWifiOnly = onSetWifiOnly,
+                onSetBackupFrequency = onSetBackupFrequency,
+                onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
+                onDisconnectOneDrive = onDisconnectOneDrive
+            )
+        }
+    }
+
+    val appearance: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
+            SettingsAppearanceAndLanguageCard(
+                language = language,
+                isDarkTheme = isDarkTheme,
+                keepScreenOn = keepScreenOn,
+                onSelectTheme = onSelectTheme,
+                onOpenLanguageSheet = { showLanguageSheet = true },
+                onToggleKeepScreenOn = onToggleKeepScreenOn
+            )
+            com.example.ui.components.settings.NightReadingSetting(language, readerPrefs, onUpdateReaderPrefs)
+        }
     }
 
     BoxWithConstraints(
@@ -203,12 +236,12 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = Icons.Rounded.AccountCircle,
-                            title = if (isAr) "الحساب والهوية" else "Account",
+                            title = if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup",
                             valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
-                            selected = selectedTabletCategory == SettingsCategory.ACCOUNT,
+                            selected = selectedTabletCategory == SettingsCategory.DATA_AND_BACKUP,
                             badgeLabel = if (isSignedIn) (if (isAr) "متصل" else "Signed In") else null,
                             badgeTone = ScholarBadgeTone.SUCCESS,
-                            onClick = { selectedTabletCategory = SettingsCategory.ACCOUNT },
+                            onClick = { selectedTabletCategory = SettingsCategory.DATA_AND_BACKUP },
                             testTag = "settings_nav_account"
                         )
 
@@ -227,7 +260,7 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            title = if (isAr) "المظهر واللغة" else "Appearance & Language",
+                            title = if (isAr) "المظهر واللغات" else "Appearance & languages",
                             valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
                             selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
                             onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
@@ -238,8 +271,8 @@ fun SettingsScreen(
                             icon = Icons.Rounded.NotificationsActive,
                             title = if (isAr) "الإشعارات" else "Notifications",
                             valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
-                            selected = selectedTabletCategory == SettingsCategory.ECOSYSTEM_AND_READER,
-                            onClick = { selectedTabletCategory = SettingsCategory.ECOSYSTEM_AND_READER },
+                            selected = selectedTabletCategory == SettingsCategory.NOTIFICATIONS,
+                            onClick = { selectedTabletCategory = SettingsCategory.NOTIFICATIONS },
                             testTag = "settings_nav_ecosystem_reader"
                         )
 
@@ -254,17 +287,6 @@ fun SettingsScreen(
                             selected = selectedTabletCategory == SettingsCategory.AI_MEMORY,
                             onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
                             testTag = "settings_nav_ai_memory"
-                        )
-
-                        SettingsCategoryRailRow(
-                            icon = Icons.Rounded.Backup,
-                            title = if (isAr) "التخزين والنسخ الاحتياطي" else "Data & Cloud Backup",
-                            valueSummary = "$storageFormatted • ${if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn}",
-                            selected = selectedTabletCategory == SettingsCategory.DATA_AND_BACKUP,
-                            badgeLabel = if (execBackupStatus.isPositive) (if (isAr) "سليم" else "Safe") else null,
-                            badgeTone = ScholarBadgeTone.SUCCESS,
-                            onClick = { selectedTabletCategory = SettingsCategory.DATA_AND_BACKUP },
-                            testTag = "settings_nav_data_backup"
                         )
 
                         SettingsCategoryRailRow(
@@ -300,31 +322,8 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
                     ) {
                         when (selectedTabletCategory) {
-                            SettingsCategory.ACCOUNT -> Column {
-                            SettingsAccountDetailContent(
-                                strings = strings,
-                                language = language,
-                                isSignedIn = isSignedIn,
-                                userEmail = userEmail,
-                                backupUiState = backupUiState,
-                                onOpenAccountClick = onOpenAccountClick,
-                                onClaimLocalForNewAccount = onClaimLocalForNewAccount,
-                                onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
-                            )
-                            com.example.ui.components.settings.PersonalUsage(isAr, personalUsage)
-                            }
-                            SettingsCategory.APPEARANCE -> Column {
-                            SettingsAppearanceAndLanguageCard(
-                                language = language,
-                                isDarkTheme = isDarkTheme,
-                                keepScreenOn = keepScreenOn,
-                                onSelectTheme = onSelectTheme,
-                                onOpenLanguageSheet = { showLanguageSheet = true },
-                                onToggleKeepScreenOn = onToggleKeepScreenOn
-                            )
-                            com.example.ui.components.settings.ReaderAppearance(language, readerPrefs, onUpdateReaderPrefs)
-                            }
-                            SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
+                            SettingsCategory.APPEARANCE -> appearance()
+                            SettingsCategory.NOTIFICATIONS -> SettingsEcosystemAndReaderContent(
                                 language = language,
                                 notificationPrefs = notificationPrefs,
                                 onUpdateNotificationPrefs = onUpdateNotificationPrefs,
@@ -342,28 +341,7 @@ fun SettingsScreen(
                                 onUpdateSettings = onUpdateHandwritingSettings,
                                 onBack = null
                             )
-                            SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
-                                strings = strings,
-                                language = language,
-                                subjectCount = subjectCount,
-                                totalActiveDocsCount = totalActiveDocsCount,
-                                trashedDocsCount = trashedDocsCount,
-                                totalStorageBytes = totalStorageBytes,
-                                backupUiState = backupUiState,
-                                onOpenAccountClick = onOpenAccountClick,
-                                onConnectGoogleDrive = onConnectGoogleDrive,
-                                onDisconnectGoogleDrive = onDisconnectGoogleDrive,
-                                onBackupNow = onBackupNow,
-                                onRefreshBackupHistory = onRefreshBackupHistory,
-                                onEditSnapshot = onEditSnapshot,
-                                onRestoreSnapshot = onRestoreSnapshot,
-                                onSetAutoBackupEnabled = onSetAutoBackupEnabled,
-                                onSetWifiOnly = onSetWifiOnly,
-                                onSetBackupFrequency = onSetBackupFrequency,
-                                onClaimLocalForNewAccount = onClaimLocalForNewAccount,
-                                onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
-                                onDisconnectOneDrive = onDisconnectOneDrive
-                            )
+                            SettingsCategory.DATA_AND_BACKUP -> accountAndBackup()
                             SettingsCategory.UPDATES_AND_ABOUT -> SettingsUpdatesAndAboutContent(
                                 strings = strings,
                                 language = language,
@@ -386,13 +364,12 @@ fun SettingsScreen(
         } else if (activePhoneSubpage != null) {
             val currentPage = activePhoneSubpage!!
             val subpageTitle = when (currentPage) {
-                SettingsCategory.ECOSYSTEM_AND_READER -> if (isAr) "الإشعارات" else "Notifications"
+                SettingsCategory.NOTIFICATIONS -> if (isAr) "الإشعارات" else "Notifications"
                 SettingsCategory.AI_MEMORY -> if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory"
                 SettingsCategory.PEN_SETTINGS -> if (isAr) "إعدادات القلم" else "Pen Settings"
-                SettingsCategory.DATA_AND_BACKUP -> if (isAr) "البيانات والنسخ الاحتياطي" else "Data & Cloud Backup"
+                SettingsCategory.DATA_AND_BACKUP -> if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup"
                 SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
-                SettingsCategory.ACCOUNT -> if (isAr) "الحساب" else "Account"
-                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغة" else "Appearance"
+                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else "Appearance"
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
@@ -445,7 +422,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
                 ) {
                     when (currentPage) {
-                        SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
+                        SettingsCategory.NOTIFICATIONS -> SettingsEcosystemAndReaderContent(
                             language = language,
                             notificationPrefs = notificationPrefs,
                             onUpdateNotificationPrefs = onUpdateNotificationPrefs,
@@ -457,28 +434,8 @@ fun SettingsScreen(
                             globalInstructionsPreview = globalAiMemory.globalInstructions,
                             onOpenAiMemoryClick = { showAiMemoryDialog = true }
                         )
-                        SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
-                            strings = strings,
-                            language = language,
-                            subjectCount = subjectCount,
-                            totalActiveDocsCount = totalActiveDocsCount,
-                            trashedDocsCount = trashedDocsCount,
-                            totalStorageBytes = totalStorageBytes,
-                            backupUiState = backupUiState,
-                            onOpenAccountClick = onOpenAccountClick,
-                            onConnectGoogleDrive = onConnectGoogleDrive,
-                            onDisconnectGoogleDrive = onDisconnectGoogleDrive,
-                            onBackupNow = onBackupNow,
-                            onRefreshBackupHistory = onRefreshBackupHistory,
-                            onEditSnapshot = onEditSnapshot,
-                            onRestoreSnapshot = onRestoreSnapshot,
-                            onSetAutoBackupEnabled = onSetAutoBackupEnabled,
-                            onSetWifiOnly = onSetWifiOnly,
-                            onSetBackupFrequency = onSetBackupFrequency,
-                            onClaimLocalForNewAccount = onClaimLocalForNewAccount,
-                            onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
-                            onDisconnectOneDrive = onDisconnectOneDrive
-                        )
+                        SettingsCategory.APPEARANCE -> appearance()
+                        SettingsCategory.DATA_AND_BACKUP -> accountAndBackup()
                         SettingsCategory.UPDATES_AND_ABOUT -> SettingsUpdatesAndAboutContent(
                             strings = strings,
                             language = language,
@@ -507,42 +464,30 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold
                 )
 
-                // 1. Unified Single Account Section
-                SettingsAccountDetailContent(
-                    strings = strings,
-                    language = language,
-                    isSignedIn = isSignedIn,
-                    userEmail = userEmail,
-                    backupUiState = backupUiState,
-                    onOpenAccountClick = onOpenAccountClick,
-                    onClaimLocalForNewAccount = onClaimLocalForNewAccount,
-                    onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
+                SettingsCategoryRailRow(
+                    icon = Icons.Rounded.AccountCircle,
+                    title = if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup",
+                    valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
+                    selected = false,
+                    onClick = { activePhoneSubpage = SettingsCategory.DATA_AND_BACKUP },
+                    testTag = "settings_category_data_backup"
                 )
-                com.example.ui.components.settings.PersonalUsage(isAr, personalUsage)
-
-                // 2. Essential Quick Display Controls
-                SettingsAppearanceAndLanguageCard(
-                    language = language,
-                    isDarkTheme = isDarkTheme,
-                    keepScreenOn = keepScreenOn,
-                    onSelectTheme = onSelectTheme,
-                    onOpenLanguageSheet = { showLanguageSheet = true },
-                    onToggleKeepScreenOn = onToggleKeepScreenOn
+                SettingsCategoryRailRow(
+                    icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                    title = if (isAr) "المظهر واللغات" else "Appearance & languages",
+                    valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
+                    selected = false,
+                    onClick = { activePhoneSubpage = SettingsCategory.APPEARANCE },
+                    testTag = "settings_category_appearance"
                 )
-                com.example.ui.components.settings.ReaderAppearance(language, readerPrefs, onUpdateReaderPrefs)
 
-                // 3. Organized Category Drilldowns
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ScholarSectionHeader(
-                        title = if (isAr) "المزيد" else "More"
-                    )
-
                     SettingsCategoryRailRow(
                         icon = Icons.Rounded.NotificationsActive,
                         title = if (isAr) "الإشعارات" else "Notifications",
                         valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
                         selected = false,
-                        onClick = { activePhoneSubpage = SettingsCategory.ECOSYSTEM_AND_READER },
+                        onClick = { activePhoneSubpage = SettingsCategory.NOTIFICATIONS },
                         testTag = "settings_category_ecosystem_reader"
                     )
 
@@ -570,24 +515,6 @@ fun SettingsScreen(
                         selected = false,
                         onClick = { activePhoneSubpage = SettingsCategory.PEN_SETTINGS },
                         testTag = "settings_category_pen_settings"
-                    )
-
-                    SettingsCategoryRailRow(
-                        icon = Icons.Rounded.Backup,
-                        title = if (isAr) "التخزين والنسخ الاحتياطي" else "Data, Storage & Cloud Backup",
-                        valueSummary = buildString {
-                            append("$totalActiveDocsCount ").append(if (isAr) "ملف" else "docs")
-                            append(" ($storageFormatted)")
-                        },
-                        selected = false,
-                        badgeLabel = if (execBackupStatus.isPositive) {
-                            if (isAr) "محمي" else "Protected"
-                        } else {
-                            if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn
-                        },
-                        badgeTone = if (execBackupStatus.isPositive) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
-                        onClick = { activePhoneSubpage = SettingsCategory.DATA_AND_BACKUP },
-                        testTag = "settings_category_data_backup"
                     )
 
                     SettingsCategoryRailRow(

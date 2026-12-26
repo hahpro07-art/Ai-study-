@@ -109,8 +109,7 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
-    fun modernPenDockShowsResizeAndSizeCycleControlsInRtl() {
-        var cycled = false
+    fun penDockShowsPopupAndKeepsSizeControlsOffTheTray() {
         composeTestRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 StudyCompanionTheme(darkTheme = true) {
@@ -120,24 +119,17 @@ class RtlDragAndPenDockTest {
                         activeToolSettings = PenToolSettings.defaultFor(PdfAnnotationTool.SHAPE_TOOL),
                         handwritingSettings = HandwritingToolSettings(),
                         eraserBehaviorMode = EraserBehaviorMode.PARTIAL_SPLIT,
-                        markupSubTool = MarkupSubTool.TEXT_HIGHLIGHT,
                         hasActiveLassoSelection = false,
-                        canUndo = true,
-                        canRedo = false,
                         onSelectTool = {},
                         onUpdateToolSettings = {},
                         onUpdateHandwritingSettings = {},
                         onSelectEraserBehavior = {},
-                        onSelectMarkupSubTool = {},
                         onClearCurrentPageAnnotations = {},
                         onDeleteLassoSelection = {},
                         onClearLassoSelection = {},
-                        onUndo = {},
-                        onRedo = {},
                         onOpenStylusSettings = {},
                         language = AppLanguage.AR,
                         dockScale = 1f,
-                        onCycleDockSize = { cycled = true }
                     )
                 }
             }
@@ -145,8 +137,12 @@ class RtlDragAndPenDockTest {
 
         composeTestRule.onNodeWithTag("pdf_toolbar_drag_handle").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_toolbar_resize_handle").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_toolbar_size_cycle_button").assertExists().performClick()
-        assertTrue(cycled)
+        composeTestRule.onNodeWithTag("pdf_toolbar_size_cycle_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_dock_markup_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_annotation_undo").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
+        composeTestRule.onNodeWithTag("pdf_dock_quick_actions_strip").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_open_stylus_settings_button").assertIsDisplayed()
     }
 
     @Test

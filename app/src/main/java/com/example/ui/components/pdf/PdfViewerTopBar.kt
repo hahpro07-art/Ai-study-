@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,17 +18,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -37,21 +31,14 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.VerticalSplit
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -119,7 +106,6 @@ fun PdfViewerTopBar(
     onSetShowToolsMenu: (Boolean) -> Unit,
     onOpenPageNavigator: () -> Unit,
     onTogglePenMode: () -> Unit,
-    onToggleMarkupMode: () -> Unit,
     onOpenSearch: () -> Unit,
     onExplainCurrentPage: () -> Unit,
     onOpenAddToKnowledgeBase: () -> Unit,
@@ -148,12 +134,6 @@ fun PdfViewerTopBar(
     keepScreenOn: Boolean = false,
     onToggleKeepScreenOn: (() -> Unit)? = null,
     onOpenBatchedExam: (() -> Unit)? = null,
-    pdfReadingMode: com.example.domain.ecosystem.PdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL,
-    onSelectReadingMode: ((com.example.domain.ecosystem.PdfReadingMode) -> Unit)? = null,
-    pdfZoomPreset: com.example.domain.ecosystem.PdfZoomPreset = com.example.domain.ecosystem.PdfZoomPreset.FIT_WIDTH,
-    onSelectZoomPreset: ((com.example.domain.ecosystem.PdfZoomPreset) -> Unit)? = null,
-    pdfNightMode: Boolean = false,
-    onToggleNightMode: (() -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
     supportsOfficeInk: Boolean = false,
@@ -570,7 +550,6 @@ fun PdfViewerTopBar(
                         )
                         if (!hasNativeViewer) {
                             action(if (isAr) "استخراج نص الصفحة (OCR)" else "Scan page (OCR)", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
-                            action(if (isAr) "تظليل وتحديد" else "Highlight and select", "pdf_mode_markup", run = onToggleMarkupMode)
                             action(if (isAr) "إضافة ملاحظة" else "Add note", "pdf_menu_sticky_note", run = onPinStickyNote)
                         }
                         if (onToggleKeepScreenOn != null) action(
@@ -588,12 +567,6 @@ fun PdfViewerTopBar(
                         onSelectSplitMode = onSelectSplitMode,
                         onDismiss = { onSetShowToolsMenu(false) },
                         onRequestClearPageAnnotations = onRequestClearPageAnnotations,
-                        pdfReadingMode = pdfReadingMode,
-                        onSelectReadingMode = onSelectReadingMode,
-                        pdfZoomPreset = pdfZoomPreset,
-                        onSelectZoomPreset = onSelectZoomPreset,
-                        pdfNightMode = pdfNightMode,
-                        onToggleNightMode = onToggleNightMode,
                         onShareDocument = onShareDocument,
                         onPrintDocument = onPrintDocument,
                     onExportAnnotatedPdf = if (hasNativeViewer) null else onExportAnnotatedPdf
@@ -681,190 +654,102 @@ private fun PdfDocumentActionsMenu(
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)?,
     onDismiss: () -> Unit,
     onRequestClearPageAnnotations: () -> Unit,
-    pdfReadingMode: com.example.domain.ecosystem.PdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL,
-    onSelectReadingMode: ((com.example.domain.ecosystem.PdfReadingMode) -> Unit)? = null,
-    pdfZoomPreset: com.example.domain.ecosystem.PdfZoomPreset = com.example.domain.ecosystem.PdfZoomPreset.FIT_WIDTH,
-    onSelectZoomPreset: ((com.example.domain.ecosystem.PdfZoomPreset) -> Unit)? = null,
-    pdfNightMode: Boolean = false,
-    onToggleNightMode: (() -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
     onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
-    var readingOptions by remember(expanded) { mutableStateOf(false) }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss
     ) {
-        if (!readingOptions) {
-            pageActions()
-            if (!hasNativeViewer && (onSelectReadingMode != null || onToggleNightMode != null || onSelectZoomPreset != null)) {
+        pageActions()
+        if (onShareDocument != null || onPrintDocument != null) {
+            MenuSectionLabel(if (isAr) "المستند" else "Document")
+            if (onShareDocument != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "خيارات القراءة…" else "Reading options…") },
-                    onClick = { readingOptions = true },
-                    modifier = Modifier.testTag("pdf_reading_options")
-                )
-            }
-        } else {
-            DropdownMenuItem(
-                text = { Text(if (isAr) "رجوع" else "Back") },
-                onClick = { readingOptions = false }
-            )
-            if (onSelectReadingMode != null) {
-                com.example.domain.ecosystem.PdfReadingMode.entries.forEach { mode ->
-                    val selected = pdfReadingMode == mode
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = (if (selected) "✓ " else "") + (if (isAr) mode.labelAr else mode.labelEn),
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            onDismiss()
-                            onSelectReadingMode(mode)
-                        },
-                        modifier = Modifier.testTag("pdf_menu_mode_${mode.key}")
-                    )
-                }
-            }
-            if (onSelectZoomPreset != null) {
-                com.example.domain.ecosystem.PdfZoomPreset.entries.forEach { preset ->
-                    val selected = pdfZoomPreset == preset
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = (if (selected) "• " else "  ") + (if (isAr) preset.labelAr else preset.labelEn),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        },
-                        onClick = {
-                            onDismiss()
-                            onSelectZoomPreset(preset)
-                        },
-                        modifier = Modifier.testTag("pdf_menu_zoom_${preset.key}")
-                    )
-                }
-            }
-            if (onToggleNightMode != null) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (pdfNightMode) {
-                                if (isAr) "✓ الوضع الليلي للقراءة" else "✓ Night Reading Mode"
-                            } else {
-                                if (isAr) "الوضع الليلي للقراءة" else "Night Reading Mode"
-                            }
-                        )
-                    },
+                    text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
                     leadingIcon = {
-                        Icon(
-                            imageVector = if (pdfNightMode) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                     onClick = {
                         onDismiss()
-                        onToggleNightMode()
+                        onShareDocument()
                     },
-                    modifier = Modifier.testTag("pdf_menu_night_mode_toggle")
+                    modifier = Modifier.testTag("pdf_menu_share_file")
+                )
+            }
+            if (onExportAnnotatedPdf != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "تصدير مع الملاحظات" else "Export Annotated PDF") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    onClick = {
+                        onDismiss()
+                        onExportAnnotatedPdf()
+                    },
+                    modifier = Modifier.testTag("pdf_menu_export_annotated")
+                )
+            }
+            if (onPrintDocument != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    onClick = {
+                        onDismiss()
+                        onPrintDocument()
+                    },
+                    modifier = Modifier.testTag("pdf_menu_print_pdf")
                 )
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         }
 
-        if (!readingOptions) {
-            if (onShareDocument != null || onPrintDocument != null) {
-                MenuSectionLabel(if (isAr) "المستند" else "Document")
-                if (onShareDocument != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        onClick = {
-                            onDismiss()
-                            onShareDocument()
-                        },
-                        modifier = Modifier.testTag("pdf_menu_share_file")
+        if (showWorkspaceSplitControls && onSelectSplitMode != null) {
+            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
+                            if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                        } else {
+                            if (isAr) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + AI)"
+                        }
                     )
+                },
+                leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
                 }
-                if (onExportAnnotatedPdf != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (isAr) "تصدير مع الملاحظات" else "Export Annotated PDF") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        onClick = {
-                            onDismiss()
-                            onExportAnnotatedPdf()
-                        },
-                        modifier = Modifier.testTag("pdf_menu_export_annotated")
-                    )
-                }
-                if (onPrintDocument != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        onClick = {
-                            onDismiss()
-                            onPrintDocument()
-                        },
-                        modifier = Modifier.testTag("pdf_menu_print_pdf")
-                    )
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            }
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        }
 
-            if (showWorkspaceSplitControls && onSelectSplitMode != null) {
-                val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
-                                if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
-                            } else {
-                                if (isAr) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + AI)"
-                            }
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = {
-                        onDismiss()
-                        onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            }
-
-            if (!hasNativeViewer) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = if (isAr) "مسح شروح الصفحة $currentPageNumber" else "Clear Page $currentPageNumber Annotations",
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.DeleteSweep,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    onClick = {
-                        onDismiss()
-                        onRequestClearPageAnnotations()
-                    },
-                    modifier = Modifier.testTag("pdf_menu_clear_page_annotations")
-                )
-            }
+        if (!hasNativeViewer) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = if (isAr) "مسح شروح الصفحة $currentPageNumber" else "Clear Page $currentPageNumber Annotations",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onRequestClearPageAnnotations()
+                },
+                modifier = Modifier.testTag("pdf_menu_clear_page_annotations")
+            )
         }
     }
 }
