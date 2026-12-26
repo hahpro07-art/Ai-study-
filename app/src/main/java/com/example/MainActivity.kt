@@ -105,9 +105,9 @@ import com.example.core.configureAppCheck
 import com.example.core.stringsFor
 import com.example.data.HybridStudyRepository
 import com.example.data.ai.StudyAiService
+import com.example.data.ai.toAiUsageLogEntity
 import com.example.data.backup.DriveAuthOutcome
 import com.example.data.backup.ScholarAIBackupManager
-import com.example.data.local.AiUsageLogEntity
 import com.example.data.local.PdfAnnotationRepository
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfStorageManager
@@ -1005,46 +1005,7 @@ private fun StudyAppShell(
                     onUsageRecorded = { event ->
                         telemetryScope.launch {
                             prefsRepo.recordAiUsage(event, sessionKey)
-                            hybridRepo.recordAiUsageLog(
-                                AiUsageLogEntity(
-                                    id = event.requestId.ifBlank {
-                                        "log_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
-                                    },
-                                    operationName = event.taskLabel,
-                                    subjectId = event.subjectId,
-                                    modelId = event.modelId,
-                                    apiRequestCount = event.apiRequestCount,
-                                    inputTokens = event.promptTokens,
-                                    outputTokens = event.outputTokens,
-                                    totalTokens = event.totalTokens,
-                                    hasActualUsageMetadata = event.usageMetadataAvailable,
-                                    durationMs = event.durationMs,
-                                    usedCache = event.usedCache,
-                                    reusedPreviousResult = event.reusedPreviousResult,
-                                    retried = event.retried,
-                                    retryReason = event.retryReason,
-                                    status = event.status,
-                                    requestId = event.requestId,
-                                    parentOperationId = event.parentOperationId,
-                                    documentId = event.documentId,
-                                    documentFingerprint = event.documentFingerprint,
-                                    stage = event.stage.ifBlank {
-                                        com.example.domain.ai.AiTaskProfile.inferFromTaskLabel(event.taskLabel).stageName
-                                    },
-                                    pageNumbersCsv = event.pageNumbersCsv,
-                                    batchIndex = event.batchIndex,
-                                    waveIndex = event.waveIndex,
-                                    thinkingConfigLabel = event.thinkingConfigLabel,
-                                    transport = event.transport,
-                                    retryAttempt = event.retryAttempt,
-                                    estimatedInputTokens = event.estimatedInputTokens,
-                                    thoughtsTokens = event.thoughtsTokens,
-                                    cachedContentTokens = event.cachedContentTokens,
-                                    finishReason = event.finishReason,
-                                    payloadHash = event.payloadHash,
-                                    errorMessage = event.errorMessage
-                                )
-                            )
+                            hybridRepo.recordAiUsageLog(event.toAiUsageLogEntity(fallbackIdPrefix = "log"))
                         }
                     }
                 )
