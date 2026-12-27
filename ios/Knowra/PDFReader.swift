@@ -2,7 +2,7 @@ import SwiftUI
 import PDFKit
 import UIKit
 
-enum InkTool { case move, pen, highlighter, eraser }
+enum InkTool { case move, pen, highlighter, eraser, shape }
 
 @MainActor
 final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate {
@@ -18,6 +18,8 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
     @Published var color = Color.blue
     @Published var width: Double = 2
     @Published var stabilizer = true
+    @Published var shape = DrawingShape.line
+    private var origin = CGPoint.zero
     private var previous: CGPoint?
     var pageNumber: Int {
         guard let page = view.currentPage, let doc = view.document else { return 1 }
@@ -97,23 +99,26 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
             guard let target = view.page(for: point, nearest: false) else { return }
             page = target
             let line = UIBezierPath()
-            line.move(to: view.convert(point, to: target))
+            origin = view.convert(point, to: target)
+            line.move(to: origin)
             path = line
         }
-        guard let target = page, let path else { return }
+        guard let target = page, var path = self.path else { return }
         if let live { target.removeAnnotation(live); self.live = nil }
         if sender.state == .cancelled || sender.state == .failed {
             page = nil; self.path = nil
             return
         }
         let location = view.convert(point, to: target)
-        if target.bounds(for: .cropBox).contains(location) {
+        if tool == .shape {
+            path = shape.path(from: origin, to: location, on: target.bounds(for: .cropBox))
+        } else if target.bounds(for: .cropBox).contains(location) {
             if stabilizer, let previous, sender.state != .ended {
                 path.addQuadCurve(to: CGPoint(x: (location.x + previous.x) / 2, y: (location.y + previous.y) / 2), controlPoint: previous)
             } else { path.addLine(to: location) }
             previous = location
         }
-        let width: CGFloat = tool == .pen ? CGFloat(self.width) : 14
+        let width: CGFloat = tool == .highlighter ? 14 : CGFloat(self.width)
         let bounds = path.bounds.insetBy(dx: -width, dy: -width)
         let local = UIBezierPath(cgPath: path.cgPath)
         local.apply(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
@@ -122,7 +127,7 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
         border.lineWidth = width
         mark.border = border
         mark.userName = "KNOWRA"
-        mark.color = tool == .pen ? UIColor(color) : UIColor.systemYellow.withAlphaComponent(0.38)
+        mark.color = tool == .highlighter ? UIColor.systemYellow.withAlphaComponent(0.38) : UIColor(color)
         mark.add(local)
         target.addAnnotation(mark)
         if sender.state == .ended {
@@ -217,10 +222,18 @@ struct PDFReader: View {
                 PDFSurface(view: state.view)
                     .overlay { if night { Color.white.blendMode(.difference).allowsHitTesting(false) } }
                     .compositingGroup()
-                HStack(spacing: 14) {
+                HStack(spacing: 10) {
                     tool(.move, "hand.draw", "تنقل")
                     tool(.pen, "pencil.tip", "قلم")
                     tool(.highlighter, "highlighter", "تظليل")
+                    Menu {
+                        ForEach(DrawingShape.allCases, id: \.self) { shape in
+                            Button(shape.label) { state.shape = shape; state.tool = .shape }
+                        }
+                    } label: {
+                        Label("الأشكال", systemImage: "ruler")
+                            .foregroundStyle(state.tool == .shape ? Color.accentColor : Color.primary)
+                    }.disabled(state.view.document?.allowsCommenting != true)
                     tool(.eraser, "eraser", "ممحاة")
                     Button { state.undo() } label: { Label("تراجع", systemImage: "arrow.uturn.backward") }.disabled(!state.canUndo)
                     Button { state.redo() } label: { Label("إعادة", systemImage: "arrow.uturn.forward") }.disabled(!state.canRedo)
