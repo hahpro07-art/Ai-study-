@@ -78,6 +78,7 @@ data class AppPreferences(
     val theme: ThemePreference = ThemePreference.SYSTEM,
     val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
     val customGeminiApiKey: String = "",
+    val personalKeyEnabled: Boolean = false,
     val keepScreenOn: Boolean = false,
     val handwritingSettings: com.example.domain.pdf.HandwritingToolSettings =
         com.example.domain.pdf.HandwritingToolSettings(),
@@ -475,6 +476,7 @@ class PreferencesRepository(private val context: Context) {
                 .firstOrNull { it.name == prefs[Keys.PDF_UNDO_REDO_FLOATING_CORNER] }
                 ?: com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
             accountIdentity = identityPrefs,
+            personalKeyEnabled = !prefs[manualKeySlot(identityPrefs.lastAuthenticatedUid.ifBlank { "local_guest" })].isNullOrBlank(),
             cloudBackup = cloudBackupPrefs,
             notificationPrefs = com.example.domain.ecosystem.NotificationPreferences(
                 flashcardRemindersEnabled = prefs[Keys.NOTIF_FLASHCARDS] ?: true,
@@ -674,6 +676,43 @@ class PreferencesRepository(private val context: Context) {
         context.studyPrefsDataStore.edit { prefs ->
             prefs[Keys.PDF_UNDO_REDO_FLOATING_CORNER] = corner.name
         }
+    }
+
+    // Deliberately separate from the retired device-wide preference. Never expose the
+    // credential in UI state, backups or logs. Only opt in for the current signed-in account.
+    private fun manualOwner(): String =
+        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+
+    private fun manualKeySlot(owner: String) = stringPreferencesKey("manual_gemini_v2_" + owner)
+
+    suspend fun hasManualKey(): Boolean {
+        val owner = manualOwner()
+        return !context.studyPrefsDataStore.data.first()[manualKeySlot(owner)].isNullOrBlank()
+    }
+
+    suspend fun manualKey(expectedOwner: String? = null): String {
+        val owner = manualOwner()
+        check(expectedOwner == null || owner == expectedOwner) { "Session changed" }
+        val encrypted = context.studyPrefsDataStore.data.first()[manualKeySlot(owner)] ?: return ""
+        check(SecureLocalKeyCipher.isEncrypted(encrypted)) { "Invalid API key storage" }
+        val value = SecureLocalKeyCipher.decryptOrPlaintext(encrypted)
+        check(value.isNotBlank() && manualOwner() == owner) { "Cannot read API key" }
+        return value
+    }
+
+    suspend fun changeManualKey(input: String, owner: String) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        check(manualOwner() == owner) { "Session changed" }
+        val clean = input.trim()
+        require(clean.isEmpty() || (clean.length in 10..512 &&
+            !SecureLocalKeyCipher.isEncrypted(clean) && clean.none { it.isWhitespace() || it in ",;" }))
+        val encrypted = if (clean.isEmpty()) null else SecureLocalKeyCipher.encrypt(clean)
+        context.studyPrefsDataStore.edit { prefs ->
+            check(manualOwner() == owner) { "Session changed" }
+            if (encrypted == null) prefs.remove(manualKeySlot(owner))
+            else prefs[manualKeySlot(owner)] = encrypted
+            prefs.remove(Keys.EXHAUSTED_MODELS_JSON)
+        }
+        AiFallbackPolicy.clearExhaustedModels()
     }
 
     suspend fun getExhaustedModelsNow(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, String>> {

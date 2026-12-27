@@ -37,7 +37,8 @@ import java.util.UUID
  * continue running reliably after the user leaves the app, switches apps, or locks the screen.
  */
 class ScholarAiBackgroundRuntime private constructor(
-    val appContext: Context
+    val appContext: Context,
+    val owner: String
 ) {
     private val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -63,6 +64,7 @@ class ScholarAiBackgroundRuntime private constructor(
     }
 
     val aiService: StudyAiService = StudyAiService(
+        customApiKeyProvider = { prefsRepo.manualKey(owner) },
         isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
         onUsageRecorded = { event ->
             telemetryScope.launch {
@@ -157,8 +159,9 @@ class ScholarAiBackgroundRuntime private constructor(
         private var INSTANCE: ScholarAiBackgroundRuntime? = null
 
         fun getInstance(context: Context): ScholarAiBackgroundRuntime {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: ScholarAiBackgroundRuntime(context.applicationContext).also {
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+            return INSTANCE?.takeIf { it.owner == uid } ?: synchronized(this) {
+                INSTANCE?.takeIf { it.owner == uid } ?: ScholarAiBackgroundRuntime(context.applicationContext, uid).also {
                     INSTANCE = it
                 }
             }

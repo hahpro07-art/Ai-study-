@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -287,6 +288,7 @@ fun SettingsScreen(
                             onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
                             testTag = "settings_nav_ai_memory"
                         )
+                        GeminiKeySetting(prefsRepo, isAr, userEmail)
 
                         SettingsCategoryRailRow(
                             icon = Icons.Rounded.SystemUpdate,
@@ -495,6 +497,7 @@ fun SettingsScreen(
                         onClick = { showAiMemoryDialog = true },
                         testTag = "settings_category_ai_memory"
                     )
+                    GeminiKeySetting(prefsRepo, isAr, userEmail)
 
                     SettingsCategoryRailRow(
                         icon = Icons.Rounded.Draw,
@@ -558,4 +561,89 @@ fun SettingsScreen(
             onDismiss = { showUpdateEndpointDialog = false }
         )
     }
+}
+
+
+@Composable
+private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: String?) {
+    val owner = remember(account) {
+        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+    }
+    var active by remember(owner) { mutableStateOf(false) }
+    var open by remember(owner) { mutableStateOf(false) }
+    LaunchedEffect(owner) { active = repo.hasManualKey() }
+    SettingsCategoryRailRow(
+        icon = Icons.Rounded.Key,
+        title = if (ar) "مفتاح Gemini API" else "Gemini API key",
+        valueSummary = if (active) (if (ar) "مفتاح شخصي مفعّل" else "Personal key active") else "Firebase AI Logic",
+        selected = false, onClick = { open = true }, testTag = "settings_gemini_key"
+    )
+    if (!open) return
+    val scope = rememberCoroutineScope()
+    var draft by remember(owner) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    fun applyKey(value: String) {
+        busy = true
+        notice = ""
+        scope.launch {
+            try {
+                if (value.isNotEmpty()) {
+                    if (value.length !in 10..512 || value.any { it.isWhitespace() || it in ",;" } ||
+                        com.example.core.SecureLocalKeyCipher.isEncrypted(value)) {
+                        notice = if (ar) "أدخل مفتاحًا واحدًا صالحًا" else "Enter one valid key"
+                        return@launch
+                    }
+                    val test = com.example.data.ai.GeminiDirectRestClient.testApiKey(value)
+                    if (test.isFailure) {
+                        val code = (test.exceptionOrNull() as? com.example.data.ai.GeminiApiHttpException)?.statusCode
+                        notice = when (code) {
+                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحيات Gemini" else "Check your key and Gemini permissions"
+                            429 -> if (ar) "بلغت حد الاستخدام. حاول لاحقًا" else "Rate limit reached. Try later"
+                            else -> if (ar) "تعذّر التحقق. افحص الاتصال وحاول مجددًا" else "Could not verify. Check your connection and retry"
+                        }
+                        return@launch
+                    }
+                }
+                repo.changeManualKey(value, owner)
+                active = value.isNotEmpty()
+                draft = ""
+                open = false
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = if (ar) "تعذّر حفظ التغيير بأمان" else "Could not save securely"
+            } finally { busy = false }
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (!busy) open = false },
+        title = { Text(if (ar) "مفتاح Gemini API" else "Gemini API key") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = draft, onValueChange = { draft = it.take(513) }, singleLine = true, enabled = !busy,
+                    label = { Text(if (ar) "ألصق مفتاحك هنا" else "Paste your key") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                    )
+                )
+                Text(if (ar) "محفوظ على هذا الجهاز فقط. تُحسب الطلبات على مفتاحك." else
+                    "Stored on this device only. Requests use your key’s quota.", style = MaterialTheme.typography.bodySmall)
+                if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
+                if (active) androidx.compose.material3.TextButton(enabled = !busy, onClick = { applyKey("") }) {
+                    Text(if (ar) "حذف المفتاح والعودة إلى Firebase" else "Remove key and use Firebase")
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = draft.isNotBlank() && !busy, onClick = { applyKey(draft.trim()) }) {
+                Text(if (busy) "…" else if (ar) "تحقق وحفظ" else "Verify & save")
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(enabled = !busy, onClick = { open = false }) {
+            Text(if (ar) "إلغاء" else "Cancel")
+        } }
+    )
 }

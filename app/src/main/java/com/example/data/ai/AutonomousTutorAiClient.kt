@@ -1098,9 +1098,7 @@ class AutonomousTutorAiClient(
                     )
                     lastFailure = fail
                     customKeyFailure = fail
-                    if (restOutcome.httpStatusCode == 401 || restOutcome.httpStatusCode == 403) {
-                        return@withContext fail
-                    }
+                    return@withContext fail
                 }
             }
         }
@@ -1262,9 +1260,9 @@ class AutonomousTutorAiClient(
         val tutorTotalBudgetMs = (boundedTimeoutMs * 2L).coerceIn(40_000L, 65_000L)
         val tutorDeadlineMs = startedMs + tutorTotalBudgetMs
         fun remainingTutorBudgetMs(): Long = (tutorDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
-        val providerKeys = runCatching { providerApiKeysProvider() }.getOrElse { ProviderApiKeys() }.let { keys ->
+        val providerKeys = providerApiKeysProvider().let { keys ->
             if (keys.geminiKey.isBlank()) {
-                val legacy = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+                val legacy = customApiKeyProvider().trim()
                 if (legacy.isNotEmpty()) keys.copy(geminiKey = legacy) else keys
             } else keys
         }
@@ -1346,9 +1344,7 @@ class AutonomousTutorAiClient(
                 customKeyError = e
                 AppLogger.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message})", e)
             }
-            if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                throw customKeyError ?: IllegalStateException("$taskLabel failed across all Gemini REST models.")
-            }
+            throw customKeyError ?: IllegalStateException("$taskLabel failed across all Gemini REST models.")
         }
 
         if (!isOnlineProvider()) {
