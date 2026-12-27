@@ -26,6 +26,7 @@ import com.example.domain.ai.TokenEstimator
 import com.example.domain.intelligence.DocumentProcessingCoordinator
 import com.example.domain.intelligence.DocumentStructureExtractor
 import com.example.domain.rag.RagRetriever
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -736,22 +737,30 @@ class PdfIngestionEngine(
                 wasCacheHit = true
             } else {
                 wasCacheHit = false
-                val primaryResult = aiService.ocrAndAnalyzePage(
-                    bitmap = bitmap,
-                    fileName = pdfFile.displayName,
-                    pageNumber = pageNumber,
-                    language = language,
-                    selectedModel = selectedModel,
-                    timeoutMs = 45_000L,
-                    adaptiveWidthPx = adaptiveWidth,
-                    isEscalationPass = false,
-                    auditContext = AiCallAuditContext(
-                        documentId = pdfFile.id,
-                        documentFingerprint = docFingerprint,
-                        stage = "VISION_OCR",
-                        pageNumbersCsv = pageNumber.toString()
+                var localOcr = false
+                val primaryResult = try {
+                    aiService.ocrAndAnalyzePage(
+                        bitmap = bitmap,
+                        fileName = pdfFile.displayName,
+                        pageNumber = pageNumber,
+                        language = language,
+                        selectedModel = selectedModel,
+                        timeoutMs = 45_000L,
+                        adaptiveWidthPx = adaptiveWidth,
+                        isEscalationPass = false,
+                        auditContext = AiCallAuditContext(
+                            documentId = pdfFile.id,
+                            documentFingerprint = docFingerprint,
+                            stage = "VISION_OCR",
+                            pageNumbersCsv = pageNumber.toString()
+                        )
                     )
-                )
+                } catch (failure: Exception) {
+                    if (failure is CancellationException || !StudyErrorFormatter.isAuthOrAppCheckError(failure)) throw failure
+                    val text = recognizeLatinOnDevice(bitmap) ?: throw failure
+                    localOcr = true
+                    text to (existingPage?.hasDiagramOrImage ?: true)
+                }
                 var bestText = primaryResult.first.trim()
                 var bestDiagram = primaryResult.second
                 var verification = PageExtractionQualityEvaluator.evaluateOcrOutput(
@@ -759,10 +768,10 @@ class PdfIngestionEngine(
                     nativeFallbackText = existingNativeText,
                     hadEquationOrTableHint = hadEquationOrTableHint
                 )
-                var usedModel = GeminiThinkingConfigResolver.routeOcrModel(selectedModel, isEscalationPass = false).modelId
+                var usedModel = if (localOcr) "MLKIT_LATIN_LOCAL" else GeminiThinkingConfigResolver.routeOcrModel(selectedModel, isEscalationPass = false).modelId
 
                 // Escalate ONLY this single page if post-OCR verification flags poor quality / refusal / missing equations
-                if (verification.shouldEscalateToStrongerModel) {
+                if (!localOcr && verification.shouldEscalateToStrongerModel) {
                     Log.i(INGEST_TAG, "Escalating OCR for ${pdfFile.displayName} p.$pageNumber (score=${verification.confidenceScore}): ${verification.warnings.joinToString("; ")}")
                     val highResBitmap = if (!pdfFile.docFormat.equals("IMAGE", ignoreCase = true) && adaptiveWidth < 1440) {
                         pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1440, useCache = false)
@@ -812,9 +821,9 @@ class PdfIngestionEngine(
                 hasDiagram = bestDiagram
                 ocrConfidence = verification.confidenceScore
                 ocrModelUsed = usedModel
-                needsReview = verification.needsManualReview
+                needsReview = localOcr || verification.needsManualReview
 
-                docIntelligenceDao?.upsertOcrCache(
+                if (!localOcr) docIntelligenceDao?.upsertOcrCache(
                     OcrResultCacheEntity(
                         cacheKey = cacheKey,
                         documentFingerprint = docFingerprint,
@@ -907,7 +916,7 @@ class PdfIngestionEngine(
                     inputHash = imageFingerprint,
                     outputHash = newPageHash,
                     indexedContentHash = existingCheckpoint?.indexedContentHash.orEmpty(),
-                    extractionMethod = if (wasCacheHit) "VISION_OCR_CACHE" else "VISION_OCR",
+                    extractionMethod = if (ocrModelUsed == "MLKIT_LATIN_LOCAL") "LOCAL_OCR" else if (wasCacheHit) "VISION_OCR_CACHE" else "VISION_OCR",
                     extractionQualityScore = nativeQuality.qualityScore,
                     ocrConfidence = ocrConfidence,
                     modelUsed = ocrModelUsed,
@@ -945,6 +954,26 @@ class PdfIngestionEngine(
             throw err
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    // Bundled model, no download or external service. Leave unreadable scans pending.
+    private suspend fun recognizeLatinOnDevice(bitmap: android.graphics.Bitmap): String? {
+        return try {
+            val input = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
+            val options = com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+            val reader = com.google.mlkit.vision.text.TextRecognition.getClient(options)
+            try {
+                val text = reader.process(input).await().text.trim()
+                text.takeIf { it.count(Char::isLetter) >= 12 &&
+                    !NativePdfTextExtractor.isLowQualityOrGarbledText(it) }
+            } finally {
+                reader.close()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unavailable: Exception) {
+            null
         }
     }
 

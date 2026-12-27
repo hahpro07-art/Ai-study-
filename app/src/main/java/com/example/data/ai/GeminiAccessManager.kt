@@ -19,6 +19,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** Shared by foreground, WorkManager, tutor and OCR. Firebase supplies credentials. */
+internal val studyFirebaseAi by lazy {
+    Firebase.ai(
+        backend = com.google.firebase.ai.type.GenerativeBackend.googleAI(),
+        useLimitedUseAppCheckTokens = true
+    )
+}
+
 private const val ACCESS_TAG = "GeminiAccessManager"
 
 enum class GeminiAccessStatus {
@@ -67,7 +75,7 @@ class GeminiAccessManager(
     },
     private val aiClientVerifier: () -> Boolean = {
         runCatching {
-            Firebase.ai.generativeModel(modelName = GeminiModelOption.GEMINI_3_8_FLASH.modelId)
+            studyFirebaseAi.generativeModel(modelName = GeminiModelOption.GEMINI_3_8_FLASH.modelId)
             true
         }.getOrDefault(false)
     }

@@ -429,7 +429,7 @@ class StudyEngineUnitTest {
 
         val http403Error = RuntimeException("HTTP 403 Forbidden")
         assertEquals(
-            com.example.core.StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN,
+            com.example.core.StudyErrorCategory.CLOUD_ACCESS_DENIED,
             com.example.core.StudyErrorFormatter.classifyError(http403Error, hasCustomApiKey = false)
         )
         assertEquals(
@@ -1055,9 +1055,9 @@ class StudyEngineUnitTest {
 
     @Test
     fun aqAndAizaKeysDefaultToGoogleAiStudioAndOnlyUseVertexWhenResolved() {
-        val aqStudioKey = "AQ.dummy_ai_studio_key_001"
-        val aqVertexKey = "AQ.dummy_vertex_key_002"
-        val aizaKey = "AIzaSyDummyKeyExample123"
+        val aqStudioKey = "AQ.studio-test"
+        val aqVertexKey = "AQ.vertex-test"
+        val aizaKey = "studio-test"
 
         com.example.data.ai.GeminiDirectRestClient.setResolvedEndpointModeForTesting(aqStudioKey, null)
         com.example.data.ai.GeminiDirectRestClient.setResolvedEndpointModeForTesting(aqVertexKey, null)

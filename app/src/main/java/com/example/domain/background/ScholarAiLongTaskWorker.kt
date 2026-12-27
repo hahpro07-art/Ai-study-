@@ -349,17 +349,14 @@ class ScholarAiLongTaskWorker(
                 return Result.failure()
             }
 
-            val hasCustomKey = runCatching {
-                runtime.prefsRepo.getProviderApiKeysNow().hasAnyKey()
-            }.getOrDefault(false)
             val rawMessage = StudyErrorFormatter.formatDetailedError(
                 error = e,
                 isArabic = lang == AppLanguage.AR,
-                hasCustomApiKey = hasCustomKey,
+                hasCustomApiKey = false,
                 fallbackAr = "تعذّر إكمال المهمة في الخلفية. تم حفظ التقدم المكتمل.",
                 fallbackEn = "Background task paused on error. Completed checkpoints were saved."
             )
-            val diagnosticText = "${e.message.orEmpty()} ${e.cause?.message.orEmpty()} $rawMessage"
+            val diagnosticText = StudyErrorFormatter.collectCauseChainMessages(e).joinToString(" ")
             if (StudyErrorFormatter.isAppCheckError(e)) com.example.core.markAppCheckFallbackRejected()
             val decision = BackgroundTaskCoordinator.classifyErrorForRetry(
                 errorMessage = diagnosticText,
@@ -476,6 +473,7 @@ class ScholarAiLongTaskWorker(
             throw IllegalStateException("Document not found for Knowledge Map indexing.")
         }
 
+        var localIndexAvailable = false
         var totalTopics = 0
         var totalPagesProcessed = 0
         var totalExpectedPages = 0
@@ -489,6 +487,7 @@ class ScholarAiLongTaskWorker(
                 var docPages = runtime.ingestionEngine.ensureAllPdfPageRowsExist(pdf)
 
                 // Phase 1: Rolling Vision OCR waves on pending scanned pages
+                val deferredPages = mutableSetOf<Int>()
                 val maxOcrWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
                 for (waveIdx in 0 until maxOcrWaves) {
                     currentCoroutineContext().ensureActive()
@@ -502,6 +501,7 @@ class ScholarAiLongTaskWorker(
                         maxPages = 9,
                         maxConcurrency = 3,
                         holdLock = false,
+                        excludePages = deferredPages,
                         onPageProgress = { inWave, _, pageNum, totalPending ->
                             val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
                             val frac = (((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)) * 0.45f)
@@ -517,8 +517,12 @@ class ScholarAiLongTaskWorker(
                     docPages = runtime.localDao.getPagesForSubject(task.subjectId)
                         .filter { it.pdfFileId == pdf.id }
                         .sortedBy { it.pageNumber }
+                    deferredPages.addAll(wave.failedPageNumbers)
                     if (wave.processedPages == 0) {
-                        wave.lastError?.let { throw it }
+                        // A scanned page must not prevent indexing the rest of a mixed document.
+                        if (docPages.none { !DocumentStructureExtractor.pageNeedsVisionOcr(it) }) {
+                            wave.lastError?.let { throw it }
+                        }
                         break
                     }
                     if (wave.remainingPendingPages <= 0) break
@@ -559,6 +563,10 @@ class ScholarAiLongTaskWorker(
                 totalFailedPages += result.coverage.failedPages.coerceAtLeast(0)
                 totalOcrPendingPages += result.coverage.ocrPendingPages.coerceAtLeast(0)
                 lastMapId = result.map.mapId
+                if (result.localIndexOnly) {
+                    localIndexAvailable = true
+                    return@withDocumentLock
+                }
 
                 // Phase 3.5: Automatically generate the independent whole-document summary ("ملخص الملف")
                 // once after Knowledge Map completion without blocking map persistence on transient errors.
@@ -595,7 +603,7 @@ class ScholarAiLongTaskWorker(
             }
         }
 
-        val hasWarnings = totalFailedPages > 0 || totalOcrPendingPages > 0
+        val hasWarnings = localIndexAvailable || totalFailedPages > 0 || totalOcrPendingPages > 0
         val warningSummary = if (hasWarnings) {
             if (language == AppLanguage.AR) {
                 buildString {
@@ -615,7 +623,12 @@ class ScholarAiLongTaskWorker(
                 }
             }
         } else ""
-        val summary = if (hasWarnings) {
+        val localNotice = if (language == AppLanguage.AR)
+            "الفهرس المحلي متاح. استأنف لإكمال التحليل السحابي."
+        else "Local index available. Resume to complete cloud analysis."
+        val summary = if (localIndexAvailable) {
+            localNotice
+        } else if (hasWarnings) {
             if (language == AppLanguage.AR) {
                 "خريطة المعرفة مكتملة مع تحذيرات ($totalTopics موضوع • $warningSummary)"
             } else {
@@ -632,7 +645,7 @@ class ScholarAiLongTaskWorker(
             totalItems = totalExpectedPages.coerceAtLeast(totalPagesProcessed.coerceAtLeast(1)),
             resultReferenceId = lastMapId,
             hasWarnings = hasWarnings,
-            warningMessage = warningSummary,
+            warningMessage = if (localIndexAvailable) listOf(localNotice, warningSummary).filter { it.isNotBlank() }.joinToString(" ") else warningSummary,
             canResumeAfterCompletion = hasWarnings
         )
     }

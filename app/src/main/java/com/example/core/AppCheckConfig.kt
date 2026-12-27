@@ -292,6 +292,36 @@ suspend fun prepareFirebaseAppCheckForRequest() {
     }
 }
 
+/** Recover only explicit attestation failures before any response is delivered.
+ * Concurrent OCR pages share one refresh. Never replay a stream, quota or permission error. */
+private val recoveryMutex = Mutex()
+private var lastRecovery: Long? = null
+
+internal suspend fun <T> withAppCheckRecovery(
+    refresh: suspend () -> Boolean = {
+        recoveryMutex.withLock {
+            val previous = lastRecovery
+            if (previous != null && System.nanoTime() - previous < REFRESH_COOLDOWN_NANOS) {
+                !appCheckRejectedAtRuntime
+            } else {
+                markAppCheckFallbackRejected()
+                val verified = checkLiveAppCheckToken().first
+                lastRecovery = System.nanoTime()
+                verified
+            }
+        }
+    },
+    request: suspend () -> T
+): T {
+    try {
+        return request()
+    } catch (failure: Exception) {
+        if (failure is kotlinx.coroutines.CancellationException ||
+            !StudyErrorFormatter.isAppCheckError(failure) || !refresh()) throw failure
+    }
+    return request()
+}
+
 private suspend fun requestAppCheckToken(timeoutMs: Long, forceRefresh: Boolean): Pair<Boolean, String?> =
     withTimeoutOrNull(timeoutMs) {
         suspendCancellableCoroutine { cont ->

@@ -516,6 +516,7 @@ object FileNameUtils {
 
 enum class StudyErrorCategory {
     APP_CHECK_OR_FIREBASE_TOKEN,
+    CLOUD_ACCESS_DENIED,
     INVALID_CUSTOM_API_KEY,
     QUOTA_LIMIT,
     MODEL_UNAVAILABLE,
@@ -581,7 +582,10 @@ object StudyErrorFormatter {
         return containsAppCheckSignature(combined) ||
             containsInvalidKeySignature(combined) ||
             combined.contains("http 401") ||
-            combined.contains("http 403")
+            combined.contains("http 403") ||
+            combined.contains("permission_denied") ||
+            combined.contains("permission denied") ||
+            combined.contains("unauthenticated")
     }
 
     fun isTransientOverloadOrRateLimit(error: Throwable): Boolean {
@@ -656,7 +660,7 @@ object StudyErrorFormatter {
             return StudyErrorCategory.INVALID_REQUEST
         }
 
-        // 401 / 403 without a custom key indicates Firebase App Check attestation is blocked/unregistered on device
+        // A generic HTTP rejection alone cannot identify the attestation provider.
         if (!hasCustomApiKey && (
                 combined.contains("http 401") ||
                     combined.contains("http 403") ||
@@ -672,7 +676,7 @@ object StudyErrorFormatter {
                     combined.contains("obtain token")
                 )
         ) {
-            return StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN
+            return StudyErrorCategory.CLOUD_ACCESS_DENIED
         }
 
         if (chain.any { it is TimeoutCancellationException || it is SocketTimeoutException } ||
@@ -721,6 +725,12 @@ object StudyErrorFormatter {
 
                 }
                 "$base\n$hint"
+            }
+
+            StudyErrorCategory.CLOUD_ACCESS_DENIED -> if (isArabic) {
+                "$base\nرفضت الخدمة الطلب. تحقق من تسجيل الدخول وصلاحيات خدمة الذكاء الاصطناعي."
+            } else {
+                "$base\nCloud access was denied. Check sign-in and AI service permissions."
             }
 
             StudyErrorCategory.INVALID_CUSTOM_API_KEY -> {

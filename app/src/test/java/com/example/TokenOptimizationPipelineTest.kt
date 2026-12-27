@@ -199,6 +199,35 @@ class TokenOptimizationPipelineTest {
     // TEST 1: Duplicate Processing Test (Idempotent Second Run = 0 AI Calls)
     // -------------------------------------------------------------------------
     @Test
+    fun appCheckFailureKeepsReadableIndexAndResumesOnlyPendingBatches() = runBlocking {
+        val (pdf, pages) = build74PageSyntheticTextbook()
+        var denied = true
+        val calls = mutableListOf<Int>()
+        val engine = DocumentIntelligenceEngine(dao = dao, aiService = dummyAiService,
+            batchAnalyzerOverride = { idx, _, content, _, _ ->
+                calls += idx
+                if (denied && idx == 1) error("403 Firebase App Check token rejected")
+                buildMockBatchResponse(idx, content)
+            })
+        suspend fun index() = engine.buildOrResumeKnowledgeMap(pdf, pages, AppLanguage.EN,
+            GeminiModelOption.GEMINI_3_8_FLASH, runCrossLinkSynthesis = false)
+        val partial = index()
+        assertTrue(partial.localIndexOnly)
+        assertEquals("PARTIAL", partial.map.status)
+        assertEquals(0, partial.map.lastCompletedBatchIndex)
+        assertEquals(listOf(0, 1), calls)
+        assertFalse(partial.coverage.isTrulyComplete)
+        val entries = dao.getTopicsForMap(partial.map.mapId).filter { it.topicId.startsWith("local-index:") }
+        assertTrue(entries.isNotEmpty())
+        assertTrue(entries.all { it.title.isNotBlank() && it.pageNumbersJson != "[]" && it.blockIdsJson != "[]" })
+        denied = false
+        val complete = index()
+        assertEquals("COMPLETED", complete.map.status)
+        assertEquals(1, calls.count { it == 0 })
+        assertFalse(dao.getTopicsForMap(partial.map.mapId).any { it.topicId.startsWith("local-index:") })
+    }
+
+    @Test
     fun test1_duplicateProcessing_secondRunMakesZeroAiCalls() = runBlocking {
         val (pdf, pages) = build74PageSyntheticTextbook()
         val batchCalls = AtomicInteger(0)

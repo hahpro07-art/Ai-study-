@@ -102,11 +102,6 @@ data class AppPreferences(
     val academicLanguageConfig: AcademicLanguageConfig = AcademicLanguageConfig(),
     val semesterFolders: String = "[]"
 ) {
-    val providerApiKeys: com.example.data.ai.ProviderApiKeys
-        get() = com.example.data.ai.ProviderApiKeys(
-            geminiKey = customGeminiApiKey
-        )
-
     companion object {
         val DEFAULT_FAVORITE_PEN_COLORS: List<Long> = listOf(
             0xFF0F172AL,
@@ -125,7 +120,6 @@ class PreferencesRepository(private val context: Context) {
         val LANGUAGE = stringPreferencesKey("app_language")
         val THEME = stringPreferencesKey("theme_preference")
         val SELECTED_MODEL = stringPreferencesKey("selected_gemini_model")
-        val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
 
         val PEN_SENSITIVITY = androidx.datastore.preferences.core.floatPreferencesKey("hw_pen_sensitivity")
@@ -194,7 +188,7 @@ class PreferencesRepository(private val context: Context) {
 
         fun modelTokensKey(modelId: String) = longPreferencesKey("ai_tokens_${modelId.replace('.', '_').replace('-', '_')}")
         fun modelRequestsKey(modelId: String) = longPreferencesKey("ai_reqs_${modelId.replace('.', '_').replace('-', '_')}")
-        val EXHAUSTED_MODELS_JSON = stringPreferencesKey("ai_exhausted_models_json")
+        val EXHAUSTED_MODELS_JSON = stringPreferencesKey("firebase_ai_exhausted_models_json")
 
         // Persistent Account Identity (Phase 2 — NEVER stores tokens or passwords)
         val LAST_AUTH_UID = stringPreferencesKey("auth_last_uid")
@@ -354,7 +348,6 @@ class PreferencesRepository(private val context: Context) {
         val theme = ThemePreference.entries.firstOrNull { it.key == prefs[Keys.THEME] }
             ?: ThemePreference.SYSTEM
         val model = GeminiModelOption.fromModelId(prefs[Keys.SELECTED_MODEL])
-        val customKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty())
         val keepOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
         val hwSettings = com.example.domain.pdf.HandwritingToolSettings(
             penSensitivity = (prefs[Keys.PEN_SENSITIVITY] ?: 1.0f).coerceIn(
@@ -466,7 +459,6 @@ class PreferencesRepository(private val context: Context) {
             language = lang,
             theme = theme,
             selectedModel = model,
-            customGeminiApiKey = customKey,
             keepScreenOn = keepOn,
             handwritingSettings = hwSettings,
             globalAiMemory = globalMem,
@@ -682,37 +674,6 @@ class PreferencesRepository(private val context: Context) {
         context.studyPrefsDataStore.edit { prefs ->
             prefs[Keys.PDF_UNDO_REDO_FLOATING_CORNER] = corner.name
         }
-    }
-
-    suspend fun setCustomGeminiApiKey(apiKey: String) {
-        setProviderApiKey(com.example.data.ai.AiProvider.GEMINI, apiKey)
-    }
-
-    suspend fun setProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String) {
-        val trimmed = apiKey.trim()
-        context.studyPrefsDataStore.edit { prefs ->
-            if (trimmed.isEmpty()) {
-                prefs.remove(Keys.CUSTOM_GEMINI_API_KEY)
-            } else {
-                prefs[Keys.CUSTOM_GEMINI_API_KEY] = SecureLocalKeyCipher.encrypt(trimmed)
-            }
-        }
-    }
-
-    suspend fun getCustomGeminiApiKeyNow(): String {
-        val raw = context.studyPrefsDataStore.data.first()[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
-        if (raw.isEmpty()) return ""
-        val decrypted = SecureLocalKeyCipher.decryptOrPlaintext(raw)
-        if (decrypted.isNotEmpty() && !SecureLocalKeyCipher.isEncrypted(raw)) {
-            // Seamlessly migrate legacy plaintext key to Android Keystore AES-256-GCM encryption
-            runCatching { setCustomGeminiApiKey(decrypted) }
-        }
-        return decrypted
-    }
-
-    suspend fun getProviderApiKeysNow(): com.example.data.ai.ProviderApiKeys {
-        val gemini = getCustomGeminiApiKeyNow()
-        return com.example.data.ai.ProviderApiKeys(geminiKey = gemini)
     }
 
     suspend fun getExhaustedModelsNow(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, String>> {

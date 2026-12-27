@@ -63,8 +63,6 @@ class ScholarAiBackgroundRuntime private constructor(
     }
 
     val aiService: StudyAiService = StudyAiService(
-        customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
-        providerApiKeysProvider = { prefsRepo.getProviderApiKeysNow() },
         isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
         onUsageRecorded = { event ->
             telemetryScope.launch {

@@ -14,8 +14,6 @@ import com.example.domain.language.AcademicWritingDirectives
 import com.example.domain.language.LanguageQualityControlEngine
 import com.example.domain.voice.CloudAudioPayload
 import com.example.domain.voice.CloudTtsResult
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.PublicPreviewAPI
@@ -990,14 +988,14 @@ class AutonomousTutorAiClient(
         }
 
         com.example.core.prepareFirebaseAppCheckForRequest()
-        val imageModel = Firebase.ai.generativeModel(
+        val imageModel = studyFirebaseAi.generativeModel(
             modelName = SCIENTIFIC_IMAGE_MODEL,
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.IMAGE)
             }
         )
         val response = withTimeout(35_000L) {
-            imageModel.generateContent(enhancedPrompt)
+            com.example.core.withAppCheckRecovery { imageModel.generateContent(enhancedPrompt) }
         }
         val bitmap = response.candidates.firstOrNull()
             ?.content?.parts
@@ -1110,7 +1108,7 @@ class AutonomousTutorAiClient(
         for (modelId in CLOUD_TTS_MODELS) {
             try {
                 com.example.core.prepareFirebaseAppCheckForRequest()
-                val ttsModel = Firebase.ai.generativeModel(
+                val ttsModel = studyFirebaseAi.generativeModel(
                     modelName = modelId,
                     generationConfig = generationConfig {
                         responseModalities = listOf(ResponseModality.AUDIO)
@@ -1132,7 +1130,7 @@ class AutonomousTutorAiClient(
                     )
                 }
                 val response = withTimeout(22_000L) {
-                    ttsModel.generateContent(speechContent)
+                    com.example.core.withAppCheckRecovery { ttsModel.generateContent(speechContent) }
                 }
                 val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
                 val inlineAudio = parts
@@ -1376,14 +1374,14 @@ class AutonomousTutorAiClient(
             if (modelIdx > 0 && sdkRemainingMs < 10_000L) break
             val attemptTimeoutMs = sdkRemainingMs.coerceIn(10_000L, boundedTimeoutMs)
             try {
-                val model = Firebase.ai.generativeModel(
+                val model = studyFirebaseAi.generativeModel(
                     modelName = modelId,
                     generationConfig = generationConfig {
                         responseMimeType = "application/json"
                     }
                 )
                 val response = withTimeout(attemptTimeoutMs) {
-                    model.generateContent(prompt)
+                    com.example.core.withAppCheckRecovery { model.generateContent(prompt) }
                 }
                 val text = response.text?.trim().orEmpty()
                 if (text.isBlank()) {

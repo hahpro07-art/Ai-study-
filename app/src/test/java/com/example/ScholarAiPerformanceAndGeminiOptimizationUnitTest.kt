@@ -268,18 +268,18 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
     fun geminiApiKeyPool_parsesSeparatorsDeduplicatesAndRotatesAroundRateLimitedKey() {
         GeminiDirectRestClient.clearKeyCooldowns()
         val parsed = GeminiDirectRestClient.parseApiKeys(
-            " AIzaKeyOne ,\nAIzaKeyTwo;\r\nAIzaKeyOne ,  AIzaKeyThree  "
+            " sample-1 ,\nsample-2;\r\nsample-1 ,  sample-3  "
         )
-        assertEquals(listOf("AIzaKeyOne", "AIzaKeyTwo", "AIzaKeyThree"), parsed)
+        assertEquals(listOf("sample-1", "sample-2", "sample-3"), parsed)
 
         val now = 1_760_000_000_000L
-        GeminiDirectRestClient.markKeyTemporarilyCoolingDown("AIzaKeyOne", cooldownMs = 60_000L, nowMs = now)
+        GeminiDirectRestClient.markKeyTemporarilyCoolingDown("sample-1", cooldownMs = 60_000L, nowMs = now)
         val rotated = GeminiDirectRestClient.orderKeysForAttempt(parsed, nowMs = now + 5_000L)
-        assertEquals(listOf("AIzaKeyTwo", "AIzaKeyThree", "AIzaKeyOne"), rotated)
+        assertEquals(listOf("sample-2", "sample-3", "sample-1"), rotated)
 
-        // Once cooldown expires, AIzaKeyOne returns to primary position
+        // Once cooldown expires, sample-1 returns to primary position
         val restored = GeminiDirectRestClient.orderKeysForAttempt(parsed, nowMs = now + 65_000L)
-        assertEquals(listOf("AIzaKeyOne", "AIzaKeyTwo", "AIzaKeyThree"), restored)
+        assertEquals(listOf("sample-1", "sample-2", "sample-3"), restored)
 
         GeminiDirectRestClient.clearKeyCooldowns()
     }
@@ -397,19 +397,21 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
         // Backup export MUST exclude Gemini API key, and restore MUST preserve local key & fall back on removed legacy model IDs
         val localPrefs = com.example.core.AppPreferences(
             selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH,
-            customGeminiApiKey = "AIzaSy_SECRET_GEMINI"
+            customGeminiApiKey = "SECRET_GEMINI_TEST_ONLY"
         )
-        assertTrue(localPrefs.providerApiKeys.hasAnyKey())
-        assertEquals(1, localPrefs.providerApiKeys.configuredCount())
         val exported = com.example.core.SafePreferencesBackupCodec.toSafeExportMap(localPrefs)
         val serializedExport = exported.entries.joinToString("\n") { "${it.key}=${it.value}" }
-        assertFalse(serializedExport.contains("SECRET_GEMINI"))
+        assertFalse(serializedExport.contains(localPrefs.customGeminiApiKey))
+        val phone = com.example.core.SafePreferencesBackupCodec.applySafeExportMap(
+            current = com.example.core.AppPreferences(), rawMap = exported
+        )
+        assertTrue(phone.customGeminiApiKey.isBlank())
 
         val restored = com.example.core.SafePreferencesBackupCodec.applySafeExportMap(
             current = localPrefs,
             rawMap = exported + mapOf("selected_model" to "llama-3.3-70b-versatile")
         )
         assertEquals(com.example.data.ai.AiProvider.GEMINI, restored.selectedModel.provider)
-        assertEquals("AIzaSy_SECRET_GEMINI", restored.customGeminiApiKey)
+        assertEquals("SECRET_GEMINI_TEST_ONLY", restored.customGeminiApiKey)
     }
 }
