@@ -16,9 +16,9 @@ let package = Package(
         .iOSApplication(
             name: "KNOWRA",
             targets: ["AppModule"],
-            bundleIdentifier: "com.aistudio.studycompanion.kxmvrt.ios.playground",
-            displayVersion: "0.2.0",
-            bundleVersion: "2",
+            bundleIdentifier: "com.aistudio.studycompanion.kxmvrt.ios",
+            displayVersion: "0.3.0",
+            bundleVersion: "3",
             appIcon: .placeholder(icon: .pencil),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [.pad, .phone],
@@ -39,6 +39,7 @@ for path in sorted((root / "Knowra").glob("*.swift")):
 assert sum(data.count(b"@main") for data in files.values()) == 1
 prefix = "KNOWRA.swiftpm/"
 with ZipFile(out, "w", ZIP_DEFLATED) as archive:
+    archive.write(root / "Knowra/Assets.xcassets/AppIcon.appiconset/Knowra.png", "Knowra.png")
     archive.writestr(prefix, b"")
     for name, data in files.items():
         archive.writestr(prefix + name, data)

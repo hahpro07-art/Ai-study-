@@ -3,6 +3,31 @@ import PDFKit
 @testable import Knowra
 
 final class StudyTests: XCTestCase {
+    func testBackupRestoresOldestWithFilesAndPreferences() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root.appendingPathComponent("Knowra"))
+        _ = try store.load()
+        let backup = LibraryBackup(store: store)
+        let prefs = StudyPreferences(language: "English", memory: "examples", night: true)
+        let file = StudyFile(id: UUID(), name: "notes.txt")
+        let terms = [Semester(name: "A", subjects: [Subject(name: "B", files: [file])])]
+        try store.save(terms)
+        try Data("original".utf8).write(to: store.url(for: file))
+        for _ in 0..<4 { _ = try backup.create(prefs) }
+        let snapshots = try backup.list()
+        XCTAssertEqual(snapshots.count, 3)
+        try store.save([])
+        try Data("changed".utf8).write(to: store.url(for: file))
+        let (_, settings) = try backup.restore(snapshots[2], current: prefs)
+        XCTAssertEqual(try store.load(), terms)
+        XCTAssertEqual(try Data(contentsOf: store.url(for: file)), Data("original".utf8))
+        XCTAssertEqual(settings, prefs)
+        XCTAssertEqual(try backup.list().count, 3)
+        XCTAssertThrowsError(try backup.restore(root, current: prefs))
+        XCTAssertEqual(try store.load(), terms)
+    }
+
     func testTwentyDistinctQuestionsWithCitations() async throws {
         var calls = 0
         let pages = [StudyPage(id: 9, text: "anatomy")]

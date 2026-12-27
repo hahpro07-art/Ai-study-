@@ -24,11 +24,7 @@ struct KeySettings: View {
                     }.disabled(busy || key.isEmpty)
                     if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 } header: { Text("المعلّم الذكي") } footer: {
-                    #if KNOWRA_PLAYGROUND
-                    Text("يُستخدم المفتاح لهذه الجلسة فقط. تُرسل الأسئلة إلى Google وتُحسب على حصّتك.")
-                    #else
-                    Text("يُحفظ المفتاح في سلسلة مفاتيح هذا الجهاز فقط. تُرسل الأسئلة إلى Google وتُحسب على حصّتك.")
-                    #endif
+                    Text(active && KeyVault.temporary ? "المفتاح متاح لهذه الجلسة فقط." : "نحفظ المفتاح في سلسلة مفاتيح الجهاز عند توفرها. تُحسب الطلبات على حصّتك.")
                 }
                 Section("الدراسة") {
                     Picker("لغة الشرح", selection: $language) {
@@ -77,7 +73,7 @@ struct KeySettings: View {
                 try KeyVault.save(clean)
                 active = true
                 key = ""
-                notice = "تم تفعيل المفتاح."
+                notice = KeyVault.temporary ? "تم التفعيل لهذه الجلسة فقط." : "تم تفعيل المفتاح."
             } catch { notice = (error as? TutorFailure ?? .offline).localizedDescription }
         }
     }

@@ -6,6 +6,7 @@ struct LibraryView: View {
     @State private var terms: [Semester] = []
     @State private var selected: UUID?
     @State private var settings = false
+    @State private var backups = false
     @State private var adding = false
     @State private var parent: UUID?
     @State private var name = ""
@@ -46,6 +47,7 @@ struct LibraryView: View {
             .navigationTitle("KNOWRA")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
+                    Button { backups = true } label: { Label("النسخ الاحتياطية", systemImage: "externaldrive") }.disabled(busy)
                     Button { settings = true } label: { Label("الإعدادات", systemImage: "gearshape") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -80,6 +82,12 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $settings) { KeySettings() }
+        .sheet(isPresented: $backups) {
+            BackupView(backup: LibraryBackup(store: store)) { restored in
+                selected = nil
+                terms = restored
+            }
+        }
         .quickLookPreview($preview)
         .fullScreenCover(item: $reading) { file in PDFReader(url: store.url(for: file), title: file.name) }
         .task {

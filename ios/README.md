@@ -39,5 +39,17 @@ Android pen tool set are not yet ported.
 ### iPad only
 Run `python3 package-playground.py` to package the same Swift files for Swift Playground.
 Unzip KNOWRA-iPad.zip in Files, open KNOWRA.swiftpm with Swift Playground, then tap Run.
-Use the gear to verify your own Gemini key. This build keeps it in memory until the run ends.
+Use the gear to verify your own Gemini key. When Keychain access is unavailable in the preview host, a notice explains that the key lasts only for this run.
 Do not put a key in source. The native Xcode target uses the device Keychain.
+
+### Internal TestFlight from iPad
+Open KNOWRA.swiftpm with Swift Playground 4.7 or newer (iOS 26 SDK). In App Settings choose
+Custom and import the included Knowra.png as the app icon. Sign in with the enrolled developer
+account, choose the team, a unique bundle identifier, Education, version 0.3.0 and build 3.
+Keep the same identifier for updates and increment the build number. Upload to App Store Connect.
+After processing, resolve any compliance prompts accurately, create an internal TestFlight group,
+add this build and invite your own team account. Accept in TestFlight on the iPad.
+The project does not contain Apple credentials. ZIP files and unsigned IPAs are not TestFlight builds.
+
+Backups are folders containing the library, document copies and study preferences including tutor
+memory. Store them privately. Save a copy outside the app before switching from a preview to TestFlight.

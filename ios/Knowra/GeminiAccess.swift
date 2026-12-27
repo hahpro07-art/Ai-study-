@@ -22,25 +22,21 @@ enum TutorFailure: LocalizedError {
 
 @MainActor
 enum KeyVault {
-    #if KNOWRA_PLAYGROUND
-    // The preview host may have no private Keychain entitlement.
     private static var sessionKey: String?
-    static func read() throws -> String? { sessionKey }
-    static func save(_ value: String) throws { sessionKey = try GeminiAccess.validate(value) }
-    static func remove() throws { sessionKey = nil }
-    #else
+    static var temporary: Bool { sessionKey != nil }
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Knowra") + ".gemini",
          kSecAttrAccount as String: "personal", kSecAttrSynchronizable as String: false]
     }
     static func read() throws -> String? {
+        if let sessionKey { return sessionKey }
         var request = query
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let code = SecItemCopyMatching(request as CFDictionary, &item)
-        if code == errSecItemNotFound { return nil }
+        if code == errSecItemNotFound || code == errSecMissingEntitlement { return nil }
         guard code == errSecSuccess, let data = item as? Data, let value = String(data: data, encoding: .utf8),
               !value.isEmpty else { throw TutorFailure.storage }
         return value
@@ -56,14 +52,19 @@ enum KeyVault {
         if code == errSecItemNotFound {
             code = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
         }
+        if code == errSecMissingEntitlement {
+            sessionKey = value
+            return
+        }
+        sessionKey = nil
         guard code == errSecSuccess else { throw TutorFailure.storage }
     }
 
     static func remove() throws {
+        if temporary { sessionKey = nil; return }
         let result = SecItemDelete(query as CFDictionary)
         guard result == errSecSuccess || result == errSecItemNotFound else { throw TutorFailure.storage }
     }
-    #endif
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
