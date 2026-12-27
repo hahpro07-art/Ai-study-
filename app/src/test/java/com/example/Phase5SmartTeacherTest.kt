@@ -48,6 +48,29 @@ class Phase5SmartTeacherTest {
     val composeTestRule = createComposeRule()
 
     @Test
+    @Config(qualifiers = "w1280dp-h800dp-land")
+    fun quotedQuestionRtl() = checkQuestion(LayoutDirection.Rtl, "اشرح", "عرض المقتطف")
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land")
+    fun quotedQuestionLtr() = checkQuestion(LayoutDirection.Ltr, "Explain", "Show excerpt")
+
+    private fun checkQuestion(direction: LayoutDirection, prompt: String, action: String) {
+        val full = prompt + "\n\n> \"PDF excerpt\""
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                com.example.ui.components.TutorQuestion(full, direction == LayoutDirection.Rtl)
+            }
+        }
+        composeTestRule.onNodeWithText(prompt).assertIsDisplayed()
+        composeTestRule.onNodeWithText(full).assertDoesNotExist()
+        composeTestRule.onNodeWithText(action).performClick()
+        composeTestRule.onNodeWithText(full).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("question_details").performClick()
+        composeTestRule.onNodeWithText(prompt).assertIsDisplayed()
+    }
+
+    @Test
     fun scopeResolutionDefaultsToCurrentFileAndRequiresExplicitAllFiles() {
         val subjectFiles = setOf("file_1", "file_2")
 

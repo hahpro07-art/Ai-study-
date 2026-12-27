@@ -45,3 +45,15 @@ Unified visual language for **KNOWRA** across Android phones, large tablets, Ara
 - **Accessibility:** Every interactive element maintains at least **`48dp × 48dp`** touch target, RTL-safe `Icons.AutoMirrored` icons, and clear content descriptions.
 - **Performance:** Byte-sized `LruCache`, stable `key`/`contentType` in lazy containers, `collectAsStateWithLifecycle()`.
 - **Backend Preservation:** Room v15 schema and migrations, Firebase, Gemini, WorkManager, PDFBox, Drive/OneDrive, Smartboard drawing engine, and SM-2 logic remain completely intact.
+
+## Android study workspace
+
+TutorQuestion presents the stored question with an expandable selection. BilingualEducationalText groups tutor references by document and page while reader views retain inline controls. Structured answers keep resolved links and informational badges separate inside the sources disclosure.
+
+KnowledgeBasePane owns the scope selector. InteractiveKnowledgeMapSection shows search and topics first, with file tools for indexing, saved explanations and summary. Initial indexing and progress stay visible. On a tablet in both directions, verify file switching, search, expand a topic, follow a page, resume a saved explanation, and check settings dialogs with enlarged text.
+
+### Individual study PDFs
+
+The tutor action exports one complete saved TUTOR response. The reader action uses the selected explanation version and the existing section parser, independent of scroll position. StudyExportModel holds the selection during the Android save dialog. StudyTextPdf draws selectable text with Android paragraph direction, page numbers and a final references section. Tables use stacked labels. Equations remain text and interactive controls and images are omitted.
+
+Device checks on a tablet in Arabic and English should include cancelling the picker, rotating during selection, opening a saved long bilingual PDF and checking the last paragraph, and saving two different replies plus an older topic version into separate files.

@@ -266,13 +266,13 @@ fun CentralAssistantDynamicOutputCard(
             if (combinedCitations.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Text(
-                        text = if (isArabic) "المصادر والمراجع" else "Source References",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
+                    var showReferences by remember(response.id) { mutableStateOf(false) }
+                    TextButton(onClick = { showReferences = !showReferences }, modifier = Modifier.testTag("response_sources")) {
+                        Text(if (isArabic) {
+                            if (showReferences) "إخفاء المصادر" else "المصادر (${combinedCitations.size})"
+                        } else if (showReferences) "Hide sources" else "Sources (${combinedCitations.size})")
+                    }
+                    if (showReferences) FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {

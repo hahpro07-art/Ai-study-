@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -154,6 +156,7 @@ fun DeepTopicExplanationReaderView(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    val topicExport = rememberStudyExport("Topic", isAr, explanation.title)
     var showLessonDetails by rememberSaveable(explanation.explanationId) { mutableStateOf(false) }
     var showReexplainDialog by remember { mutableStateOf(false) }
     var reexplainCustomNote by remember { mutableStateOf("") }
@@ -551,6 +554,41 @@ fun DeepTopicExplanationReaderView(
                         }
                     }
 
+                    TextButton(
+                        enabled = topicExport.enabled && !isRegenerating,
+                        modifier = Modifier.testTag("topic_export_pdf").semantics {
+                            contentDescription = if (isAr) "حفظ الشرح بصيغة PDF" else "Save explanation as PDF"
+                        },
+                        onClick = {
+                            val chosen = explanation
+                            val document = pdfFiles.firstOrNull { it.id == chosen.documentId }?.displayName.orEmpty()
+                            topicExport.launch {
+                                val sections = DeepTeachingStructureParser.parse(chosen).sections
+                                val body = sections.joinToString("\n\n") { section ->
+                                    buildString {
+                                        if (section.title.isNotBlank() && section.title != chosen.title) {
+                                            appendLine("## " + section.title)
+                                        }
+                                        if (section.pageRangeLabel.isNotBlank()) appendLine(section.pageRangeLabel)
+                                        append(section.rawMarkdown)
+                                    }
+                                }.ifBlank { chosen.fullMarkdown }
+                                val pages = sourcePages.filter { it > 0 }.distinct().sorted()
+                                val reference = buildString {
+                                    append(document)
+                                    if (pages.isNotEmpty()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(if (isAr) "الصفحات " else "Pages ")
+                                        append(pages.joinToString(", "))
+                                    }
+                                }
+                                com.example.domain.pdf.StudyTextPdf(
+                                    chosen.title.ifBlank { if (isAr) "شرح الموضوع" else "Topic explanation" },
+                                    body, isAr, listOf(reference)
+                                )
+                            }
+                        }
+                    ) { Text("PDF", fontWeight = FontWeight.Bold) }
                     IconButton(
                         onClick = { showReexplainDialog = true },
                         enabled = !isRegenerating,

@@ -3,6 +3,8 @@ package com.example.ui.components
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.animation.AnimatedVisibility
@@ -105,7 +107,6 @@ import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.study.RecallQuality
 import com.example.ui.components.tutor.SmartTeacherFlashcardReviewDialog
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import com.example.ui.theme.MonoFontFamily
@@ -213,6 +214,7 @@ fun AiTutorPane(
     }
 
     val isAr = language == AppLanguage.AR
+    val replyExport = rememberStudyExport("Teacher", isAr)
     val subjectIdForScope = remember(pdfFiles, activePdfFile) {
         activePdfFile?.subjectId ?: pdfFiles.firstOrNull()?.subjectId.orEmpty()
     }
@@ -779,12 +781,34 @@ fun AiTutorPane(
 
             items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
                 var collapsed by rememberSaveable(msg.id) { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    IconButton(onClick = { collapsed = !collapsed },
-                        modifier = Modifier.size(36.dp).testTag("tutor_fold_${msg.id}")) {
-                        Icon(if (collapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                            if (collapsed) (if (isAr) "توسيع الرسالة" else "Expand message")
-                            else (if (isAr) "طي الرسالة" else "Collapse message"))
+                if (msg.senderRole == "TUTOR" && msg.content.isNotBlank()) Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.aiTutor, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    TextButton(
+                        enabled = replyExport.enabled,
+                        modifier = Modifier.testTag("tutor_export_pdf_${msg.id}"),
+                        onClick = {
+                            val answer = msg.content
+                            val citations = msg.citations
+                            replyExport.launch {
+                                val references = citations.mapNotNull { PdfSourceAnchor.fromStorageString(it) }
+                                    .filter { it.pageNumber > 0 }
+                                    .map { it.documentName + (if (isAr) " · ص " else " · p. ") + it.pageNumber }
+                                com.example.domain.pdf.StudyTextPdf(
+                                    if (isAr) "رد المعلّم" else "Teacher reply", answer, isAr, references
+                                )
+                            }
+                        }
+                    ) { Text(if (isAr) "حفظ PDF" else "Save PDF") }
+                    if (msg.content.length > 450 || msg.content.count { it == '\n' } >= 6) {
+                        IconButton(onClick = { collapsed = !collapsed },
+                            modifier = Modifier.size(48.dp).testTag("tutor_fold_${msg.id}")) {
+                            Icon(if (collapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                                if (collapsed) (if (isAr) "توسيع الرسالة" else "Expand message")
+                                else (if (isAr) "طي الرسالة" else "Collapse message"))
+                        }
                     }
                 }
                 if (collapsed) {
@@ -886,6 +910,7 @@ fun AiTutorPane(
                                 pdfFiles = pdfFiles,
                                 pdfPages = pdfPages,
                                 pdfChunks = pdfChunks,
+                                groupSources = true,
                                 onNavigateToSourceAnchor = effectiveNavigateToAnchor
                             )
                         }
@@ -1198,6 +1223,7 @@ private fun ConversationHistoryDialog(
     val dateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
     AlertDialog(
+        shape = RoundedCornerShape(24.dp),
         onDismissRequest = onDismiss,
         title = {
             Row(
@@ -1376,6 +1402,7 @@ private fun ConversationHistoryDialog(
 
     renameTarget?.let { target ->
         AlertDialog(
+            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { renameTarget = null },
             title = { Text(if (isAr) "إعادة تسمية المحادثة" else "Rename Conversation") },
             text = {
@@ -1407,6 +1434,7 @@ private fun ConversationHistoryDialog(
 
     deleteTarget?.let { target ->
         AlertDialog(
+            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { deleteTarget = null },
             title = { Text(if (isAr) "حذف المحادثة؟" else "Delete Conversation?") },
             text = {
@@ -1434,7 +1462,37 @@ private fun ConversationHistoryDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TutorQuestion(content: String, isAr: Boolean) {
+    // Stored selections follow the question in TutorConversations.
+    val split = content.lastIndexOf("\n\n> \"")
+    val hasQuote = split > 0 && content.endsWith('"')
+    val question = if (hasQuote) content.take(split) else content
+    var expanded by rememberSaveable(content) { mutableStateOf(false) }
+    var clipped by remember(content) { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(
+            text = if (expanded) content else question,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow }
+        )
+        if (hasQuote || clipped || expanded) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("question_details")) {
+                Text(
+                    when {
+                        expanded -> if (isAr) "عرض أقل" else "Show less"
+                        hasQuote && !clipped -> if (isAr) "عرض المقتطف" else "Show excerpt"
+                        else -> if (isAr) "عرض الكل" else "Show more"
+                    },
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun TutorMessageBubble(
     message: TutorChatMessage,
@@ -1468,97 +1526,48 @@ private fun TutorMessageBubble(
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         if (isUser) {
-            Surface(
-                color = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(
-                    topStart = ScholarRadius.md,
-                    topEnd = ScholarRadius.md,
-                    bottomStart = ScholarRadius.md,
-                    bottomEnd = ScholarRadius.xs
-                ),
-                modifier = Modifier.fillMaxWidth(0.86f)
-            ) {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                    modifier = Modifier.widthIn(max = minOf(maxWidth * 0.86f, 540.dp))
+                ) {
+                    TutorQuestion(message.content, language == AppLanguage.AR)
+                }
             }
         } else {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(
-                    topStart = ScholarRadius.xs,
-                    topEnd = ScholarRadius.md,
-                    bottomStart = ScholarRadius.xs,
-                    bottomEnd = ScholarRadius.md
-                ),
-                border = studioHairlineBorder(0.75f),
-                modifier = Modifier.fillMaxWidth(0.96f)
+                shape = RoundedCornerShape(20.dp),
+                border = studioHairlineBorder(0.65f),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                ) {
-                    // Calm Sky Blue editorial vertical margin rule
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.secondary)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BilingualEducationalText(
+                        rawText = message.content,
+                        language = language,
+                        bodyStyle = MaterialTheme.typography.bodyLarge,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        pdfFiles = pdfFiles,
+                        pdfPages = pdfPages,
+                        pdfChunks = pdfChunks,
+                        fallbackAnchors = parsedAnchors,
+                        groupSources = true,
+                        onNavigateToSourceAnchor = onNavigateToSourceAnchor
                     )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BilingualEducationalText(
-                            rawText = message.content,
-                            language = language,
-                            bodyStyle = MaterialTheme.typography.bodyMedium,
-                            textColor = MaterialTheme.colorScheme.onSurface,
-                            pdfFiles = pdfFiles,
-                            pdfPages = pdfPages,
-                            pdfChunks = pdfChunks,
-                            fallbackAnchors = parsedAnchors,
-                            onNavigateToSourceAnchor = onNavigateToSourceAnchor
+                    if (message.modelUsed.isNotBlank()) {
+                        val actualShort = GeminiModelOption.findExactOrNull(message.modelUsed)?.displayName
+                            ?: message.modelUsed
+                        val reqShort = message.requestedModelId.takeIf { it.isNotBlank() && it != message.modelUsed }
+                            ?.let { GeminiModelOption.findExactOrNull(it)?.displayName ?: it }
+                        Text(
+                            text = if (reqShort != null) "$reqShort → $actualShort" else actualShort,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-
-                        // Compact source dots + transparent model provenance footer
-                        if (parsedAnchors.isNotEmpty() || message.modelUsed.isNotBlank()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (parsedAnchors.isNotEmpty()) {
-                                    AiSourceDotsRow(
-                                        anchors = parsedAnchors,
-                                        language = language,
-                                        onNavigateToSource = onNavigateToSourceAnchor,
-                                        deduplicateByPage = true
-                                    )
-                                } else {
-                                    Spacer(Modifier.width(1.dp))
-                                }
-                                if (message.modelUsed.isNotBlank()) {
-                                    val actualShort = GeminiModelOption.findExactOrNull(message.modelUsed)?.displayName
-                                        ?: message.modelUsed
-                                    val reqShort = message.requestedModelId.takeIf { it.isNotBlank() && it != message.modelUsed }
-                                        ?.let { GeminiModelOption.findExactOrNull(it)?.displayName ?: it }
-                                    Text(
-                                        text = if (reqShort != null) "$reqShort → $actualShort" else actualShort,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
