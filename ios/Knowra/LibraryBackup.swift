@@ -37,6 +37,11 @@ struct LibraryBackup {
                     else { throw LibraryError.corrupt }
                     let original = try regular(source.url(for: file))
                     try fm.copyItem(at: original, to: target.url(for: file))
+                    let deck = ReviewDeck(document: original)
+                    if fm.fileExists(atPath: deck.url.path) {
+                        _ = try regular(deck.url)
+                        try ReviewDeck(document: target.url(for: file)).save(deck.load())
+                    }
                 }
             }
         }

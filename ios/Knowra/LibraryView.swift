@@ -7,6 +7,7 @@ struct LibraryView: View {
     @State private var selected: UUID?
     @State private var settings = false
     @State private var backups = false
+    @State private var solver = false
     @State private var adding = false
     @State private var parent: UUID?
     @State private var name = ""
@@ -51,6 +52,7 @@ struct LibraryView: View {
                     Button { settings = true } label: { Label("الإعدادات", systemImage: "gearshape") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { solver = true } label: { Label("حل المسائل", systemImage: "function") }
                     Button { startAdd(nil) } label: { Label("مجلد جديد", systemImage: "folder.badge.plus") }
                 }
             }
@@ -82,6 +84,7 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $settings) { KeySettings() }
+        .sheet(isPresented: $solver) { Tutor() }
         .sheet(isPresented: $backups) {
             BackupView(backup: LibraryBackup(store: store)) { restored in
                 selected = nil

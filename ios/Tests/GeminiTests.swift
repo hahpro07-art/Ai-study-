@@ -21,6 +21,23 @@ final class GeminiTests: XCTestCase {
         XCTAssertEqual(reply, "chapter explanation")
     }
 
+    func testPhotoIsSentAsInlineJPEG() async throws {
+        let client = GeminiAccess { request in
+            if request.httpMethod == "GET" {
+                return (Data(#"{"models":[{"name":"models/gemini-flash-latest","supportedGenerationMethods":["generateContent"]}]}"#.utf8), 200)
+            }
+            let body = try XCTUnwrap(request.httpBody)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let contents = try XCTUnwrap(json["contents"] as? [[String: Any]])
+            let parts = try XCTUnwrap(contents.first?["parts"] as? [[String: Any]])
+            let jpeg = try XCTUnwrap(parts.last?["inline_data"] as? [String: String])
+            XCTAssertEqual(jpeg["mime_type"], "image/jpeg")
+            XCTAssertEqual(jpeg["data"], "AQID")
+            return (Data(#"{"candidates":[{"content":{"parts":[{"text":"result"}]}}]}"#.utf8), 200)
+        }
+        _ = try await client.answer(prompt: "Solve", key: "not-a-real-credential", image: Data([1,2,3]))
+    }
+
     func testInvalidKeyNeverSent() {
         XCTAssertThrowsError(try GeminiAccess.validate("  "))
         XCTAssertThrowsError(try GeminiAccess.validate("0123456789\nanother"))

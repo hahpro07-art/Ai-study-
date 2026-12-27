@@ -15,6 +15,7 @@ struct StudyReview: View {
     @State private var answers: [String: Int] = [:]
     @State private var issue = ""
     @State private var job: Task<Void, Never>?
+    @State private var reviewing = false
     @State private var settings = false
 
     var body: some View {
@@ -46,6 +47,7 @@ struct StudyReview: View {
                 Button("تم") { dismiss() }
                 Button { settings = true } label: { Label("الإعدادات", systemImage: "gearshape") }
             }
+            .sheet(isPresented: $reviewing) { ReviewCards(deck: ReviewDeck(document: url)) }
             .sheet(isPresented: $settings) { KeySettings() }
         }
         .task {
@@ -62,6 +64,7 @@ struct StudyReview: View {
 
     private var actions: some View {
         Section {
+            Button("بطاقات المراجعة") { reviewing = true }
             Button("تلخيص الملف") { generate(test: false) }.disabled(job != nil)
             Picker("عدد الأسئلة", selection: $size) {
                 ForEach([5, 10, 15, 20], id: \.self) { Text("\($0)") }
@@ -77,6 +80,16 @@ struct StudyReview: View {
 
     private var questions: some View {
         Section("النتيجة \(quiz.filter { answers[$0.id] == $0.correct }.count) / \(quiz.count)") {
+            Button("حفظ كبطاقات مراجعة") {
+                do {
+                    let deck = ReviewDeck(document: url)
+                    var cards = try deck.load()
+                    let existing = Set(cards.map { $0.question.id })
+                    cards += quiz.filter { !existing.contains($0.id) }.map { ReviewCard(question: $0) }
+                    try deck.save(cards)
+                    reviewing = true
+                } catch { issue = error.localizedDescription }
+            }
             ForEach(quiz) { item in
                 VStack(alignment: .leading, spacing: 10) {
                     Text(item.question).bold()

@@ -22,8 +22,15 @@ enum DrawingShape: String, CaseIterable {
             NormalizedStrokePoint(x: Float((point.x - box.minX) / box.width),
                                   y: Float((box.maxY - point.y) / box.height), pressure: 1, tilt: 0)
         }
+        let kind: ShapeToolKind
+        switch self {
+        case .line: kind = .line
+        case .triangle: kind = .triangle
+        case .rectangle: kind = .rectangle
+        case .ellipse: kind = .ellipse
+        }
         let points = ShapeRecognitionEngine.shared.generateShapePoints(
-            kind: ShapeToolKind.companion.fromRaw(raw: rawValue),
+            kind: kind,
             start: normalized(start), end: normalized(end), pageAspectRatio: Float(box.width / box.height))
         for (index, point) in points.enumerated() {
             let p = CGPoint(x: box.minX + CGFloat(point.x) * box.width, y: box.maxY - CGFloat(point.y) * box.height)

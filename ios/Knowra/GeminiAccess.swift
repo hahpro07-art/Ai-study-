@@ -152,10 +152,14 @@ struct GeminiAccess {
         return model
     }
 
-    func answer(prompt: String, key: String?) async throws -> String {
+    func answer(prompt: String, key: String?, image: Data? = nil) async throws -> String {
         if let key {
             let model = try await verify(key)
-            let payload: [String: Any] = ["contents": [["role": "user", "parts": [["text": prompt]]]]]
+            var parts: [[String: Any]] = [["text": prompt]]
+            if let image {
+                parts.append(["inline_data": ["mime_type": "image/jpeg", "data": image.base64EncodedString()]])
+            }
+            let payload: [String: Any] = ["contents": [["role": "user", "parts": parts]]]
             let data = try await request(model + ":generateContent", key: key, body: JSONSerialization.data(withJSONObject: payload))
             let output = try JSONDecoder().decode(Output.self, from: data)
             let text = output.candidates?.first?.content?.parts?.filter { $0.thought != true }
@@ -163,6 +167,7 @@ struct GeminiAccess {
             guard let text, !text.isEmpty else { throw TutorFailure.response }
             return text
         }
+        guard image == nil else { throw TutorFailure.disabled }
         #if canImport(FirebaseAILogic)
         guard Self.cloudConfigured else { throw TutorFailure.disabled }
         let ai = FirebaseAI.firebaseAI(backend: .googleAI(), useLimitedUseAppCheckTokens: true)

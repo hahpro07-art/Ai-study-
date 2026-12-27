@@ -28,6 +28,19 @@ final class StudyTests: XCTestCase {
         XCTAssertEqual(try store.load(), terms)
     }
 
+    func testReviewSchedule() {
+        let item = StudyQuestion(question: "A", options: ["a","b","c","d"], correct: 1, explanation: "b", page: 1)
+        var card = ReviewCard(question: item)
+        let start = Date(timeIntervalSince1970: 1000)
+        card.rate(.good, now: start)
+        XCTAssertEqual(card.interval, 1)
+        card.rate(.easy, now: start)
+        XCTAssertEqual(card.interval, 7)
+        card.rate(.again, now: start)
+        XCTAssertEqual(card.due.timeIntervalSince(start), 600)
+        XCTAssertEqual(card.repetitions, 0)
+    }
+
     func testTwentyDistinctQuestionsWithCitations() async throws {
         var calls = 0
         let pages = [StudyPage(id: 9, text: "anatomy")]
