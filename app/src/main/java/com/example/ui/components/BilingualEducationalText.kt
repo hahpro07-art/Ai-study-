@@ -459,6 +459,7 @@ fun BilingualEducationalText(
     pdfChunks: List<PdfChunkEntity> = emptyList(),
     fallbackAnchors: List<PdfSourceAnchor> = emptyList(),
     isStreaming: Boolean = false,
+    groupSources: Boolean = false,
     onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null
 ) {
     val preparedBlocks = rememberPreparedEducationalBlocks(
@@ -501,8 +502,25 @@ fun BilingualEducationalText(
                 language = language,
                 bodyStyle = bodyStyle,
                 textColor = textColor,
-                onNavigateToSourceAnchor = onNavigateToSourceAnchor
+                onNavigateToSourceAnchor = if (groupSources) null else onNavigateToSourceAnchor
             )
+        }
+        if (groupSources && onNavigateToSourceAnchor != null) {
+            val sources = remember(preparedBlocks, fallbackAnchors) {
+                (preparedBlocks.flatMap { it.anchors } + fallbackAnchors)
+                    .distinctBy { it.documentId.ifBlank { it.documentName } to it.pageNumber }
+            }
+            if (sources.isNotEmpty()) {
+                val open = remember(rawText) { androidx.compose.runtime.mutableStateOf(false) }
+                androidx.compose.material3.TextButton(onClick = { open.value = !open.value }) {
+                    Text(if (language == AppLanguage.AR) {
+                        if (open.value) "إخفاء المصادر" else "المصادر (${sources.size})"
+                    } else if (open.value) "Hide sources" else "Sources (${sources.size})")
+                }
+                if (open.value) AiSourceDotsRow(
+                    anchors = sources, language = language, onNavigateToAnchor = onNavigateToSourceAnchor
+                )
+            }
         }
     }
 }

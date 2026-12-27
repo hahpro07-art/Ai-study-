@@ -120,20 +120,19 @@ fun KnowledgeBaseScopeBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .horizontalScroll(rememberScrollState()),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
+        Box(Modifier.weight(1f)) {
             Surface(
-                shape = RoundedCornerShape(ScholarRadius.sm),
+                shape = RoundedCornerShape(16.dp),
                 color = if (isExplicitAllFiles) MaterialTheme.colorScheme.secondaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = studioHairlineBorder(0.6f),
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.sm))
+                    .fillMaxWidth().heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = subjectFiles.isNotEmpty()) { showMenu = true }
                     .testTag("kb_scope_chip")
             ) {
@@ -149,6 +148,7 @@ fun KnowledgeBaseScopeBar(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
+                        modifier = Modifier.weight(1f),
                         text = scopeLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -183,24 +183,20 @@ fun KnowledgeBaseScopeBar(
         }
 
         if (onOpenSmartTeacher != null) {
-            TextButton(
+            androidx.compose.material3.FilledTonalIconButton(
                 onClick = onOpenSmartTeacher,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("kb_link_smart_teacher")
             ) {
-                Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (isArabic) "المعلّم الذكي" else "Smart Teacher", maxLines = 1)
+                Icon(Icons.Rounded.School, if (isArabic) "المعلّم الذكي" else "Smart Teacher")
             }
         }
 
         if (onOpenExams != null) {
-            TextButton(
+            androidx.compose.material3.FilledTonalIconButton(
                 onClick = onOpenExams,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("kb_link_exams")
             ) {
-                Icon(Icons.Rounded.Quiz, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (isArabic) "الامتحانات" else "Exams", maxLines = 1)
+                Icon(Icons.Rounded.Quiz, if (isArabic) "الامتحانات" else "Exams")
             }
         }
     }

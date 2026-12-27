@@ -658,6 +658,7 @@ fun KnowledgeBasePane(
                 }
             },
             onOpenAiEngineClick = onOpenAiEngineClick,
+            showFilePicker = effectiveIsAllFiles,
             onSelectPdfFile = { nextId -> handleSelectScopeFile(nextId) },
             subjectId = subjectId,
             kbPositionsByScope = kbPositionsByScope,

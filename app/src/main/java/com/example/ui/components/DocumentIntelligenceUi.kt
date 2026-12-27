@@ -142,13 +142,14 @@ fun InteractiveKnowledgeMapSection(
     onOpenAiEngineClick: (() -> Unit)? = null,
     onSelectPdfFile: ((String) -> Unit)? = null,
     subjectId: String = "",
+    showFilePicker: Boolean = true,
     kbPositionsByScope: Map<String, com.example.data.local.KnowledgeBasePositionEntity> = emptyMap(),
     onSaveKbPosition: (documentId: String?, listPageNumber: Int, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int, immediate: Boolean) -> Unit = { _, _, _, _, _ -> },
     onFlushKbPosition: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchQuery by rememberSaveable(selectedPdfFileId) { mutableStateOf("") }
     var showAllSavedExplanations by rememberSaveable { mutableStateOf(false) }
     var savedExplanationsExpanded by rememberSaveable { mutableStateOf(false) }
     var showKbFilePickerMenu by remember { mutableStateOf(false) }
@@ -276,65 +277,18 @@ fun InteractiveKnowledgeMapSection(
             ?: activeDocumentSummary?.takeIf { it.explanationId == expId }
     }
 
+    var toolsOpen by rememberSaveable(activeDocId) { mutableStateOf(false) }
+    val showTools = toolsOpen || state.isIndexing || allFileBatchTopics.isEmpty()
     LazyColumn(
         state = mapListState,
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
             .fillMaxSize()
             .testTag("kb_map_lazy_column")
     ) {
-        if (lastOpenedExplanation != null) {
-            item(key = "kb_resume_last_topic_banner") {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenCachedExplanation(lastOpenedExplanation.explanationId) }
-                        .testTag("kb_resume_last_topic_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isAr) "متابعة آخر موضوع مفتوح" else "Resume Last Opened Topic",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            Text(
-                                text = lastOpenedExplanation.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
         // 0. Compact Single-Line File Knowledge Base Switcher (when 2+ files exist in this subject)
-        if (pdfFiles.size > 1 && activeFile != null) {
+        if (showFilePicker && pdfFiles.size > 1 && activeFile != null) {
             item(key = "per_file_kb_switcher") {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     val activeExplainedCount = state.explanationsForDocument(activeFile.id).size
@@ -447,6 +401,7 @@ fun InteractiveKnowledgeMapSection(
                                     }
                                 } else null,
                                 onClick = {
+                                    searchQuery = ""
                                     localSelectedFileId = file.id
                                     onSelectPdfFile?.invoke(file.id)
                                     showKbFilePickerMenu = false
@@ -459,27 +414,16 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 1. Indexing Control & Resumable Progress Card
-        item {
-            KnowledgeMapHeaderCard(
-                activeFile = activeFile,
-                activeMap = activeMap,
-                activeCoverage = activeCoverage,
-                state = state,
-                isAr = isAr,
-                hasFiles = hasFiles,
-                onBuildOrResumeMap = onBuildOrResumeMap,
-                onCancelIndexing = onCancelIndexing,
-                actions = {
-                    if (hasFiles) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "topic_search") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hasFiles) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                if (isAr) "ابحث في الخريطة أو اكتب موضوعاً..."
-                                else "Search map or enter a topic...",
+                                if (isAr) "ابحث في المواضيع"
+                                else "Search topics",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -498,95 +442,119 @@ fun InteractiveKnowledgeMapSection(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("knowledge_map_search_input")
                     )
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (searchQuery.trim().length >= 2) {
-                            Button(
-                                onClick = {
-                                    onTeachTopic(searchQuery.trim(), null, activeFile?.id, false)
-                                },
-                                enabled = !state.isTeachingTopic,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("teach_searched_topic_button")
-                            ) {
-                                Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (isAr) "شرح: ${searchQuery.trim().take(20)}"
-                                    else "Explain: ${searchQuery.trim().take(20)}",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                        if (activeFile != null && allFileBatchTopics.isNotEmpty()) {
-                            val totalTopicsCount = allFileBatchTopics.size
-                            val alreadyExplainedCount = (totalTopicsCount - unexplainedBatchTopicCount).coerceAtLeast(0)
-                            if (unexplainedBatchTopicCount > 0) {
-                                FilledTonalButton(
-                                    onClick = { onTeachAllFileTopics(activeFile.id, false) },
-                                    enabled = !state.isTeachingTopic && !state.isIndexing,
-                                    shape = RoundedCornerShape(16.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("teach_all_file_topics_button")
-                                ) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = if (isAr) {
-                                            if (alreadyExplainedCount == 0) "شرح كل المواضيع ($totalTopicsCount)"
-                                            else "إكمال الشرح ($unexplainedBatchTopicCount/$totalTopicsCount)"
-                                        } else {
-                                            if (alreadyExplainedCount == 0) "Explain All ($totalTopicsCount)"
-                                            else "Explain Rest ($unexplainedBatchTopicCount/$totalTopicsCount)"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = { onTeachAllFileTopics(activeFile.id, true) },
-                                    enabled = !state.isTeachingTopic && !state.isIndexing,
-                                    shape = RoundedCornerShape(16.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("reexplain_all_file_topics_button")
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = if (isAr) "إعادة الشرح ($totalTopicsCount)" else "Re-explain ($totalTopicsCount)",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                        }
-                        if (activeFile != null) {
-                            FilledTonalButton(
-                                onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
-                                enabled = !state.isTeachingTopic,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("explain_current_page_workflow_a_button")
-                            ) {
-                                Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (isAr) "شرح ص $currentPageNumber" else "Explain p.$currentPageNumber",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (searchQuery.isNotBlank()) {
+                            if (isAr) "النتائج (${rootTopics.size})" else "Results (${rootTopics.size})"
+                        } else if (isAr) "العناوين الرئيسية (${rootTopics.size})" else "Main topics (${rootTopics.size})",
+                        modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall
+                    )
+                    TextButton(onClick = { toolsOpen = !toolsOpen }, modifier = Modifier.testTag("topic_tools")) {
+                        Text(if (isAr) "أدوات الملف" else "File tools")
+                        Icon(if (toolsOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
                     }
                 }
-
+                if (hasFiles && searchQuery.trim().length >= 2) {
+                    Button(
+                        onClick = {
+                            onTeachTopic(searchQuery.trim(), null, activeFile?.id, false)
+                        },
+                        enabled = !state.isTeachingTopic,
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("teach_searched_topic_button")
+                    ) {
+                        Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isAr) "شرح: ${searchQuery.trim().take(20)}"
+                            else "Explain: ${searchQuery.trim().take(20)}",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+        }
+        if (showTools) item(key = "topic_index") {
+            KnowledgeMapHeaderCard(
+                activeFile = activeFile,
+                activeMap = activeMap,
+                activeCoverage = activeCoverage,
+                state = state,
+                isAr = isAr,
+                hasFiles = hasFiles,
+                onBuildOrResumeMap = onBuildOrResumeMap,
+                onCancelIndexing = onCancelIndexing,
+                actions = {
+                    if (hasFiles && toolsOpen) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (activeFile != null && allFileBatchTopics.isNotEmpty()) {
+                                val totalTopicsCount = allFileBatchTopics.size
+                                val alreadyExplainedCount = (totalTopicsCount - unexplainedBatchTopicCount).coerceAtLeast(0)
+                                if (unexplainedBatchTopicCount > 0) {
+                                    FilledTonalButton(
+                                        onClick = { onTeachAllFileTopics(activeFile.id, false) },
+                                        enabled = !state.isTeachingTopic && !state.isIndexing,
+                                        shape = RoundedCornerShape(16.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("teach_all_file_topics_button")
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isAr) {
+                                                if (alreadyExplainedCount == 0) "شرح كل المواضيع ($totalTopicsCount)"
+                                                else "إكمال الشرح ($unexplainedBatchTopicCount/$totalTopicsCount)"
+                                            } else {
+                                                if (alreadyExplainedCount == 0) "Explain All ($totalTopicsCount)"
+                                                else "Explain Rest ($unexplainedBatchTopicCount/$totalTopicsCount)"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { onTeachAllFileTopics(activeFile.id, true) },
+                                        enabled = !state.isTeachingTopic && !state.isIndexing,
+                                        shape = RoundedCornerShape(16.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("reexplain_all_file_topics_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isAr) "إعادة الشرح ($totalTopicsCount)" else "Re-explain ($totalTopicsCount)",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                            if (activeFile != null) {
+                                FilledTonalButton(
+                                    onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
+                                    enabled = !state.isTeachingTopic,
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("explain_current_page_workflow_a_button")
+                                ) {
+                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isAr) "شرح ص $currentPageNumber" else "Explain p.$currentPageNumber",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             )
@@ -671,13 +639,62 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
+        if (lastOpenedExplanation != null && toolsOpen) {
+            item(key = "kb_resume_last_topic_banner") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenCachedExplanation(lastOpenedExplanation.explanationId) }
+                        .testTag("kb_resume_last_topic_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "متابعة آخر موضوع مفتوح" else "Resume Last Opened Topic",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = lastOpenedExplanation.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
         // 3. Quick Resume Banner (scoped STRICTLY to the active file's saved explanations)
         val latestResumablePair = activeDocExplanations
             .mapNotNull { exp ->
                 state.learningProgressByExplanationId[exp.explanationId]?.let { prog -> exp to prog }
             }
             .maxByOrNull { it.second.updatedAtMillis }
-        if (latestResumablePair != null) {
+        if (toolsOpen && lastOpenedExplanation == null && latestResumablePair != null) {
             item(key = "knowledge_map_latest_resume") {
                 DeepTopicResumeBanner(
                     progress = latestResumablePair.second,
@@ -688,7 +705,7 @@ fun InteractiveKnowledgeMapSection(
         }
 
         // 4. Collapsible Cached Deep Explanations for THIS FILE ONLY
-        if (activeDocExplanations.isNotEmpty()) {
+        if (toolsOpen && activeDocExplanations.isNotEmpty()) {
             item {
                 val isExpandedNow = savedExplanationsExpanded || activeDocExplanations.size <= 3
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -793,7 +810,7 @@ fun InteractiveKnowledgeMapSection(
         }
 
         // 4.5 Compact Independent Whole-Document Summary ("ملخص الملف")
-        if (activeFile != null) {
+        if (toolsOpen && activeFile != null) {
             item(key = "independent_document_summary_card_${activeFile.id}") {
                 val summaryPages = remember(activeDocumentSummary?.sourcePageNumbersJson) {
                     activeDocumentSummary?.let { decodeJsonInts(it.sourcePageNumbersJson) }.orEmpty()
@@ -940,11 +957,9 @@ fun InteractiveKnowledgeMapSection(
                         )
                         Text(
                             text = if (searchQuery.isNotBlank()) {
-                                if (isAr) "لا توجد مواضيع مطابقة للبحث في الخريطة. يمكنك الضغط على «شرح عميق» للبحث في كامل المستند."
-                                else "No matching topics in the map yet. Tap 'Teach Deeply' above to assemble blocks across the entire document."
+                                if (isAr) "لا توجد مواضيع مطابقة. جرّب كلمة أخرى." else "No matching topics. Try another keyword."
                             } else {
-                                if (isAr) "اضغط «بناء خريطة المعرفة الكاملة» لفهرسة كامل صفحات الـ PDF على دفعات قابلة للاستئناف وبناء شجرة المفاهيم والمعادلات والجداول."
-                                else "Tap 'Build Full Knowledge Map' to index every page of your PDF in resumable batches into a persistent topic, equation, table, and concept tree."
+                                if (isAr) "ابدأ بفهرسة الملف لعرض مواضيعه هنا." else "Index this file to see its topics here."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1011,16 +1026,9 @@ private fun KnowledgeMapHeaderCard(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (isAr) "خريطة المعرفة الكاملة" else "Full Document Knowledge Map",
+                        text = if (isAr) "فهرسة الملف" else "File indexing",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = activeFile?.displayName ?: if (isAr) "لا يوجد ملف محدد" else "No document selected",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if ((activeMap != null || pendingOcr > 0) && (status != "COMPLETED" || pendingOcr > 0 || state.isIndexing)) {
@@ -1241,7 +1249,6 @@ private fun KnowledgeTopicNodeCard(
                     }
                 }
                 if (savedExplanation != null) {
-                    val versionSuffix = if (savedExplanation.totalVersions > 1) " • v${savedExplanation.versionNumber}" else ""
                     Button(
                         onClick = { onOpenSavedExplanation(savedExplanation.explanationId) },
                         shape = RoundedCornerShape(16.dp),
@@ -1255,7 +1262,7 @@ private fun KnowledgeTopicNodeCard(
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isAr) "تم شرحه$versionSuffix" else "Explained$versionSuffix",
+                            text = if (isAr) "فتح" else "Open",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1271,7 +1278,7 @@ private fun KnowledgeTopicNodeCard(
                         Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isAr) "شرح عميق" else "Deep Explain",
+                            text = if (isAr) "شرح" else "Explain",
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -1279,7 +1286,7 @@ private fun KnowledgeTopicNodeCard(
             }
 
             // Clickable page reference chips + academic artifact counts
-            FlowRow(
+            if (isExpanded) FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

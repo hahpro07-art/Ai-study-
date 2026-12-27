@@ -1,5 +1,6 @@
 package com.example.domain.assistant
 
+import androidx.compose.ui.test.performClick
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -201,6 +202,8 @@ class AcademicResponseFormatterEdgeCasesTest {
                 .performScrollTo()
                 .assertIsDisplayed()
 
+            composeRule.onNodeWithTag("citation_chip_p3").assertDoesNotExist()
+            composeRule.onNodeWithTag("response_sources").performScrollTo().performClick()
             // Resolved citation is a clickable chip
             composeRule.onNodeWithTag("citation_chip_p3")
                 .performScrollTo()

@@ -107,34 +107,30 @@ fun SettingsCategoryRailRow(
     onClick: () -> Unit,
     testTag: String
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-    val border = if (selected) {
-        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-    } else {
-        studioHairlineBorder(0.65f)
-    }
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(ScholarRadius.md),
+        shape = RoundedCornerShape(20.dp),
         color = bg,
-        border = border,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 68.dp)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.sm))
+                    .size(42.dp)
+                    .clip(CircleShape)
                     .background(
                         if (selected) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -154,7 +150,7 @@ fun SettingsCategoryRailRow(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -162,7 +158,7 @@ fun SettingsCategoryRailRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -903,6 +899,7 @@ private fun AccountRemovalControl(uid: String, email: String, ar: Boolean) {
     }
     if (failed) Text(if (ar) "تعذر تحديث الطلب، تحقق من اتصالك وأعد المحاولة." else "Could not update request. Check your connection and retry.")
     if (confirm) AlertDialog(
+        shape = RoundedCornerShape(24.dp),
         onDismissRequest = { confirm = false },
         title = { Text(if (ar) "حذف الحساب بعد 7 أيام؟" else "Delete account after 7 days?") },
         text = {

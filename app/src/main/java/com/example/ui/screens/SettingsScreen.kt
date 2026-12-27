@@ -615,6 +615,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
         }
     }
     androidx.compose.material3.AlertDialog(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
         onDismissRequest = { if (!busy) open = false },
         title = { Text(if (ar) "مفتاح Gemini API" else "Gemini API key") },
         text = {
