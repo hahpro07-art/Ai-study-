@@ -1,0 +1,50 @@
+import XCTest
+import PDFKit
+import UIKit
+@testable import Knowra
+
+final class KnowraTests: XCTestCase {
+    func testLibraryRoundTripAndDuplicateFilenames() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = LibraryStore(root: path)
+        XCTAssertTrue(try store.load().isEmpty)
+        let url = path.appendingPathComponent("الفصل التاسع.txt")
+        try Data("Chapter 9".utf8).write(to: url)
+        let first = try store.importFile(url)
+        let second = try store.importFile(url)
+        XCTAssertNotEqual(store.url(for: first), store.url(for: second))
+        let terms = [Semester(name: "الثاني", subjects: [Subject(name: "التشريح", files: [first, second])])]
+        try store.save(terms)
+        XCTAssertEqual(try store.load(), terms)
+        XCTAssertThrowsError(try store.importFile(path.appendingPathComponent("unknown.exe")))
+    }
+
+    func testDamagedLibraryIsNotReset() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = LibraryStore(root: path)
+        _ = try store.load()
+        let file = path.appendingPathComponent("library.json")
+        try Data([0xff]).write(to: file)
+        XCTAssertThrowsError(try store.load())
+        XCTAssertEqual(try Data(contentsOf: file), Data([0xff]))
+    }
+
+    @MainActor func testReaderSavesToImportedCopy() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 500, height: 600))
+        try pdf.writePDF(to: url) { page in
+            page.beginPage()
+            ("Chapter 9" as NSString).draw(at: CGPoint(x: 20, y: 40), withAttributes: nil)
+        }
+        let state = ReaderState(url: url)
+        await state.load()
+        let page = try XCTUnwrap(state.view.document?.page(at: 0))
+        page.addAnnotation(PDFAnnotation(bounds: CGRect(x: 20, y: 40, width: 24, height: 24), forType: .text, withProperties: nil))
+        state.dirty = true
+        XCTAssertTrue(state.save())
+        XCTAssertEqual(PDFDocument(url: url)?.page(at: 0)?.annotations.count, 1)
+    }
+}

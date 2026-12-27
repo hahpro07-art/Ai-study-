@@ -1,0 +1,41 @@
+name: KNOWRA iOS
+on:
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          brew list xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build iPhone and iPad simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project Knowra.xcodeproj -scheme Knowra -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/ios-build.log" | tail -60
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Knowra.app Knowra-Simulator.zip
+      - name: Test library and reader
+        run: |
+          set -o pipefail
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcodebuild -project Knowra.xcodeproj -scheme Knowra -destination "platform=iOS Simulator,id=$id" -derivedDataPath build -parallel-testing-enabled NO test | tee "$RUNNER_TEMP/ios-test.log" | tail -60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Knowra-iOS-Simulator
+          path: ios/Knowra-Simulator.zip
+          retention-days: 14
+          if-no-files-found: error
