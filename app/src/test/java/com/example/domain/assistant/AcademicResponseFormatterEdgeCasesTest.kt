@@ -204,6 +204,9 @@ class AcademicResponseFormatterEdgeCasesTest {
 
             composeRule.onNodeWithTag("citation_chip_p3").assertDoesNotExist()
             composeRule.onNodeWithTag("response_sources").performScrollTo().performClick()
+            // The test clock is paused. Recompose the newly expanded references before scrolling.
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
             // Resolved citation is a clickable chip
             composeRule.onNodeWithTag("citation_chip_p3")
                 .performScrollTo()
