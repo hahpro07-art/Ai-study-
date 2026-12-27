@@ -36,6 +36,8 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
     init(url: URL) {
         self.url = url
         super.init()
+        width = UserDefaults.standard.object(forKey: "penWidth") as? Double ?? 2
+        stabilizer = UserDefaults.standard.object(forKey: "steady") as? Bool ?? true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.autoScales = true
@@ -200,6 +202,7 @@ struct PDFSurface: UIViewRepresentable {
 }
 
 struct PDFReader: View {
+    let startPage: Int
     let url: URL
     let title: String
     @StateObject private var state: ReaderState
@@ -210,7 +213,8 @@ struct PDFReader: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
-    init(url: URL, title: String) {
+    init(url: URL, title: String, startPage: Int = 1) {
+        self.startPage = startPage
         self.url = url
         self.title = title
         _state = StateObject(wrappedValue: ReaderState(url: url))
@@ -263,7 +267,7 @@ struct PDFReader: View {
                 }
             }
         }
-        .task { await state.load() }
+        .task { await state.load(); if startPage > 1, let page = state.view.document?.page(at: startPage - 1) { state.view.go(to: page) } }
         .sheet(isPresented: $tutor) { Tutor(url: url, number: state.pageNumber) }
         .sheet(isPresented: $review) {
             StudyReview(url: url, count: state.view.document?.pageCount ?? 0) { number in

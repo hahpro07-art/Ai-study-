@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 struct StudyFile: Identifiable, Codable, Hashable {
     let id: UUID
     let name: String
+    var deleted: Bool?
+    var created: Date?
     var filename: String { id.uuidString + "." + (name as NSString).pathExtension.lowercased() }
 }
 
@@ -53,7 +55,7 @@ struct LibraryStore {
         guard Self.allowed.contains(source.pathExtension.lowercased()) else { throw LibraryError.unsupported }
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
-        let file = StudyFile(id: UUID(), name: source.lastPathComponent)
+        let file = StudyFile(id: UUID(), name: source.lastPathComponent, created: Date())
         let target = url(for: file)
         var error: NSError?
         var result: Result<Void, Error> = .failure(LibraryError.unsupported)
@@ -67,5 +69,41 @@ struct LibraryStore {
         if let error { throw error }
         try result.get()
         return file
+    }
+}
+
+extension Subject {
+    static let inbox = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    var active: [StudyFile] { files.filter { $0.deleted != true } }
+}
+
+extension Semester {
+    static let general = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+}
+
+extension Array where Element == Semester {
+    mutating func prepareInbox() {
+        if !contains(where: { $0.id == Semester.general }) {
+            append(Semester(id: Semester.general, name: "عام"))
+        }
+        if !flatMap(\.subjects).contains(where: { $0.id == Subject.inbox }),
+           let i = firstIndex(where: { $0.id == Semester.general }) {
+            self[i].subjects.append(Subject(id: Subject.inbox, name: "غير موزع"))
+        }
+    }
+
+    mutating func put(_ file: StudyFile, in destination: UUID) throws {
+        guard let i = firstIndex(where: { $0.subjects.contains { $0.id == destination } }),
+              let j = self[i].subjects.firstIndex(where: { $0.id == destination }) else { throw LibraryError.missingSubject }
+        removeFiles([file.id])
+        self[i].subjects[j].files.append(file)
+    }
+
+    mutating func removeFiles(_ ids: Set<UUID>) {
+        for i in indices {
+            for j in self[i].subjects.indices {
+                self[i].subjects[j].files.removeAll { ids.contains($0.id) }
+            }
+        }
     }
 }

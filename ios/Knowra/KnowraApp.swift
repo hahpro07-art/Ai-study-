@@ -25,7 +25,7 @@ struct KnowraApp: App {
     var body: some Scene {
         WindowGroup {
             LibraryView().environment(\.layoutDirection, .rightToLeft)
-                .tint(Color(red: 0.09, green: 0.53, blue: 0.50))
+                .tint(StudyStyle.primary)
         }
     }
 }

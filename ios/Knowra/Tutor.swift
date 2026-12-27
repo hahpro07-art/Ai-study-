@@ -9,6 +9,7 @@ private struct TutorLine: Identifiable {
 }
 
 struct Tutor: View {
+    var onBack: (() -> Void)? = nil
     var url: URL? = nil
     var number = 1
     @State private var lines: [TutorLine] = []
@@ -72,7 +73,7 @@ struct Tutor: View {
                 Text(personal ? "يرسل سؤالك وآخر رسائل الجلسة والصورة المرفقة وتفضيلاتك ونص الصفحة إلى Gemini باستخدام مفتاحك." : (GeminiAccess.cloudConfigured ? "يرسل سؤالك ونص الصفحة إلى Firebase AI Logic." : "أضف مفتاح Gemini من الإعدادات.")).font(.caption).foregroundStyle(.secondary)
             }.padding().navigationTitle(url == nil ? "حل المسائل" : "المعلّم الذكي").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("إغلاق") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button(onBack == nil ? "إغلاق" : "رجوع") { if let onBack { onBack() } else { dismiss() } } }
                     ToolbarItem(placement: .primaryAction) {
                         Button { settings = true } label: { Label("الإعدادات", systemImage: "gearshape") }
                             .disabled(loading)

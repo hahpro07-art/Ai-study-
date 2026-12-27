@@ -59,3 +59,37 @@ final class KnowraTests: XCTestCase {
         XCTAssertTrue(savedPage.string?.contains("Chapter 9") == true)
     }
 }
+
+extension KnowraTests {
+    func testLegacyLibraryMovesWithoutDuplicates() throws {
+        let id = UUID()
+        let json = """
+        [{"id":"\(id)","name":"2025","subjects":[{"id":"\(UUID())","name":"Math","files":[{"id":"\(UUID())","name":"old.pdf"}]}]}]
+        """
+        var terms = try JSONDecoder().decode([Semester].self, from: Data(json.utf8))
+        terms.prepareInbox()
+        terms.prepareInbox()
+        XCTAssertEqual(terms.count, 2)
+        let subject = terms[0].subjects[0].id
+        var file = terms[0].subjects[0].files[0]
+        try terms.put(file, in: Subject.inbox)
+        XCTAssertTrue(terms[0].subjects[0].files.isEmpty)
+        file.deleted = true
+        try terms.put(file, in: Subject.inbox)
+        XCTAssertTrue(terms.flatMap(\.subjects).flatMap(\.active).isEmpty)
+        file.deleted = false
+        try terms.put(file, in: subject)
+        XCTAssertEqual(terms.flatMap(\.subjects).flatMap(\.files), [file])
+        XCTAssertThrowsError(try terms.put(file, in: UUID()))
+        XCTAssertEqual(terms[0].subjects[0].active, [file])
+    }
+
+    func testNotebookPageCount() throws {
+        let path = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = LibraryStore(root: path)
+        _ = try store.load()
+        let file = try store.createPDF(title: "دفتر", pages: 3, paper: .squares, board: false)
+        XCTAssertEqual(PDFDocument(url: store.url(for: file))?.pageCount, 3)
+    }
+}
