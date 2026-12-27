@@ -1,6 +1,6 @@
-# ScholarAI — DESIGN.md (Midnight Navy × Calm Sky Blue Academic Studio)
+# KNOWRA — DESIGN.md (Midnight Navy × Calm Sky Blue Academic Studio)
 
-Unified visual language for **ScholarAI** across Android phones, large tablets, Arabic (RTL), and English (LTR) — preserving all existing backend logic, Room v15 schema, and AI/PDF/Smartboard capabilities.
+Unified visual language for **KNOWRA** across Android phones, large tablets, Arabic (RTL), and English (LTR) — preserving all existing backend logic, Room v15 schema, and AI/PDF/Smartboard capabilities.
 
 ## Visual Theme & Atmosphere
 - **Identity:** Midnight Navy (`#0F2547` / `#091221`) anchored by restrained **Calm Sky Blue** (`#0066C4` / `#67B7FA`) accents.

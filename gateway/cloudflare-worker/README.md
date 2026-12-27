@@ -1,4 +1,4 @@
-# ScholarAI / KNOWRA Hybrid AI Gateway & Auto-Update Proxy (Cloudflare Worker)
+# KNOWRA Hybrid AI Gateway & Auto-Update Proxy (Cloudflare Worker)
 
 This backend proxy lets the app:
 1. Route AI requests to Gemini (primary) and optional fallback providers (Groq / OpenRouter) with **real SSE streaming** and multi-turn `systemInstruction` + `history` support, keeping all provider keys inside Cloudflare Worker Secrets.

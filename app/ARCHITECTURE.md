@@ -1,8 +1,8 @@
-# AI Study Companion — Architecture & Navigation Map
+# KNOWRA — Android Architecture & Navigation Map
 
 This document maps the actual structure of the Android project (`namespace = "com.example"`,
 `applicationId = "com.aistudio.studycompanion.kxmvrt"`, Room schema v15, Jetpack Compose + Material 3).
-It exists to make navigation, debugging, and incremental refactoring fast for both engineers and AI agents.
+It exists to make navigation, debugging, and incremental refactoring fast for engineers and AI agents. See the [repository-wide runtime map](../docs/PROJECT_MAP.md) and [shared agent rules](../AGENTS.md).
 
 ## 1. High-Level Layers
 
@@ -12,16 +12,18 @@ It exists to make navigation, debugging, and incremental refactoring fast for bo
 | **Data** | `com.example.data` | Room DB v15 (`data/local`), Firestore/Auth (`data/remote`), hybrid sync (`HybridStudyRepository`), backup/restore (`data/backup`), fail-closed release app updates (`data/update`), AI clients, pipeline helpers & payloads (`data/ai`). |
 | **Domain** | `com.example.domain` | Business rules and Android-dependent engines: AI helpers (`ai`), assistant orchestration (`assistant`), WorkManager background pipeline (`background`), canonical models (`core`), Phase 8 Android ecosystem (`ecosystem`, `ecosystem/widgets`), exam engine (`exam`), document intelligence (`intelligence`), language/speech (`language`), hardened DOCX/PPTX/XLSX parsers (`office`), PDF rendering/ink/selection/ingestion (`pdf`), RAG search (`rag`), SM-2 scheduler (`study`), formatting (`text`), autonomous tutor logic (`tutor`), TTS/audio/MediaSession (`voice`). |
 | **Presentation** | `com.example.ui` | Screens (`ui/screens`, `ui/screens/workspace`), modular Compose components (`ui/components/{home,materials,office,pdf,settings,solver,study,tutor}`), first-run onboarding (`KnowraOnboardingDialog`), Phase 8 import/temp reader UI (`ui/ecosystem`), theme (`ui/theme`), ViewModels/state/domain coordinators (`ui/viewmodel`). |
-| **Entry Point** | `com.example.MainActivity` | Edge-to-edge host, `FeatureFlags.init`, App Check init, Google Sign-In, deep link & inbound intent routing, permission launchers, and top-level Compose shell. |
+| **Entry Point** | `com.example.MainActivity` | Edge-to-edge host, App Check initialization, Google Sign-In, deep link and inbound intent routing, permission launchers, OEM stylus input, and top-level Compose shell. |
+
+> **Boundary note:** These are package-level responsibility boundaries inside one Gradle module, not independently enforced Gradle modules. Existing cross-layer imports among `core`, `data`, and `domain` remain; see [docs/PROJECT_MAP.md](../docs/PROJECT_MAP.md) before moving a type or introducing a new dependency.
 
 ## 2. Key Architectural Hubs
 
 - **State & Orchestration**: `ui/viewmodel/StudyAppViewModel.kt` exposes immutable `StateFlow` snapshots defined in `ui/viewmodel/StudyAppUiState.kt` (alongside `DocumentIntelligenceUiState.kt`). `KnowraDomainCoordinators.kt` currently scopes library files and resolves unfiled PDFs. The ViewModel owns one internal StudySession and delegates commands to feature functions in ui/viewmodel. The session owns the jobs and shared state. ReaderActions, DocumentImport, InteractiveExams, TutorConversations and KnowledgeTeaching implement their respective workflows.
-- **AI requests**: `data/ai/StudyAiService.kt` uses Gemini REST with a user key or Firebase AI Logic. StudyMaterialRequests, DocumentTeachingRequests and PageVisionRequests share the service transport and StudyResponseSchemas. The legacy gateway client lives only under `src/test`. The Worker supports other providers for clients that opt in. Android selects Gemini only.
+- **AI requests**: `data/ai/StudyAiService.kt` uses Gemini REST with a user key or Firebase AI Logic. StudyMaterialRequests, DocumentTeachingRequests and PageVisionRequests share the service transport and StudyResponseSchemas. The gateway client lives only under `src/test`; the separately deployed Worker is not wired into the Android production request path. Android's production provider catalog is Gemini-only.
 - **Course material** — `domain/intelligence/SubjectKnowledge.kt` reads active chunks, extracted blocks and OCR text with document and page anchors. `ui/viewmodel/DocumentIntelligenceFlows.kt` combines Room observations, language preferences, and teaching progress.
 - **Quizzes** — `data/ai/QuizBatchCollector.kt` requests up to ten questions at a time, excludes prior stems and limits retries. Fresh and cached JSON use `data/ai/QuizModels.kt`. Practice and timed exams share `domain/study/StudyQuizGrader.kt`. Foreground and background batches share `domain/exam/ExamQuestionMapper.kt` and `BatchedInteractiveExamEngine.kt`.
 - **Rendering**: `domain/text/MathExpressionParser.kt` produces math nodes consumed by Compose and text formatting. `domain/pdf/PdfNoteRenderer.kt` draws notes for both the viewer and PDF export. Avoid importing UI implementation classes into core, data or domain.
-- **WIP Isolation**: Experimental **3D Explanation Mode** (`StudyMode.EXPLAIN_3D`) and **Autonomous Classroom** (`StudyMode.WHITEBOARD`) remain intact on disk but are gated behind `com.example.core.FeatureFlags` (default `false`; toggleable only in `BuildConfig.DEBUG` builds via Settings).
+- **WIP Isolation**: Experimental **3D Explanation Mode** (`StudyMode.EXPLAIN_3D`) and **Autonomous Classroom** (`StudyMode.WHITEBOARD`) remain in the source tree but are hard-disabled by default. `FeatureFlags` currently exposes only an internal test reset; there is no production Settings toggle. Do not describe these experiments as user-enabled.
 - **Document Viewers & Engines**:
   - PDF: `domain/pdf/` (rendering, caching, extraction, ink, shapes, stylus, selection, outline/print) + `ui/components/PdfViewerPane.kt` (density-scaled RTL/LTR-safe pen dock drag & top grip) & `ui/components/pdf/`.
   - Office: `domain/office/` (`DocxVisualParser`, `PptxVisualParser`, `XlsxVisualParser`, `OfficeDocumentModels`) with zip-bomb byte caps and case-insensitive entry lookup + `ui/components/office/` (`OfficeDocumentViewer`, `OfficeWpsWebView`, `DocxStyledDocumentViewer`, `PptxSlideDeckViewer`, `XlsxSpreadsheetViewer`).
@@ -45,7 +47,9 @@ It exists to make navigation, debugging, and incremental refactoring fast for bo
 
 ## 4. Where to make changes
 
+For repository-wide wiring, ownership, actual runtime paths, known hotspots and the staged refactoring sequence, use [docs/PROJECT_MAP.md](../docs/PROJECT_MAP.md).
+
 - Interface and academic language types belong in core/AcademicLanguagePreferences.kt. Save the three academic options together through PreferencesRepository.setAcademicLanguageConfig.
 - The knowledge map, coverage dashboard and explanation reader are sibling components. StudyWorkspaceHosts in ui/app connects global dialogs and the active workspace to the ViewModel.
-- Gateway routing, authentication and updates live in index.js. providers.mjs builds upstream requests for both modes and stream.mjs adapts streamed responses.
+- Gateway routing, authentication and updates live in `gateway/cloudflare-worker/`. This is a separate deployment; it is not currently the Android production AI or update transport.
 - Keep shared state in StudySession private when possible. Add feature logic alongside related commands and expose only actions and read-only state needed by screens through StudyAppViewModel.
