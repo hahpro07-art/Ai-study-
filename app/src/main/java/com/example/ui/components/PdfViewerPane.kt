@@ -2342,6 +2342,7 @@ private fun PdfViewerFloatingOverlays(
                             .offset {
                                 IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
                             }
+                            .tourAnchor(StudyTour.PEN, isAr)
                             .onSizeChanged { toolbarSize = it }
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {

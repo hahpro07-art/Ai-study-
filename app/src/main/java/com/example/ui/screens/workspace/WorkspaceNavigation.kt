@@ -1,5 +1,7 @@
 package com.example.ui.screens.workspace
 
+import com.example.ui.components.StudyTour
+import com.example.ui.components.tourAnchor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,7 +67,7 @@ internal fun <T : Enum<T>> CompactStudyNavigation(
             Surface(
                 selected = active,
                 onClick = { onSelect(tab) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(prefix + tab.name.lowercase()),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).tourAnchor(StudyTour.TOPICS, title == "المواضيع", tab.name == "KNOWLEDGE").testTag(prefix + tab.name.lowercase()),
                 color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
             ) {
                 Row(Modifier.padding(horizontal = 4.dp),
@@ -100,7 +102,7 @@ fun WorkspaceBottomNavBar(
         Triple(WorkspaceDestination.DOCUMENT, if (isAr) "المستند" else "Document", Icons.Rounded.PictureAsPdf),
         Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", Icons.Rounded.AutoAwesome),
         Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", Icons.Rounded.Quiz),
-        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المعرفة" else "Knowledge", Icons.Rounded.AccountTree)
+        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المواضيع" else "Topics", Icons.Rounded.AccountTree)
     )
     if (compact) {
         CompactStudyNavigation(destinations, activeDestination, "workspace_nav_", onSelectDestination)
@@ -133,7 +135,7 @@ fun WorkspaceBottomNavBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 },
-                modifier = Modifier.testTag("workspace_nav_${destination.name.lowercase()}")
+                modifier = Modifier.tourAnchor(StudyTour.TOPICS, isAr, destination == WorkspaceDestination.KNOWLEDGE).testTag("workspace_nav_${destination.name.lowercase()}")
             )
         }
     }
@@ -169,7 +171,7 @@ fun WorkspaceAssistantTabs(
     val tabs = listOf(
         Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", "tablet_tab_tutor"),
         Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", "tablet_tab_exams"),
-        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المعرفة" else "Knowledge", "tablet_tab_kb")
+        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المواضيع" else "Topics", "tablet_tab_kb")
     )
 
     Row(
@@ -227,6 +229,7 @@ fun WorkspaceAssistantTabs(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(ScholarRadius.xs))
                             .clickable { onSelectDestination(tab) }
+                            .tourAnchor(StudyTour.TOPICS, isAr, tab == WorkspaceDestination.KNOWLEDGE)
                             .testTag(tag)
                     ) {
                         Box(

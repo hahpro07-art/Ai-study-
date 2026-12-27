@@ -588,7 +588,8 @@ test("preview usage is owner-only, increment-only and cannot confer paid access"
   const bob = testEnv.authenticatedContext(BOB_UID).firestore();
   const path = "previewUsage/" + ALICE_UID + "/days/20261227";
   await assertSucceeds(alice.doc(path).set({used: 1}));
-  await assertSucceeds(alice.doc(path).set({used: 2}));
+  await assertFails(alice.doc(path).set({used: 2, day: "20261228"}));
+  await assertSucceeds(alice.doc(path).set({used: 2, day: "20261227"}));
   await assertFails(alice.doc(path).set({used: 0}));
   await assertFails(alice.doc(path).set({used: 3, plan: "pro"}));
   await assertFails(alice.doc(path).delete());

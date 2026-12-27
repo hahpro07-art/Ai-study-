@@ -603,7 +603,7 @@ fun KnowledgeBasePane(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "قاعدة المعرفة الموحّدة" else "Knowledge Base",
+                        text = if (isAr) "المواضيع" else "Topics",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,

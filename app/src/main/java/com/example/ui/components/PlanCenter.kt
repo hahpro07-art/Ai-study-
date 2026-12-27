@@ -37,12 +37,12 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
     var plan by remember(owner) { mutableStateOf("free") }
     var credits by remember(owner) { mutableLongStateOf(0L) }
     var open by rememberSaveable(owner) { mutableStateOf(false) }
-    var guide by rememberSaveable { mutableStateOf(false) }
+    var verified by remember(owner) { mutableStateOf(false) }
     LaunchedEffect(owner) {
         while (true) {
             date = PlanPreview.day()
-            if (!prefs.getBoolean("guide1", false) && (uid != null || KnowraOnboardingPrefs.hasCompleted(context))) guide = true
-            delay(15000)
+            if (uid != null || KnowraOnboardingPrefs.hasCompleted(context)) StudyTour.begin(context)
+            delay(if (prefs.contains("tour_v2")) 15000 else 1000)
         }
     }
     DisposableEffect(owner, date) {
@@ -56,6 +56,7 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
         if (uid != null) runCatching {
             val db = PlanPreview.db(context)
             registrations += db.collection("planConfig").document("preview").addSnapshotListener { doc, _ ->
+                verified = doc?.getBoolean("quotaVerified") == true
                 val sync = doc?.getBoolean("sync") == true
                 prefs.edit().putBoolean("sync:$uid", sync).apply()
                 budget = PreviewBudget(doc?.getLong("dailyRequests") ?: 0, doc?.getLong("freeUsers") ?: 0,
@@ -76,7 +77,7 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
     val used = maxOf(local, cloud ?: 0L)
     val percent = budget.percent(used, plan)
     val caption = if (ar) "استهلكت $percent% من حصة اليوم، عرض الباقات" else "$percent% used today, view plans"
-    IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = caption }) {
+    IconButton(onClick = { open = true }, modifier = Modifier.tourAnchor(StudyTour.USAGE, ar).semantics { contentDescription = caption }) {
         Box(contentAlignment = Alignment.Center) {
             CircularProgressIndicator(progress = { percent / 100f }, modifier = Modifier.size(39.dp),
                 strokeWidth = 3.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -97,6 +98,7 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
                 LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                 Text(if (ar) "تجريبي • لا حظر ولا دفع. يتجدد عند منتصف الليل بتوقيت المحيط الهادئ."
                     else "Preview • No blocking or payments. Resets at midnight Pacific time.")
+                if (budget.configured && !verified) Text(if (ar) "تعذّر تأكيد الحد الحالي. نستخدم آخر ميزانية محفوظة." else "Using the last saved budget. Current limit unverified.")
                 if (!budget.configured) Text(if (ar) "الحصص المعروضة تقديرية." else "Allowances are illustrative.")
                 if (cloud == null) Text(if (ar) "العدّاد محلي على هذا الجهاز." else "Usage shown for this device.")
                 listOf("free", "plus", "pro").forEach { tier ->
@@ -116,38 +118,8 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
                 Text(if (ar) "رصيد إضافي  $credits كريدت" else "Extra balance  $credits credits", style = MaterialTheme.typography.titleMedium)
                 Text(if (ar) "لا يُخصم من الرصيد في التجربة. استخدام مفتاحك الشخصي منفصل عن حصة KNOWRA."
                     else "Credits are not spent in preview. Personal key usage is separate.")
-                OutlinedButton(onClick = { open = false; guide = true }) { Text(if (ar) "جولة سريعة" else "Quick tour") }
+                OutlinedButton(onClick = { open = false; StudyTour.restart(context) }) { Text(if (ar) "جولة سريعة" else "Quick tour") }
             }
         }
     }
-    if (guide) QuickTour(ar) {
-        prefs.edit().putBoolean("guide1", true).apply()
-        guide = false
-    }
-}
-
-@Composable
-private fun QuickTour(ar: Boolean, close: () -> Unit) {
-    var step by rememberSaveable { mutableIntStateOf(0) }
-    val pages = if (ar) listOf(
-        "ابدأ من موادي" to "اضغط إضافة لإنشاء مادة أو استيراد ملف. افتح الملف من بطاقته.",
-        "اقرأ واكتب" to "فعّل القلم للكتابة. اضغط القلم المحدد مجددًا لضبطه، واستخدم إصبعين للتنقل أثناء الكتابة.",
-        "افهم وراجع" to "افتح المعلّم لشرح الصفحة، أو انتقل إلى الاختبارات داخل المادة. لحل مسألة مصوّرة اختر حل المسائل.",
-        "تابع حصتك" to "الدائرة أعلى موادي تعرض نسبة استهلاك اليوم. اضغطها لعرض الباقات والرصيد وإعادة الجولة."
-    ) else listOf(
-        "Start in My Materials" to "Tap Add to create a subject or import a file. Tap a document card to open it.",
-        "Read and write" to "Enable the pen to write. Tap the active pen again for settings. Use two fingers to move while drawing.",
-        "Learn and review" to "Ask the tutor about a page, open exams in your subject, or use Solver for a photo problem.",
-        "Track your usage" to "Tap the percentage ring above your materials to compare plans, check credits or replay this tour."
-    )
-    AlertDialog(onDismissRequest = close, title = { Text(pages[step].first) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            LinearProgressIndicator(progress = { (step + 1) / 4f }, modifier = Modifier.fillMaxWidth())
-            Text(pages[step].second)
-        }
-    }, confirmButton = {
-        Button(onClick = { if (step == pages.lastIndex) close() else step++ }) {
-            Text(if (step == pages.lastIndex) (if (ar) "ابدأ" else "Start") else (if (ar) "التالي" else "Next"))
-        }
-    }, dismissButton = { TextButton(onClick = close) { Text(if (ar) "تخطي" else "Skip") } })
 }

@@ -815,6 +815,7 @@ fun MaterialsLibraryScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .heightIn(min = ScholarSizes.minTouchTarget)
+                                    .tourAnchor(StudyTour.ADD, isAr)
                                     .testTag("library_plus_create_button")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))

@@ -216,7 +216,7 @@ service cloud.firestore {
     match /previewUsage/{uid}/days/{day} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid) && day.matches('^[0-9]{8}$')
-        && incoming().keys().hasOnly(['used']) && incoming().used is int
+        && incoming().keys().hasOnly(['used', 'day']) && incoming().get('day', day) == day && incoming().used is int
         && (resource == null ? incoming().used == 1 : incoming().used == existing().used + 1);
     }
 

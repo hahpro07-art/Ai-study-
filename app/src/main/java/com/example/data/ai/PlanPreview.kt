@@ -57,7 +57,7 @@ internal object PlanPreview {
             if (uid != null && FirebaseAuth.getInstance().currentUser?.uid == uid &&
                 local.getBoolean("sync:$uid", false)) {
                 db(context).collection("previewUsage").document(uid).collection("days").document(today)
-                    .set(mapOf("used" to FieldValue.increment(1L)))
+                    .set(mapOf("used" to FieldValue.increment(1L), "day" to today))
                     .addOnFailureListener { local.edit().putBoolean("sync:$uid", false).apply() }
             }
         }
