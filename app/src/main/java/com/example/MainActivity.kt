@@ -2,6 +2,9 @@ package com.example
 
 import com.example.ui.app.StudyAppGlobalDialogsHost
 import com.example.ui.app.ActiveSubjectWorkspaceHost
+import com.example.ui.app.MULTI_FORMAT_MIME_TYPES
+import com.example.ui.app.PDF_ONLY_MIME_TYPES
+import com.example.ui.app.OFFICE_AND_EPUB_MIME_TYPES
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -148,29 +151,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 private enum class AppNavTab { LIBRARY, SOLVER, SETTINGS }
-
-private val MULTI_FORMAT_MIME_TYPES = arrayOf(
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/epub+zip",
-    "text/plain",
-    "image/*"
-)
-
-private val PDF_ONLY_MIME_TYPES = arrayOf("application/pdf")
-
-private val OFFICE_AND_EPUB_MIME_TYPES = arrayOf(
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/epub+zip",
-    "application/msword",
-    "application/vnd.ms-powerpoint",
-    "application/vnd.ms-excel",
-    "text/plain"
-)
 
 class MainActivity : ComponentActivity() {
     internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
