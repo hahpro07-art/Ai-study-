@@ -126,8 +126,11 @@ internal fun StudySession.clearActiveHomework() {
 internal fun StudySession.selectConversation(conversationId: String) {
     val subjectId = _workspace.value.activeSubjectId ?: return
     if (conversationId.isBlank()) return
+    val ws = _workspace.value
+    val activeFileId = ws.selectedPdfFileId?.takeIf { it.isNotBlank() } ?: ws.scopeFileId?.takeIf { it.isNotBlank() }
+    val scopeKey = conversationMapKey(subjectId, activeFileId, ws.isExplicitAllFilesScope)
     if (activeConversationId.value != conversationId) _olderMessagesByConversation.update { emptyMap() }
-    _activeConversationIdBySubject.update { it + (subjectId to conversationId) }
+    _activeConversationIdBySubject.update { it + (scopeKey to conversationId) }
     _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
     viewModelScope.launch(Dispatchers.IO) {
         val total = runCatching { cloudRepo.countConversationMessages(conversationId) }.getOrDefault(0)
@@ -138,7 +141,10 @@ internal fun StudySession.selectConversation(conversationId: String) {
 internal fun StudySession.startNewConversation(title: String = "") {
     val subjectId = _workspace.value.activeSubjectId ?: return
     if (_workspace.value.isTutorResponding) return
-    val scopeId = _workspace.value.scopeFileId
+    val ws = _workspace.value
+    val scopeId = ws.selectedPdfFileId?.takeIf { it.isNotBlank() && !ws.isExplicitAllFilesScope }
+        ?: ws.scopeFileId?.takeIf { it.isNotBlank() && !ws.isExplicitAllFilesScope }
+    val scopeKey = conversationMapKey(subjectId, scopeId, ws.isExplicitAllFilesScope)
     val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
     viewModelScope.launch(Dispatchers.IO) {
         val defaultTitle = title.ifBlank {
@@ -150,7 +156,7 @@ internal fun StudySession.startNewConversation(title: String = "") {
             linkedDocumentId = scopeId.orEmpty(),
             linkedDocumentName = scopeName
         ).getOrNull() ?: return@launch
-        _activeConversationIdBySubject.update { it + (subjectId to created.id) }
+        _activeConversationIdBySubject.update { it + (scopeKey to created.id) }
         _totalMessageCountByConversation.update { it + (created.id to 0) }
         _olderMessagesByConversation.update { it - created.id }
         _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
@@ -178,14 +184,21 @@ internal fun StudySession.togglePinConversation(conversationId: String, isPinned
 internal fun StudySession.deleteConversation(conversationId: String) {
     val subjectId = _workspace.value.activeSubjectId ?: return
     if (conversationId.isBlank() || _workspace.value.isTutorResponding) return
+    val ws = _workspace.value
+    val activeFileId = ws.selectedPdfFileId?.takeIf { it.isNotBlank() && !ws.isExplicitAllFilesScope }
+        ?: ws.scopeFileId?.takeIf { it.isNotBlank() && !ws.isExplicitAllFilesScope }
+    val scopeKey = conversationMapKey(subjectId, activeFileId, ws.isExplicitAllFilesScope)
     viewModelScope.launch(Dispatchers.IO) {
         cloudRepo.deleteConversation(conversationId)
         _olderMessagesByConversation.update { it - conversationId }
         _totalMessageCountByConversation.update { it - conversationId }
-        val remaining = cloudRepo.getConversations(subjectId)
+        val remaining = cloudRepo.getConversations(subjectId).let { all ->
+            if (!ws.isExplicitAllFilesScope && !activeFileId.isNullOrBlank()) all.filter { it.linkedDocumentId == activeFileId }
+            else all
+        }
         val nextId = remaining.firstOrNull()?.id
         _activeConversationIdBySubject.update { map ->
-            if (nextId != null) map + (subjectId to nextId) else map - subjectId
+            if (nextId != null) map + (scopeKey to nextId) else map - scopeKey
         }
         _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
         onLocalDataMutated()
@@ -319,14 +332,29 @@ internal fun StudySession.sendTutorQuestionInternal(
             )
         }
 
+        val targetScopeKey = conversationMapKey(subjectId, scopeId, _workspace.value.isExplicitAllFilesScope)
         val resolvedConversationId = activeConversationId.value ?: run {
-            val conv = cloudRepo.ensureActiveConversation(
-                subjectId = subjectId,
-                defaultTitle = cleanQuestion.take(60),
-                linkedDocumentId = scopeId.orEmpty(),
-                linkedDocumentName = scopeName
-            )
-            _activeConversationIdBySubject.update { it + (subjectId to conv.id) }
+            val conv = if (!_workspace.value.isExplicitAllFilesScope && !scopeId.isNullOrBlank()) {
+                cloudRepo.createConversation(
+                    subjectId = subjectId,
+                    title = cleanQuestion.take(60),
+                    linkedDocumentId = scopeId,
+                    linkedDocumentName = scopeName
+                ).getOrNull() ?: cloudRepo.ensureActiveConversation(
+                    subjectId = subjectId,
+                    defaultTitle = cleanQuestion.take(60),
+                    linkedDocumentId = scopeId,
+                    linkedDocumentName = scopeName
+                )
+            } else {
+                cloudRepo.ensureActiveConversation(
+                    subjectId = subjectId,
+                    defaultTitle = cleanQuestion.take(60),
+                    linkedDocumentId = scopeId.orEmpty(),
+                    linkedDocumentName = scopeName
+                )
+            }
+            _activeConversationIdBySubject.update { it + (targetScopeKey to conv.id) }
             conv.id
         }
 
@@ -733,11 +761,13 @@ internal fun StudySession.clearSubjectChat() {
     if (_workspace.value.isTutorResponding) return
     val activeConvId = activeConversationId.value
     viewModelScope.launch(Dispatchers.IO) {
+        val ws = _workspace.value
+        val isPerFile = !ws.isExplicitAllFilesScope && !ws.selectedPdfFileId.isNullOrBlank()
         if (!activeConvId.isNullOrBlank()) {
             cloudRepo.clearConversationMessages(activeConvId)
             _olderMessagesByConversation.update { it - activeConvId }
             _totalMessageCountByConversation.update { it + (activeConvId to 0) }
-        } else {
+        } else if (!isPerFile) {
             cloudRepo.clearChatMessages(subjectId)
         }
         _workspace.update {

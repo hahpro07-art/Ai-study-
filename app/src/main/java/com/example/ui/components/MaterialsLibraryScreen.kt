@@ -310,23 +310,28 @@ fun MaterialsLibraryScreen(
     var folderToConfirmDelete by remember { mutableStateOf<StudySubject?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     val dragDropState = remember { MaterialsDragDropState() }
-    var expandedFolderIdsList by rememberSaveable {
-        val initialParent = selectedFolderId?.let { SemesterFolder.findParentFolderId(semesterFolders, it) }
-        mutableStateOf(
-            ArrayList<String>().apply {
-                if (initialParent != null) add(initialParent)
-                else semesterFolders.firstOrNull()?.id?.let { add(it) }
-            }
+    val expandedFolderIdsState = rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.listSaver<Set<String>, String>(
+            save = { it.toList() },
+            restore = { it.toSet() }
         )
+    ) {
+        val initialParent = selectedFolderId?.let { SemesterFolder.findParentFolderId(semesterFolders, it) }
+        val initialSet = buildSet {
+            if (initialParent != null) add(initialParent)
+            else semesterFolders.firstOrNull()?.id?.let { add(it) }
+        }
+        mutableStateOf(initialSet)
     }
-    val expandedFolderIds = remember(expandedFolderIdsList) { expandedFolderIdsList.toSet() }
+    val expandedFolderIds = expandedFolderIdsState.value
     fun setFolderExpanded(folderId: String, expanded: Boolean) {
-        val current = expandedFolderIdsList.toMutableSet()
-        val changed = if (expanded) current.add(folderId) else current.remove(folderId)
-        if (changed) expandedFolderIdsList = ArrayList(current)
+        val current = expandedFolderIdsState.value
+        val next = if (expanded) current + folderId else current - folderId
+        if (next != current) expandedFolderIdsState.value = next
     }
     fun toggleFolderExpanded(folderId: String) {
-        setFolderExpanded(folderId, folderId !in expandedFolderIds)
+        val current = expandedFolderIdsState.value
+        expandedFolderIdsState.value = if (folderId in current) current - folderId else current + folderId
     }
     fun assignSubjectToFolder(subjectId: String, targetFolderId: String?) {
         val next = SemesterFolder.assignSubject(semesterFolders, subjectId, targetFolderId)
@@ -610,7 +615,7 @@ fun MaterialsLibraryScreen(
                             },
                             semesterFolders = semesterFolders,
                             expandedFolderIds = expandedFolderIds,
-                            onToggleFolderExpanded = ::toggleFolderExpanded,
+                            onToggleFolderExpanded = { fid -> toggleFolderExpanded(fid) },
                             onCreateSemesterFolder = {
                                 editedSemesterFromSidebar = true
                                 editingSemester = SemesterFolder(java.util.UUID.randomUUID().toString(), "", emptySet())

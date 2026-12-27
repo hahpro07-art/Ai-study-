@@ -186,15 +186,26 @@ class SemesterFolderDragDropTest {
             }
             composeTestRule.mainClock.advanceTimeBy(500L)
 
-            // Parent folder visible with aggregate count; nested subject hidden while collapsed
+            // Parent folder visible without aggregate count; nested subject hidden while collapsed
             composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").assertIsDisplayed()
             composeTestRule.onNodeWithTag("sidebar_folder_s1").assertDoesNotExist()
+            composeTestRule.onNodeWithText("4").assertDoesNotExist()
             // Empty expanded folder displays drop hint
             composeTestRule.onNodeWithText("اسحب أي مادة وأفلتها هنا").assertIsDisplayed()
             // Root unassigned subject is always visible
             composeTestRule.onNodeWithTag("sidebar_folder_s2").assertIsDisplayed()
 
-            // Tapping parent folder expands it to reveal nested subject
+            // Tapping parent folder expands it to reveal nested subject (and subject keeps its count "4")
+            composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            composeTestRule.onNodeWithTag("sidebar_folder_s1").assertIsDisplayed()
+            composeTestRule.onNodeWithText("4").assertIsDisplayed()
+
+            // Collapse again, then re-expand to ensure toggle never gets stuck collapsed
+            composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            composeTestRule.onNodeWithTag("sidebar_folder_s1").assertDoesNotExist()
+
             composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()
             composeTestRule.mainClock.advanceTimeBy(500L)
             composeTestRule.onNodeWithTag("sidebar_folder_s1").assertIsDisplayed()

@@ -370,15 +370,24 @@ fun SubjectWorkspaceScreen(
                     snapshot = activeSnapshot,
                     isArabic = isArabic
                 )
-                AiTutorPane(
-                    strings = strings,
-                    language = language,
-                    teachingStyle = workspace.tutorTeachingStyle,
-                    onSelectTeachingStyle = tutorActions.onSelectTutorStyle,
-                    pdfFiles = data.pdfFiles,
-                    pdfPages = data.pdfPages,
-                    pdfChunks = data.pdfChunks,
-                    activePdfFile = selectedPdf,
+                val tutorScopeConversations = remember(data.conversations, selectedPdf?.id, workspace.isExplicitAllFilesScope) {
+                    val fileId = selectedPdf?.id
+                    if (!workspace.isExplicitAllFilesScope && !fileId.isNullOrBlank()) {
+                        data.conversations.filter { it.linkedDocumentId == fileId }
+                    } else {
+                        data.conversations
+                    }
+                }
+                androidx.compose.runtime.key(selectedPdf?.id ?: data.subject.id, selectedPdf?.docFormat.orEmpty()) {
+                    AiTutorPane(
+                        strings = strings,
+                        language = language,
+                        teachingStyle = workspace.tutorTeachingStyle,
+                        onSelectTeachingStyle = tutorActions.onSelectTutorStyle,
+                        pdfFiles = data.pdfFiles,
+                        pdfPages = data.pdfPages,
+                        pdfChunks = data.pdfChunks,
+                        activePdfFile = selectedPdf,
                     currentPdfPageNumber = workspace.currentPageNumber,
                     scopeFileId = workspace.scopeFileId,
                     selectedSnippet = workspace.selectedSnippet,
@@ -400,7 +409,7 @@ fun SubjectWorkspaceScreen(
                     onClearChat = tutorActions.onClearTutorChat,
                     hasActiveAiMemory = hasActiveAiMemory,
                     onOpenAiMemoryClick = null,
-                    conversations = data.conversations,
+                    conversations = tutorScopeConversations,
                     activeConversationId = data.activeConversationId,
                     hasOlderMessages = data.hasOlderConversationMessages,
                     onSelectConversation = tutorActions.onSelectConversation,
@@ -460,6 +469,7 @@ fun SubjectWorkspaceScreen(
                     },
                     modifier = Modifier.weight(1f)
                 )
+                }
             }
 
             WorkspaceDestination.KNOWLEDGE,

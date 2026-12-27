@@ -117,7 +117,7 @@ internal fun XlsxSpreadsheetViewer(
     val cellBorderAccent = if (isSystemDark) Color(0xFF94A3B8) else Color(0xFF475569)
     val defaultInkColor = if (isSystemDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
 
-    var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    var useWpsWebView by remember(docKey) { mutableStateOf(!isRobolectricRuntime()) }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
@@ -128,7 +128,7 @@ internal fun XlsxSpreadsheetViewer(
     }
     val sheet = sheets[activeSheetIdx.coerceIn(0, sheets.lastIndex)]
     var selectedCellCoord by remember(docKey, activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var zoomScale by remember(docKey) { mutableFloatStateOf(1f) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
     var showMoreMenu by remember(docKey) { mutableStateOf(false) }
     var searchQuery by remember(docKey, activeSheetIdx) { mutableStateOf("") }

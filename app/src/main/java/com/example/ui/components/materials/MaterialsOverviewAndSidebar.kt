@@ -294,6 +294,7 @@ fun MaterialsFolderSidebar(
 ) {
     val isAr = language == AppLanguage.AR
     var showCreateTypeMenu by remember { mutableStateOf(false) }
+    val latestOnToggleFolderExpanded by androidx.compose.runtime.rememberUpdatedState(onToggleFolderExpanded)
 
     val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
     val assignedSubjectIds = remember(semesterFolders, subjectsById) {
@@ -484,17 +485,15 @@ fun MaterialsFolderSidebar(
                     val folderSubjects = subjects.filter { it.id in folder.subjectIds }
                     val isExpanded = folder.id in expandedFolderIds
                     val isFolderDropHovered = hoveredFolderDropTargetId == folder.id
-                    val totalDocs = SemesterFolder.totalDocCount(folder, docsPerSubject)
 
                     item(key = "folder_header_${folder.id}") {
                         SidebarParentFolderRow(
                             folder = folder,
                             isExpanded = isExpanded,
                             subjectCount = folderSubjects.size,
-                            totalDocCount = totalDocs,
                             isSubjectDropHovered = isFolderDropHovered,
                             isAr = isAr,
-                            onToggleExpanded = { onToggleFolderExpanded?.invoke(folder.id) },
+                            onToggleExpanded = { latestOnToggleFolderExpanded?.invoke(folder.id) },
                             onCreateSubjectInside = onCreateSubjectInSemester?.let { cb -> { cb(folder.id) } },
                             onEditFolder = onEditSemesterFolder?.let { cb -> { cb(folder) } },
                             onDeleteFolder = onDeleteSemesterFolder?.let { cb -> { cb(folder) } },

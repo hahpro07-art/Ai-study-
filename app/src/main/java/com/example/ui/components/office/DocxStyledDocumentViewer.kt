@@ -132,8 +132,8 @@ internal fun DocxStyledDocumentViewer(
     val isSystemDark = LocalOfficeNight.current ?: MaterialTheme.colorScheme.surface.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
-    var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
-    var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
+    var useWpsWebView by remember(docKey) { mutableStateOf(!isRobolectricRuntime()) }
+    var paperTheme by remember(docKey, initialPaperTheme) { mutableStateOf(initialPaperTheme) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
     var showOutline by remember(docKey) { mutableStateOf(false) }
     var showMoreMenu by remember(docKey) { mutableStateOf(false) }
@@ -143,7 +143,7 @@ internal fun DocxStyledDocumentViewer(
     var webSearchCursor by remember(docKey) { mutableIntStateOf(0) }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
-    var textScale by remember { mutableFloatStateOf(1f) }
+    var textScale by remember(docKey) { mutableFloatStateOf(1f) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->
         textScale = (textScale * zoomChange).coerceIn(0.8f, 1.9f)
     }
@@ -156,8 +156,8 @@ internal fun DocxStyledDocumentViewer(
     }
 
     LaunchedEffect(currentPageNumber, useWpsWebView, docKey) {
-        if (useWpsWebView) {
-            dispatchJs("document.getElementById('wps-page-${currentPageNumber.coerceAtLeast(1)}')?.scrollIntoView()")
+        if (useWpsWebView && currentPageNumber > 1) {
+            dispatchJs("document.getElementById('wps-page-$currentPageNumber')?.scrollIntoView()")
         }
     }
 
@@ -219,10 +219,17 @@ internal fun DocxStyledDocumentViewer(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { textScale = if (textScale > 1.15f) 1f else 1.35f })
-            }
-            .transformable(state = transformState, canPan = { false })
+            .then(
+                if (!useWpsWebView) {
+                    Modifier
+                        .pointerInput(docKey) {
+                            detectTapGestures(onDoubleTap = { textScale = if (textScale > 1.15f) 1f else 1.35f })
+                        }
+                        .transformable(state = transformState, canPan = { false })
+                } else {
+                    Modifier
+                }
+            )
             .testTag("docx_visual_viewer")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {

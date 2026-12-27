@@ -86,7 +86,9 @@ object OfficeWpsHtmlEngine {
     font-family: 'Noto Sans Arabic', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: ${scalePct}%;
     line-height: 1.55;
-    overflow-x: auto;
+    overflow-anchor: none;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y pinch-zoom;
   }
   .wps-desk {
     display: flex;
@@ -97,7 +99,7 @@ object OfficeWpsHtmlEngine {
     min-width: 100%;
   }
   .wps-page {
-    width: min(${pageWidthPx.roundToInt()}px, calc(100vw - 16px));
+    width: min(${pageWidthPx.roundToInt()}px, calc(100% - 16px));
     min-width: 300px;
     min-height: ${minPageHeightPx.roundToInt()}px;
     background: $pageBg;
@@ -547,6 +549,9 @@ function wpsScrollToBlock(blockIdx) {
     margin: 0; padding: 0;
     background: $deskBg;
     font-family: 'Noto Sans Arabic', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    overflow-anchor: none;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y pinch-zoom;
   }
   .wps-deck {
     display: flex;
@@ -610,22 +615,27 @@ function wpsScrollToBlock(blockIdx) {
 $slidesHtml
 </div>
 <script>
-function scaleSlides() {
+var __lastSlideDeckWidth = 0;
+function scaleSlides(force) {
   var frames = document.querySelectorAll('.wps-slide-frame');
+  if (!frames.length) return;
+  var probeW = frames[0].clientWidth || (window.innerWidth - 20);
+  if (!force && __lastSlideDeckWidth > 0 && Math.abs(probeW - __lastSlideDeckWidth) <= 2) return;
+  __lastSlideDeckWidth = probeW;
   frames.forEach(function(frame) {
     var canvas = frame.querySelector('.wps-slide-canvas');
     if (!canvas) return;
     var naturalW = parseFloat(canvas.style.width) || 960;
     var naturalH = parseFloat(canvas.style.height) || 540;
-    var availW = frame.clientWidth || window.innerWidth - 20;
+    var availW = frame.clientWidth || probeW;
     var scale = availW / naturalW;
     canvas.style.transform = 'scale(' + scale + ')';
     frame.style.height = Math.round(naturalH * scale) + 'px';
   });
 }
-window.addEventListener('resize', scaleSlides);
-document.addEventListener('DOMContentLoaded', scaleSlides);
-scaleSlides();
+window.addEventListener('resize', function() { scaleSlides(false); });
+document.addEventListener('DOMContentLoaded', function() { scaleSlides(true); });
+scaleSlides(true);
 ${sharedSearchAndBridgeJs()}
 function wpsScrollToSlide(slideNum) {
   var el = document.getElementById('wps-slide-' + slideNum);
@@ -1098,11 +1108,13 @@ function wpsScrollToSlide(slideNum) {
     color: $defaultInk;
     font-family: 'Noto Sans Arabic', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: ${scalePct}%;
+    overflow-anchor: none;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y pinch-zoom;
   }
   .wps-sheet-scroll {
-    width: 100%;
-    height: 100%;
-    overflow: auto;
+    width: max-content;
+    min-width: 100%;
   }
   table.wps-sheet {
     border-collapse: separate;

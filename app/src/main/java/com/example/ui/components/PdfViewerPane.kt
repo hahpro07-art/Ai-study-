@@ -72,6 +72,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
@@ -450,7 +451,7 @@ fun PdfViewerPane(
     val pageSpacingDp = 8.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
-    val officeOutput = remember(selectedFile?.id) { OfficeOutput() }
+    val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
     fun annotationPageNumber(): Int = if (selectedFile?.docFormat?.uppercase() in setOf("DOCX", "PPTX")) 1 else currentPageNumber
     fun officeNoteAnchor(): NormalizedStrokePoint? {
         val web = officeOutput.source?.view as? DocumentWebView ?: return null
@@ -565,7 +566,7 @@ fun PdfViewerPane(
             } finally { officeOutput.busy = false }
         }
     }
-    val officeOptions = remember(selectedFile?.id) { mutableStateOf(false) }
+    val officeOptions = remember(selectedFile?.id, selectedFile?.docFormat) { mutableStateOf(false) }
     val supportsOfficeInk = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
     val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
     Surface(
@@ -790,32 +791,34 @@ fun PdfViewerPane(
                     }
 
                     isOfficeVisualFormat -> {
-                        val officeFile = effectivePdfLocalFile
-                        val ink: @Composable (com.example.ui.components.office.OfficeViewport) -> Unit = { area ->
-                            val sheet = if (selectedFile.docFormat.equals("XLSX", true)) currentPageNumber.coerceAtLeast(1) else 1
-                            val rect = PageViewportRect(sheet, area.left, area.top, area.width, area.height)
-                            if (gestureState.interactionMode != PdfInteractionMode.READ || fileAnnotations.isNotEmpty()) {
-                                readingSurface(selectedFile, rect)
+                        androidx.compose.runtime.key(selectedFile.id, selectedFile.docFormat.uppercase()) {
+                            val officeFile = effectivePdfLocalFile
+                            val ink: @Composable (com.example.ui.components.office.OfficeViewport) -> Unit = { area ->
+                                val sheet = if (selectedFile.docFormat.equals("XLSX", true)) currentPageNumber.coerceAtLeast(1) else 1
+                                val rect = PageViewportRect(sheet, area.left, area.top, area.width, area.height)
+                                if (gestureState.interactionMode != PdfInteractionMode.READ || fileAnnotations.isNotEmpty()) {
+                                    readingSurface(selectedFile, rect)
+                                }
                             }
-                        }
-                        androidx.compose.runtime.CompositionLocalProvider(
-                            LocalOfficePenOnly provides handwritingSettings.palmRejectionStylusOnly,
-                            LocalOfficeOutput provides officeOutput,
-                            LocalOfficeNight provides doc.pdfNightMode,
-                            com.example.ui.components.office.LocalOfficeOptions provides officeOptions,
-                            com.example.ui.components.office.LocalOfficeWriting provides (gestureState.interactionMode != PdfInteractionMode.READ),
-                            com.example.ui.components.office.LocalOfficeInk provides ink
-                        ) {
-                            OfficeDocumentViewer(
-                                file = officeFile,
-                                docFormat = selectedFile.docFormat,
-                                currentPageNumber = currentPageNumber,
-                                isAr = isAr,
-                                onSelectPage = onSelectPage,
-                                isFullscreen = isFullscreen,
-                                onToggleFullscreen = onToggleFullscreen,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                LocalOfficePenOnly provides handwritingSettings.palmRejectionStylusOnly,
+                                LocalOfficeOutput provides officeOutput,
+                                LocalOfficeNight provides doc.pdfNightMode,
+                                com.example.ui.components.office.LocalOfficeOptions provides officeOptions,
+                                com.example.ui.components.office.LocalOfficeWriting provides (gestureState.interactionMode != PdfInteractionMode.READ),
+                                com.example.ui.components.office.LocalOfficeInk provides ink
+                            ) {
+                                OfficeDocumentViewer(
+                                    file = officeFile,
+                                    docFormat = selectedFile.docFormat,
+                                    currentPageNumber = currentPageNumber,
+                                    isAr = isAr,
+                                    onSelectPage = onSelectPage,
+                                    isFullscreen = isFullscreen,
+                                    onToggleFullscreen = onToggleFullscreen,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
 
@@ -1678,6 +1681,7 @@ private fun PdfViewerContinuousReadingList(
         fileAnnotations.groupBy { it.pageNumber }
     }
     val latestOffice by rememberUpdatedState(officeRect)
+    val liveOfficeViewport = com.example.ui.components.office.LocalOfficeViewportState.current
     val latestAnnotationsByPage by rememberUpdatedState(annotationsByPage)
     val latestSelectedFile by rememberUpdatedState(selectedFile)
     val latestActiveTool by rememberUpdatedState(ui.activeTool)
@@ -1705,7 +1709,20 @@ private fun PdfViewerContinuousReadingList(
                 handwritingSettings = handwritingSettings,
                 allowCrossPageContinuation = allowCrossPageForTool,
                 getVisiblePageRects = {
-                    latestOffice?.let { return@pdfDocumentStylusDispatcher listOf(it) }
+                    val baseOffice = latestOffice
+                    if (baseOffice != null) {
+                        val live = liveOfficeViewport
+                        val liveRect = if (live != null && live.hasBounds) {
+                            PageViewportRect(
+                                pageNumber = baseOffice.pageNumber,
+                                leftPx = live.leftPx,
+                                topPx = live.topPx,
+                                widthPx = live.widthPx,
+                                heightPx = live.heightPx
+                            )
+                        } else baseOffice
+                        return@pdfDocumentStylusDispatcher listOf(liveRect)
+                    }
                     val visibleItems = listState.layoutInfo.visibleItemsInfo
                     if (visibleItems.isNotEmpty()) {
                         val pageW = (basePageWidthPx * gestureState.zoomScale).coerceAtLeast(1f)
@@ -1896,6 +1913,9 @@ private fun PdfViewerContinuousReadingList(
     ) {
         if (officeRect != null) {
             val page = officeRect.pageNumber
+            val live = liveOfficeViewport
+            val docW = if (live != null && live.hasBounds) live.widthPx else officeRect.widthPx
+            val docH = if (live != null && live.hasBounds) live.heightPx else officeRect.heightPx
             PdfAnnotationLayer(
                 pageNumber = page,
                 savedAnnotations = annotationsByPage[page].orEmpty(),
@@ -1906,14 +1926,14 @@ private fun PdfViewerContinuousReadingList(
                 activeSourceHighlight = null,
                 onExpireLaserStrokes = { now -> ui.laserStrokes.removeAll { it.isExpired(now) } },
                 smoothingLevel = handwritingSettings.smoothingLevel,
-                documentSize = androidx.compose.ui.geometry.Size(officeRect.widthPx, officeRect.heightPx),
-                modifier = Modifier.fillMaxSize().clipToBounds().drawWithContent {
-                    drawContext.canvas.save()
-                    try {
-                        drawContext.canvas.translate(officeRect.leftPx, officeRect.topPx)
-                        drawContent()
-                    } finally { drawContext.canvas.restore() }
-                }
+                documentSize = androidx.compose.ui.geometry.Size(docW, docH),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .graphicsLayer {
+                        translationX = if (live != null && live.hasBounds) live.leftPx else officeRect.leftPx
+                        translationY = if (live != null && live.hasBounds) live.topPx else officeRect.topPx
+                    }
             )
         } else LazyColumn(
             state = listState,

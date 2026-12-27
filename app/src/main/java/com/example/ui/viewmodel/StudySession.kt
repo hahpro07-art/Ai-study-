@@ -370,29 +370,54 @@ internal class StudySession(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val activeConversationId: StateFlow<String?> = combine(
+    fun conversationMapKey(subjectId: String, fileId: String?, allFilesScope: Boolean): String =
+        when {
+            allFilesScope -> "$subjectId::ALL"
+            !fileId.isNullOrBlank() -> "$subjectId::$fileId"
+            else -> subjectId
+        }
+
+    val activeConversationScope: StateFlow<Triple<String?, String?, Boolean>> = combine(
         activeSubjectIdFlow,
+        _workspace
+    ) { sid, ws ->
+        val fileId = ws.selectedPdfFileId?.takeIf { it.isNotBlank() }
+            ?: ws.scopeFileId?.takeIf { it.isNotBlank() }
+        Triple(sid, fileId, ws.isExplicitAllFilesScope)
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), Triple(null, null, false))
+
+    val activeConversationId: StateFlow<String?> = combine(
+        activeConversationScope,
         _activeConversationIdBySubject,
         subjectConversations
-    ) { sid, selectedMap, conversations ->
+    ) { (sid, fileId, allFilesScope), selectedMap, conversations ->
         if (sid.isNullOrBlank()) {
             null
         } else {
-            val explicit = selectedMap[sid]
-            if (explicit != null && conversations.any { it.id == explicit }) {
+            val scopeKey = conversationMapKey(sid, fileId, allFilesScope)
+            val scopedConversations = when {
+                allFilesScope || fileId.isNullOrBlank() -> conversations
+                else -> conversations.filter { it.linkedDocumentId == fileId }
+            }
+            val explicit = selectedMap[scopeKey] ?: if (allFilesScope || fileId.isNullOrBlank()) selectedMap[sid] else null
+            if (explicit != null && scopedConversations.any { it.id == explicit }) {
                 explicit
             } else {
-                conversations.firstOrNull()?.id
+                scopedConversations.firstOrNull()?.id
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val subjectChatMessages: StateFlow<List<TutorChatMessage>> = combine(
-        activeSubjectIdFlow,
+        activeConversationScope,
         activeConversationId,
         _olderMessagesByConversation
-    ) { sid, convId, olderMap -> Triple(sid, convId, olderMap) }
-        .flatMapLatest { (sid, convId, olderMap) ->
+    ) { (sid, fileId, allFilesScope), convId, olderMap ->
+        Triple(sid, convId to (!allFilesScope && !fileId.isNullOrBlank()), olderMap)
+    }
+        .flatMapLatest { (sid, convAndPerFile, olderMap) ->
+            val (convId, isPerFileScoped) = convAndPerFile
             when {
                 sid.isNullOrBlank() -> flowOf(emptyList())
                 !convId.isNullOrBlank() -> cloudRepo.observeConversationMessages(convId, limit = CONVERSATION_PAGE_SIZE)
@@ -407,6 +432,7 @@ internal class StudySession(
                         unwrapOrRethrow(error)
                         emit(emptyList())
                     }
+                isPerFileScoped -> flowOf(emptyList())
                 else -> cloudRepo.observeChatMessages(currentUserId, sid)
                     .catch { error ->
                         unwrapOrRethrow(error)

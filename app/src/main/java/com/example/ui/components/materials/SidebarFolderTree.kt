@@ -86,7 +86,6 @@ internal fun SidebarParentFolderRow(
     folder: SemesterFolder,
     isExpanded: Boolean,
     subjectCount: Int,
-    totalDocCount: Int,
     isSubjectDropHovered: Boolean,
     isAr: Boolean,
     onToggleExpanded: () -> Unit,
@@ -161,12 +160,6 @@ internal fun SidebarParentFolderRow(
                     )
                 }
             }
-            Text(
-                text = "$totalDocCount",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                fontWeight = if (totalDocCount > 0) FontWeight.SemiBold else FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             Icon(
                 imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = if (isExpanded) {

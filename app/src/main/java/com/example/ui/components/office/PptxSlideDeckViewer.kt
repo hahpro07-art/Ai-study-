@@ -147,7 +147,7 @@ internal fun PptxSlideDeckViewer(
     val isSystemDark = LocalOfficeNight.current ?: MaterialTheme.colorScheme.surface.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
-    var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    var useWpsWebView by remember(docKey) { mutableStateOf(!isRobolectricRuntime()) }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
