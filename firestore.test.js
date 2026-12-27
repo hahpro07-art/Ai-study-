@@ -582,3 +582,19 @@ test("Document Intelligence collections (knowledgeMaps, knowledgeTopics, documen
   );
 });
 
+
+test("preview usage is owner-only, increment-only and cannot confer paid access", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const path = "previewUsage/" + ALICE_UID + "/days/20261227";
+  await assertSucceeds(alice.doc(path).set({used: 1}));
+  await assertSucceeds(alice.doc(path).set({used: 2}));
+  await assertFails(alice.doc(path).set({used: 0}));
+  await assertFails(alice.doc(path).set({used: 3, plan: "pro"}));
+  await assertFails(alice.doc(path).delete());
+  await assertFails(bob.doc(path).get());
+  await assertFails(bob.doc(path).set({used: 3}));
+  await assertFails(alice.doc("planAccounts/" + ALICE_UID).set({plan: "pro"}));
+  await assertFails(alice.doc("planConfig/preview").set({dailyRequests: 1000}));
+});
+

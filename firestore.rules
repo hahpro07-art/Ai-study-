@@ -206,6 +206,20 @@ service cloud.firestore {
     }
 
     // --- USER-SCOPED COLLECTIONS ---
+    // Only trusted Admin SDK writes configure plans. Preview counters never authorize purchases.
+    match /planConfig/preview {
+      allow get: if isSignedIn();
+    }
+    match /planAccounts/{uid} {
+      allow get: if isOwner(uid);
+    }
+    match /previewUsage/{uid}/days/{day} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid) && day.matches('^[0-9]{8}$')
+        && incoming().keys().hasOnly(['used']) && incoming().used is int
+        && (resource == null ? incoming().used == 1 : incoming().used == existing().used + 1);
+    }
+
     match /users/{userId} {
 
       // 1. Study Subjects

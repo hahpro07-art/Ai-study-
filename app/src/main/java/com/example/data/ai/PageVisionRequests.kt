@@ -341,7 +341,7 @@ internal class PageVisionRequests(private val service: StudyAiService) {
                             inlineData(payloadPart.bytes, payloadPart.mimeType)
                             text(prompt)
                         }
-                        com.example.core.withAppCheckRecovery { ocrModel.generateContent(input) }
+                        PlanPreview.request { com.example.core.withAppCheckRecovery { ocrModel.generateContent(input) } }
                     }
                     val rawSdkText = response.text.orEmpty()
                     if (rawSdkText.isBlank()) {

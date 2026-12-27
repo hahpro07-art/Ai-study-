@@ -651,7 +651,7 @@ class StudyAiService(
                 .coerceAtMost(if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS)
             try {
                 val response = withTimeout(timeout) {
-                    com.example.core.withAppCheckRecovery { model.generateContent(inputPayload) }
+                    PlanPreview.request { com.example.core.withAppCheckRecovery { model.generateContent(inputPayload) } }
                 }
                 val finishReason = response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 val text = response.text?.trim()
@@ -766,7 +766,7 @@ class StudyAiService(
                     val rescueResult = runCatching {
                         val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
                         withTimeout(FALLBACK_TIMEOUT_MS) {
-                            com.example.core.withAppCheckRecovery { generalModel.generateContent(schemaFreeCompactInput) }
+                            PlanPreview.request { com.example.core.withAppCheckRecovery { generalModel.generateContent(schemaFreeCompactInput) } }
                         }
                     }.getOrNull()
                     val rescueText = rescueResult?.text?.trim()
@@ -847,7 +847,7 @@ class StudyAiService(
                     val rescueResult = runCatching {
                         val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
                         withTimeout(rescueTimeout) {
-                            com.example.core.withAppCheckRecovery { generalModel.generateContent(schemaFreeCompactInput) }
+                            PlanPreview.request { com.example.core.withAppCheckRecovery { generalModel.generateContent(schemaFreeCompactInput) } }
                         }
                     }.getOrNull()
                     val rescueText = rescueResult?.text?.trim()
@@ -1381,7 +1381,7 @@ class StudyAiService(
             try {
                 val attemptMaxTotalMs = sdkStreamBudgetMs.coerceAtLeast(15_000L)
                 collectWithStallTimeout(
-                    source = model.generateContentStream(inputPayload),
+                    source = PlanPreview.stream(model.generateContentStream(inputPayload)),
                     firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS.coerceAtMost(attemptMaxTotalMs),
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                     maxTotalDurationMs = attemptMaxTotalMs
@@ -1515,7 +1515,7 @@ class StudyAiService(
                     val compactSnaps = ctx.resolveCompactSnapshots()
                     val unaryRescue = runCatching {
                         withTimeout(FALLBACK_TIMEOUT_MS) {
-                            model.generateContent(buildCompactFallbackContent(compactSnaps, ctx.textPrompt))
+                            PlanPreview.request { model.generateContent(buildCompactFallbackContent(compactSnaps, ctx.textPrompt)) }
                         }
                     }.getOrNull()
                     val rescueText = unaryRescue?.text?.trim().orEmpty()
@@ -1583,7 +1583,7 @@ class StudyAiService(
                 val contModel = getGeneralModel(passModelId, AiTaskProfile.STREAM_CONTINUATION, DEFAULT_MAX_OUTPUT_TOKENS)
                 var firstContChunk = true
                 collectWithStallTimeout(
-                    source = contModel.generateContentStream(continuationPrompt),
+                    source = PlanPreview.stream(contModel.generateContentStream(continuationPrompt)),
                     firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS.coerceAtMost(sdkContBudgetMs),
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                     maxTotalDurationMs = sdkContBudgetMs
