@@ -521,12 +521,12 @@ fun DeepTopicExplanationReaderView(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (isAr) "الخروج إلى قاعدة المعرفة" else "Back to Knowledge Base",
+                            contentDescription = if (isAr) "الخروج إلى المواضيع" else "Back to Topics",
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isAr) "قاعدة المعرفة" else "Knowledge Base",
+                            text = if (isAr) "المواضيع" else "Topics",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -1101,7 +1101,7 @@ fun DeepTopicExplanationReaderView(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "العودة إلى قاعدة المعرفة" else "Return to Knowledge Base")
+                        Text(if (isAr) "العودة إلى المواضيع" else "Return to Topics")
                     }
                 }
             }

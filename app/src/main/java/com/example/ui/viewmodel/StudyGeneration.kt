@@ -225,8 +225,8 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                     it.copy(
                         isBuildingKnowledgeBase = false,
                         knowledgeBaseError = if (lang == AppLanguage.AR)
-                            "لا يوجد اتصال بالإنترنت لتحديث قاعدة المعرفة."
-                        else "No internet connection to build Knowledge Base."
+                            "لا يوجد اتصال بالإنترنت لتحديث المواضيع."
+                        else "No internet connection to build Topics."
                     )
                 }
                 return@launch
@@ -322,13 +322,13 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                     subjectTitle = subject.title,
                     activityType = "ANALYZE",
                     detail = if (lang == AppLanguage.AR)
-                        "تم بناء قاعدة المعرفة (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
-                    else "Built Knowledge Base (${kb.units.size} units, ${kb.concepts.size} concepts)"
+                        "تم بناء المواضيع (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
+                    else "Built Topics (${kb.units.size} units, ${kb.concepts.size} concepts)"
                 )
             }
             _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
         } catch (e: TimeoutCancellationException) {
-            AppLogger.e(VM_TAG, "Knowledge Base timed out", e)
+            AppLogger.e(VM_TAG, "Topics timed out", e)
             _workspace.update {
                 it.copy(
                     isBuildingKnowledgeBase = false,
@@ -341,14 +341,14 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
             _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
             throw e
         } catch (e: Exception) {
-            AppLogger.e(VM_TAG, "Knowledge Base generation failed", e)
+            AppLogger.e(VM_TAG, "Topics generation failed", e)
             _workspace.update {
                 it.copy(
                     isBuildingKnowledgeBase = false,
                     knowledgeBaseError = formatDetailedError(
                         e,
-                        fallbackAr = "فشل بناء قاعدة المعرفة عبر جيميناي.",
-                        fallbackEn = "Failed to build Knowledge Base with Gemini."
+                        fallbackAr = "فشل بناء المواضيع عبر جيميناي.",
+                        fallbackEn = "Failed to build Topics with Gemini."
                     )
                 )
             }

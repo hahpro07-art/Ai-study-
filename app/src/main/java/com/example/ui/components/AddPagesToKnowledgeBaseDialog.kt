@@ -106,7 +106,7 @@ fun AddPagesToKnowledgeBaseDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "إضافة صفحات إلى قاعدة المعرفة" else "Add Pages to Knowledge Base",
+                text = if (isAr) "إضافة صفحات إلى المواضيع" else "Add Pages to Topics",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -114,9 +114,9 @@ fun AddPagesToKnowledgeBaseDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (isAr) {
-                        "تتم فهرسة الصفحات المحددة فقط ودمجها تزايدياً في قاعدة المعرفة الحالية لملف «$documentName» دون حذف أو إعادة بناء أي صفحات مفهرسة سابقاً."
+                        "تتم فهرسة الصفحات المحددة فقط ودمجها تزايدياً في المواضيع الحالية لملف «$documentName» دون حذف أو إعادة بناء أي صفحات مفهرسة سابقاً."
                     } else {
-                        "Only the selected pages will be extracted, OCR-checked if needed, and merged incrementally into the existing Knowledge Base for \"$documentName\" without deleting or rebuilding existing pages."
+                        "Only the selected pages will be extracted, OCR-checked if needed, and merged incrementally into the existing Topics for \"$documentName\" without deleting or rebuilding existing pages."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

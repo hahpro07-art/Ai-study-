@@ -144,7 +144,7 @@ fun KnowledgeBaseScopeBar(
                 ) {
                     Icon(
                         imageVector = if (isExplicitAllFiles) Icons.Rounded.FolderOpen else Icons.Rounded.Description,
-                        contentDescription = if (isArabic) "نطاق قاعدة المعرفة" else "Knowledge Base scope",
+                        contentDescription = if (isArabic) "نطاق المواضيع" else "Topics scope",
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(16.dp)
                     )

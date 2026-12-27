@@ -214,8 +214,8 @@ internal fun StudySession.addPagesIncrementallyToKnowledgeBase(
         _workspace.update {
             it.copy(
                 statusBannerMessage = if (lang == AppLanguage.AR)
-                    "إضافة الصفحات إلى قاعدة المعرفة تتطلب اتصالاً بالإنترنت."
-                else "Adding pages to the Knowledge Base requires an internet connection."
+                    "إضافة الصفحات إلى المواضيع تتطلب اتصالاً بالإنترنت."
+                else "Adding pages to the Topics requires an internet connection."
             )
         }
         return
@@ -246,9 +246,9 @@ internal fun StudySession.addPagesIncrementallyToKnowledgeBase(
                     documentId = pdfFile.id,
                     documentName = pdfFile.displayName,
                     scopeKey = cleanPages.joinToString(","),
-                    titleAr = "إضافة تزايدية لقاعدة المعرفة (ص $rangeLabel)",
+                    titleAr = "إضافة تزايدية لالمواضيع (ص $rangeLabel)",
                     titleEn = "Incremental KB Add (p. $rangeLabel)",
-                    initialStageAr = "جارٍ فحص وإضافة الصفحات ($rangeLabel) دون المساس بقاعدة المعرفة الحالية...",
+                    initialStageAr = "جارٍ فحص وإضافة الصفحات ($rangeLabel) دون المساس بالمواضيع الحالية...",
                     initialStageEn = "Adding page(s) ($rangeLabel) incrementally without touching existing KB...",
                     pageRangeCsv = cleanPages.joinToString(","),
                     payloadJson = payload.toString(),

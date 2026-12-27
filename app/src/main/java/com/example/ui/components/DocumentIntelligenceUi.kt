@@ -1161,7 +1161,7 @@ private fun KnowledgeMapHeaderCard(
             }
             actions()
             var showSourceLegend by remember { mutableStateOf(false) }
-            TextButton(onClick = { showSourceLegend = !showSourceLegend }) {
+            TextButton(modifier = Modifier.tourAnchor(StudyTour.SOURCE, isAr), onClick = { showSourceLegend = !showSourceLegend }) {
                 Text(if (isAr) "معنى رموز المصادر (A–C)" else "Source labels (A–C)")
             }
             if (showSourceLegend) Text(

@@ -1,5 +1,7 @@
 package com.example.ui.components.pdf
 
+import com.example.ui.components.StudyTour
+import com.example.ui.components.tourAnchor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -463,7 +465,7 @@ fun PdfViewerTopBar(
                 if (!hasNativeViewer || supportsOfficeInk) {
                 IconButton(
                     onClick = onTogglePenMode,
-                    modifier = Modifier.testTag(if (isPenActive) "pdf_mode_read" else "pdf_mode_pen")
+                    modifier = Modifier.tourAnchor(StudyTour.RESTORE, isAr, !isPenActive).testTag(if (isPenActive) "pdf_mode_read" else "pdf_mode_pen")
                 ) {
                     Surface(
                         shape = RoundedCornerShape(ScholarRadius.sm),
@@ -544,7 +546,7 @@ fun PdfViewerTopBar(
                             val label = when {
                                 isAddingPagesToKnowledgeBase -> if (isAr) "جارٍ الفهرسة…" else "Indexing…"
                                 missingKnowledgeBasePagesCount > 0 -> if (isAr) "فهرسة الصفحات المتبقية ($missingKnowledgeBasePagesCount)" else "Index remaining pages ($missingKnowledgeBasePagesCount)"
-                                else -> if (isAr) "إضافة للمعرفة" else "Add to knowledge base"
+                                else -> if (isAr) "إضافة للمعرفة" else "Add to Topics"
                             }
                             action(label, "pdf_add_to_knowledge_base_menu_item", !isAddingPagesToKnowledgeBase, onOpenAddToKnowledgeBase)
                         }
