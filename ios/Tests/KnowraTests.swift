@@ -42,9 +42,20 @@ final class KnowraTests: XCTestCase {
         let state = ReaderState(url: url)
         await state.load()
         let page = try XCTUnwrap(state.view.document?.page(at: 0))
-        page.addAnnotation(PDFAnnotation(bounds: CGRect(x: 20, y: 40, width: 24, height: 24), forType: .text, withProperties: nil))
+        let ink = PDFAnnotation(bounds: CGRect(x: 20, y: 40, width: 24, height: 24), forType: .ink, withProperties: nil)
+        let line = UIBezierPath()
+        line.move(to: CGPoint(x: 2, y: 2))
+        line.addLine(to: CGPoint(x: 20, y: 18))
+        ink.add(line)
+        ink.contents = "KNOWRA test stroke"
+        page.addAnnotation(ink)
         state.dirty = true
         XCTAssertTrue(state.save())
-        XCTAssertEqual(PDFDocument(url: url)?.page(at: 0)?.annotations.count, 1)
+        let saved = try XCTUnwrap(PDFDocument(url: url))
+        let savedPage = try XCTUnwrap(saved.page(at: 0))
+        let marks = savedPage.annotations.filter { $0.contents == "KNOWRA test stroke" }
+        XCTAssertEqual(marks.count, 1)
+        XCTAssertEqual(marks.first?.paths?.count, 1)
+        XCTAssertTrue(savedPage.string?.contains("Chapter 9") == true)
     }
 }
