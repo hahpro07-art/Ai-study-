@@ -680,8 +680,10 @@ class PreferencesRepository(private val context: Context) {
 
     // Deliberately separate from the retired device-wide preference. Never expose the
     // credential in UI state, backups or logs. Only opt in for the current signed-in account.
-    private fun manualOwner(): String =
-        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+    fun manualOwner(): String {
+        if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) return "local_guest"
+        return com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+    }
 
     private fun manualKeySlot(owner: String) = stringPreferencesKey("manual_gemini_v2_" + owner)
 

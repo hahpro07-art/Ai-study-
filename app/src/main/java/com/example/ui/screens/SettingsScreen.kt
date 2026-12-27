@@ -566,9 +566,7 @@ fun SettingsScreen(
 
 @Composable
 private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: String?) {
-    val owner = remember(account) {
-        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
-    }
+    val owner = remember(account, repo) { repo.manualOwner() }
     var active by remember(owner) { mutableStateOf(false) }
     var open by remember(owner) { mutableStateOf(false) }
     LaunchedEffect(owner) { active = repo.hasManualKey() }

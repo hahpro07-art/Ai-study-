@@ -83,7 +83,7 @@ class ScholarAiLongTaskWorker(
             return Result.failure()
         }
 
-        val owner = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+        val owner = runtime.prefsRepo.manualOwner()
         if (task.ownerUserId != owner || runtime.owner != owner) {
             taskDao.upsertTask(task.copy(status = BackgroundTaskStatus.FAILED, canResume = true,
                 canRetry = true, canCancel = false, errorMessage = "سجّل الدخول بحساب المهمة لاستئنافها / Sign in with the original account"))

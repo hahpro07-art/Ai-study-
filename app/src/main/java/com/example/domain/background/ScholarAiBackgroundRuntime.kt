@@ -159,7 +159,7 @@ class ScholarAiBackgroundRuntime private constructor(
         private var INSTANCE: ScholarAiBackgroundRuntime? = null
 
         fun getInstance(context: Context): ScholarAiBackgroundRuntime {
-            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "local_guest"
+            val uid = PreferencesRepository(context.applicationContext).manualOwner()
             return INSTANCE?.takeIf { it.owner == uid } ?: synchronized(this) {
                 INSTANCE?.takeIf { it.owner == uid } ?: ScholarAiBackgroundRuntime(context.applicationContext, uid).also {
                     INSTANCE = it
