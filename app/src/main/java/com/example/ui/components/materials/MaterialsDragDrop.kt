@@ -249,7 +249,9 @@ class MaterialsDragDropState {
     }
 
     fun registerDropZone(zoneKey: String, boundsInRoot: Rect) {
-        dropZones[zoneKey] = boundsInRoot
+        if (dropZones[zoneKey] != boundsInRoot) {
+            dropZones[zoneKey] = boundsInRoot
+        }
     }
 
     fun unregisterDropZone(zoneKey: String) {
@@ -262,7 +264,9 @@ class MaterialsDragDropState {
     }
 
     fun registerFolderDropZone(zoneKey: String, boundsInRoot: Rect) {
-        folderDropZones[zoneKey] = boundsInRoot
+        if (folderDropZones[zoneKey] != boundsInRoot) {
+            folderDropZones[zoneKey] = boundsInRoot
+        }
     }
 
     fun unregisterFolderDropZone(zoneKey: String) {

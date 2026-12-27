@@ -1,7 +1,10 @@
 package com.example
 
 import com.example.core.AppCheckProviderMode
+import com.example.core.RECAPTCHA_PLACEHOLDER_KEY
+import com.example.core.StudyErrorFormatter
 import com.example.core.isFirebaseAppCheckReadyForFallback
+import com.example.core.isValidRecaptchaSiteKey
 import com.example.core.markAppCheckFallbackRejected
 import com.example.core.resetAppCheckStateForTesting
 import com.example.core.resolveAppCheckProviderDecision
@@ -70,7 +73,8 @@ class AppCheckConfigUnitTest {
                 isDebugBuild = false,
                 intentDebugToken = "should-be-ignored-in-release",
                 hasVerifiedHarnessStoredToken = true,
-                recaptchaSiteKey = provisionedSiteKey
+                recaptchaSiteKey = provisionedSiteKey,
+                buildTimeDebugToken = "should-also-be-ignored-in-release"
             )
         )
     }
@@ -95,6 +99,84 @@ class AppCheckConfigUnitTest {
                 recaptchaSiteKey = null
             )
         )
+    }
+
+    @Test
+    fun placeholderRecaptchaKeysAreRejectedAsInvalid() {
+        assertFalse(isValidRecaptchaSiteKey(null))
+        assertFalse(isValidRecaptchaSiteKey("   "))
+        assertFalse(isValidRecaptchaSiteKey(RECAPTCHA_PLACEHOLDER_KEY))
+        assertFalse(isValidRecaptchaSiteKey("YOUR_RECAPTCHA_KEY"))
+        assertFalse(isValidRecaptchaSiteKey("<replace-me>"))
+        assertTrue(isValidRecaptchaSiteKey(provisionedSiteKey))
+
+        assertEquals(
+            AppCheckProviderMode.UNCONFIGURED,
+            resolveAppCheckProviderDecision(
+                isDebugBuild = false,
+                intentDebugToken = null,
+                hasVerifiedHarnessStoredToken = false,
+                recaptchaSiteKey = RECAPTCHA_PLACEHOLDER_KEY
+            )
+        )
+        assertEquals(
+            AppCheckProviderMode.UNREGISTERED_DEBUG,
+            resolveAppCheckProviderDecision(
+                isDebugBuild = true,
+                intentDebugToken = null,
+                hasVerifiedHarnessStoredToken = false,
+                recaptchaSiteKey = RECAPTCHA_PLACEHOLDER_KEY
+            )
+        )
+    }
+
+    @Test
+    fun debugBuildWithBuildTimeDebugTokenUsesDebugHarnessOnlyInDebug() {
+        assertEquals(
+            AppCheckProviderMode.DEBUG_HARNESS,
+            resolveAppCheckProviderDecision(
+                isDebugBuild = true,
+                intentDebugToken = null,
+                hasVerifiedHarnessStoredToken = false,
+                recaptchaSiteKey = provisionedSiteKey,
+                buildTimeDebugToken = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            )
+        )
+        assertEquals(
+            AppCheckProviderMode.UNCONFIGURED,
+            resolveAppCheckProviderDecision(
+                isDebugBuild = false,
+                intentDebugToken = null,
+                hasVerifiedHarnessStoredToken = false,
+                recaptchaSiteKey = RECAPTCHA_PLACEHOLDER_KEY,
+                buildTimeDebugToken = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            )
+        )
+    }
+
+    @Test
+    fun appCheckErrorHintExplainsGitHubSigningAndConfigRequirements() {
+        val enMsg = StudyErrorFormatter.formatDetailedError(
+            error = IllegalStateException("Firebase App Check verification failed: 403"),
+            isArabic = false,
+            hasCustomApiKey = false,
+            fallbackAr = "فشل الطلب",
+            fallbackEn = "Request failed"
+        )
+        assertTrue(enMsg.contains("SHA-1/SHA-256"))
+        assertTrue(enMsg.contains("recaptcha_site_key"))
+        assertTrue(enMsg.contains("FIREBASE_APPCHECK_DEBUG_TOKEN"))
+
+        val arMsg = StudyErrorFormatter.formatDetailedError(
+            error = IllegalStateException("Firebase App Check verification failed: 403"),
+            isArabic = true,
+            hasCustomApiKey = false,
+            fallbackAr = "فشل الطلب",
+            fallbackEn = "Request failed"
+        )
+        assertTrue(arMsg.contains("SHA-1/SHA-256"))
+        assertTrue(arMsg.contains("recaptcha_site_key"))
+        assertTrue(arMsg.contains("FIREBASE_APPCHECK_DEBUG_TOKEN"))
     }
 
     @Test

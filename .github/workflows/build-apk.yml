@@ -88,9 +88,142 @@ jobs:
           printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" \
             | base64 --decode > app/google-services.json
 
-          python3 -m json.tool app/google-services.json > /dev/null
+          python3 - <<'PY'
+          import json
+          import sys
 
-          echo "Firebase configuration restored."
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          target_pkg = "com.aistudio.studycompanion.kxmvrt"
+          packages = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              for c in data.get("client", [])
+          ]
+          if target_pkg not in packages:
+              sys.exit(
+                  f"GOOGLE_SERVICES_JSON_BASE64 does not contain Android package '{target_pkg}'. Found: {packages}"
+              )
+          print(f"Firebase configuration restored for package '{target_pkg}' (project_id={data.get('project_info', {}).get('project_id', '')}).")
+          PY
+
+      # 2.5. Restore & Validate Firebase AI Logic / App Check Configuration
+      - name: Validate Firebase App Check Configuration
+        env:
+          FIREBASE_APPLET_CONFIG_XML_BASE64: ${{ secrets.FIREBASE_APPLET_CONFIG_XML_BASE64 }}
+          RECAPTCHA_SITE_KEY: ${{ vars.RECAPTCHA_SITE_KEY || secrets.RECAPTCHA_SITE_KEY }}
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          CONFIG_XML="app/src/main/res/values/firebase_applet_config.xml"
+          MARKER_FILE="$RUNNER_TEMP/restored_firebase_applet_config"
+          rm -f "$MARKER_FILE"
+
+          if [ -n "${FIREBASE_APPLET_CONFIG_XML_BASE64:-}" ]; then
+            mkdir -p "$(dirname "$CONFIG_XML")"
+            printf '%s' "$FIREBASE_APPLET_CONFIG_XML_BASE64" | base64 --decode > "$CONFIG_XML"
+            touch "$MARKER_FILE"
+            echo "Restored firebase_applet_config.xml from FIREBASE_APPLET_CONFIG_XML_BASE64 secret."
+          fi
+
+          python3 - "$CONFIG_XML" "$MARKER_FILE" <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          config_path = sys.argv[1]
+          marker_path = sys.argv[2]
+          override_key = (os.environ.get("RECAPTCHA_SITE_KEY") or "").strip()
+
+          def is_valid_key(value: str) -> bool:
+              v = (value or "").strip()
+              if not v:
+                  return False
+              low = v.lower()
+              return (
+                  low != "recaptcha-site-key-pending-publish"
+                  and "pending-publish" not in low
+                  and not low.startswith("your_")
+                  and not low.startswith("placeholder")
+                  and not low.startswith("<")
+              )
+
+          tree = None
+          root = None
+          site_key = ""
+          firestore_db_id = ""
+          if os.path.isfile(config_path):
+              try:
+                  tree = ET.parse(config_path)
+                  root = tree.getroot()
+                  for elem in root.findall("string"):
+                      name = elem.attrib.get("name", "")
+                      if name == "recaptcha_site_key":
+                          site_key = (elem.text or "").strip()
+                      elif name == "firestore_database_id":
+                          firestore_db_id = (elem.text or "").strip()
+              except ET.ParseError as exc:
+                  sys.exit(f"Invalid XML in {config_path}: {exc}")
+
+          if not is_valid_key(site_key):
+              if is_valid_key(override_key):
+                  os.makedirs(os.path.dirname(config_path), exist_ok=True)
+                  if root is None:
+                      root = ET.Element("resources")
+                  updated = False
+                  for elem in root.findall("string"):
+                      if elem.attrib.get("name") == "recaptcha_site_key":
+                          elem.text = override_key
+                          elem.attrib["translatable"] = "false"
+                          updated = True
+                          break
+                  if not updated:
+                      elem = ET.SubElement(root, "string", {"name": "recaptcha_site_key", "translatable": "false"})
+                      elem.text = override_key
+                  ET.indent(root, space="    ")
+                  ET.ElementTree(root).write(config_path, encoding="utf-8", xml_declaration=True)
+                  with open(marker_path, "w", encoding="utf-8") as mf:
+                      mf.write("1")
+                  site_key = override_key
+                  print("Updated firebase_applet_config.xml with RECAPTCHA_SITE_KEY.")
+              else:
+                  print(
+                      "::error::Missing or placeholder recaptcha_site_key in "
+                      f"{config_path}. Firebase AI Logic cannot attest GitHub-built APKs without a valid reCAPTCHA Enterprise site key. "
+                      "Commit a valid firebase_applet_config.xml, or configure secret FIREBASE_APPLET_CONFIG_XML_BASE64 / variable RECAPTCHA_SITE_KEY."
+                  )
+                  sys.exit(1)
+
+          print(f"Verified Firebase App Check recaptcha_site_key (length={len(site_key)}).")
+          PY
+
+          DEBUG_TOKEN_XML="app/src/debug/res/values/appcheck_debug_generated.xml"
+          rm -f "$DEBUG_TOKEN_XML"
+          if [ "$BUILD_TYPE" = "debug" ] && [ -n "${FIREBASE_APPCHECK_DEBUG_TOKEN:-}" ]; then
+            mkdir -p "$(dirname "$DEBUG_TOKEN_XML")"
+            python3 - "$DEBUG_TOKEN_XML" <<'PY'
+          import os
+          import sys
+          from xml.sax.saxutils import escape
+
+          out_path = sys.argv[1]
+          token = os.environ["FIREBASE_APPCHECK_DEBUG_TOKEN"].strip()
+          if not token:
+              sys.exit(0)
+          content = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              f'    <string name="firebase_appcheck_debug_token" translatable="false">{escape(token)}</string>\n'
+              '</resources>\n'
+          )
+          with open(out_path, "w", encoding="utf-8") as f:
+              f.write(content)
+          print("Injected debug-only Firebase App Check token resource (value hidden).")
+          PY
+          elif [ "$BUILD_TYPE" = "debug" ]; then
+            echo "No FIREBASE_APPCHECK_DEBUG_TOKEN secret set; debug APK will use reCAPTCHA Enterprise attestation."
+          fi
 
       # 3. Verify Gradle Wrapper
       - name: Verify Gradle Wrapper
@@ -457,14 +590,61 @@ jobs:
           APK_SIZE_BYTES=$(stat -c%s "$APK_PATH")
 
           APKSIGNER_BIN="$SDK_ROOT/build-tools/36.0.0/apksigner"
+          APK_SIGNING_CERT_SHA1=""
           APK_SIGNING_CERT_SHA256=""
           if [ -x "$APKSIGNER_BIN" ]; then
+            CERT_OUTPUT=$("$APKSIGNER_BIN" verify --print-certs "$APK_PATH" 2>/dev/null || true)
+            APK_SIGNING_CERT_SHA1=$(
+              printf '%s\n' "$CERT_OUTPUT" \
+                | sed -n 's/.*SHA-1 digest: \([0-9a-fA-F]\{40\}\).*/\1/p' \
+                | head -n 1 \
+                | tr '[:upper:]' '[:lower:]' || true
+            )
             APK_SIGNING_CERT_SHA256=$(
-              "$APKSIGNER_BIN" verify --print-certs "$APK_PATH" 2>/dev/null \
+              printf '%s\n' "$CERT_OUTPUT" \
                 | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]\{64\}\).*/\1/p' \
                 | head -n 1 \
                 | tr '[:upper:]' '[:lower:]' || true
             )
+          fi
+
+          if [ -n "$APK_SIGNING_CERT_SHA1" ] && [ -f "app/google-services.json" ]; then
+            APK_SIGNING_CERT_SHA1="$APK_SIGNING_CERT_SHA1" \
+            APK_SIGNING_CERT_SHA256="$APK_SIGNING_CERT_SHA256" \
+            python3 - <<'PY'
+          import json
+          import os
+
+          def fmt_colon(h: str) -> str:
+              h = h.upper()
+              return ":".join(h[i:i+2] for i in range(0, len(h), 2)) if h else "unavailable"
+
+          sha1 = os.environ.get("APK_SIGNING_CERT_SHA1", "").strip().lower()
+          sha256 = os.environ.get("APK_SIGNING_CERT_SHA256", "").strip().lower()
+          target_pkg = "com.aistudio.studycompanion.kxmvrt"
+          registered = set()
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          for client in data.get("client", []):
+              pkg = client.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              if pkg != target_pkg:
+                  continue
+              for oauth in client.get("oauth_client", []):
+                  cert = (oauth.get("android_info", {}).get("certificate_hash") or "").strip().lower()
+                  if cert:
+                      registered.add(cert)
+
+          if sha1 in registered:
+              print(f"APK signing SHA-1 matches registered certificate in google-services.json ({fmt_colon(sha1)}).")
+          else:
+              print(
+                  "::warning::APK signing SHA-1 is NOT registered in app/google-services.json for "
+                  f"{target_pkg}. Firebase Auth / Google Sign-In and App Check (reCAPTCHA Enterprise) "
+                  f"may fail with 403 unless you register SHA-1={fmt_colon(sha1)} and SHA-256={fmt_colon(sha256)} "
+                  "in Firebase Console (Project Settings -> Android app), refresh GOOGLE_SERVICES_JSON_BASE64, "
+                  "and pin DEBUG_KEYSTORE_BASE64 (or RELEASE_KEYSTORE_BASE64)."
+              )
+          PY
           fi
 
           if [[ ! "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -476,6 +656,7 @@ jobs:
           echo "Version Code: $VERSION_CODE (previous published: ${PREV_PUBLISHED_VERSION_CODE:-1})"
           echo "Version Name: $VERSION_NAME"
           echo "SHA256: $APK_SHA256"
+          echo "Signing Cert SHA1: ${APK_SIGNING_CERT_SHA1:-unavailable}"
           echo "Signing Cert SHA256: ${APK_SIGNING_CERT_SHA256:-unavailable}"
           echo "Size: $APK_SIZE_BYTES bytes"
 
@@ -763,5 +944,10 @@ jobs:
         run: |
           rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
           rm -f "$GITHUB_WORKSPACE/app/google-services.json"
+          rm -f "$GITHUB_WORKSPACE/app/src/debug/res/values/appcheck_debug_generated.xml"
+          if [ -f "$RUNNER_TEMP/restored_firebase_applet_config" ]; then
+            rm -f "$GITHUB_WORKSPACE/app/src/main/res/values/firebase_applet_config.xml"
+            rm -f "$RUNNER_TEMP/restored_firebase_applet_config"
+          fi
           rm -f "$HOME/.config/rclone/rclone.conf"
           rm -f "$GITHUB_WORKSPACE/update.json"

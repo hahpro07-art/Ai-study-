@@ -40,3 +40,5 @@ node_modules/
 .dev.vars
 .dev.vars.*
 google-services_*.json
+app/src/debug/res/values/appcheck_debug_generated.xml
+

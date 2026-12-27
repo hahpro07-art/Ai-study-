@@ -719,10 +719,9 @@ object StudyErrorFormatter {
         return when (classifyError(error, hasCustomApiKey)) {
             StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN -> {
                 val hint = if (isArabic) {
-                    "تعذّر التحقق من أمان الجهاز (Firebase App Check). تحقق من الاتصال، وحدّث التطبيق وخدمات Google إن كانت متاحة، ثم استأنف المهمة. إذا تكرر الخطأ، أبلغ الدعم باسم الجهاز وإصدار التطبيق."
+                    "تعذّر التحقق من أمان الجهاز (Firebase App Check). تحقق من الاتصال وخدمات Google، وإذا كان التطبيق مبنياً من GitHub فتأكد من تطابق بصمة التوقيع (SHA-1/SHA-256) ومفتاح recaptcha_site_key في Firebase (أو إعداد FIREBASE_APPCHECK_DEBUG_TOKEN لبناء Debug)."
                 } else {
-                    "Device verification failed (Firebase App Check). Check your connection, update the app and Google services if available, then resume. If it persists, report your device model and app version."
-
+                    "Device verification failed (Firebase App Check). Check your connection and Google services. For GitHub-built APKs, verify the signing SHA-1/SHA-256 and recaptcha_site_key match Firebase (or configure FIREBASE_APPCHECK_DEBUG_TOKEN for Debug builds)."
                 }
                 "$base\n$hint"
             }

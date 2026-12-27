@@ -38,13 +38,22 @@ The following names match [the publishing workflow](../.github/workflows/build-a
 
 | GitHub setting | Used for |
 | --- | --- |
-| Secret `GOOGLE_SERVICES_JSON_BASE64` | Firebase configuration for the publishing build |
+| Secret `GOOGLE_SERVICES_JSON_BASE64` | Firebase configuration for the publishing build (must include `com.aistudio.studycompanion.kxmvrt`) |
+| Secret `FIREBASE_APPLET_CONFIG_XML_BASE64` | Optional base64-encoded `app/src/main/res/values/firebase_applet_config.xml` if not committed in the repo |
+| Variable or secret `RECAPTCHA_SITE_KEY` | Optional fallback reCAPTCHA Enterprise site key if `firebase_applet_config.xml` is missing or holds a placeholder |
+| Secret `FIREBASE_APPCHECK_DEBUG_TOKEN` | Optional **debug-build-only** registered Firebase App Check debug token (never bundled in release APKs) |
 | Secret `DEBUG_KEYSTORE_BASE64` | Stable debug signer across runs. A cache miss without this secret can change the signer. |
 | Secrets `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD` | Release keystore and passwords. The configured key alias is `upload`. |
 | Secret `RCLONE_CONFIG_BASE64` | Drive publishing configuration |
 | Secret `UPDATE_SIGNING_PRIVATE_KEY_BASE64` | Signs update metadata in the publishing step only |
 | Variable or secret `UPDATE_SIGNING_PUBLIC_KEY_BASE64` | Public verification key included in the APK. The repository variable takes precedence. |
 | Variables `UPDATE_MANIFEST_URL`, `UPDATE_MANIFEST_DRIVE_FILE_ID` | Optional public update location, with URL preferred over file ID |
+
+For keyless **Firebase AI Logic** on GitHub-built APKs:
+1. Pin `DEBUG_KEYSTORE_BASE64` (debug) and `RELEASE_KEYSTORE_BASE64` (release) so signing fingerprints never rotate.
+2. Register the exact signer **SHA-1 and SHA-256** fingerprints in Firebase Console (Project Settings → Android app `com.aistudio.studycompanion.kxmvrt` and App Check) and refresh `GOOGLE_SERVICES_JSON_BASE64`.
+3. Ensure `app/src/main/res/values/firebase_applet_config.xml` has a valid `recaptcha_site_key` (not `recaptcha-site-key-pending-publish`), or provide `FIREBASE_APPLET_CONFIG_XML_BASE64` / `RECAPTCHA_SITE_KEY`.
+4. For sideloaded **debug** APKs where reCAPTCHA Enterprise rejects the debug signature, register a debug token in Firebase Console → App Check → Manage debug tokens and add it as GitHub secret `FIREBASE_APPCHECK_DEBUG_TOKEN`.
 
 Release update verification requires a matching public key and signed metadata. The current Android update transport does not send a Worker bearer token. Use an endpoint compatible with that transport. Keep `UPDATE_CLIENT_TOKEN` on the Worker and trusted clients only.
 

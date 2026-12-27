@@ -149,61 +149,71 @@ class SemesterFolderDragDropTest {
         var createSubjectCalls = 0
         var expandedIds by mutableStateOf(setOf("f2"))
 
-        composeTestRule.setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                StudyCompanionTheme(darkTheme = false) {
-                    Box(modifier = Modifier.size(width = 320.dp, height = 800.dp)) {
-                        MaterialsFolderSidebar(
-                            strings = stringsFor(AppLanguage.AR),
-                            language = AppLanguage.AR,
-                            subjects = listOf(s1, sRoot),
-                            allActiveCount = 16,
-                            unfiledCount = 0,
-                            trashedCount = 0,
-                            docsPerSubject = mapOf("s1" to 4, "s2" to 12),
-                            filterMode = LibraryFilterMode.FOLDER,
-                            selectedFolderId = "s2",
-                            onSelectUnfiled = {},
-                            onSelectAll = {},
-                            onSelectTrash = {},
-                            onSelectFolder = {},
-                            onCreateFolder = { createSubjectCalls++ },
-                            onOpenSubjectWorkspace = {},
-                            onEditFolder = {},
-                            onRequestDeleteFolder = {},
-                            semesterFolders = listOf(f1, fEmpty),
-                            expandedFolderIds = expandedIds,
-                            onToggleFolderExpanded = { fid ->
-                                expandedIds = if (fid in expandedIds) expandedIds - fid else expandedIds + fid
-                            },
-                            onCreateSemesterFolder = { createFolderCalls++ }
-                        )
+        composeTestRule.mainClock.autoAdvance = false
+        try {
+            composeTestRule.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    StudyCompanionTheme(darkTheme = false) {
+                        Box(modifier = Modifier.size(width = 320.dp, height = 800.dp)) {
+                            MaterialsFolderSidebar(
+                                strings = stringsFor(AppLanguage.AR),
+                                language = AppLanguage.AR,
+                                subjects = listOf(s1, sRoot),
+                                allActiveCount = 16,
+                                unfiledCount = 0,
+                                trashedCount = 0,
+                                docsPerSubject = mapOf("s1" to 4, "s2" to 12),
+                                filterMode = LibraryFilterMode.FOLDER,
+                                selectedFolderId = "s2",
+                                onSelectUnfiled = {},
+                                onSelectAll = {},
+                                onSelectTrash = {},
+                                onSelectFolder = {},
+                                onCreateFolder = { createSubjectCalls++ },
+                                onOpenSubjectWorkspace = {},
+                                onEditFolder = {},
+                                onRequestDeleteFolder = {},
+                                semesterFolders = listOf(f1, fEmpty),
+                                expandedFolderIds = expandedIds,
+                                onToggleFolderExpanded = { fid ->
+                                    expandedIds = if (fid in expandedIds) expandedIds - fid else expandedIds + fid
+                                },
+                                onCreateSemesterFolder = { createFolderCalls++ }
+                            )
+                        }
                     }
                 }
             }
+            composeTestRule.mainClock.advanceTimeBy(500L)
+
+            // Parent folder visible with aggregate count; nested subject hidden while collapsed
+            composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("sidebar_folder_s1").assertDoesNotExist()
+            // Empty expanded folder displays drop hint
+            composeTestRule.onNodeWithText("اسحب أي مادة وأفلتها هنا").assertIsDisplayed()
+            // Root unassigned subject is always visible
+            composeTestRule.onNodeWithTag("sidebar_folder_s2").assertIsDisplayed()
+
+            // Tapping parent folder expands it to reveal nested subject
+            composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            composeTestRule.onNodeWithTag("sidebar_folder_s1").assertIsDisplayed()
+
+            // '+' menu exposes both Folder and Subject creation options
+            composeTestRule.onNodeWithTag("sidebar_create_folder").performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            composeTestRule.onNodeWithTag("sidebar_create_semester_folder_option").assertIsDisplayed().performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            assertEquals(1, createFolderCalls)
+
+            composeTestRule.onNodeWithTag("sidebar_create_folder").performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            composeTestRule.onNodeWithTag("sidebar_create_subject_option").assertIsDisplayed().performClick()
+            composeTestRule.mainClock.advanceTimeBy(500L)
+            assertEquals(1, createSubjectCalls)
+        } finally {
+            composeTestRule.mainClock.autoAdvance = true
         }
-
-        // Parent folder visible with aggregate count; nested subject hidden while collapsed
-        composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("sidebar_folder_s1").assertDoesNotExist()
-        // Empty expanded folder displays drop hint
-        composeTestRule.onNodeWithText("اسحب أي مادة وأفلتها هنا").assertIsDisplayed()
-        // Root unassigned subject is always visible
-        composeTestRule.onNodeWithTag("sidebar_folder_s2").assertIsDisplayed()
-
-        // Tapping parent folder expands it to reveal nested subject
-        composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("sidebar_folder_s1").assertIsDisplayed()
-
-        // '+' menu exposes both Folder and Subject creation options
-        composeTestRule.onNodeWithTag("sidebar_create_folder").performClick()
-        composeTestRule.onNodeWithTag("sidebar_create_semester_folder_option").assertIsDisplayed().performClick()
-        assertEquals(1, createFolderCalls)
-
-        composeTestRule.onNodeWithTag("sidebar_create_folder").performClick()
-        composeTestRule.onNodeWithTag("sidebar_create_subject_option").assertIsDisplayed().performClick()
-        assertEquals(1, createSubjectCalls)
     }
 
     @Test
@@ -215,35 +225,48 @@ class SemesterFolderDragDropTest {
         dragState.registerFolderDropZone("folder:f1", Rect(0f, 100f, 300f, 180f))
         dragState.startSubjectDrag(subject, sourceFolderId = null, initialPointerInRoot = Offset(120f, 300f))
 
-        composeTestRule.setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                StudyCompanionTheme(darkTheme = false) {
-                    Box(modifier = Modifier.size(width = 600.dp, height = 800.dp)) {
-                        DragDropFloatingSubjectGhostCard(
-                            dragState = dragState,
-                            foldersById = mapOf(folder.id to folder),
-                            language = AppLanguage.AR
-                        )
+        composeTestRule.mainClock.autoAdvance = false
+        try {
+            composeTestRule.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    StudyCompanionTheme(darkTheme = false) {
+                        Box(modifier = Modifier.size(width = 600.dp, height = 800.dp)) {
+                            DragDropFloatingSubjectGhostCard(
+                                dragState = dragState,
+                                foldersById = mapOf(folder.id to folder),
+                                language = AppLanguage.AR
+                            )
+                        }
                     }
                 }
             }
+            composeTestRule.mainClock.advanceTimeByFrame()
+            composeTestRule.mainClock.advanceTimeBy(16L)
+            composeTestRule.mainClock.advanceTimeByFrame()
+
+            val beforeLeft = composeTestRule.onNodeWithTag("drag_drop_subject_ghost_card")
+                .getUnclippedBoundsInRoot().left
+
+            composeTestRule.runOnIdle {
+                dragState.updateDragBy(Offset(140f, -150f))
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            composeTestRule.mainClock.advanceTimeByFrame()
+            composeTestRule.waitForIdle()
+            composeTestRule.mainClock.advanceTimeBy(16L)
+            composeTestRule.mainClock.advanceTimeByFrame()
+            composeTestRule.waitForIdle()
+
+            val afterLeft = composeTestRule.onNodeWithTag("drag_drop_subject_ghost_card")
+                .getUnclippedBoundsInRoot().left
+
+            assertTrue(
+                "In RTL, dragging subject right (+X) must move ghost card RIGHT (after=$afterLeft > before=$beforeLeft)",
+                afterLeft > beforeLeft
+            )
+            composeTestRule.onNodeWithText("إفلات في: first year - first sem").assertIsDisplayed()
+        } finally {
+            composeTestRule.mainClock.autoAdvance = true
         }
-
-        val beforeLeft = composeTestRule.onNodeWithTag("drag_drop_subject_ghost_card")
-            .getUnclippedBoundsInRoot().left
-
-        composeTestRule.runOnUiThread {
-            dragState.updateDragBy(Offset(140f, -150f))
-        }
-        composeTestRule.waitForIdle()
-
-        val afterLeft = composeTestRule.onNodeWithTag("drag_drop_subject_ghost_card")
-            .getUnclippedBoundsInRoot().left
-
-        assertTrue(
-            "In RTL, dragging subject right (+X) must move ghost card RIGHT (after=$afterLeft > before=$beforeLeft)",
-            afterLeft > beforeLeft
-        )
-        composeTestRule.onNodeWithText("إفلات في: first year - first sem").assertIsDisplayed()
     }
 }
