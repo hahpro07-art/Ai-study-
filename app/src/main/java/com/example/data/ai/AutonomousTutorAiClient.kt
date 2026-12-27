@@ -995,7 +995,7 @@ class AutonomousTutorAiClient(
             }
         )
         val response = withTimeout(35_000L) {
-            com.example.core.withAppCheckRecovery { imageModel.generateContent(enhancedPrompt) }
+            PlanPreview.request { com.example.core.withAppCheckRecovery { imageModel.generateContent(enhancedPrompt) } }
         }
         val bitmap = response.candidates.firstOrNull()
             ?.content?.parts
@@ -1128,7 +1128,7 @@ class AutonomousTutorAiClient(
                     )
                 }
                 val response = withTimeout(22_000L) {
-                    com.example.core.withAppCheckRecovery { ttsModel.generateContent(speechContent) }
+                    PlanPreview.request { com.example.core.withAppCheckRecovery { ttsModel.generateContent(speechContent) } }
                 }
                 val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
                 val inlineAudio = parts
@@ -1377,7 +1377,7 @@ class AutonomousTutorAiClient(
                     }
                 )
                 val response = withTimeout(attemptTimeoutMs) {
-                    com.example.core.withAppCheckRecovery { model.generateContent(prompt) }
+                    PlanPreview.request { com.example.core.withAppCheckRecovery { model.generateContent(prompt) } }
                 }
                 val text = response.text?.trim().orEmpty()
                 if (text.isBlank()) {

@@ -242,6 +242,7 @@ fun MaterialsLibraryScreen(
     onOpenSettings: (() -> Unit)? = null,
     backgroundTasks: List<BackgroundTaskEntity> = emptyList(),
     selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+    planUserId: String? = null,
     aiUsageStats: AiUsageStats = AiUsageStats(),
     isSignedIn: Boolean = false,
     onOpenTaskCenter: (() -> Unit)? = null,
@@ -731,6 +732,7 @@ fun MaterialsLibraryScreen(
                             )
                         }
 
+                        PlanMeter(planUserId, isAr)
                         if (onOpenAccount != null) {
                             IconButton(
                                 onClick = onOpenAccount,

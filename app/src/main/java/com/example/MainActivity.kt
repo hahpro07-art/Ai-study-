@@ -1782,6 +1782,7 @@ private fun StudyAppShell(
                                     }.getOrNull()
                                 }
                                 com.example.ui.components.MaterialsLibraryScreen(
+                                    planUserId = currentUser?.uid,
                                     strings = strings,
                                     language = prefs.language,
                                     subjects = subjects,
