@@ -428,7 +428,7 @@ internal fun StudySession.sendTutorQuestionInternal(
 
             val relevantChunks: List<PdfChunkEntity> = when (workflowIntent) {
                 is QueryWorkflowIntent.PageRequest -> {
-                    val targetFile = allFiles.firstOrNull { it.id == activeFileIdForDoc } ?: allFiles.firstOrNull()
+                    val targetFile = allFiles.firstOrNull { it.id == activeFileIdForDoc } ?: allFiles.singleOrNull()?.takeIf { activeFileIdForDoc == null }
                     val pageBlocks = if (targetFile != null && docIntelligenceDao != null) {
                         val existing = docIntelligenceDao.getBlocksForPage(targetFile.id, workflowIntent.pageNumber)
                         if (existing.isEmpty() && docIntelligenceEngine != null) {
@@ -441,12 +441,6 @@ internal fun StudySession.sendTutorQuestionInternal(
                     } else emptyList()
 
                     if (pageBlocks.isNotEmpty() && targetFile != null) {
-                        intelligenceContextBonus = buildString {
-                            appendLine("\n[WORKFLOW A — COMPLETE PAGE RETRIEVAL]")
-                            appendLine("All ${pageBlocks.size} extracted blocks of Page ${workflowIntent.pageNumber} (${targetFile.displayName}) are provided below.")
-                            appendLine("Explain EVERY concept, definition, equation, table, figure caption, and detail on this page thoroughly without skipping anything.")
-                            appendLine("Use Markdown headings and short paragraphs. Use only the requested inline citation format for the PDF viewer. Do not add provenance headings or a bibliography.")
-                        }
                         pageBlocks.mapIndexed { idx, block ->
                             PdfChunkEntity(
                                 pdfFileId = block.documentId,
@@ -454,16 +448,16 @@ internal fun StudySession.sendTutorQuestionInternal(
                                 fileName = block.fileName,
                                 pageNumber = block.pageNumber,
                                 chunkIndex = idx,
-                                text = "[${block.blockType} | ${block.blockId}] ${block.content}",
+                                text = block.content,
                                 normalizedText = block.content.lowercase()
                             )
                         }
                     } else {
                         val exactPageChunks = allChunks.filter { c ->
                             c.pageNumber == workflowIntent.pageNumber &&
-                                (activeFileIdForDoc == null || c.pdfFileId == activeFileIdForDoc)
+                                c.pdfFileId == targetFile?.id
                         }
-                        exactPageChunks.ifEmpty { runHybridRag() }
+                        exactPageChunks.sortedBy { it.chunkIndex }
                     }
                 }
 
@@ -498,7 +492,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                                 fileName = block.fileName,
                                 pageNumber = block.pageNumber,
                                 chunkIndex = idx,
-                                text = "[${block.blockType} | ${block.blockId}] ${block.content}",
+                                text = block.content,
                                 normalizedText = block.content.lowercase()
                             )
                         }
@@ -557,12 +551,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                 selectedText = snippet.orEmpty(),
                 selectedPageNumber = selectedPageOverride ?: _workspace.value.currentPageNumber
             )
-            val groundedOrchestratorDirectives = CentralAssistantOrchestrator.buildGroundedPrompt(
-                request = assistantRequest,
-                intent = assistantIntent,
-                sufficiency = assistantSufficiency,
-                searchResult = unifiedSearchResult
-            )
+            val pageRequest = workflowIntent as? QueryWorkflowIntent.PageRequest
             val indexCoverage = com.example.domain.assistant.SmartTeacherEngine.assessDocumentIndexCoverage(
                 files = allFiles,
                 pages = allPages,
@@ -576,13 +565,21 @@ internal fun StudySession.sendTutorQuestionInternal(
                     appendLine("Do NOT pretend the entire file was read. Clearly label any general knowledge you add beyond indexed pages.")
                 }
             } else ""
-            val combinedSubjectMemory = buildString {
-                if (contextBundle.targetedMemoryBlock.isNotBlank()) appendLine(contextBundle.targetedMemoryBlock)
+            val combinedSubjectMemory = if (pageRequest != null) {
+                "Address only page ${pageRequest.pageNumber}. Cover its relevant concepts, diagrams and equations. Flag unclear OCR instead of guessing."
+            } else buildString {
+                if (scopeId == null && contextBundle.targetedMemoryBlock.isNotBlank()) appendLine(contextBundle.targetedMemoryBlock)
                 if (coverageDirective.isNotBlank()) appendLine(coverageDirective)
                 if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
-                appendLine(groundedOrchestratorDirectives)
-                if (attachedImage != null) appendLine("The uploaded student photo is the primary evidence for this question. Inspect and answer its visible content even when no indexed document matches; do not invent a document citation.")
             }.trim()
+            // The structured response still uses the orchestrator locally. Send only one evidence set.
+            val tutorChunks = if (pageRequest != null || relevantChunks.isNotEmpty()) relevantChunks
+            else unifiedSearchResult.items.take(8).map { item ->
+                PdfChunkEntity(subjectId = item.subjectId, pdfFileId = item.fileId, fileName = item.fileName,
+                    pageNumber = item.pageNumber, chunkIndex = item.chunkIndex, text = item.snippet,
+                    normalizedText = item.snippet.lowercase())
+            }
+            val keepChat = useSessionContext && pageRequest == null
 
             val requestedModelId = preferences.value.selectedModel.modelId
             // Stream chunks progressively to the chat UI (throttled ~45ms so rapid token bursts never freeze Compose)
@@ -593,15 +590,16 @@ internal fun StudySession.sendTutorQuestionInternal(
                 question = cleanQuestion,
                 selectedSnippet = snippet,
                 scopeFileName = scopeName.ifBlank { null },
-                pdfSources = pdfSources,
-                pageSnapshots = pageSnapshots,
-                retrievedChunks = relevantChunks,
-                recentHistory = if (useSessionContext) contextBundle.trimmedRecentHistory else emptyList(),
+                pdfSources = if (pageRequest == null) pdfSources else pdfSources.filter { it.displayName == scopeName },
+                pageSnapshots = if (pageRequest == null || attachedImage != null) pageSnapshots else
+                    pageSnapshots.filter { it.pageNumber == pageRequest.pageNumber && it.fileName == scopeName },
+                retrievedChunks = tutorChunks,
+                recentHistory = if (keepChat) contextBundle.trimmedRecentHistory else emptyList(),
                 language = preferences.value.language,
                 selectedModel = preferences.value.selectedModel,
                 teachingStyle = _workspace.value.tutorTeachingStyle,
                 subjectMemoryContext = combinedSubjectMemory,
-                earlierConversationSummary = if (useSessionContext) contextBundle.earlierConversationSummary else "",
+                earlierConversationSummary = if (keepChat) contextBundle.earlierConversationSummary else "",
                 customMemoryPromptBlock = customMemoryBlock
             ).collect { partial ->
                 if (partial.length >= fullReply.length) {

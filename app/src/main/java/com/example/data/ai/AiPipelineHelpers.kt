@@ -135,7 +135,6 @@ internal fun languagePrompt(
         $scholarPersona
 
         $coreStandards
-        ${com.example.core.AcademicLanguageConfig(learningLanguage = learning).buildLearningPromptDirective()}
         FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
     """.trimIndent()
 }
