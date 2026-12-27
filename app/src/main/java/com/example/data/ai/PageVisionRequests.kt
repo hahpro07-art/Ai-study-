@@ -308,9 +308,7 @@ internal class PageVisionRequests(private val service: StudyAiService) {
             if (compactParsed != null) {
                 return@withContext compactParsed
             }
-            if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                throw customKeyPrimaryError
-            }
+            throw customKeyPrimaryError
         }
 
         try {

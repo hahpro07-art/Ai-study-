@@ -83,6 +83,12 @@ class ScholarAiLongTaskWorker(
             return Result.failure()
         }
 
+        val owner = runtime.prefsRepo.manualOwner()
+        if (task.ownerUserId != owner || runtime.owner != owner) {
+            taskDao.upsertTask(task.copy(status = BackgroundTaskStatus.FAILED, canResume = true,
+                canRetry = true, canCancel = false, errorMessage = "سجّل الدخول بحساب المهمة لاستئنافها / Sign in with the original account"))
+            return Result.failure()
+        }
         val payload = runCatching { JSONObject(task.payloadJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
         val lang = if (payload.optString("languageCode", "ar").equals("en", ignoreCase = true)) {
             AppLanguage.EN
@@ -352,7 +358,7 @@ class ScholarAiLongTaskWorker(
             val rawMessage = StudyErrorFormatter.formatDetailedError(
                 error = e,
                 isArabic = lang == AppLanguage.AR,
-                hasCustomApiKey = false,
+                hasCustomApiKey = runCatching { runtime.prefsRepo.hasManualKey() }.getOrDefault(false),
                 fallbackAr = "تعذّر إكمال المهمة في الخلفية. تم حفظ التقدم المكتمل.",
                 fallbackEn = "Background task paused on error. Completed checkpoints were saved."
             )

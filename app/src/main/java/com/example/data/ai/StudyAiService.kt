@@ -83,9 +83,9 @@ class StudyAiService(
     )
 
     internal suspend fun resolveProviderApiKeys(): ProviderApiKeys {
-        val keys = runCatching { providerApiKeysProvider() }.getOrElse { ProviderApiKeys() }
+        val keys = providerApiKeysProvider()
         return if (keys.geminiKey.isBlank()) {
-            val legacy = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+            val legacy = customApiKeyProvider().trim()
             if (legacy.isNotEmpty()) keys.copy(geminiKey = legacy) else keys
         } else {
             keys
@@ -616,10 +616,7 @@ class StudyAiService(
                 }
             }
 
-            // Never fall through to Firebase AI Logic on sideloaded APKs where App Check is unregistered.
-            if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                throw customKeyError
-            }
+            throw customKeyError
         }
 
         if (!isOnlineProvider()) {

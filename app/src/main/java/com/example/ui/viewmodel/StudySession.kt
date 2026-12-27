@@ -759,7 +759,7 @@ internal class StudySession(
         StudyErrorFormatter.formatDetailedError(
             error = e,
             isArabic = preferences.value.language == AppLanguage.AR,
-            hasCustomApiKey = false,
+            hasCustomApiKey = preferences.value.personalKeyEnabled,
             fallbackAr = fallbackAr,
             fallbackEn = fallbackEn
         )

@@ -104,6 +104,19 @@ class AppCheckConfigUnitTest {
     }
 
     @Test
+    fun directRouteFollowsSettingsChangesWithoutRestartOrSilentFallback() = runBlocking {
+        var value = ""
+        val service = com.example.data.ai.StudyAiService(customApiKeyProvider = { value })
+        assertFalse(service.resolveProviderApiKeys().hasAnyKey())
+        value = "local-test-value"
+        assertEquals(value, service.resolveProviderApiKeys().geminiKey)
+        value = ""
+        assertFalse(service.resolveProviderApiKeys().hasAnyKey())
+        val locked = com.example.data.ai.StudyAiService(customApiKeyProvider = { error("Keystore locked") })
+        assertTrue(runCatching { locked.resolveProviderApiKeys() }.isFailure)
+    }
+
+    @Test
     fun boundedRefreshOnlyForExplicitAppCheckRejections() = runBlocking {
         var attempts = 0
         var refreshes = 0
