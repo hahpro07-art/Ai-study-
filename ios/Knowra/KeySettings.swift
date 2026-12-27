@@ -21,7 +21,11 @@ struct KeySettings: View {
                     }.disabled(busy || key.isEmpty)
                     if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 } header: { Text("المعلّم الذكي") } footer: {
+                    #if KNOWRA_PLAYGROUND
+                    Text("يُستخدم المفتاح لهذه الجلسة فقط. تُرسل الأسئلة إلى Google وتُحسب على حصّتك.")
+                    #else
                     Text("يُحفظ المفتاح في سلسلة مفاتيح هذا الجهاز فقط. تُرسل الأسئلة إلى Google وتُحسب على حصّتك.")
+                    #endif
                 }
                 if active {
                     Button("حذف المفتاح", role: .destructive) { confirm = true }.disabled(busy)

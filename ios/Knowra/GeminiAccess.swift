@@ -20,7 +20,15 @@ enum TutorFailure: LocalizedError {
     }
 }
 
+@MainActor
 enum KeyVault {
+    #if KNOWRA_PLAYGROUND
+    // The preview host may have no private Keychain entitlement.
+    private static var sessionKey: String?
+    static func read() throws -> String? { sessionKey }
+    static func save(_ value: String) throws { sessionKey = try GeminiAccess.validate(value) }
+    static func remove() throws { sessionKey = nil }
+    #else
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Knowra") + ".gemini",
@@ -55,6 +63,7 @@ enum KeyVault {
         let result = SecItemDelete(query as CFDictionary)
         guard result == errSecSuccess || result == errSecItemNotFound else { throw TutorFailure.storage }
     }
+    #endif
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {

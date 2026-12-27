@@ -35,3 +35,9 @@ Imported files are independent local copies. Choose the hand for navigation and 
 highlighter to draw. Save before sharing a PDF. Office files open in Quick Look for viewing only.
 Account sync, Drive restore, OCR for scanned pages, knowledge maps, quizzes and the complete
 Android pen tool set are not yet ported.
+
+### iPad only
+Run `python3 package-playground.py` to package the same Swift files for Swift Playground.
+Unzip KNOWRA-iPad.zip in Files, open KNOWRA.swiftpm with Swift Playground, then tap Run.
+Use the gear to verify your own Gemini key. This build keeps it in memory until the run ends.
+Do not put a key in source. The native Xcode target uses the device Keychain.

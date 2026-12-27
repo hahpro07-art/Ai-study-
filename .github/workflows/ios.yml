@@ -31,11 +31,16 @@ jobs:
           xcodebuild -project Knowra.xcodeproj -scheme Knowra -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
           mkdir -p Payload
           ditto build/Build/Products/Release-iphoneos/Knowra.app Payload/Knowra.app
-          lipo -verify_arch arm64 Payload/Knowra.app/Knowra
+          lipo Payload/Knowra.app/Knowra -verify_arch arm64
           test "$(plutil -extract DTPlatformName raw Payload/Knowra.app/Info.plist)" = "iphoneos"
           ditto -c -k --keepParent --norsrc Payload KNOWRA-unsigned.ipa
           unzip -tq KNOWRA-unsigned.ipa
           shasum -a 256 KNOWRA-unsigned.ipa > SHA256.txt
+      - name: Check iPad Playground sources
+        run: |
+          python3 package-playground.py
+          unzip -q KNOWRA-iPad.zip
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -D KNOWRA_PLAYGROUND -parse-as-library -typecheck $(find KNOWRA.swiftpm -name '*.swift' ! -name Package.swift)
       - name: Build iPhone and iPad simulator app
         run: |
           set -o pipefail
