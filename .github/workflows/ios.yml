@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     defaults:
       run:
@@ -30,6 +30,11 @@ jobs:
           xcodegen generate
           mkdir -p ../Knowra-iPad
           cp -R Knowra Knowra.xcodeproj Tests project.yml firebase.yml README.md ../Knowra-iPad/
+      - name: Check iPad Playground sources
+        run: |
+          python3 package-playground.py
+          unzip -q KNOWRA-iPad.zip
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -D KNOWRA_PLAYGROUND -parse-as-library -typecheck $(find KNOWRA.swiftpm -name '*.swift' ! -name Package.swift)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -38,6 +43,7 @@ jobs:
         run: |
           bash ../gradlew -p Core --no-daemon linkReleaseFrameworkIosArm64
           xcodegen generate --spec native.yml
+          grep -q KNOWRA_NATIVE Knowra.xcodeproj/project.pbxproj
       - name: Compile for physical iPhone and iPad without signing
         run: |
           set -o pipefail
@@ -51,11 +57,6 @@ jobs:
           ditto -c -k --keepParent --norsrc Payload KNOWRA-unsigned.ipa
           unzip -tq KNOWRA-unsigned.ipa
           shasum -a 256 KNOWRA-unsigned.ipa > SHA256.txt
-      - name: Check iPad Playground sources
-        run: |
-          python3 package-playground.py
-          unzip -q KNOWRA-iPad.zip
-          xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -D KNOWRA_PLAYGROUND -parse-as-library -typecheck $(find KNOWRA.swiftpm -name '*.swift' ! -name Package.swift)
       - name: Build iPhone and iPad simulator app
         run: |
           set -o pipefail
