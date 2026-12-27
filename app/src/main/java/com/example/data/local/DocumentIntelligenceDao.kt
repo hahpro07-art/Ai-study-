@@ -121,6 +121,16 @@ interface DocumentIntelligenceDao {
     @Query("DELETE FROM knowledge_topics WHERE mapId = :mapId")
     suspend fun deleteTopicsForMap(mapId: String)
 
+    @Query("DELETE FROM knowledge_topics WHERE mapId = :mapId AND topicId GLOB 'local-index:*'")
+    suspend fun deleteLocalIndex(mapId: String)
+
+    @androidx.room.Transaction
+    suspend fun replaceLocalIndex(map: KnowledgeMapEntity, entries: List<KnowledgeTopicEntity>) {
+        deleteLocalIndex(map.mapId)
+        if (entries.isNotEmpty()) upsertTopics(entries)
+        upsertKnowledgeMap(map)
+    }
+
     @Query("DELETE FROM knowledge_topics WHERE documentId = :documentId")
     suspend fun deleteTopicsForDocument(documentId: String)
 

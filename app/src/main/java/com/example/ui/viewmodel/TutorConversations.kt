@@ -26,7 +26,6 @@ import com.example.domain.rag.EvidenceSufficiency
 import com.example.domain.rag.KnowledgeSearchFilter
 import com.example.domain.rag.QueryUnderstandingEngine
 import com.example.domain.rag.RagRetriever
-import com.example.domain.rag.SemanticEmbeddingEngine
 import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -369,33 +368,10 @@ internal fun StudySession.sendTutorQuestionInternal(
 
             suspend fun runHybridRag(): List<PdfChunkEntity> {
                 val scopedPool = allChunks.filter { scopeId.isNullOrBlank() || it.pdfFileId == scopeId }
-                val lexicalPreCandidates = RagRetriever.retrieveRankedChunks(
-                    allChunks = scopedPool,
-                    query = analyzedQuery.effectiveSearchQuery,
-                    scopeFileId = scopeId,
-                    topK = 18,
-                    expandedTerms = analyzedQuery.expandedTerms
-                ).map { it.chunk }
-                val candidatePool = if (lexicalPreCandidates.isNotEmpty()) lexicalPreCandidates else scopedPool.take(16)
-                val customKey = prefsRepo.getCustomGeminiApiKeyNow()
-                val semanticOutcome = if (customKey.isNotBlank() && candidatePool.isNotEmpty()) {
-                    SemanticEmbeddingEngine.scoreCandidatesSemantically(
-                        apiKey = customKey,
-                        subjectId = subjectId,
-                        query = analyzedQuery.effectiveSearchQuery,
-                        candidateChunks = candidatePool,
-                        repository = cloudRepo,
-                        scopeFileId = scopeId
-                    )
-                } else {
-                    null
-                }
                 val hybrid = RagRetriever.retrieveHybrid(
                     allChunks = scopedPool,
                     analyzedQuery = analyzedQuery,
                     scopeFileId = scopeId,
-                    semanticScoresByChunkKey = semanticOutcome?.scoresByChunkKey.orEmpty(),
-                    embeddingModelUsed = semanticOutcome?.modelUsed.orEmpty(),
                     topK = analyzedQuery.recommendedTopK.coerceAtMost(TaskBudgetProfile.CHAT_QA.topKChunks + 4)
                 )
                 if (hybrid.sufficiency != EvidenceSufficiency.STRONG && !hybrid.insufficientReason.isNullOrBlank()) {

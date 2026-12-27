@@ -65,7 +65,8 @@ data class BatchTopicDraft(
 data class KnowledgeMapBuildResult(
     val map: KnowledgeMapEntity,
     val topics: List<KnowledgeTopicEntity>,
-    val coverage: DocumentCoverageEntity
+    val coverage: DocumentCoverageEntity,
+    val localIndexOnly: Boolean = false
 )
 
 data class IncrementalKbAdditionResult(
@@ -267,6 +268,7 @@ class DocumentIntelligenceEngine(
 
         val existingMap = dao.getKnowledgeMapForDocument(pdfFile.id)
         val existingTopics = existingMap?.let { dao.getTopicsForMap(it.mapId) }.orEmpty()
+            .filterNot { it.topicId.startsWith("local-index:") }
         val existingJob = dao.getProcessingJob(pdfFile.id)
         val checkpointsByPage = dao.getPageCheckpointsForDocument(pdfFile.id)
             .associateBy { it.pageNumber }
@@ -522,6 +524,31 @@ class DocumentIntelligenceEngine(
                 dao.upsertKnowledgeMap(pausedMap)
                 throw e
             } catch (e: Exception) {
+                if (com.example.core.StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    // Keep successful cloud batches. Do not advance a single cloud checkpoint for local rows.
+                    val pendingIds = chunksByBatch.filterKeys { it >= batchIndex }.values.flatten()
+                        .filterNot { it.isAnalyzed }
+                        .flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) }.toSet()
+                    val outline = DocumentStructureExtractor.localPageIndex(
+                        mapId, structure.blocks.filter { it.blockId in pendingIds },
+                        (workingTopics.maxOfOrNull { it.orderIndex } ?: -1) + 1
+                    )
+                    if (outline.isNotEmpty() || workingTopics.isNotEmpty()) {
+                        val message = if (language == AppLanguage.AR)
+                            "فهرس محلي متاح. استأنف لإكمال التحليل السحابي."
+                        else "Local index available. Resume to complete cloud analysis."
+                        val partial = workingMap.copy(status = "PARTIAL", lastError = message,
+                            totalTopics = workingTopics.size + outline.size, updatedAtMillis = System.currentTimeMillis())
+                        dao.replaceLocalIndex(partial, outline)
+                        dao.getProcessingJob(pdfFile.id)?.let { job ->
+                            dao.upsertProcessingJob(job.copy(status = "PARTIAL", lastError = message,
+                                completedPages = checkpointsByPage.values.count { it.stage == PageProcessingStage.KNOWLEDGE_INDEXED },
+                                updatedAtMillis = System.currentTimeMillis()))
+                        }
+                        val coverage = recomputeAndSaveCoverage(pdfFile, docPages, workingTopics)
+                        return KnowledgeMapBuildResult(partial, workingTopics + outline, coverage, localIndexOnly = true)
+                    }
+                }
                 val failMsg = e.localizedMessage ?: "Batch ${batchIndex + 1} failed"
                 workingMap = workingMap.copy(
                     status = if (workingMap.completedBatches > 0) "PARTIAL" else "FAILED",
@@ -719,7 +746,7 @@ class DocumentIntelligenceEngine(
             lastError = "",
             updatedAtMillis = System.currentTimeMillis()
         )
-        dao.upsertKnowledgeMap(completedMap)
+        dao.replaceLocalIndex(completedMap, emptyList())
         dao.upsertProcessingJob(
             DocumentProcessingJobEntity(
                 documentId = pdfFile.id,
@@ -1231,6 +1258,7 @@ class DocumentIntelligenceEngine(
                 lastError = trunc
                 break
             } catch (e: Exception) {
+                if (com.example.core.StudyErrorFormatter.isAuthOrAppCheckError(e)) throw e
                 lastError = e
                 Log.w(DOC_INTEL_TAG, "Batch ${batchIndex + 1}/$totalBatches attempt ${attempt + 1} failed", e)
                 if (attempt < DocumentIntelligenceModelConfig.MAX_BATCH_RETRIES) {

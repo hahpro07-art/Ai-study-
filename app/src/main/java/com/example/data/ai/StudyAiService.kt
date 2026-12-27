@@ -19,9 +19,7 @@ import com.example.domain.ai.StreamingUsageAccumulator
 import com.example.domain.ai.TokenEstimator
 import com.example.domain.language.AcademicQualityResult
 import com.example.domain.pdf.PdfSelectionAiAction
-import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.UsageMetadata
@@ -83,12 +81,6 @@ class StudyAiService(
         isOnlineProvider = isOnlineProvider,
         onUsageRecorded = onUsageRecorded
     )
-
-    suspend fun testCustomApiKey(apiKey: String): Result<List<String>> =
-        GeminiDirectRestClient.testApiKey(apiKey)
-
-    suspend fun testProviderApiKey(provider: AiProvider, apiKey: String): Result<List<String>> =
-        GeminiDirectRestClient.testApiKey(apiKey)
 
     internal suspend fun resolveProviderApiKeys(): ProviderApiKeys {
         val keys = runCatching { providerApiKeysProvider() }.getOrElse { ProviderApiKeys() }
@@ -196,7 +188,7 @@ class StudyAiService(
         val sdkLevel = resolveFirebaseThinkingLevel(modelId, taskProfile)
         val cacheKey = "general::$modelId::${resolvedThinking.label}::${sdkLevel?.toString().orEmpty()}::$maxOutputTokensLimit"
         return modelCache.getOrPut(cacheKey) {
-            Firebase.ai.generativeModel(
+            studyFirebaseAi.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     maxOutputTokens = maxOutputTokensLimit
@@ -227,7 +219,7 @@ class StudyAiService(
         val sdkLevel = resolveFirebaseThinkingLevel(modelId, taskProfile)
         val cacheKey = "$schemaKey::$modelId::${resolvedThinking.label}::${sdkLevel?.toString().orEmpty()}::$maxOutputTokensLimit"
         return modelCache.getOrPut(cacheKey) {
-            Firebase.ai.generativeModel(
+            studyFirebaseAi.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     responseMimeType = "application/json"
@@ -662,7 +654,7 @@ class StudyAiService(
                 .coerceAtMost(if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS)
             try {
                 val response = withTimeout(timeout) {
-                    model.generateContent(inputPayload)
+                    com.example.core.withAppCheckRecovery { model.generateContent(inputPayload) }
                 }
                 val finishReason = response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 val text = response.text?.trim()
@@ -777,7 +769,7 @@ class StudyAiService(
                     val rescueResult = runCatching {
                         val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
                         withTimeout(FALLBACK_TIMEOUT_MS) {
-                            generalModel.generateContent(schemaFreeCompactInput)
+                            com.example.core.withAppCheckRecovery { generalModel.generateContent(schemaFreeCompactInput) }
                         }
                     }.getOrNull()
                     val rescueText = rescueResult?.text?.trim()
@@ -830,7 +822,7 @@ class StudyAiService(
                     GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                 }
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
-                    com.example.core.markAppCheckFallbackRejected()
+                    if (StudyErrorFormatter.isAppCheckError(e)) com.example.core.markAppCheckFallbackRejected()
                     if (customKeyError != null) {
                         lastError = customKeyError
                     }
@@ -858,7 +850,7 @@ class StudyAiService(
                     val rescueResult = runCatching {
                         val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
                         withTimeout(rescueTimeout) {
-                            generalModel.generateContent(schemaFreeCompactInput)
+                            com.example.core.withAppCheckRecovery { generalModel.generateContent(schemaFreeCompactInput) }
                         }
                     }.getOrNull()
                     val rescueText = rescueResult?.text?.trim()
@@ -1502,7 +1494,7 @@ class StudyAiService(
                 AppLogger.w(AI_TAG, "Streaming ${ctx.taskLabel} failed on $modelId (${e.message}); cascading", e)
                 val errCat = AiRequestRetryPolicy.classifyError(e)
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
-                    com.example.core.markAppCheckFallbackRejected()
+                    if (StudyErrorFormatter.isAppCheckError(e)) com.example.core.markAppCheckFallbackRejected()
                     break
                 }
                 if (errCat == AiErrorCategory.INVALID_REQUEST ||

@@ -729,6 +729,32 @@ object DocumentStructureExtractor {
      * Shared identically by [extractStructureForDocument] and [com.example.domain.pdf.PdfIngestionEngine]
      * so coverage counts and OCR waves never diverge.
      */
+    /** A navigable, source-only outline. No invented summary or AI completion markers. */
+    internal fun localPageIndex(
+        mapId: String,
+        blocks: List<DocumentBlockEntity>,
+        firstOrder: Int
+    ): List<com.example.data.local.KnowledgeTopicEntity> {
+        return blocks.asSequence()
+            .filter { it.extractionStatus == BlockExtractionStatus.COMPLETED &&
+                it.blockType !in setOf(DocumentBlockType.OCR_PENDING, DocumentBlockType.EXTRACTION_FAILED) &&
+                it.content.any(Char::isLetter) }
+            .groupBy { it.pageNumber }.toSortedMap().values.mapIndexed { index, items ->
+                val page = items.sortedBy { it.readingOrder }
+                val source = page.firstOrNull { it.blockType == DocumentBlockType.HEADING } ?: page.first()
+                val title = source.content.trim().lineSequence().first().take(100).trim()
+                com.example.data.local.KnowledgeTopicEntity(
+                    topicId = "local-index:$mapId:${source.pageNumber}",
+                    mapId = mapId, documentId = source.documentId, subjectId = source.subjectId,
+                    orderIndex = firstOrder + index, title = title,
+                    normalizedTitle = RagRetriever.normalizeForSearch(title).ifBlank { title.lowercase() },
+                    summary = page.joinToString("\n") { it.content.trim() }.take(1200),
+                    pageNumbersJson = encodeIntList(listOf(source.pageNumber)),
+                    blockIdsJson = encodeStringList(page.map { it.blockId })
+                )
+            }
+    }
+
     fun pageNeedsVisionOcr(page: PdfPageEntity): Boolean {
         val rawText = page.extractedText.replace('\r', '\n').trim()
         val isPlaceholder = rawText.startsWith("Image document:", ignoreCase = true)

@@ -339,12 +339,11 @@ internal class PageVisionRequests(private val service: StudyAiService) {
                 val ocrModel = service.getGeneralModel(ocrModelId, ocrTaskProfile, maxOutputTokensLimit = 4096)
                 try {
                     val response = withTimeout(attemptTimeout) {
-                        ocrModel.generateContent(
-                            content {
-                                inlineData(payloadPart.bytes, payloadPart.mimeType)
-                                text(prompt)
-                            }
-                        )
+                        val input = content {
+                            inlineData(payloadPart.bytes, payloadPart.mimeType)
+                            text(prompt)
+                        }
+                        com.example.core.withAppCheckRecovery { ocrModel.generateContent(input) }
                     }
                     val rawSdkText = response.text.orEmpty()
                     if (rawSdkText.isBlank()) {
@@ -463,7 +462,7 @@ internal class PageVisionRequests(private val service: StudyAiService) {
                         auditContext = auditContext
                     )
                     if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
-                        com.example.core.markAppCheckFallbackRejected()
+                        if (StudyErrorFormatter.isAppCheckError(e)) com.example.core.markAppCheckFallbackRejected()
                         throw lastError
                     }
                     if (errCat == AiErrorCategory.NETWORK_ERROR) {

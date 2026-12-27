@@ -176,6 +176,7 @@ dependencies {
   implementation(libs.play.services.auth)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.firebase.appcheck.recaptcha)
+  implementation("com.google.mlkit:text-recognition:16.0.1")
   debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

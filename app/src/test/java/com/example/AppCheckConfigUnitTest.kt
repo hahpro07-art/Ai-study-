@@ -15,7 +15,7 @@ import org.junit.Test
 
 class AppCheckConfigUnitTest {
 
-    private val provisionedSiteKey = "6LeUZC0uAAAAAPshdfFwDb-e5zWlk7gDd0BvZHVM"
+    private val provisionedSiteKey = "unit-test-site"
 
     @Before
     fun setUp() {
@@ -98,6 +98,36 @@ class AppCheckConfigUnitTest {
     }
 
     @Test
+    fun productionDefaultsRequireNoUserCredentials() = runBlocking {
+        val service = com.example.data.ai.StudyAiService()
+        assertFalse(service.resolveProviderApiKeys().hasAnyKey())
+    }
+
+    @Test
+    fun boundedRefreshOnlyForExplicitAppCheckRejections() = runBlocking {
+        var attempts = 0
+        var refreshes = 0
+        val result = com.example.core.withAppCheckRecovery(refresh = { refreshes++; true }) {
+            if (++attempts == 1) error("AppCheck invalid token")
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertEquals(2, attempts)
+        assertEquals(1, refreshes)
+        val denied = runCatching {
+            com.example.core.withAppCheckRecovery<Unit>(refresh = { refreshes++; true }) { error("HTTP 403 Forbidden") }
+        }
+        assertTrue(denied.isFailure)
+        assertEquals(1, refreshes)
+        val persistent = runCatching {
+            com.example.core.withAppCheckRecovery<Unit>(refresh = { refreshes++; true }) { attempts++; error("App Check") }
+        }
+        assertTrue(persistent.isFailure)
+        assertEquals(4, attempts)
+        assertEquals(2, refreshes)
+    }
+
+    @Test
     fun runtimeRejectionMarksFirebaseAppCheckNotReadyUntilReset() {
         assertFalse(isFirebaseAppCheckReadyForFallback())
         markAppCheckFallbackRejected()
@@ -121,7 +151,7 @@ class AppCheckConfigUnitTest {
         assertFalse(GeminiDirectRestClient.isDirectRestUsableTextModel("gemini-embedding-001"))
 
         val aqCandidates = GeminiDirectRestClient.resolveTextModelCandidates(
-            cleanKey = "AQ.Ab8RN6J-TestVertexKey123",
+            cleanKey = "AQ.fixture",
             primaryCandidates = listOf("gemini-3.5-flash-lite"),
             liveModelsOverride = emptyList()
         )
@@ -129,7 +159,7 @@ class AppCheckConfigUnitTest {
         assertTrue("AQ. Vertex Express key must include gemini-2.5-flash-lite fallback", aqCandidates.contains("gemini-2.5-flash-lite"))
 
         val studioCandidates = GeminiDirectRestClient.resolveTextModelCandidates(
-            cleanKey = "AIzaSyLiveStudioKey123",
+            cleanKey = "test-studio",
             primaryCandidates = listOf("gemini-3.8-flash"),
             liveModelsOverride = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
         )

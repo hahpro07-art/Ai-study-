@@ -319,6 +319,22 @@ object BackgroundTaskCoordinator {
                 dao.upsertTask(updated)
             }
         }
+        // Recover old automatic import jobs once, never user-cancelled work or a superseded task.
+        val recent = dao.getTasksForOwner(safeOwner)
+        for (task in recent.sortedByDescending { it.updatedAtMillis }.distinctBy { it.documentId }) {
+            if (task.taskType != com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX ||
+                task.status != BackgroundTaskStatus.FAILED || task.documentId.isBlank() ||
+                task.isDismissedFromBanner || !task.canResume ||
+                !task.errorMessage.contains("Firebase App Check", ignoreCase = true) ||
+                !task.errorMessage.contains("Huawei", ignoreCase = true) ||
+                runCatching { org.json.JSONObject(task.payloadJson).optBoolean("forceRebuild", false) }
+                    .getOrDefault(true)) continue
+            val source = StudyLocalDatabase.getInstance(appContext).studyLocalDao().getPdfFileById(task.documentId)
+            if (source != null && !source.isTrashed && source.subjectId == task.subjectId &&
+                java.io.File(source.localPath).isFile) {
+                retryOrResumeTask(appContext, task.taskId)
+            }
+        }
         runCatching {
             dao.pruneOldTerminalTasks(
                 ownerUserId = safeOwner,

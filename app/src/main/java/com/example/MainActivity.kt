@@ -999,8 +999,6 @@ private fun StudyAppShell(
                     runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app) }
                 }
                 val aiService = StudyAiService(
-                    customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
-                    providerApiKeysProvider = { prefsRepo.getProviderApiKeysNow() },
                     isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
                     onUsageRecorded = { event ->
                         telemetryScope.launch {

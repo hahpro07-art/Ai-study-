@@ -209,14 +209,6 @@ class StudyAppViewModel(
 
     fun selectGeminiModel(model: GeminiModelOption) = session.selectGeminiModel(model)
 
-    fun saveCustomGeminiApiKey(apiKey: String) = session.saveCustomGeminiApiKey(apiKey)
-
-    fun saveProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String) = session.saveProviderApiKey(provider, apiKey)
-
-    suspend fun testCustomGeminiApiKey(apiKey: String): Result<List<String>> = session.testCustomGeminiApiKey(apiKey)
-
-    suspend fun testProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String): Result<List<String>> = session.testProviderApiKey(provider, apiKey)
-
     fun resetAiUsageStats() = session.resetAiUsageStats()
 
     fun dismissBanner() = session.dismissBanner()

@@ -214,7 +214,9 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
 
                         if (ocrWave.processedPages == 0) {
                             val err = ocrWave.lastError
-                            if (err != null) throw err
+                            if (err != null && docPages.none {
+                                    !com.example.domain.intelligence.DocumentStructureExtractor.pageNeedsVisionOcr(it)
+                                }) throw err
                             break
                         }
                         if (ocrWave.remainingPendingPages <= 0) break
@@ -252,7 +254,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                     }
 
                     // PHASE 4 — SYNC TO FIRESTORE ONCE AFTER COMPLETION (deduplicated by hash, skipped for virtual unfiled bucket)
-                    if (!isUnfiledSubject(subjectId)) {
+                    if (!result.localIndexOnly && !isUnfiledSubject(subjectId)) {
                         runCatching {
                             cloudRepo.syncKnowledgeMapAndTopics(
                                 map = result.map,
