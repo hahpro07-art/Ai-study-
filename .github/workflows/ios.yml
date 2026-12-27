@@ -23,6 +23,12 @@ jobs:
         run: |
           brew list xcodegen || brew install xcodegen
           xcodegen generate
+          mkdir -p ../Knowra-iPad
+          cp -R Knowra Knowra.xcodeproj Tests project.yml firebase.yml README.md ../Knowra-iPad/
+      - name: Compile for physical iPad without signing
+        run: |
+          set -o pipefail
+          xcodebuild -project Knowra.xcodeproj -scheme Knowra -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
       - name: Build iPhone and iPad simulator app
         run: |
           set -o pipefail
@@ -31,11 +37,17 @@ jobs:
       - name: Test library and reader
         run: |
           set -o pipefail
-          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPad")))')
           xcodebuild -project Knowra.xcodeproj -scheme Knowra -destination "platform=iOS Simulator,id=$id" -derivedDataPath build -parallel-testing-enabled NO test | tee "$RUNNER_TEMP/ios-test.log" | tail -60
       - uses: actions/upload-artifact@v4
         with:
           name: Knowra-iOS-Simulator
           path: ios/Knowra-Simulator.zip
           retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Knowra-iPad-Xcode
+          path: Knowra-iPad/
+          retention-days: 30
           if-no-files-found: error

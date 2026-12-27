@@ -5,6 +5,7 @@ struct LibraryView: View {
     private let store = LibraryStore(root: URL.documentsDirectory.appendingPathComponent("Knowra", isDirectory: true))
     @State private var terms: [Semester] = []
     @State private var selected: UUID?
+    @State private var settings = false
     @State private var adding = false
     @State private var parent: UUID?
     @State private var name = ""
@@ -43,7 +44,14 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("KNOWRA")
-            .toolbar { Button { startAdd(nil) } label: { Label("مجلد جديد", systemImage: "folder.badge.plus") } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { settings = true } label: { Label("الإعدادات", systemImage: "gearshape") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { startAdd(nil) } label: { Label("مجلد جديد", systemImage: "folder.badge.plus") }
+                }
+            }
             .disabled(!ready)
         } detail: {
             if let course = subject {
@@ -71,6 +79,7 @@ struct LibraryView: View {
                 ContentUnavailableView("اختر مادة", systemImage: "books.vertical")
             }
         }
+        .sheet(isPresented: $settings) { KeySettings() }
         .quickLookPreview($preview)
         .fullScreenCover(item: $reading) { file in PDFReader(url: store.url(for: file), title: file.name) }
         .task {
