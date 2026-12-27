@@ -64,6 +64,7 @@ import com.example.core.AppLanguage
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.UNFILED_SUBJECT_ID
 import com.example.data.remote.StudySubject
+import com.example.domain.core.SemesterFolder
 import com.example.ui.theme.ScholarRadius
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -105,14 +106,63 @@ internal fun findDropTargetSubjectId(
     return bestTarget
 }
 
+/**
+ * Pure Kotlin hit-tester mapping a pointer position to the best matching parent Folder drop zone
+ * (or [SemesterFolder.ROOT_DROP_TARGET_ID] to move a subject back outside folders).
+ */
+internal fun findDropTargetFolderId(
+    pointerInRoot: Offset,
+    folderDropZones: Map<String, Rect>,
+    sourceFolderId: String?,
+    hitSlopPx: Float = 14f
+): String? {
+    val normalizedSource = sourceFolderId?.takeIf { it.isNotBlank() } ?: SemesterFolder.ROOT_DROP_TARGET_ID
+    var bestTarget: String? = null
+    var bestIsDirectHit = false
+    var bestDistance = Float.MAX_VALUE
+
+    for ((zoneKey, rect) in folderDropZones) {
+        if (rect.isEmpty) continue
+        val folderId = zoneKey.substringAfter(':', zoneKey)
+        if (folderId == normalizedSource) continue
+        val isDirectHit = rect.contains(pointerInRoot)
+        val isSlopHit = !isDirectHit && Rect(
+            left = rect.left - hitSlopPx,
+            top = rect.top - hitSlopPx,
+            right = rect.right + hitSlopPx,
+            bottom = rect.bottom + hitSlopPx
+        ).contains(pointerInRoot)
+        if (isDirectHit || isSlopHit) {
+            val center = rect.center
+            val dist = hypot(pointerInRoot.x - center.x, pointerInRoot.y - center.y)
+            val isBetter = (isDirectHit && !bestIsDirectHit) ||
+                (isDirectHit == bestIsDirectHit && dist < bestDistance)
+            if (isBetter) {
+                bestIsDirectHit = isDirectHit
+                bestDistance = dist
+                bestTarget = folderId
+            }
+        }
+    }
+    return bestTarget
+}
+
 @Stable
 class MaterialsDragDropState {
     var draggingDoc by mutableStateOf<PdfFileEntity?>(null)
+        private set
+    var draggingSubject by mutableStateOf<StudySubject?>(null)
+        private set
+    var draggingSubjectSourceFolderId by mutableStateOf<String?>(null)
         private set
     var pointerInRoot by mutableStateOf(Offset.Zero)
         private set
     var rootOriginInRoot by mutableStateOf(Offset.Zero)
     val dropZones = mutableStateMapOf<String, Rect>()
+    val folderDropZones = mutableStateMapOf<String, Rect>()
+
+    val isDraggingAny: Boolean
+        get() = draggingDoc != null || draggingSubject != null
 
     val hoveredTargetId: String?
         get() {
@@ -124,19 +174,42 @@ class MaterialsDragDropState {
             )
         }
 
+    val hoveredFolderTargetId: String?
+        get() {
+            if (draggingSubject == null) return null
+            return findDropTargetFolderId(
+                pointerInRoot = pointerInRoot,
+                folderDropZones = folderDropZones,
+                sourceFolderId = draggingSubjectSourceFolderId
+            )
+        }
+
     fun startDrag(doc: PdfFileEntity, initialPointerInRoot: Offset) {
+        draggingSubject = null
+        draggingSubjectSourceFolderId = null
         draggingDoc = doc
         pointerInRoot = initialPointerInRoot
     }
 
+    fun startSubjectDrag(
+        subject: StudySubject,
+        sourceFolderId: String?,
+        initialPointerInRoot: Offset
+    ) {
+        draggingDoc = null
+        draggingSubject = subject
+        draggingSubjectSourceFolderId = sourceFolderId
+        pointerInRoot = initialPointerInRoot
+    }
+
     fun updateDragBy(delta: Offset) {
-        if (draggingDoc != null) {
+        if (isDraggingAny) {
             pointerInRoot += delta
         }
     }
 
     fun updateDragPosition(pointerInRoot: Offset) {
-        if (draggingDoc != null) {
+        if (isDraggingAny) {
             this.pointerInRoot = pointerInRoot
         }
     }
@@ -149,8 +222,29 @@ class MaterialsDragDropState {
         return if (doc != null && target != null) doc to target else null
     }
 
+    /**
+     * Ends an active subject drag. Returns `(subject, targetFolderId)` where `targetFolderId` is
+     * `null` when dropped onto the root/unassigned drop zone, or `null` pair if dropped nowhere.
+     */
+    fun endSubjectDrag(): Pair<StudySubject, String?>? {
+        val subject = draggingSubject
+        val rawTarget = hoveredFolderTargetId
+        draggingSubject = null
+        draggingSubjectSourceFolderId = null
+        pointerInRoot = Offset.Zero
+        if (subject == null || rawTarget == null) return null
+        val targetId = rawTarget.takeUnless { it == SemesterFolder.ROOT_DROP_TARGET_ID }
+        return subject to targetId
+    }
+
     fun cancelDrag() {
         draggingDoc = null
+        pointerInRoot = Offset.Zero
+    }
+
+    fun cancelSubjectDrag() {
+        draggingSubject = null
+        draggingSubjectSourceFolderId = null
         pointerInRoot = Offset.Zero
     }
 
@@ -165,6 +259,19 @@ class MaterialsDragDropState {
     fun unregisterDropZonesWithPrefix(prefix: String) {
         val matchingKeys = dropZones.keys.filter { it.startsWith(prefix) }
         matchingKeys.forEach { dropZones.remove(it) }
+    }
+
+    fun registerFolderDropZone(zoneKey: String, boundsInRoot: Rect) {
+        folderDropZones[zoneKey] = boundsInRoot
+    }
+
+    fun unregisterFolderDropZone(zoneKey: String) {
+        folderDropZones.remove(zoneKey)
+    }
+
+    fun unregisterFolderDropZonesWithPrefix(prefix: String) {
+        val matchingKeys = folderDropZones.keys.filter { it.startsWith(prefix) }
+        matchingKeys.forEach { folderDropZones.remove(it) }
     }
 }
 
@@ -435,6 +542,122 @@ fun DragDropFloatingGhostCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DragDropFloatingSubjectGhostCard(
+    dragState: MaterialsDragDropState,
+    foldersById: Map<String, SemesterFolder>,
+    language: AppLanguage
+) {
+    val subject = dragState.draggingSubject ?: return
+    val isAr = language == AppLanguage.AR
+    val parentDirection = LocalLayoutDirection.current
+    val hoveredId = dragState.hoveredFolderTargetId
+    val hoveredLabel = when (hoveredId) {
+        null -> null
+        SemesterFolder.ROOT_DROP_TARGET_ID -> if (isAr) "خارج المجلدات" else "Outside folders"
+        else -> foldersById[hoveredId]?.name
+    }
+    var overlayOriginInRoot by remember { mutableStateOf<Offset?>(null) }
+    val localOffset = dragState.pointerInRoot - (overlayOriginInRoot ?: dragState.rootOriginInRoot)
+    val accent = subjectFolderColor(subject.colorIndex)
+    var ghostSize by remember { mutableStateOf(IntSize.Zero) }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) overlayOriginInRoot = coords.positionInRoot()
+                }
+        ) {
+            val density = LocalDensity.current
+            val containerW = with(density) { maxWidth.toPx() }
+            val containerH = with(density) { maxHeight.toPx() }
+            val maxX = (containerW - ghostSize.width.toFloat()).coerceAtLeast(0f)
+            val maxY = (containerH - ghostSize.height.toFloat()).coerceAtLeast(0f)
+            val anchorX = (localOffset.x - ghostSize.width * 0.5f).coerceIn(0f, maxX)
+            val anchorY = (localOffset.y - ghostSize.height * 0.85f).coerceIn(0f, maxY)
+
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.md),
+                color = if (hoveredLabel != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.5.dp,
+                    color = if (hoveredLabel != null) MaterialTheme.colorScheme.primary else accent
+                ),
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset(
+                            x = anchorX.roundToInt(),
+                            y = anchorY.roundToInt()
+                        )
+                    }
+                    .onSizeChanged { ghostSize = it }
+                    .widthIn(min = 160.dp, max = 236.dp)
+                    .testTag("drag_drop_subject_ghost_card")
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Text(
+                                text = subject.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (hoveredLabel != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isAr) "إفلات في: $hoveredLabel" else "Drop in: $hoveredLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = if (isAr) "اسحب لإفلات المادة داخل مجلد" else "Drag onto a folder",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

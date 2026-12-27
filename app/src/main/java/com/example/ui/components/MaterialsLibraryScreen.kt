@@ -113,6 +113,7 @@ import com.example.ui.components.materials.ConfirmEmptyTrashDialog
 import com.example.ui.components.materials.ConfirmPermanentDeleteDialog
 import com.example.ui.components.materials.DragDropFloatingGhostCard
 import com.example.ui.components.materials.DragDropFloatingSubjectDock
+import com.example.ui.components.materials.DragDropFloatingSubjectGhostCard
 import com.example.ui.components.materials.LibraryDocHealthFilter
 import com.example.ui.components.materials.LibraryDocSortOrder
 import com.example.ui.components.materials.LibraryDocTypeFilter
@@ -126,12 +127,14 @@ import com.example.ui.components.materials.MaterialsDragDropState
 import com.example.ui.components.materials.MaterialsEmptyState
 import com.example.ui.components.materials.MaterialsFolderSidebar
 import com.example.ui.components.materials.MaterialsPhoneScopeAndFoldersBar
+import com.example.ui.components.materials.MoveSubjectToFolderDialog
 import com.example.ui.components.materials.QuickNoteSubjectDestinationDialog
 import com.example.ui.components.materials.RenameDocumentDialog
 import com.example.ui.components.materials.computeLibraryStatsSummary
 import com.example.ui.components.materials.rememberDocumentKindMeta
 import com.example.ui.components.materials.subjectFolderColor
 import com.example.domain.core.SemesterFolder
+import kotlinx.coroutines.delay
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
@@ -307,6 +310,50 @@ fun MaterialsLibraryScreen(
     var folderToConfirmDelete by remember { mutableStateOf<StudySubject?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     val dragDropState = remember { MaterialsDragDropState() }
+    var expandedFolderIdsList by rememberSaveable {
+        val initialParent = selectedFolderId?.let { SemesterFolder.findParentFolderId(semesterFolders, it) }
+        mutableStateOf(
+            ArrayList<String>().apply {
+                if (initialParent != null) add(initialParent)
+                else semesterFolders.firstOrNull()?.id?.let { add(it) }
+            }
+        )
+    }
+    val expandedFolderIds = remember(expandedFolderIdsList) { expandedFolderIdsList.toSet() }
+    fun setFolderExpanded(folderId: String, expanded: Boolean) {
+        val current = expandedFolderIdsList.toMutableSet()
+        val changed = if (expanded) current.add(folderId) else current.remove(folderId)
+        if (changed) expandedFolderIdsList = ArrayList(current)
+    }
+    fun toggleFolderExpanded(folderId: String) {
+        setFolderExpanded(folderId, folderId !in expandedFolderIds)
+    }
+    fun assignSubjectToFolder(subjectId: String, targetFolderId: String?) {
+        val next = SemesterFolder.assignSubject(semesterFolders, subjectId, targetFolderId)
+        onChangeSemesterFolders(SemesterFolder.encode(next))
+        if (!targetFolderId.isNullOrBlank() && targetFolderId != SemesterFolder.ROOT_DROP_TARGET_ID) {
+            setFolderExpanded(targetFolderId, true)
+        }
+    }
+    var editedSemesterFromSidebar by remember { mutableStateOf(false) }
+    var subjectToMoveFolder by remember { mutableStateOf<StudySubject?>(null) }
+    var semesterFolderToConfirmDelete by remember { mutableStateOf<SemesterFolder?>(null) }
+
+    // Auto-expand collapsed parent folders when hovering a dragged document over them for 450ms
+    val isDraggingDoc = dragDropState.draggingDoc != null
+    val hoveredCollapsedFolderForDoc = if (isDraggingDoc) {
+        val ptr = dragDropState.pointerInRoot
+        dragDropState.folderDropZones.entries.firstOrNull { (key, rect) ->
+            if (!key.startsWith("folder:") || rect.isEmpty) return@firstOrNull false
+            val fid = key.removePrefix("folder:")
+            fid != SemesterFolder.ROOT_DROP_TARGET_ID && fid !in expandedFolderIds && rect.contains(ptr)
+        }?.key?.removePrefix("folder:")
+    } else null
+    LaunchedEffect(hoveredCollapsedFolderForDoc) {
+        val fid = hoveredCollapsedFolderForDoc ?: return@LaunchedEffect
+        delay(450L)
+        setFolderExpanded(fid, true)
+    }
 
     LaunchedEffect(semesterSubjects, filterMode, selectedFolderId) {
         if (!hasExplicitUserNav && !hasInitializedInitialFolder && subjects.isNotEmpty()) {
@@ -450,15 +497,21 @@ fun MaterialsLibraryScreen(
                     it.copy(subjectIds = it.subjectIds - updated.subjectIds)
                 } + updated
                 onChangeSemesterFolders(SemesterFolder.encode(next))
-                hasExplicitUserNav = true
-                semester = updated.id
-                selectedFolderId = subjects.firstOrNull { it.id in updated.subjectIds }?.id
-                filterMode = if (selectedFolderId == null) LibraryFilterMode.ALL_DOCUMENTS else LibraryFilterMode.FOLDER
+                setFolderExpanded(updated.id, true)
+                if (!editedSemesterFromSidebar) {
+                    hasExplicitUserNav = true
+                    semester = updated.id
+                    selectedFolderId = subjects.firstOrNull { it.id in updated.subjectIds }?.id
+                    filterMode = if (selectedFolderId == null) LibraryFilterMode.ALL_DOCUMENTS else LibraryFilterMode.FOLDER
+                } else {
+                    semester = null
+                }
                 editingSemester = null
             },
             onDelete = if (semesterFolders.any { it.id == folder.id }) ({
                 onChangeSemesterFolders(SemesterFolder.encode(semesterFolders.filterNot { it.id == folder.id }))
-                selectSemester(null)
+                if (semester == folder.id) selectSemester(null)
+                setFolderExpanded(folder.id, false)
                 editingSemester = null
             }) else null)
     }
@@ -492,7 +545,7 @@ fun MaterialsLibraryScreen(
                         MaterialsFolderSidebar(
                             strings = strings,
                             language = language,
-                            subjects = semesterSubjects,
+                            subjects = subjects,
                             allActiveCount = allActivePdfFiles.size,
                             unfiledCount = unfiledDocs.size,
                             trashedCount = trashedPdfFiles.size,
@@ -501,29 +554,39 @@ fun MaterialsLibraryScreen(
                             selectedFolderId = selectedFolderId,
                             onSelectUnfiled = {
                                 hasExplicitUserNav = true
+                                semester = null
                                 filterMode = LibraryFilterMode.UNFILED
                                 selectedFolderId = null
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.UNFILED, null)
                             },
                             onSelectAll = {
                                 hasExplicitUserNav = true
+                                semester = null
                                 filterMode = LibraryFilterMode.ALL_DOCUMENTS
                                 selectedFolderId = null
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.ALL_DOCUMENTS, null)
                             },
                             onSelectTrash = {
                                 hasExplicitUserNav = true
+                                semester = null
                                 filterMode = LibraryFilterMode.TRASH
                                 selectedFolderId = null
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.TRASH, null)
                             },
                             onSelectFolder = { sid ->
                                 hasExplicitUserNav = true
+                                semester = null
                                 filterMode = LibraryFilterMode.FOLDER
                                 selectedFolderId = sid
+                                SemesterFolder.findParentFolderId(semesterFolders, sid)?.let {
+                                    setFolderExpanded(it, true)
+                                }
                                 onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, sid)
                             },
-                            onCreateFolder = createSubjectInScope,
+                            onCreateFolder = {
+                                if (onCreateFolderInSemester != null) onCreateFolderInSemester(null)
+                                else onCreateFolder()
+                            },
                             onOpenSubjectWorkspace = { subj ->
                                 hasExplicitUserNav = true
                                 onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
@@ -539,8 +602,62 @@ fun MaterialsLibraryScreen(
                             onRegisterDropZone = { zoneKey, bounds ->
                                 dragDropState.registerDropZone(zoneKey, bounds)
                             },
+                            onUnregisterDropZone = { zoneKey ->
+                                dragDropState.unregisterDropZone(zoneKey)
+                            },
                             onUnregisterDropZonesPrefix = { prefix ->
                                 dragDropState.unregisterDropZonesWithPrefix(prefix)
+                            },
+                            semesterFolders = semesterFolders,
+                            expandedFolderIds = expandedFolderIds,
+                            onToggleFolderExpanded = ::toggleFolderExpanded,
+                            onCreateSemesterFolder = {
+                                editedSemesterFromSidebar = true
+                                editingSemester = SemesterFolder(java.util.UUID.randomUUID().toString(), "", emptySet())
+                            },
+                            onEditSemesterFolder = { folder ->
+                                editedSemesterFromSidebar = true
+                                editingSemester = folder
+                            },
+                            onDeleteSemesterFolder = { folder ->
+                                semesterFolderToConfirmDelete = folder
+                            },
+                            onCreateSubjectInSemester = { folderId ->
+                                setFolderExpanded(folderId, true)
+                                if (onCreateFolderInSemester != null) onCreateFolderInSemester(folderId)
+                                else onCreateFolder()
+                            },
+                            onRequestMoveSubjectToFolder = { subject ->
+                                subjectToMoveFolder = subject
+                            },
+                            onMoveSubjectToSemester = { subject, targetFolderId ->
+                                assignSubjectToFolder(subject.id, targetFolderId)
+                            },
+                            draggingSubjectId = dragDropState.draggingSubject?.id,
+                            draggingSubjectSourceFolderId = dragDropState.draggingSubjectSourceFolderId,
+                            hoveredFolderDropTargetId = dragDropState.hoveredFolderTargetId,
+                            onRegisterFolderDropZone = { zoneKey, bounds ->
+                                dragDropState.registerFolderDropZone(zoneKey, bounds)
+                            },
+                            onUnregisterFolderDropZone = { zoneKey ->
+                                dragDropState.unregisterFolderDropZone(zoneKey)
+                            },
+                            onUnregisterFolderDropZonesPrefix = { prefix ->
+                                dragDropState.unregisterFolderDropZonesWithPrefix(prefix)
+                            },
+                            onSubjectDragStart = { subject, sourceFolderId, rootPos ->
+                                dragDropState.startSubjectDrag(subject, sourceFolderId, rootPos)
+                            },
+                            onSubjectDragMove = { rootPos ->
+                                dragDropState.updateDragPosition(rootPos)
+                            },
+                            onSubjectDragEnd = {
+                                dragDropState.endSubjectDrag()?.let { (subject, targetFolderId) ->
+                                    assignSubjectToFolder(subject.id, targetFolderId)
+                                }
+                            },
+                            onSubjectDragCancel = {
+                                dragDropState.cancelSubjectDrag()
                             }
                         )
                     }
@@ -551,12 +668,20 @@ fun MaterialsLibraryScreen(
                     .weight(1f)
                     .fillMaxHeight()
             ) {
-                com.example.ui.components.materials.SemesterFolderBar(
-                    folders = semesterFolders, selectedId = semester, isAr = isAr,
-                    onSelect = ::selectSemester,
-                    onEdit = { editingSemester = it },
-                    onCreate = { editingSemester = SemesterFolder(java.util.UUID.randomUUID().toString(), "", emptySet()) }
-                )
+                if (!isWideTablet) {
+                    com.example.ui.components.materials.SemesterFolderBar(
+                        folders = semesterFolders, selectedId = semester, isAr = isAr,
+                        onSelect = ::selectSemester,
+                        onEdit = {
+                            editedSemesterFromSidebar = false
+                            editingSemester = it
+                        },
+                        onCreate = {
+                            editedSemesterFromSidebar = false
+                            editingSemester = SemesterFolder(java.util.UUID.randomUUID().toString(), "", emptySet())
+                        }
+                    )
+                }
                 // Header & Unified Library Controls
                 Column(
                     modifier = Modifier
@@ -1251,6 +1376,11 @@ fun MaterialsLibraryScreen(
             subjectsById = subjectsById,
             language = language
         )
+        DragDropFloatingSubjectGhostCard(
+            dragState = dragDropState,
+            foldersById = remember(semesterFolders) { semesterFolders.associateBy { it.id } },
+            language = language
+        )
     }
 
     if (showQuickNoteSubjectDialog) {
@@ -1386,6 +1516,65 @@ fun MaterialsLibraryScreen(
             onConfirm = {
                 onEmptyTrash()
                 showEmptyTrashConfirm = false
+            }
+        )
+    }
+
+    subjectToMoveFolder?.let { movingSubject ->
+        MoveSubjectToFolderDialog(
+            subject = movingSubject,
+            currentFolderId = SemesterFolder.findParentFolderId(semesterFolders, movingSubject.id),
+            folders = semesterFolders,
+            isAr = isAr,
+            strings = strings,
+            onDismiss = { subjectToMoveFolder = null },
+            onSelectFolder = { targetFolderId ->
+                assignSubjectToFolder(movingSubject.id, targetFolderId)
+                subjectToMoveFolder = null
+            }
+        )
+    }
+
+    semesterFolderToConfirmDelete?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { semesterFolderToConfirmDelete = null },
+            title = {
+                Text(
+                    text = if (isAr) "حذف المجلد «${folder.name}»؟" else "Delete folder \"${folder.name}\"?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAr) {
+                        "سيتم حذف المجلد الرئيسي فقط، وستبقى جميع المواد وملفاتها محفوظة خارج المجلد."
+                    } else {
+                        "Only the parent folder will be removed. All subjects and their files will remain intact."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onChangeSemesterFolders(SemesterFolder.encode(semesterFolders.filterNot { it.id == folder.id }))
+                        if (semester == folder.id) selectSemester(null)
+                        setFolderExpanded(folder.id, false)
+                        semesterFolderToConfirmDelete = null
+                    },
+                    modifier = Modifier
+                        .heightIn(min = ScholarSizes.minTouchTarget)
+                        .testTag("confirm_delete_semester_folder")
+                ) {
+                    Text(strings.delete)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { semesterFolderToConfirmDelete = null },
+                    modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+                ) {
+                    Text(strings.cancel)
+                }
             }
         )
     }

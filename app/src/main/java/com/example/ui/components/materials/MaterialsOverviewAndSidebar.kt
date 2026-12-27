@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -267,20 +269,55 @@ fun MaterialsFolderSidebar(
     onOpenSettings: (() -> Unit)? = null,
     hoveredDropTargetId: String? = null,
     onRegisterDropZone: ((String, Rect) -> Unit)? = null,
+    onUnregisterDropZone: ((String) -> Unit)? = null,
     onUnregisterDropZonesPrefix: ((String) -> Unit)? = null,
+    semesterFolders: List<SemesterFolder> = emptyList(),
+    expandedFolderIds: Set<String> = emptySet(),
+    onToggleFolderExpanded: ((String) -> Unit)? = null,
+    onCreateSemesterFolder: (() -> Unit)? = null,
+    onEditSemesterFolder: ((SemesterFolder) -> Unit)? = null,
+    onDeleteSemesterFolder: ((SemesterFolder) -> Unit)? = null,
+    onCreateSubjectInSemester: ((String) -> Unit)? = null,
+    onRequestMoveSubjectToFolder: ((StudySubject) -> Unit)? = null,
+    onMoveSubjectToSemester: ((StudySubject, String?) -> Unit)? = null,
+    draggingSubjectId: String? = null,
+    draggingSubjectSourceFolderId: String? = null,
+    hoveredFolderDropTargetId: String? = null,
+    onRegisterFolderDropZone: ((String, Rect) -> Unit)? = null,
+    onUnregisterFolderDropZone: ((String) -> Unit)? = null,
+    onUnregisterFolderDropZonesPrefix: ((String) -> Unit)? = null,
+    onSubjectDragStart: ((StudySubject, String?, Offset) -> Unit)? = null,
+    onSubjectDragMove: ((Offset) -> Unit)? = null,
+    onSubjectDragEnd: (() -> Unit)? = null,
+    onSubjectDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    var showCreateTypeMenu by remember { mutableStateOf(false) }
 
-    DisposableEffect(onUnregisterDropZonesPrefix) {
-        onDispose { onUnregisterDropZonesPrefix?.invoke("sidebar:") }
+    val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
+    val assignedSubjectIds = remember(semesterFolders, subjectsById) {
+        semesterFolders
+            .flatMap { folder -> folder.subjectIds.filter { it in subjectsById } }
+            .toSet()
+    }
+    val rootSubjects = remember(subjects, assignedSubjectIds) {
+        subjects.filter { it.id !in assignedSubjectIds }
+    }
+    val isDraggingNestedSubject = draggingSubjectId != null && !draggingSubjectSourceFolderId.isNullOrBlank()
+
+    DisposableEffect(onUnregisterDropZonesPrefix, onUnregisterFolderDropZonesPrefix) {
+        onDispose {
+            onUnregisterDropZonesPrefix?.invoke("sidebar:")
+            onUnregisterFolderDropZonesPrefix?.invoke("folder")
+        }
     }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = studioHairlineBorder(0.6f),
         modifier = modifier
-            .width(260.dp)
+            .width(264.dp)
             .fillMaxHeight()
             .testTag("materials_folder_sidebar")
     ) {
@@ -314,7 +351,9 @@ fun MaterialsFolderSidebar(
                     }
                 } else {
                     Text(
-                        text = strings.subjects,
+                        text = if (onCreateSemesterFolder != null) {
+                            if (isAr) "المجلدات" else "Folders"
+                        } else strings.subjects,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 8.dp)
@@ -353,7 +392,7 @@ fun MaterialsFolderSidebar(
                 testTag = "sidebar_trash"
             )
 
-            // Trailing Add-Folder icon row right above subjects list
+            // Trailing Add menu row right above Folders & Subjects tree
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -362,161 +401,190 @@ fun MaterialsFolderSidebar(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = strings.subjects,
+                    text = if (onCreateSemesterFolder != null) {
+                        if (isAr) "المجلدات والمواد" else "Folders"
+                    } else strings.subjects,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                IconButton(
-                    onClick = onCreateFolder,
-                    modifier = Modifier
-                        .size(ScholarSizes.minTouchTarget)
-                        .testTag("sidebar_create_folder")
-                ) {
-                    Icon(
-                        Icons.Rounded.CreateNewFolder,
-                        contentDescription = strings.addSubject,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(21.dp)
-                    )
+                Box {
+                    IconButton(
+                        onClick = {
+                            if (onCreateSemesterFolder != null) {
+                                showCreateTypeMenu = true
+                            } else {
+                                onCreateFolder()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("sidebar_create_folder")
+                    ) {
+                        Icon(
+                            Icons.Rounded.CreateNewFolder,
+                            contentDescription = if (onCreateSemesterFolder != null) {
+                                if (isAr) "إنشاء مجلد أو مادة" else "New folder or subject"
+                            } else strings.addSubject,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    if (onCreateSemesterFolder != null) {
+                        DropdownMenu(
+                            expanded = showCreateTypeMenu,
+                            onDismissRequest = { showCreateTypeMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isAr) "مجلد رئيسي جديد" else "New Folder")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.CreateNewFolder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showCreateTypeMenu = false
+                                    onCreateSemesterFolder()
+                                },
+                                modifier = Modifier.testTag("sidebar_create_semester_folder_option")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isAr) "مادة جديدة" else "New Subject")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.MenuBook,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                onClick = {
+                                    showCreateTypeMenu = false
+                                    onCreateFolder()
+                                },
+                                modifier = Modifier.testTag("sidebar_create_subject_option")
+                            )
+                        }
+                    }
                 }
             }
 
-            // Scrollable Subjects list with vivid active pill highlight
+            // Hierarchical Folder -> Subject tree with long-press Drag & Drop
             LazyColumn(
                 modifier = Modifier.weight(1f),
+                userScrollEnabled = draggingSubjectId == null,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(subjects, key = { it.id }) { subject ->
-                    val folderColor = subjectFolderColor(subject.colorIndex)
-                    val isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id
-                    val isDropHovered = hoveredDropTargetId == subject.id
-                    val count = docsPerSubject[subject.id] ?: 0
-                    var showMenu by remember { mutableStateOf(false) }
+                semesterFolders.forEach { folder ->
+                    val folderSubjects = subjects.filter { it.id in folder.subjectIds }
+                    val isExpanded = folder.id in expandedFolderIds
+                    val isFolderDropHovered = hoveredFolderDropTargetId == folder.id
+                    val totalDocs = SemesterFolder.totalDocCount(folder, docsPerSubject)
 
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.md),
-                        color = when {
-                            isDropHovered -> MaterialTheme.colorScheme.primaryContainer
-                            isSelected -> MaterialTheme.colorScheme.primary
-                            else -> Color.Transparent
-                        },
-                        border = if (isDropHovered) {
-                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                        } else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = ScholarSizes.minTouchTarget)
-                            .onGloballyPositioned { coords ->
-                                if (coords.isAttached) {
-                                    onRegisterDropZone?.invoke("sidebar:${subject.id}", coords.boundsInRoot())
-                                }
-                            }
-                            .clip(RoundedCornerShape(ScholarRadius.md))
-                            .clickable { onSelectFolder(subject.id) }
-                            .testTag("sidebar_folder_${subject.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else folderColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = subject.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                ) {
-                                    Text(
-                                        text = "$count",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "$count",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    item(key = "folder_header_${folder.id}") {
+                        SidebarParentFolderRow(
+                            folder = folder,
+                            isExpanded = isExpanded,
+                            subjectCount = folderSubjects.size,
+                            totalDocCount = totalDocs,
+                            isSubjectDropHovered = isFolderDropHovered,
+                            isAr = isAr,
+                            onToggleExpanded = { onToggleFolderExpanded?.invoke(folder.id) },
+                            onCreateSubjectInside = onCreateSubjectInSemester?.let { cb -> { cb(folder.id) } },
+                            onEditFolder = onEditSemesterFolder?.let { cb -> { cb(folder) } },
+                            onDeleteFolder = onDeleteSemesterFolder?.let { cb -> { cb(folder) } },
+                            onRegisterFolderDropZone = onRegisterFolderDropZone,
+                            onUnregisterFolderDropZone = onUnregisterFolderDropZone
+                        )
+                    }
+
+                    if (isExpanded) {
+                        if (folderSubjects.isEmpty()) {
+                            item(key = "folder_empty_${folder.id}") {
+                                SidebarEmptyFolderHint(
+                                    folderId = folder.id,
+                                    isDropHovered = isFolderDropHovered,
+                                    isAr = isAr,
+                                    onRegisterFolderDropZone = onRegisterFolderDropZone,
+                                    onUnregisterFolderDropZone = onUnregisterFolderDropZone
                                 )
                             }
-                            Box {
-                                IconButton(
-                                    onClick = { showMenu = true },
-                                    modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.MoreVert,
-                                        contentDescription = if (isAr) "خيارات المادة" else "Subject options",
-                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showMenu,
-                                    onDismissRequest = { showMenu = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(if (isAr) "فتح مساحة الدراسة" else "Open Study Workspace")
-                                        },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null) },
-                                        onClick = {
-                                            showMenu = false
-                                            onOpenSubjectWorkspace(subject)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(strings.editSubjectTitle) },
-                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                        onClick = {
-                                            showMenu = false
-                                            onEditFolder(subject)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                strings.delete,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.Delete,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        },
-                                        onClick = {
-                                            showMenu = false
-                                            onRequestDeleteFolder(subject)
-                                        }
-                                    )
-                                }
+                        } else {
+                            items(
+                                items = folderSubjects,
+                                key = { subject -> "nested_${folder.id}_${subject.id}" }
+                            ) { subject ->
+                                SidebarSubjectItemRow(
+                                    subject = subject,
+                                    parentFolderId = folder.id,
+                                    isNestedInFolder = true,
+                                    isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id,
+                                    isDocDropHovered = hoveredDropTargetId == subject.id,
+                                    isBeingDragged = draggingSubjectId == subject.id,
+                                    docCount = docsPerSubject[subject.id] ?: 0,
+                                    strings = strings,
+                                    isAr = isAr,
+                                    canMoveToFolder = semesterFolders.isNotEmpty(),
+                                    onSelect = { onSelectFolder(subject.id) },
+                                    onOpenWorkspace = { onOpenSubjectWorkspace(subject) },
+                                    onMoveToFolder = onRequestMoveSubjectToFolder?.let { cb -> { cb(subject) } },
+                                    onRemoveFromFolder = onMoveSubjectToSemester?.let { cb -> { cb(subject, null) } },
+                                    onEditSubject = { onEditFolder(subject) },
+                                    onRequestDeleteSubject = { onRequestDeleteFolder(subject) },
+                                    onRegisterDocDropZone = onRegisterDropZone,
+                                    onUnregisterDocDropZone = onUnregisterDropZone,
+                                    onDragStart = onSubjectDragStart,
+                                    onDragMove = onSubjectDragMove,
+                                    onDragEnd = onSubjectDragEnd,
+                                    onDragCancel = onSubjectDragCancel
+                                )
                             }
                         }
                     }
+                }
+
+                if (semesterFolders.isNotEmpty() && (rootSubjects.isNotEmpty() || isDraggingNestedSubject)) {
+                    item(key = "root_subjects_header") {
+                        SidebarRootSubjectsHeader(
+                            isDraggingNestedSubject = isDraggingNestedSubject,
+                            isHovered = hoveredFolderDropTargetId == SemesterFolder.ROOT_DROP_TARGET_ID,
+                            isAr = isAr,
+                            onRegisterFolderDropZone = onRegisterFolderDropZone,
+                            onUnregisterFolderDropZone = onUnregisterFolderDropZone
+                        )
+                    }
+                }
+
+                items(rootSubjects, key = { "root_${it.id}" }) { subject ->
+                    SidebarSubjectItemRow(
+                        subject = subject,
+                        parentFolderId = null,
+                        isNestedInFolder = false,
+                        isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id,
+                        isDocDropHovered = hoveredDropTargetId == subject.id,
+                        isBeingDragged = draggingSubjectId == subject.id,
+                        docCount = docsPerSubject[subject.id] ?: 0,
+                        strings = strings,
+                        isAr = isAr,
+                        canMoveToFolder = semesterFolders.isNotEmpty(),
+                        onSelect = { onSelectFolder(subject.id) },
+                        onOpenWorkspace = { onOpenSubjectWorkspace(subject) },
+                        onMoveToFolder = onRequestMoveSubjectToFolder?.let { cb -> { cb(subject) } },
+                        onRemoveFromFolder = null,
+                        onEditSubject = { onEditFolder(subject) },
+                        onRequestDeleteSubject = { onRequestDeleteFolder(subject) },
+                        onRegisterDocDropZone = onRegisterDropZone,
+                        onUnregisterDocDropZone = onUnregisterDropZone,
+                        onDragStart = onSubjectDragStart,
+                        onDragMove = onSubjectDragMove,
+                        onDragEnd = onSubjectDragEnd,
+                        onDragCancel = onSubjectDragCancel
+                    )
                 }
             }
 
