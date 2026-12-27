@@ -1,0 +1,8 @@
+build/
+*.xcodeproj/
+GoogleService-Info.plist
+*.p12
+*.mobileprovision
+*.ipa
+*.zip
+.DS_Store

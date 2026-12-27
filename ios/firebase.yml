@@ -1,0 +1,18 @@
+include:
+  - project.yml
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    exactVersion: 13.3.0
+targets:
+  Knowra:
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Knowra/Knowra.entitlements
+    dependencies:
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAppCheck
+      - package: Firebase
+        product: FirebaseAILogic

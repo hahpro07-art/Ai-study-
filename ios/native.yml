@@ -1,0 +1,9 @@
+include: [project.yml]
+targets:
+  Knowra:
+    dependencies:
+      - framework: Core/build/bin/iosArm64/releaseFramework/KnowraCore.framework
+        embed: false
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) KNOWRA_NATIVE"

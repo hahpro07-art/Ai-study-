@@ -1,0 +1,89 @@
+name: KNOWRA iOS
+on:
+  push:
+    branches: [main-iphone]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest/Contents/Developer"; fi
+          brew list xcodegen || brew install xcodegen
+          xcodegen generate
+          mkdir -p ../Knowra-iPad
+          cp -R Knowra Knowra.xcodeproj Tests project.yml firebase.yml README.md ../Knowra-iPad/
+      - name: Check iPad Playground sources
+        run: |
+          python3 package-playground.py
+          unzip -q KNOWRA-iPad.zip
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -D KNOWRA_PLAYGROUND -parse-as-library -typecheck $(find KNOWRA.swiftpm -name '*.swift' ! -name Package.swift)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Compile shared Kotlin for iPhone and iPad
+        run: |
+          bash ../gradlew -p Core --no-daemon linkReleaseFrameworkIosArm64
+          xcodegen generate --spec native.yml
+          grep -q KNOWRA_NATIVE Knowra.xcodeproj/project.pbxproj
+      - name: Compile for physical iPhone and iPad without signing
+        run: |
+          set -o pipefail
+          xcodebuild -project Knowra.xcodeproj -scheme Knowra -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/device.log" 2>&1 || { grep -E "error:|BUILD FAILED|Undefined symbol|ld:" "$RUNNER_TEMP/device.log" | cut -c1-500 | tail -50; exit 1; }
+          xcodegen generate
+          mkdir -p Payload
+          ditto build/Build/Products/Release-iphoneos/Knowra.app Payload/Knowra.app
+          lipo Payload/Knowra.app/Knowra -verify_arch arm64
+          test "$(plutil -extract DTPlatformName raw Payload/Knowra.app/Info.plist)" = "iphoneos"
+          /usr/libexec/PlistBuddy -c "Print UIDeviceFamily" Payload/Knowra.app/Info.plist | grep -qw 1
+          ditto -c -k --keepParent --norsrc Payload KNOWRA-unsigned.ipa
+          unzip -tq KNOWRA-unsigned.ipa
+          shasum -a 256 KNOWRA-unsigned.ipa > SHA256.txt
+      - name: Build iPhone and iPad simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project Knowra.xcodeproj -scheme Knowra -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/ios-build.log" | tail -60
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/Knowra.app Knowra-Simulator.zip
+      - name: Test library and reader
+        run: |
+          set -o pipefail
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcodebuild -project Knowra.xcodeproj -scheme Knowra -destination "platform=iOS Simulator,id=$id" -derivedDataPath build -parallel-testing-enabled NO test | tee "$RUNNER_TEMP/ios-test.log" | tail -60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Knowra-iOS-Simulator
+          path: ios/Knowra-Simulator.zip
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Knowra-iPad-Xcode
+          path: Knowra-iPad/
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KNOWRA-iPhone-iPad-unsigned
+          path: |
+            ios/KNOWRA-unsigned.ipa
+            ios/SHA256.txt
+          retention-days: 30
+          if-no-files-found: error
