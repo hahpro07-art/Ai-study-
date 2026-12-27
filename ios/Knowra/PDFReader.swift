@@ -2,7 +2,7 @@ import SwiftUI
 import PDFKit
 import UIKit
 
-enum InkTool { case move, pen, highlighter }
+enum InkTool { case move, pen, highlighter, eraser }
 
 @MainActor
 final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate {
@@ -11,7 +11,18 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
     private var page: PDFPage?
     private var path: UIBezierPath?
     private var live: PDFAnnotation?
-    private var history: [(PDFPage, PDFAnnotation)] = []
+    private typealias Edit = (page: PDFPage, mark: PDFAnnotation, added: Bool)
+    private var history: [Edit] = []
+    private var future: [Edit] = []
+    @Published var canRedo = false
+    @Published var color = Color.blue
+    @Published var width: Double = 2
+    @Published var stabilizer = true
+    private var previous: CGPoint?
+    var pageNumber: Int {
+        guard let page = view.currentPage, let doc = view.document else { return 1 }
+        return doc.index(for: page) + 1
+    }
     private lazy var stroke = UIPanGestureRecognizer(target: self, action: #selector(draw(_:)))
     @Published var tool = InkTool.move { didSet { updateTool() } }
     @Published var canUndo = false
@@ -66,7 +77,23 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
 
     @objc private func draw(_ sender: UIPanGestureRecognizer) {
         let point = sender.location(in: view)
+        if tool == .eraser {
+            guard let target = view.page(for: point, nearest: false) else { return }
+            let hit = view.convert(point, to: target)
+            if let mark = target.annotations.reversed().first(where: { annotation in
+                guard annotation.userName == "KNOWRA", annotation.bounds.contains(hit) else { return false }
+                let local = CGPoint(x: hit.x - annotation.bounds.minX, y: hit.y - annotation.bounds.minY)
+                return annotation.paths?.contains(where: {
+                    $0.cgPath.copy(strokingWithWidth: max(12, annotation.border?.lineWidth ?? 2), lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)
+                }) == true
+            }) {
+                target.removeAnnotation(mark)
+                record(target, mark, added: false)
+            }
+            return
+        }
         if sender.state == .began {
+            previous = nil
             guard let target = view.page(for: point, nearest: false) else { return }
             page = target
             let line = UIBezierPath()
@@ -80,8 +107,13 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
             return
         }
         let location = view.convert(point, to: target)
-        if target.bounds(for: .cropBox).contains(location) { path.addLine(to: location) }
-        let width: CGFloat = tool == .pen ? 2 : 14
+        if target.bounds(for: .cropBox).contains(location) {
+            if stabilizer, let previous, sender.state != .ended {
+                path.addQuadCurve(to: CGPoint(x: (location.x + previous.x) / 2, y: (location.y + previous.y) / 2), controlPoint: previous)
+            } else { path.addLine(to: location) }
+            previous = location
+        }
+        let width: CGFloat = tool == .pen ? CGFloat(self.width) : 14
         let bounds = path.bounds.insetBy(dx: -width, dy: -width)
         let local = UIBezierPath(cgPath: path.cgPath)
         local.apply(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
@@ -89,23 +121,56 @@ final class ReaderState: NSObject, ObservableObject, UIGestureRecognizerDelegate
         let border = PDFBorder()
         border.lineWidth = width
         mark.border = border
-        mark.color = tool == .pen ? .systemBlue : UIColor.systemYellow.withAlphaComponent(0.38)
+        mark.userName = "KNOWRA"
+        mark.color = tool == .pen ? UIColor(color) : UIColor.systemYellow.withAlphaComponent(0.38)
         mark.add(local)
         target.addAnnotation(mark)
         if sender.state == .ended {
-            history.append((target, mark))
-            canUndo = true
-            dirty = true
+            record(target, mark, added: true)
             self.path = nil
             page = nil
         } else { live = mark }
     }
 
-    func undo() {
-        guard let (page, mark) = history.popLast() else { return }
-        page.removeAnnotation(mark)
-        canUndo = !history.isEmpty
+    func record(_ page: PDFPage, _ mark: PDFAnnotation, added: Bool) {
+        history.append((page, mark, added))
+        future.removeAll()
+        canUndo = true
+        canRedo = false
         dirty = true
+    }
+
+    func undo() {
+        guard let edit = history.popLast() else { return }
+        if edit.added { edit.page.removeAnnotation(edit.mark) } else { edit.page.addAnnotation(edit.mark) }
+        future.append(edit)
+        canUndo = !history.isEmpty
+        canRedo = true
+        dirty = true
+    }
+
+    func redo() {
+        guard let edit = future.popLast() else { return }
+        if edit.added { edit.page.addAnnotation(edit.mark) } else { edit.page.removeAnnotation(edit.mark) }
+        history.append(edit)
+        canUndo = true
+        canRedo = !future.isEmpty
+        dirty = true
+    }
+
+    func printDocument(_ title: String) {
+        guard let doc = view.document, doc.allowsPrinting, save(),
+              UIPrintInteractionController.canPrint(url) else {
+            message = "لا تتوفر الطباعة لهذا الملف."
+            return
+        }
+        let controller = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.jobName = title
+        info.outputType = .general
+        controller.printInfo = info
+        controller.printingItem = url
+        controller.present(from: CGRect(x: view.bounds.midX, y: 0, width: 1, height: 1), in: view, animated: true)
     }
 
     func save() -> Bool {
@@ -134,6 +199,9 @@ struct PDFReader: View {
     let title: String
     @StateObject private var state: ReaderState
     @State private var tutor = false
+    @State private var review = false
+    @State private var penSettings = false
+    @AppStorage("nightPDF") private var night = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -147,11 +215,15 @@ struct PDFReader: View {
         NavigationStack {
             ZStack(alignment: .bottom) {
                 PDFSurface(view: state.view)
+                    .overlay { if night { Color.white.blendMode(.difference).allowsHitTesting(false) } }
+                    .compositingGroup()
                 HStack(spacing: 14) {
                     tool(.move, "hand.draw", "تنقل")
                     tool(.pen, "pencil.tip", "قلم")
                     tool(.highlighter, "highlighter", "تظليل")
+                    tool(.eraser, "eraser", "ممحاة")
                     Button { state.undo() } label: { Label("تراجع", systemImage: "arrow.uturn.backward") }.disabled(!state.canUndo)
+                    Button { state.redo() } label: { Label("إعادة", systemImage: "arrow.uturn.forward") }.disabled(!state.canRedo)
                     Text(state.position).font(.caption.monospacedDigit()).environment(\.layoutDirection, .leftToRight)
                 }
                 .labelStyle(.iconOnly).font(.title3).padding(.horizontal, 18).frame(height: 52)
@@ -165,6 +237,11 @@ struct PDFReader: View {
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { tutor = true } label: { Label("المعلّم", systemImage: "graduationcap") }.disabled(!state.loaded)
+                    Menu {
+                        Button { review = true } label: { Label("قاعدة المعرفة والاختبارات", systemImage: "books.vertical") }
+                        Button { state.printDocument(title) } label: { Label("طباعة", systemImage: "printer") }
+                        Toggle("قراءة ليلية", isOn: $night)
+                    } label: { Label("المزيد", systemImage: "ellipsis.circle") }.disabled(!state.loaded)
                     if state.dirty {
                         Button { _ = state.save() } label: { Label("حفظ", systemImage: "square.and.arrow.down") }
                     } else {
@@ -174,7 +251,13 @@ struct PDFReader: View {
             }
         }
         .task { await state.load() }
-        .sheet(isPresented: $tutor) { Tutor(pageText: state.view.currentPage?.string ?? "") }
+        .sheet(isPresented: $tutor) { Tutor(url: url, number: state.pageNumber) }
+        .sheet(isPresented: $review) {
+            StudyReview(url: url, count: state.view.document?.pageCount ?? 0) { number in
+                if let page = state.view.document?.page(at: number - 1) { state.view.go(to: page) }
+            }
+        }
+        .onDisappear { Task { await StudyIndex.shared.close(url) } }
         .interactiveDismissDisabled(state.dirty)
         .onChange(of: scenePhase) { _, phase in if phase == .background { _ = state.save() } }
         .alert("المستند", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
@@ -183,8 +266,18 @@ struct PDFReader: View {
     }
 
     func tool(_ choice: InkTool, _ icon: String, _ name: String) -> some View {
-        Button { state.tool = choice } label: { Label(name, systemImage: icon) }
+        Button {
+            if choice == .pen && state.tool == .pen { penSettings = true }
+            state.tool = choice
+        } label: { Label(name, systemImage: icon) }
             .foregroundStyle(state.tool == choice ? Color.accentColor : Color.primary)
+            .popover(isPresented: Binding(get: { choice == .pen && penSettings }, set: { if !$0 { penSettings = false } })) {
+                VStack {
+                    ColorPicker("اللون", selection: $state.color, supportsOpacity: false)
+                    Slider(value: $state.width, in: 0.5...10, step: 0.5) { Text("السمك") }
+                    Toggle("تثبيت الخط", isOn: $state.stabilizer)
+                }.padding().frame(width: 260).presentationCompactAdaptation(.popover)
+            }
             .disabled(choice != .move && state.view.document?.allowsCommenting != true)
     }
 }

@@ -2,6 +2,9 @@ import SwiftUI
 
 struct KeySettings: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("studyLanguage") private var language = "Arabic"
+    @AppStorage("studyMemory") private var memory = ""
+    @AppStorage("nightPDF") private var night = false
     @State private var key = ""
     @State private var active = false
     @State private var busy = false
@@ -26,6 +29,16 @@ struct KeySettings: View {
                     #else
                     Text("يُحفظ المفتاح في سلسلة مفاتيح هذا الجهاز فقط. تُرسل الأسئلة إلى Google وتُحسب على حصّتك.")
                     #endif
+                }
+                Section("الدراسة") {
+                    Picker("لغة الشرح", selection: $language) {
+                        Text("العربية").tag("Arabic")
+                        Text("English").tag("English")
+                        Text("اللغتان").tag("Arabic and English")
+                    }
+                    TextField("ذاكرة المعلّم • كيف تفضّل الشرح؟", text: $memory, axis: .vertical)
+                        .lineLimit(2...5)
+                    Toggle("قراءة PDF ليلية", isOn: $night)
                 }
                 if active {
                     Button("حذف المفتاح", role: .destructive) { confirm = true }.disabled(busy)
