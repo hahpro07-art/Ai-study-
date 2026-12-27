@@ -333,8 +333,8 @@ internal fun ActiveSubjectWorkspaceHost(
 
     val tutorActions = com.example.ui.screens.workspace.WorkspaceTutorActions(
         onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
-        onSendTutorImage = viewModel::sendTutorImage,
         onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
+        onSendTutorImage = { q, bytes -> viewModel.sendTutorImage(q, bytes) },
         onSendSmartTeacherPrompt = { prompt, intent, styleOverride ->
             viewModel.sendSmartTeacherPrompt(prompt = prompt, intent = intent, styleOverride = styleOverride)
         },

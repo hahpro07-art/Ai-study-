@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
@@ -275,10 +276,12 @@ internal fun ImageAndScanViewer(
                             }
                         }
                     }
-                    val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
+                    var more by remember { mutableStateOf(false) }
                     Box {
-                        StandaloneViewOptions("image_more_button", isAr) { optionsMenu.value = true }
-                        androidx.compose.material3.DropdownMenu(expanded = optionsMenu.value, onDismissRequest = { optionsMenu.value = false }) {
+                        IconButton(onClick = { more = true }, modifier = Modifier.testTag("image_more_button")) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
@@ -308,7 +311,7 @@ internal fun ImageAndScanViewer(
                             if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
                                 modifier = Modifier.testTag("office_open_external_button"),
-                                onClick = { optionsMenu.value = false; onOpenExternally() }
+                                onClick = { more = false; onOpenExternally() }
                             )
                         }
                     }

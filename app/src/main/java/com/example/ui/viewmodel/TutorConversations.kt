@@ -220,6 +220,14 @@ internal fun StudySession.sendTutorQuestion(questionText: String) {
     sendTutorQuestionInternal(questionText = questionText)
 }
 
+internal fun StudySession.sendTutorImage(questionText: String, imageBytes: ByteArray) {
+    onLocalDataMutated()
+    sendTutorQuestionInternal(
+        questionText = questionText,
+        attachedImage = imageBytes
+    )
+}
+
 internal fun StudySession.sendSmartTeacherPrompt(
     prompt: String,
     intent: AssistantIntentKind,
@@ -258,8 +266,8 @@ internal fun StudySession.sendTutorQuestionInternal(
     skipPersistingUserMessage: Boolean = false,
     intentOverride: AssistantIntentKind? = null,
     selectedFileNameOverride: String? = null,
-    attachedImage: ByteArray? = null,
-    selectedPageOverride: Int? = null
+    selectedPageOverride: Int? = null,
+    attachedImage: ByteArray? = null
 ) {
     val cleanQuestion = questionText.trim()
     val subjectId = _workspace.value.activeSubjectId ?: return
@@ -346,7 +354,13 @@ internal fun StudySession.sendTutorQuestionInternal(
             // The multimodal service prioritizes full PDFs over page snapshots. A student photo
             // must be the actual image payload; indexed course text remains available through RAG.
             val (pdfSources, pageSnapshots) = if (attachedImage != null) {
-                emptyList<com.example.data.ai.PdfInlineSource>() to emptyList<com.example.data.ai.PdfPageSnapshot>()
+                emptyList<com.example.data.ai.PdfInlineSource>() to listOf(
+                    com.example.data.ai.PdfPageSnapshot(
+                        fileName = "Student image",
+                        pageNumber = 1,
+                        jpegBytes = attachedImage
+                    )
+                )
             } else resolveSelectiveMultimodalContext(
                 subjectId = subjectId,
                 scopeFileId = scopeId,
@@ -552,8 +566,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                 selectedSnippet = snippet,
                 scopeFileName = scopeName.ifBlank { null },
                 pdfSources = pdfSources,
-                pageSnapshots = if (attachedImage == null) pageSnapshots else
-                    listOf(com.example.data.ai.PdfPageSnapshot("Student image", 1, attachedImage)) + pageSnapshots,
+                pageSnapshots = pageSnapshots,
                 retrievedChunks = relevantChunks,
                 recentHistory = if (useSessionContext) contextBundle.trimmedRecentHistory else emptyList(),
                 language = preferences.value.language,

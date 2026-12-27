@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
@@ -117,8 +118,6 @@ internal fun XlsxSpreadsheetViewer(
     val defaultInkColor = if (isSystemDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
 
     var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
-    val writing = LocalOfficeWriting.current
-    LaunchedEffect(writing) { if (writing && !isRobolectricRuntime()) useWpsWebView = true }
     var jsCommand by remember(docKey) { mutableStateOf<String?>(null) }
     var jsCommandNonce by remember(docKey) { mutableLongStateOf(0L) }
     var webSearchTotal by remember(docKey) { mutableIntStateOf(0) }
@@ -131,7 +130,7 @@ internal fun XlsxSpreadsheetViewer(
     var selectedCellCoord by remember(docKey, activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var showSearch by remember(docKey) { mutableStateOf(false) }
-    val optionsMenu = LocalOfficeOptions.current ?: remember { mutableStateOf(false) }
+    var showMoreMenu by remember(docKey) { mutableStateOf(false) }
     var searchQuery by remember(docKey, activeSheetIdx) { mutableStateOf("") }
     var activeMatchIdx by remember(docKey, activeSheetIdx) { mutableIntStateOf(0) }
 
@@ -277,14 +276,23 @@ internal fun XlsxSpreadsheetViewer(
                         }
                     }
                     Box {
-                        StandaloneViewOptions("xlsx_more_menu_button", isAr) { optionsMenu.value = true }
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.testTag("xlsx_more_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                         DropdownMenu(
-                            expanded = optionsMenu.value,
-                            onDismissRequest = { optionsMenu.value = false }
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false }
                         ) {
                                 ReaderLayoutItem(isAr, useWpsWebView, "xlsx", "شبكة", "Grid") {
                                     useWpsWebView = !useWpsWebView
-                                    optionsMenu.value = false
+                                    showMoreMenu = false
                                 }
                             DropdownMenuItem(
                                 text = { Text(if (isAr) "تكبير الجدول (+15%)" else "Zoom in (+15%)") },
@@ -316,7 +324,7 @@ internal fun XlsxSpreadsheetViewer(
                                         )
                                     },
                                     onClick = {
-                                        optionsMenu.value = false
+                                        showMoreMenu = false
                                         onOpenExternally()
                                     },
                                     modifier = Modifier.testTag("office_open_external_button")

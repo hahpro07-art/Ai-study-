@@ -886,8 +886,8 @@ fun Modifier.drawDirectPdfInk(
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
     bakedInkCachePool: DocumentBakedInkCachePool? = null,
-    documentSize: androidx.compose.ui.geometry.Size? = null,
-    smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM
+    smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
+    documentSize: Size? = null
 ): Modifier = composed {
     var frameNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val localFallbackCache = remember(pageNumber, bakedInkCachePool) {
@@ -1220,13 +1220,12 @@ fun PdfAnnotationLayer(
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
     smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
-    documentSize: androidx.compose.ui.geometry.Size? = null,
+    documentSize: Size? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier.drawDirectPdfInk(
             pageNumber = pageNumber,
-            documentSize = documentSize,
             savedAnnotations = savedAnnotations,
             liveDrawingState = liveDrawingState,
             lassoSelection = lassoSelection,
@@ -1234,7 +1233,8 @@ fun PdfAnnotationLayer(
             laserStrokes = laserStrokes,
             activeSourceHighlight = activeSourceHighlight,
             onExpireLaserStrokes = onExpireLaserStrokes,
-            smoothingLevel = smoothingLevel
+            smoothingLevel = smoothingLevel,
+            documentSize = documentSize
         )
     )
 }

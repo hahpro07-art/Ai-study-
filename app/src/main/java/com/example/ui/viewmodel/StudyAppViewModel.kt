@@ -588,10 +588,9 @@ class StudyAppViewModel(
 
     fun loadOlderMessagesForActiveConversation() = session.loadOlderMessagesForActiveConversation()
 
-    fun sendTutorImage(question: String, bytes: ByteArray) =
-        session.sendTutorQuestionInternal(question, attachedImage = bytes)
-
     fun sendTutorQuestion(questionText: String) = session.sendTutorQuestion(questionText)
+
+    fun sendTutorImage(questionText: String, imageBytes: ByteArray) = session.sendTutorImage(questionText, imageBytes)
 
     fun sendSmartTeacherPrompt(
         prompt: String,

@@ -406,9 +406,9 @@ class PreferencesRepository(private val context: Context) {
         val globalMem = com.example.domain.ai.GlobalAiMemoryConfig(
             globalInstructions = prefs[Keys.GLOBAL_AI_INSTRUCTIONS].orEmpty(),
             globalMemoryEnabled = prefs[Keys.GLOBAL_AI_MEMORY_ENABLED] ?: true,
-            documentMemoryEnabled = false,
-            sessionContextEnabled = false,
-            customNotesEnabled = false
+            documentMemoryEnabled = prefs[Keys.DOCUMENT_AI_MEMORY_ENABLED] ?: true,
+            sessionContextEnabled = prefs[Keys.SESSION_CONTEXT_ENABLED] ?: true,
+            customNotesEnabled = prefs[Keys.CUSTOM_NOTES_ENABLED] ?: true
         )
         val penPresets = com.example.domain.pdf.CustomPenPreset.decodeList(
             prefs[Keys.CUSTOM_PEN_PRESETS_JSON].orEmpty()
@@ -759,12 +759,8 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    fun personalUsage(owner: String): Flow<Pair<Long, Long>> = context.studyPrefsDataStore.data.map { prefs ->
-        (prefs[longPreferencesKey("requests_by_user_$owner")] ?: 0L) to
-            (prefs[longPreferencesKey("tokens_by_user_$owner")] ?: 0L)
-    }
-
-    suspend fun recordAiUsage(event: AiUsageEvent, owner: String? = null) {
+    suspend fun recordAiUsage(event: AiUsageEvent, expectedOwner: String? = null) {
+        if (expectedOwner != null && manualOwner() != expectedOwner) return
         val safePrompt = if (event.usageMetadataAvailable) event.promptTokens.coerceAtLeast(0) else 0
         val safeOutput = if (event.usageMetadataAvailable) event.outputTokens.coerceAtLeast(0) else 0
         val safeThoughts = if (event.usageMetadataAvailable) event.thoughtsTokens.coerceAtLeast(0) else 0
@@ -781,12 +777,7 @@ class PreferencesRepository(private val context: Context) {
         val isTruncated = finishUpper.contains("MAX_TOKENS") || statusUpper.contains("TRUNCAT")
 
         context.studyPrefsDataStore.edit { prefs ->
-            if (owner != null) {
-                val requests = longPreferencesKey("requests_by_user_$owner")
-                val tokens = longPreferencesKey("tokens_by_user_$owner")
-                prefs[requests] = (prefs[requests] ?: 0L) + apiCount
-                prefs[tokens] = (prefs[tokens] ?: 0L) + safeTotal
-            }
+            if (expectedOwner != null && manualOwner() != expectedOwner) return@edit
             prefs[Keys.TOTAL_REQUESTS] = (prefs[Keys.TOTAL_REQUESTS] ?: 0L) + apiCount.toLong()
             if (event.usedCache) {
                 prefs[Keys.CACHE_HIT_COUNT] = (prefs[Keys.CACHE_HIT_COUNT] ?: 0L) + 1L

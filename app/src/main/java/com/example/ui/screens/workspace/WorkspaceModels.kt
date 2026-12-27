@@ -271,8 +271,8 @@ data class WorkspaceStudyActions(
 @Immutable
 data class WorkspaceTutorActions(
     val onSelectTutorStyle: (TutorTeachingStyle) -> Unit = {},
-    val onSendTutorImage: ((String, ByteArray) -> Unit)? = null,
     val onSendTutorQuestion: (String) -> Unit,
+    val onSendTutorImage: ((String, ByteArray) -> Unit)? = null,
     val onSendSmartTeacherPrompt: (prompt: String, intent: com.example.domain.core.AssistantIntentKind, styleOverride: TutorTeachingStyle?) -> Unit = { p, _, _ ->
         onSendTutorQuestion(p)
     },
