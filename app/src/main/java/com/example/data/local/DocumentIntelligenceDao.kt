@@ -195,6 +195,44 @@ interface DocumentIntelligenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTopicExplanation(explanation: TopicExplanationEntity)
 
+    @Query("DELETE FROM topic_explanation_versions WHERE explanationId = :id")
+    suspend fun deleteSavedVersions(id: String)
+
+    @Query("DELETE FROM topic_explanations WHERE explanationId = :id AND workflowType = 'TOPIC'")
+    suspend fun deleteSavedTopicRow(id: String): Int
+
+    @androidx.room.Transaction
+    suspend fun deleteSavedTopic(expected: TopicExplanationEntity) {
+        val id = expected.explanationId
+        check(expected.workflowType == "TOPIC" && getTopicExplanationById(id) == expected)
+        deleteDuplicateFindingsForExplanation(id)
+        deleteSectionProgressForExplanation(id)
+        deleteLearningProgressForExplanation(id)
+        deleteSavedVersions(id)
+        check(deleteSavedTopicRow(id) == 1)
+    }
+
+    @Query("DELETE FROM knowledge_topics WHERE topicId = :id AND mapId = :mapId")
+    suspend fun deleteIndexedTopicRow(id: String, mapId: String): Int
+
+    @androidx.room.Transaction
+    suspend fun applyTopicRemoval(
+        request: TopicRemoval,
+        lessons: List<TopicExplanationEntity>,
+        promoted: List<KnowledgeTopicEntity>
+    ) {
+        val current = getTopicExplanationsForDocument(request.documentId).filter(request::matches)
+        check(current.toSet() == lessons.toSet())
+        check(request.lesson == null || request.lesson in current)
+        request.topic?.let { topic ->
+            check(getTopicById(topic.topicId) == topic)
+            check(request.promoted(getTopicsForMap(topic.mapId)).toSet() == promoted.toSet())
+            if (promoted.isNotEmpty()) upsertTopics(promoted)
+            check(deleteIndexedTopicRow(topic.topicId, topic.mapId) == 1)
+        }
+        current.forEach { deleteSavedTopic(it) }
+    }
+
     @Query("DELETE FROM topic_explanations WHERE documentId = :documentId")
     suspend fun deleteExplanationsForDocument(documentId: String)
 

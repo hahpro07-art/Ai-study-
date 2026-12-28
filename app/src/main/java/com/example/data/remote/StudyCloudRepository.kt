@@ -1033,6 +1033,58 @@ class StudyCloudRepository(
         return true
     }
 
+    suspend fun removeTopic(
+        owner: String,
+        request: com.example.data.local.TopicRemoval,
+        lessons: List<TopicExplanationEntity>,
+        promoted: List<KnowledgeTopicEntity>
+    ) {
+        check(requireUserId() == owner)
+        val root = userRoot(owner)
+        val topics = root.collection("knowledgeTopics")
+        val explanations = root.collection("topicExplanations")
+        val subject = sanitizeFirestoreId(request.subjectId, "subj")
+        val document = sanitizeFirestoreId(request.documentId, "doc")
+        fun topicKey(id: String) = if (id.isBlank()) "" else sanitizeFirestoreId(id, "kt")
+        db.runTransaction { tx ->
+            // Read and verify the entire affected set before writing anything.
+            val records = lessons.map { it to tx.get(explanations.document(sanitizeFirestoreId(it.explanationId, "texp"))) }
+            val indexed = request.topic?.let { tx.get(topics.document(topicKey(it.topicId))) }
+            val children = promoted.map { it to tx.get(topics.document(topicKey(it.topicId))) }
+            fun verify(row: com.google.firebase.firestore.DocumentSnapshot) {
+                check(row.getString("userId") == owner && row.getString("subjectId") == subject &&
+                    row.getString("documentId") == document)
+            }
+            for ((lesson, row) in records) {
+                if (!row.exists()) continue
+                verify(row)
+                check(request.matches(lesson) && row.getString("workflowType") == "TOPIC" &&
+                    row.getString("topicId") == lesson.topicId.take(128) &&
+                    (row.getLong("versionNumber") ?: 1L) == lesson.versionNumber.toLong() &&
+                    row.getString("fullMarkdown") == lesson.fullMarkdown.trim().take(159_500).ifBlank { "-" })
+                tx.delete(row.reference)
+            }
+            if (indexed != null && indexed.exists()) {
+                verify(indexed)
+                val target = requireNotNull(request.topic)
+                check(indexed.getString("mapId") == sanitizeFirestoreId(target.mapId, "kmap") &&
+                    indexed.getString("title") == target.title.trim().take(220).ifBlank { "Topic" } &&
+                    indexed.getString("parentTopicId") == topicKey(target.parentTopicId))
+                tx.delete(indexed.reference)
+            }
+            for ((node, row) in children) {
+                if (!row.exists()) continue
+                verify(row)
+                check(row.getString("mapId") == sanitizeFirestoreId(node.mapId, "kmap") &&
+                    row.getString("parentTopicId") in listOf(indexed?.id, topicKey(node.parentTopicId)))
+                tx.update(row.reference, mapOf("parentTopicId" to topicKey(node.parentTopicId),
+                    "level" to node.level.coerceIn(0, 2), "nodeType" to node.nodeType,
+                    "updatedAt" to FieldValue.serverTimestamp()))
+            }
+            true
+        }.await()
+    }
+
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
         var docPath = "users/${auth?.currentUser?.uid ?: "unauth"}/topicExplanations"
         return try {

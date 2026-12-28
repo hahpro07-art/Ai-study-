@@ -301,6 +301,7 @@ data class WorkspaceKnowledgeActions(
     val onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     val onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     val onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
+    val onRemoveTopic: (com.example.data.local.TopicRemoval) -> Unit = {},
     val onOpenCachedExplanation: (String) -> Unit = {},
     val onDismissActiveExplanation: () -> Unit = {},
     val onToggleExternalKnowledge: (Boolean) -> Unit = {},

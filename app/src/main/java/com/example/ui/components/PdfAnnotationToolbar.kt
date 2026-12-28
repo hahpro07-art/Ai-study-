@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -316,100 +319,102 @@ fun PdfAnnotationToolbar(
                     )
                 }
 
-                // Sleek dark obsidian Pin Floating capsule dock (reference screenshot layout)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // Draggable grip handle (stationary root-coordinate drag in PdfViewerPane)
-                    Box(
-                        modifier = dragHandleModifier
-                            .height((44f * dockScale).coerceIn(40f, 48f).dp)
-                            .width(24.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .testTag("pdf_toolbar_drag_handle"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragIndicator,
-                            contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else "Drag to move pen dock",
-                            tint = iconMutedOnDark,
-                            modifier = Modifier.size((17f * dockScale).coerceIn(15f, 21f).dp)
-                        )
-                    }
-
-                    // Scrollable left utility + right vertical illustrated stationery pen tray
+                // Keep the physical resize dot on the right even when the lesson is RTL.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(1.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        PdfAnnotationTool.DOCK_TOOLS.forEach { slot ->
-                            val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
-                            val selected = activeTool == tool && !rulerActive
-                            fun select(double: Boolean) {
-                                quickActions = false
-                                if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)
-                                    onSelectShapeKind(ShapeToolKind.AUTO)
-                                if (!selected) onSelectTool(tool)
-                                setSettingsExpanded(tool != PdfAnnotationTool.LASSO &&
-                                    if (selected) !isSettingsExpanded else double)
-                            }
-                            StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
-                                selected, if (isAr) tool.titleAr else tool.titleEn, dockScale,
-                                onClick = { select(false) }, onDoubleClick = { select(true) })
-                            if (tool == PdfAnnotationTool.SHAPE_TOOL) {
-                                fun ruler() {
-                                    quickActions = false
-                                    onSelectTool(PdfAnnotationTool.SHAPE_TOOL)
-                                    onSelectShapeKind(ShapeToolKind.LINE)
-                                    setSettingsExpanded(rulerActive && !isSettingsExpanded)
-                                }
-                                StationeryPenItem(tool, iconActiveBlue, rulerActive,
-                                    if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
-                            }
-                        }
-                        if (onAddTextNote != null) IconButton(onClick = onAddTextNote,
-                            modifier = Modifier.size(44.dp).testTag("pdf_add_text_note_button")) {
-                            Icon(Icons.Default.TextFields, if (isAr) "إضافة نص" else "Add text", tint = Color.White)
-                        }
-                        if (onInsertImage != null) IconButton(onClick = onInsertImage,
-                            modifier = Modifier.size(44.dp).testTag("pdf_insert_image_button")) {
-                            Icon(Icons.Default.Image, if (isAr) "إضافة صورة" else "Insert image", tint = Color.White)
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            setSettingsExpanded(false)
-                            quickActions = !quickActions
-                        },
-                        modifier = Modifier.size(40.dp).testTag("pdf_quick_actions_toggle")
-                    ) {
-                        Icon(Icons.Rounded.Apps, if (isAr) "أدوات سريعة" else "Quick tools",
-                            tint = if (quickActions) Color(0xFF93C5FD) else iconMutedOnDark,
-                            modifier = Modifier.size(20.dp))
-                    }
-                    Box(
-                        modifier = resizeHandleModifier.size(32.dp, 44.dp).testTag("pdf_toolbar_resize_handle"),
-                        contentAlignment = Alignment.Center
-                    ) {
+                        // Draggable grip handle (stationary root-coordinate drag in PdfViewerPane)
                         Box(
-                            Modifier.fillMaxSize().clip(CircleShape)
-                                .clickable(onClickLabel = if (isAr) "تصغير" else "Minimize") {
-                                    setSettingsExpanded(false)
-                                    quickActions = false
-                                    onMinimizeToolbar?.invoke()
-                                }.semantics {
-                                    contentDescription = if (isAr) "تصغير، اضغط مطولًا واسحب لتغيير الحجم"
-                                        else "Minimize, or hold and drag to resize"
-                                }.testTag("pdf_toolbar_minimize_button"),
+                            modifier = dragHandleModifier
+                                .height((44f * dockScale).coerceIn(40f, 48f).dp)
+                                .width(24.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .testTag("pdf_toolbar_drag_handle"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(Modifier.size(8.dp).background(Color(0xFF9CC5FF), CircleShape))
+                            Icon(
+                                imageVector = Icons.Rounded.DragIndicator,
+                                contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else "Drag to move pen dock",
+                                tint = iconMutedOnDark,
+                                modifier = Modifier.size((17f * dockScale).coerceIn(15f, 21f).dp)
+                            )
+                        }
+
+                        // Scrollable left utility + right vertical illustrated stationery pen tray
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            PdfAnnotationTool.DOCK_TOOLS.forEach { slot ->
+                                val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
+                                val selected = activeTool == tool && !rulerActive
+                                fun select(double: Boolean) {
+                                    quickActions = false
+                                    if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)
+                                        onSelectShapeKind(ShapeToolKind.AUTO)
+                                    if (!selected) onSelectTool(tool)
+                                    setSettingsExpanded(tool != PdfAnnotationTool.LASSO &&
+                                        if (selected) !isSettingsExpanded else double)
+                                }
+                                StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
+                                    selected, if (isAr) tool.titleAr else tool.titleEn, dockScale,
+                                    onClick = { select(false) }, onDoubleClick = { select(true) })
+                                if (tool == PdfAnnotationTool.SHAPE_TOOL) {
+                                    fun ruler() {
+                                        quickActions = false
+                                        onSelectTool(PdfAnnotationTool.SHAPE_TOOL)
+                                        onSelectShapeKind(ShapeToolKind.LINE)
+                                        setSettingsExpanded(rulerActive && !isSettingsExpanded)
+                                    }
+                                    StationeryPenItem(tool, iconActiveBlue, rulerActive,
+                                        if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
+                                }
+                            }
+                            if (onAddTextNote != null) IconButton(onClick = onAddTextNote,
+                                modifier = Modifier.size(44.dp).testTag("pdf_add_text_note_button")) {
+                                Icon(Icons.Default.TextFields, if (isAr) "إضافة نص" else "Add text", tint = Color.White)
+                            }
+                            if (onInsertImage != null) IconButton(onClick = onInsertImage,
+                                modifier = Modifier.size(44.dp).testTag("pdf_insert_image_button")) {
+                                Icon(Icons.Default.Image, if (isAr) "إضافة صورة" else "Insert image", tint = Color.White)
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                setSettingsExpanded(false)
+                                quickActions = !quickActions
+                            },
+                            modifier = Modifier.size(40.dp).testTag("pdf_quick_actions_toggle")
+                        ) {
+                            Icon(Icons.Rounded.Apps, if (isAr) "أدوات سريعة" else "Quick tools",
+                                tint = if (quickActions) Color(0xFF93C5FD) else iconMutedOnDark,
+                                modifier = Modifier.size(20.dp))
+                        }
+                        Box(
+                            modifier = resizeHandleModifier.size(32.dp, 44.dp).testTag("pdf_toolbar_resize_handle"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize().clip(CircleShape)
+                                    .clickable(onClickLabel = if (isAr) "تصغير" else "Minimize") {
+                                        setSettingsExpanded(false)
+                                        quickActions = false
+                                        onMinimizeToolbar?.invoke()
+                                    }.semantics {
+                                        contentDescription = if (isAr) "اضغط للتصغير أو اسحب لليمين للتكبير"
+                                            else "Tap to minimize or drag right to widen"
+                                    }.testTag("pdf_toolbar_minimize_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(Modifier.size(8.dp).background(Color(0xFF9CC5FF), CircleShape))
+                            }
                         }
                     }
                 }

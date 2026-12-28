@@ -1192,6 +1192,25 @@ class HybridStudyRepository(
         }
     }
 
+    suspend fun removeTopic(request: com.example.data.local.TopicRemoval): Set<String> {
+        val dao = checkNotNull(docIntelligenceDao)
+        val lessons = dao.getTopicExplanationsForDocument(request.documentId).filter(request::matches)
+        check(request.lesson == null || request.lesson in lessons)
+        val promoted = request.topic?.let {
+            check(dao.getTopicById(it.topicId) == it)
+            request.promoted(dao.getTopicsForMap(it.mapId))
+        }.orEmpty()
+        val uid = activeCloudUid()
+        if (uid != null && !isVirtualUnfiledSubject(request.subjectId)) {
+            cloudRepo.removeTopic(uid, request, lessons, promoted)
+            check(activeCloudUid() == uid)
+        }
+        dao.applyTopicRemoval(request, lessons, promoted)
+        lastSyncedMapHashByDocId.remove(request.documentId)
+        lessons.forEach { lastSyncedExplanationHashById.remove(it.explanationId) }
+        return lessons.map { it.explanationId }.toSet()
+    }
+
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
         if (activeCloudUid() == null || isVirtualUnfiledSubject(explanation.subjectId)) return Result.success(Unit)
         val syncHash = TokenEstimator.shortSha256(

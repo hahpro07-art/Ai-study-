@@ -494,3 +494,47 @@ data class TeachingDuplicateInfoEntity(
 )
 
 
+
+
+/** A confirmed choice from the topic list. A null topic retains the index entry. */
+data class TopicRemoval(
+    val topic: KnowledgeTopicEntity?,
+    val lesson: TopicExplanationEntity?
+) {
+    val subjectId = topic?.subjectId ?: requireNotNull(lesson).subjectId
+    val documentId = topic?.documentId ?: requireNotNull(lesson).documentId
+    init {
+        require(topic == null || topic.topicId.isNotBlank())
+        require(lesson == null || (lesson.workflowType == "TOPIC" &&
+            lesson.subjectId == subjectId && lesson.documentId == documentId &&
+            (topic == null || lesson.topicId.isBlank() || lesson.topicId == topic.topicId)))
+    }
+
+    fun matches(row: TopicExplanationEntity): Boolean =
+        row.subjectId == subjectId && row.documentId == documentId && row.workflowType == "TOPIC" &&
+            (row.explanationId == lesson?.explanationId || row.topicId == topic?.topicId)
+
+    fun promoted(nodes: List<KnowledgeTopicEntity>): List<KnowledgeTopicEntity> {
+        val removed = topic ?: return emptyList()
+        val children = nodes.filter { it.mapId == removed.mapId && it.documentId == documentId &&
+            it.subjectId == subjectId && it.topicId != removed.topicId }.groupBy { it.parentTopicId }
+        val queue = ArrayDeque<KnowledgeTopicEntity>()
+        val result = linkedMapOf<String, KnowledgeTopicEntity>()
+        queue.add(removed)
+        while (queue.isNotEmpty()) {
+            val parent = queue.removeFirst()
+            for (child in children[parent.topicId].orEmpty()) {
+                if (child.topicId in result) continue
+                val direct = parent.topicId == removed.topicId
+                val level = if (direct) removed.level else parent.level + 1
+                val next = child.copy(
+                    parentTopicId = if (direct) removed.parentTopicId else child.parentTopicId,
+                    level = level, nodeType = if (level == 0) "MAIN_TOPIC" else child.nodeType
+                )
+                result[next.topicId] = next
+                queue.add(next)
+            }
+        }
+        return result.values.toList()
+    }
+}

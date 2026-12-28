@@ -239,6 +239,7 @@ fun KnowledgeBasePane(
     onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
+    onRemoveTopic: (com.example.data.local.TopicRemoval) -> Unit = {},
     onOpenCachedExplanation: (String) -> Unit = {},
     onDismissActiveExplanation: () -> Unit = {},
     onToggleExternalKnowledge: (Boolean) -> Unit = {},
@@ -649,6 +650,7 @@ fun KnowledgeBasePane(
             onTeachAllFileTopics = onTeachAllFileTopics,
             onGenerateOrOpenDocumentSummary = onGenerateOrOpenDocumentSummary,
             onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
+            onRemoveTopic = onRemoveTopic,
             onOpenCachedExplanation = onOpenCachedExplanation,
             onJumpToPage = { docId, page ->
                 val fileName = pdfFiles.firstOrNull { it.id == docId }?.displayName

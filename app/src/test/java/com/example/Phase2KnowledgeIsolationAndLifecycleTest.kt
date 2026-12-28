@@ -375,6 +375,49 @@ class Phase2KnowledgeIsolationAndLifecycleTest {
         assertNotNull(db.documentIntelligenceDao().getOcrCacheByKey("ocr_hash_s2"))
     }
 
+    @Test
+    fun deletingSavedLessonPreservesIndexSummaryAndOtherFiles() = runBlocking {
+        seedFullDocumentTree("doc", "subj", "hash", "lesson")
+        seedFullDocumentTree("other", "subj", "hash_other", "other_lesson")
+        val dao = db.documentIntelligenceDao()
+        val lesson = requireNotNull(dao.getTopicExplanationById("lesson"))
+        val summary = lesson.copy(explanationId = "summary", workflowType = "DOCUMENT_SUMMARY")
+        dao.upsertTopicExplanation(summary)
+        assertTrue(runCatching { dao.deleteSavedTopic(summary) }.isFailure)
+        assertTrue(runCatching { dao.deleteSavedTopic(lesson.copy(versionNumber = 9)) }.isFailure)
+        assertEquals(1, dao.getVersionCountForExplanation("lesson"))
+        dao.deleteSavedTopic(lesson)
+        assertNull(dao.getTopicExplanationById("lesson"))
+        assertEquals(0, dao.getVersionCountForExplanation("lesson"))
+        assertNull(dao.getLearningProgressForExplanation("lesson"))
+        assertTrue(dao.getSectionProgressForExplanation("lesson").isEmpty())
+        assertNotNull(dao.getTopicById("topic_doc"))
+        assertNotNull(dao.getTopicExplanationById("other_lesson"))
+        assertEquals(summary, dao.getTopicExplanationById("summary"))
+        assertNotNull(db.studyLocalDao().getPdfFileById("doc"))
+    }
+
+    @Test
+    fun deletingIndexedTopicPromotesChildrenAndPreservesTheirLessons() = runBlocking {
+        seedFullDocumentTree("doc", "subj", "hash", "lesson")
+        val dao = db.documentIntelligenceDao()
+        val topic = requireNotNull(dao.getTopicById("topic_doc"))
+        val child = topic.copy(topicId = "child", parentTopicId = topic.topicId, level = 1)
+        val nested = child.copy(topicId = "nested", parentTopicId = "child", level = 2)
+        dao.upsertTopics(listOf(child, nested))
+        val lesson = requireNotNull(dao.getTopicExplanationById("lesson"))
+        val childLesson = lesson.copy(explanationId = "childLesson", topicId = child.topicId)
+        dao.upsertTopicExplanation(childLesson)
+        val request = com.example.data.local.TopicRemoval(topic, lesson)
+        dao.applyTopicRemoval(request, listOf(lesson), request.promoted(dao.getTopicsForMap(topic.mapId)))
+        assertNull(dao.getTopicById(topic.topicId))
+        assertNull(dao.getTopicExplanationById("lesson"))
+        assertEquals("", dao.getTopicById("child")?.parentTopicId)
+        assertEquals(0, dao.getTopicById("child")?.level)
+        assertEquals(1, dao.getTopicById("nested")?.level)
+        assertEquals(childLesson, dao.getTopicExplanationById("childLesson"))
+    }
+
     private suspend fun seedFullDocumentTree(docId: String, subjectId: String, hash: String, expId: String) {
         val localDao = db.studyLocalDao()
         val workspaceDao = db.workspaceLocalDao()

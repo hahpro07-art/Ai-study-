@@ -396,6 +396,7 @@ internal fun ActiveSubjectWorkspaceHost(
                 forceRegenerate = force
             )
         },
+        onRemoveTopic = { viewModel.removeTopic(it) },
         onOpenCachedExplanation = { viewModel.openCachedTopicExplanation(it) },
         onDismissActiveExplanation = { viewModel.dismissActiveTopicExplanation() },
         onToggleExternalKnowledge = { viewModel.setIncludeExternalKnowledge(it) },

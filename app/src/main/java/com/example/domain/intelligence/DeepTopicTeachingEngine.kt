@@ -598,29 +598,6 @@ class DeepTopicTeachingEngine(
             }
         }
 
-        // Strictly isolated optional closing section: "Related Topics — مواضيع مرتبطة".
-        // NEVER mixed into the main explanation; completely omitted if no genuinely related topics exist.
-        val relatedClosingSection = formatOptionalRelatedTopicsSection(
-            suggestions = pkg.relatedTopicSuggestions,
-            language = language
-        )
-        if (relatedClosingSection.isNotBlank()) {
-            unifiedMarkdown = "$unifiedMarkdown\n\n---\n\n$relatedClosingSection"
-            generatedSections += DeepTeachingSection(
-                sectionIndex = generatedSections.size,
-                title = RELATED_TOPICS_SECTION_TITLE,
-                pageRangeLabel = pkg.relatedTopicSuggestions
-                    .flatMap { it.knownPageNumbers }
-                    .distinct()
-                    .sorted()
-                    .takeIf { it.isNotEmpty() }
-                    ?.joinToString(",") { "p.$it" }
-                    .orEmpty(),
-                contentMarkdown = relatedClosingSection,
-                coveredBlockIds = emptyList()
-            )
-        }
-
         val retrievedIds = pkg.orderedBlocks.map { it.blockId }.distinct()
         val uncoveredReasons = mutableListOf<String>()
         if (pkg.missingOrOcrPendingPages.isNotEmpty()) {

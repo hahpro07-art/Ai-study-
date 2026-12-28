@@ -113,7 +113,12 @@ object DeepTeachingStructureParser {
     private val H3_OR_H4_REGEX = Regex("^#{3,4}\\s+(.+)$")
 
     fun parse(explanation: TopicExplanationEntity): ParsedDeepExplanation {
-        val rawSections = extractRawSections(explanation)
+        val rawSections = extractRawSections(explanation).let { sections ->
+            // Old cached versions may carry the retired generated appendix.
+            if (explanation.workflowType == "TOPIC" && sections.size > 1 &&
+                sections.last().title.trim() == DeepTopicTeachingEngine.RELATED_TOPICS_SECTION_TITLE
+            ) sections.dropLast(1) else sections
+        }
         var globalBlockCounter = 0
 
         val parsedSections = rawSections.mapIndexed { sIdx, raw ->
