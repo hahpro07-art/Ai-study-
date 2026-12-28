@@ -11,9 +11,22 @@ import com.example.domain.pdf.PdfSelectionAiAction
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.delay
 
+internal const val directTeachingOpening =
+    "Start directly with the subject or the requested heading. No greeting, self-introduction, praise, nicknames, " +
+        "university affiliation, assumptions about education level, or restatement of the request. " +
+        "ابدأ بالفكرة أو عنوانها مباشرة، دون تحية أو تعريف بنفسك أو مناداة المتعلّم أو افتراض مرحلته الدراسية."
+
+internal const val topicComparisonGuide =
+    "When two concepts are meaningfully comparable, show their key differences once in a compact Markdown table. " +
+        "Use a standalone paragraph with a blank line before and after it. Start and end each row with |. " +
+        "Use three columns (criterion and the two actual concept names), a |---|---|---| separator and 2–4 short rows. " +
+        "Prefer purpose, inputs, outputs and when each is preferable, only where the evidence supports them. " +
+        "Never invent a winner. Keep page citations on a separate line after a blank line, outside the cells. " +
+        "Do not repeat the table in prose. Omit it if the source does not support a comparison."
+
 internal fun topicTeachingStyle(language: AppLanguage): String = if (language == AppLanguage.AR) {
     """
-    اشرح بأسلوب أستاذ جامعي يخاطب طالبًا يتعرّف إلى المفهوم للمرة الأولى. استخدم فصحى واضحة ودقيقة، وتجنّب العامية والمقدمات الإنشائية والترجمة الحرفية.
+    اشرح المفهوم بدقة وبأسلوب طبيعي لمن يتعرّف إليه للمرة الأولى. استخدم فصحى واضحة ودقيقة، وتجنّب العامية والمقدمات الإنشائية والترجمة الحرفية.
     - بعد عنوان الصفحة، ابدأ بسؤال علمي محدد أو بعبارة تبيّن ما سيفهمه الطالب. عرّف المصطلح عند أول ورود له، وأثبت مقابله الإنجليزي بين قوسين إن ورد في المصدر.
     - ابنِ الشرح في فقرات قصيرة مترابطة. انتقل من المبدأ إلى آلية عمله ثم إلى النتيجة، وبيّن سبب كل خطوة. عند المقارنة حدّد وجه الاختلاف وأثره. لا تستنتج علاقة سببية من مجرد تزامن.
     - اختر عناوين فرعية تصف مضمون الفكرة عند الحاجة. تجنّب تكرار قالب واحد في كل صفحة. اربط الفكرة بما سبقها في المادة المتاحة دون إعادة الشرح.
@@ -180,7 +193,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
         }
 
         val prompt = """
-            You are a university professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
+            Teach ONLY the selected topic "$topicTitle" from "$documentName".
             ${languagePrompt(language, assembledEvidence.take(1200), documentTitle = documentName, includeExternalContext = includeExternalKnowledge)}
             $sectionDirective
 
@@ -191,6 +204,8 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             - Do NOT invent a "Related Topics" section inside this main body (any genuinely related topics are handled separately after the main explanation).
 
             1. Start each page with ${if (language == AppLanguage.AR) "### 📄 صفحة X — [عنوان واضح للفكرة]" else "### 📄 Page X — [Clear Concept Title]"}.
+            $directTeachingOpening
+            $topicComparisonGuide
             ${topicTeachingStyle(language)}
             2. Write equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
             3. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
@@ -229,7 +244,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
         ).collect { partial ->
             accumulated = partial
         }
-        return accumulated.trim()
+        return com.example.domain.assistant.AcademicResponseFormatter.directOpening(accumulated.trim())
     }
 
     /**
@@ -559,12 +574,14 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
         val citationFmt = if (language == AppLanguage.AR) "[$documentName - صفحة X]" else "[$documentName - p. X]"
         val pageHeadingSample = if (language == AppLanguage.AR) "### 📄 صفحة X — [عنوان الفكرة]" else "### 📄 Page X — [Concept Title]"
         val prompt = """
-            You are an elite University Professor completing missing pages/details of a deep academic lecture on "$topicTitle" from "$documentName".
+            Complete the missing parts of a detailed lesson on "$topicTitle" from "$documentName".
             ${languagePrompt(language, uncoveredEvidence.take(1000), documentTitle = documentName)}
             The following source blocks were not yet covered in the main pass.
             RULES:
             - Explain ONLY these missing source blocks in strict ascending page order (do NOT repeat earlier sections).
             - Open each recovered page directly with `$pageHeadingSample` so it merges cleanly in exact page order.
+            $directTeachingOpening
+            $topicComparisonGuide
             ${topicTeachingStyle(language)}
             - Cite $citationFmt for every fact, write every formula on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines with every variable explained, and never output internal block IDs like [B:p2_1|...].
 
@@ -584,7 +601,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
         ).collect { partial ->
             accumulated = partial
         }
-        return accumulated.trim()
+        return com.example.domain.assistant.AcademicResponseFormatter.directOpening(accumulated.trim())
     }
 
     /**
@@ -609,16 +626,15 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             "[$documentName - p. $pageNumber]"
         }
         val prompt = """
-            You are an elite University Professor delivering a COMPLETE, comprehension-first explanation of Page $pageNumber of "$documentName".
+            Give a COMPLETE, comprehension-first explanation of Page $pageNumber of "$documentName".
             ${languagePrompt(language, pageBlocksContent.take(1000), documentTitle = documentName, includeExternalContext = true)}
 
+            $directTeachingOpening
             WORKFLOW A — COMPLETE PAGE DEEP COMPREHENSION RULES:
             1. **NO LITERAL TRANSLATION!** Never merely translate English bullets into Arabic. Explain **what every single idea on Page $pageNumber is actually trying to say**, **WHY it happens**, and **HOW it works step-by-step**.
             2. **CLEAN VISUAL STRUCTURE:** Start with `${if (language == AppLanguage.AR) "### 📄 صفحة $pageNumber — [عنوان الفكرة الرئيسية]" else "### 📄 Page $pageNumber — [Core Concept Title]"}` and organize cleanly using short 2–3 sentence paragraphs and clear sub-headings:
-               - ${if (language == AppLanguage.AR) "`#### 💡 شو الفكرة ببساطة؟` — المعنى الحقيقي الواضح لكل نقطة في الصفحة (مع المصطلحات الإنجليزية بين قوسين)." else "`#### 💡 Core Idea (What Is This Saying?)` — clear intuitive meaning of every point on the page."}
-               - ${if (language == AppLanguage.AR) "`#### 🔍 ليش وكيف بصير هيك؟ (السبب والآلية)` — فسّر السبب والنتيجة والآلية الكاملة لكل مفهوم دون اختصار." else "`#### 🔍 Why & How Does This Happen?` — step-by-step causal reasoning behind every mechanism and fact."}
-               - ${if (language == AppLanguage.AR) "`#### 🧠 مثال أو تشبيه يرسّخ الفهم` + `#### 📐 المعادلات / الجداول / المخططات` (المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع شرح كل رمز)." else "`#### 🧠 Intuitive Example` + `#### 📐 Equations, Tables & Diagrams` (standalone ${'$'}${'$'} ... ${'$'}${'$'} lines explaining every variable)."}
-               - ${if (language == AppLanguage.AR) "`#### 🎯 الزبدة ونقطة الامتحان` — أهم الخلاصات والأخطاء الشائعة." else "`#### 🎯 Key Takeaway & Exam Edge` — main takeaways and common misconceptions."}
+               - Use descriptive subheadings. Explain terms, causes, worked examples, units and diagrams as relevant.
+               - Put equations on standalone display lines and define every variable.
             3. Cover EVERY heading, paragraph, definition, scientific term, list item, equation, table, and diagram on Page $pageNumber — skip nothing.
             4. Cite exact source provenance as $citationFmt and distinguish:
                - Facts directly from Page $pageNumber $citationFmt
@@ -642,7 +658,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
         ).collect { partial ->
             accumulated = partial
         }
-        return accumulated.trim()
+        return com.example.domain.assistant.AcademicResponseFormatter.directOpening(accumulated.trim())
     }
 
     /**

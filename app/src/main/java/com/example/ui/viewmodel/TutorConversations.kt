@@ -303,8 +303,16 @@ internal fun StudySession.sendTutorQuestionInternal(
     }
     val scopeName = selectedFileNameOverride?.takeIf { it.isNotBlank() }
         ?: subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
-    val snippet = snippetOverride?.takeIf { it.isNotBlank() }
-        ?: _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
+    val pageAction = com.example.domain.assistant.SmartTeacherEngine.pageActionLabel(cleanQuestion)
+    val workflowIntent = WorkflowIntentClassifier.classify(cleanQuestion)
+    val snippet = snippetOverride?.takeIf { it.isNotBlank() } ?: if (pageAction != null) {
+        // Keep page evidence private, including when the page has not been indexed yet.
+        val workspace = _workspace.value
+        workspace.currentPageEntity?.takeIf {
+            workflowIntent is QueryWorkflowIntent.PageRequest && it.pageNumber == workflowIntent.pageNumber &&
+                it.pdfFileId == (scopeId ?: workspace.selectedPdfFileId)
+        }?.extractedText?.take(550)?.takeIf { it.isNotBlank() }
+    } else _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
     lastTutorPromptBySubject[subjectId] = cleanQuestion to snippet
 
     requestCoordinator.trackJob(
@@ -361,7 +369,7 @@ internal fun StudySession.sendTutorQuestionInternal(
         val priorMessagesSnapshot = subjectChatMessages.value
 
         if (!skipPersistingUserMessage) {
-            val userMsgBody = if (snippet != null) {
+            val userMsgBody = pageAction ?: if (snippet != null) {
                 "$cleanQuestion\n\n> \"${snippet.take(400)}\""
             } else cleanQuestion
 
@@ -402,7 +410,6 @@ internal fun StudySession.sendTutorQuestionInternal(
                 rawQuery = queryForRag,
                 recentHistory = priorMessagesSnapshot
             )
-            val workflowIntent = WorkflowIntentClassifier.classify(cleanQuestion)
             val activeFileIdForDoc = scopeId ?: _workspace.value.selectedPdfFileId
 
             // WORKFLOW A (Page-based) vs WORKFLOW B (Full-Document Topic Knowledge Assembly) + Hybrid RAG
@@ -614,6 +621,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                     }
                 }
             }
+            fullReply = com.example.domain.assistant.AcademicResponseFormatter.directOpening(fullReply)
             // Flush final streamed snapshot immediately before finalizing
             if (fullReply.isNotBlank() && _workspace.value.streamingTutorReply != fullReply) {
                 _workspace.update { it.copy(streamingTutorReply = fullReply) }

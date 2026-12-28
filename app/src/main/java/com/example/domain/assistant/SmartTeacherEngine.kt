@@ -76,6 +76,24 @@ data class SmartTeacherFollowUp(
  * flashcard extraction, and material-aware follow-up suggestions.
  */
 object SmartTeacherEngine {
+    fun pageQuestion(page: Int, language: AppLanguage): String =
+        if (language == AppLanguage.AR) "اشرح صفحة $page" else "Explain page $page"
+
+    // Match only generated page actions. Keep custom questions and selected quotations intact.
+    private val pageActions = listOf(
+        Regex("""اشرح صفحة ([0-9]+)[.]?"""),
+        Regex("""اشرح محتوى الصفحة ([0-9]+) من .+ بالتفصيل (?:الأكاديمي المنهجي|المنظم دون اختصار مخل أو افتراض صفحات غير مفهرسة)[.]"""),
+        Regex("""Explain page ([0-9]+)[.]?"""),
+        Regex("""Explain the content of page ([0-9]+) (?:of .+ in structured academic detail|from .+ in structured detail without inventing unindexed content)[.]""")
+    )
+
+    fun pageActionLabel(content: String): String? {
+        val prompt = content.substringBefore("\n\n> \"").trim()
+        val number = pageActions.firstNotNullOfOrNull { it.matchEntire(prompt)?.groupValues?.get(1)?.toIntOrNull() }
+            ?: return null
+        return pageQuestion(number, if (prompt.startsWith("اشرح")) AppLanguage.AR else AppLanguage.EN)
+    }
+
 
     /**
      * Resolves the authoritative file scope for Smart Teacher queries.
@@ -196,11 +214,7 @@ object SmartTeacherEngine {
                 "Provide a deep, structured academic explanation of the main concepts in $scopePhrase (page $currentPageNumber), with ordered steps, examples, and only verified page citations."
             }
 
-            SmartTeacherAction.EXPLAIN_PAGE -> if (isAr) {
-                "اشرح محتوى الصفحة $currentPageNumber من $scopePhrase بالتفصيل المنظم دون اختصار مخل أو افتراض صفحات غير مفهرسة."
-            } else {
-                "Explain the content of page $currentPageNumber from $scopePhrase in structured detail without inventing unindexed content."
-            }
+            SmartTeacherAction.EXPLAIN_PAGE -> pageQuestion(currentPageNumber, language)
 
             SmartTeacherAction.SUMMARIZE -> if (isAr) {
                 "لخّص أهم النقاط والمصطلحات في $scopePhrase في نقاط مركّزة وعناوين واضحة مع ذكر أي ملاحظات مهمة."

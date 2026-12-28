@@ -666,7 +666,8 @@ fun DeepTeachingContentBlockCard(
     onToggleTempExpand: () -> Unit,
     onJumpToOriginalSection: (sectionId: String, blockId: String) -> Unit,
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    renderTopicTables: Boolean = false
 ) {
     val isAr = language == AppLanguage.AR
     val hasVisibleIndicator = duplicateFinding != null &&
@@ -824,9 +825,20 @@ fun DeepTeachingContentBlockCard(
                 }
             }
 
-            // Original untouched educational markdown rendering
+            // A topic table is a standalone paragraph. Keep citations and prose in
+            // the bilingual renderer so their source links remain interactive.
+            val comparison = remember(block.markdown, renderTopicTables, isAr) {
+                if (renderTopicTables && block.markdown.trimStart().startsWith("|") &&
+                    block.markdown.lineSequence().all { it.trim().startsWith("|") }
+                ) {
+                    com.example.domain.assistant.AcademicResponseFormatter.format(block.markdown, isAr)
+                        .takeIf { it.blocks.singleOrNull() is com.example.domain.assistant.AcademicBlock.Table &&
+                            it.extractedReferences.isEmpty() }
+                } else null
+            }
             Box(modifier = Modifier.fillMaxWidth()) {
-                BilingualEducationalText(
+                if (comparison != null) FormattedAcademicBody(comparison)
+                else BilingualEducationalText(
                     rawText = block.markdown,
                     language = language,
                     bodyStyle = MaterialTheme.typography.bodyMedium,

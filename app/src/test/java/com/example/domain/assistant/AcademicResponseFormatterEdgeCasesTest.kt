@@ -38,6 +38,16 @@ class AcademicResponseFormatterEdgeCasesTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun removesOnlyOpeningBoilerplateAndPreservesLessonText() {
+        val lesson = "تشرح الصفحة 12 حركة الماء."
+        val opening = "أهلاً بك يا بطل، أنا نورا، مدرسة الجامعة. "
+        assertEquals(lesson, AcademicResponseFormatter.directOpening(opening + lesson))
+        assertEquals(lesson, AcademicResponseFormatter.directOpening("أهلاً بك يا أخي الطالب في جامعة ما!\n$lesson"))
+        val example = "تعني كلمة أهلاً الترحيب."
+        assertEquals(example, AcademicResponseFormatter.directOpening(example))
+    }
+
+    @Test
     fun stripsTruncatedUnclosedInternalTagsAndProtectsCodeAndEquations() {
         val raw = """
             مفهوم الطاقة في الخلية `arr[Lecture1 - p.4]` ومعدل التفاعل [Biology.pdf - ص 12] ، .

@@ -118,9 +118,12 @@ object DeepTeachingStructureParser {
 
         val parsedSections = rawSections.mapIndexed { sIdx, raw ->
             val sectionId = "sec_$sIdx"
+            val lesson = if (explanation.workflowType == "TOPIC" || explanation.workflowType == "PAGE") {
+                com.example.domain.assistant.AcademicResponseFormatter.directOpening(raw.contentMarkdown)
+            } else raw.contentMarkdown
             val subsections = splitIntoSubsections(
                 sectionId = sectionId,
-                sectionMarkdown = raw.contentMarkdown,
+                sectionMarkdown = lesson,
                 nextGlobalOrder = { globalBlockCounter++ }
             )
             ParsedTeachingSection(
@@ -128,7 +131,7 @@ object DeepTeachingStructureParser {
                 sectionIndex = sIdx,
                 title = raw.title.ifBlank { explanation.title },
                 pageRangeLabel = raw.pageRangeLabel,
-                rawMarkdown = raw.contentMarkdown,
+                rawMarkdown = lesson,
                 subsections = subsections,
                 practice = TopicPractice.parse(raw.practiceLine)
             )
