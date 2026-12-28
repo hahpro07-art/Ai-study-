@@ -778,7 +778,19 @@ object PdfTextSelectionEngine {
             .toSortedMap()
             .values
             .mapNotNull { lineWords ->
-                NormalizedPdfRect.unionAll(lineWords.map { it.bounds })
+                // Citation rectangles have minimum margins and sizes. Selection must
+                // follow the actual glyphs, even a narrow word against the page edge.
+                val boxes = lineWords.map { it.bounds }.filter {
+                    it.x.isFinite() && it.y.isFinite() && it.width.isFinite() && it.height.isFinite() &&
+                        it.width > 0f && it.height > 0f && it.x < 1f && it.y < 1f &&
+                        it.right > 0f && it.bottom > 0f
+                }
+                if (boxes.isEmpty()) return@mapNotNull null
+                val left = boxes.minOf { it.x }.coerceAtLeast(0f)
+                val top = boxes.minOf { it.y }.coerceAtLeast(0f)
+                val right = boxes.maxOf { it.right }
+                val bottom = boxes.maxOf { it.bottom }
+                NormalizedPdfRect(left, top, right - left, bottom - top)
             }
     }
 
