@@ -49,6 +49,19 @@ class RtlDragAndPenDockTest {
     val composeTestRule = createComposeRule()
 
     @Test
+    fun resizeStartsAtMeasuredWidthAndKeepsLeftEdgeStable() {
+        val dock = com.example.ui.components.FloatingToolbarViewportMath
+        for (density in listOf(1f, 2f, 3f)) {
+            val right = dock.computeResizeState(
+                1f, 1f, 280f * density, 580f * density, 120f * density, 0f,
+                1200f * density, 8f * density, false, minFraction = 0f, minWidthPx = 210f * density
+            )
+            assertEquals(700f * density, right.widthFraction * 1184f * density, 0.1f)
+            assertEquals(280f * density, right.offsetX, 0.1f)
+        }
+    }
+
+    @Test
     fun dragGhostCardMovesRightWhenDraggedRightInArabicRtl() {
         val doc = PdfFileEntity(
             id = "doc_1",

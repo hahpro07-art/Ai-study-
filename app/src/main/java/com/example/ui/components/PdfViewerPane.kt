@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -1052,17 +1051,21 @@ object FloatingToolbarViewportMath {
         edgeMarginPx: Float,
         isRtl: Boolean,
         minFraction: Float = 0.48f,
-        maxFraction: Float = 1.0f
+        maxFraction: Float = 1.0f,
+        minWidthPx: Float = 210f
     ): ResizeResult {
-        val vpW = viewportWidthPx.coerceAtLeast(280f)
+        val vpW = viewportWidthPx.coerceAtLeast(1f)
         val maxAllowedPx = (vpW - edgeMarginPx * 2f).coerceAtLeast(1f)
         val signedDeltaX = if (isRtl) -dragDeltaX else dragDeltaX
-        val nextFraction = (startFraction + signedDeltaX / maxAllowedPx).coerceIn(minFraction, maxFraction)
+        val initialWidth = startToolbarWidthPx.takeIf { it > 0f } ?: (startFraction * maxAllowedPx)
+        val maxWidth = maxAllowedPx * maxFraction
+        val minWidth = maxOf(minWidthPx, maxAllowedPx * minFraction).coerceAtMost(maxWidth)
+        val approxNewWidthPx = (initialWidth + signedDeltaX).coerceIn(minWidth, maxWidth)
+        val nextFraction = approxNewWidthPx / maxAllowedPx
         val nextScale = (startScale + dragDeltaY / 360f).coerceIn(0.85f, 1.25f)
-        val approxNewWidthPx = (maxAllowedPx * nextFraction).coerceIn(210f.coerceAtMost(maxAllowedPx), maxAllowedPx)
         val maxX = (vpW - approxNewWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx)
         val nextOffsetX = if (isRtl) {
-            val anchoredRight = startOffsetX + startToolbarWidthPx
+            val anchoredRight = startOffsetX + initialWidth
             (anchoredRight - approxNewWidthPx).coerceIn(edgeMarginPx, maxX)
         } else {
             startOffsetX.coerceIn(edgeMarginPx, maxX)
@@ -1613,8 +1616,9 @@ private fun PdfViewerScrollAndPositionEffects(
         ui.programmaticScrollTarget = -1
     }
 
-    LaunchedEffect(currentPageNumber, gestureState.zoomScale, selectedFile?.id) {
-        if (selectedFile == null || gestureState.zoomScale > 1.05f) {
+    val minimizedPen = gestureState.interactionMode != PdfInteractionMode.READ && !ui.showPenStripExpanded
+    LaunchedEffect(currentPageNumber, gestureState.zoomScale, selectedFile?.id, minimizedPen) {
+        if (selectedFile == null || (gestureState.zoomScale > 1.05f && !minimizedPen)) {
             ui.isReadingBarVisible = false
             if (ui.manualReadingBarOverride == true) {
                 ui.manualReadingBarOverride = null
@@ -2139,8 +2143,10 @@ private fun PdfViewerFloatingOverlays(
                 (viewportWidthPx - edgeMarginPx * 2f).coerceAtLeast(1f).toDp()
             }
             val minWidthDp = 210.dp.coerceAtMost(maxAllowedWidthDp)
-            val targetWidthDp = (maxAllowedWidthDp * (if (ui.floatingToolbarInitialized) ui.penDockWidthFraction else 1f).coerceIn(0.48f, 1f))
-                .coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(580.dp))
+            // 580dp is the initial size, not a limit on the user's chosen width.
+            val targetWidthDp = if (ui.floatingToolbarInitialized) {
+                (maxAllowedWidthDp * ui.penDockWidthFraction).coerceIn(minWidthDp, maxAllowedWidthDp)
+            } else (maxAllowedWidthDp * 0.90f).coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(580.dp))
             val actualW = toolbarSize.width.toFloat().coerceAtLeast(1f)
             val actualH = toolbarSize.height.toFloat().coerceAtLeast(1f)
             val clampedInitial = FloatingToolbarViewportMath.clampOffset(
@@ -2173,6 +2179,7 @@ private fun PdfViewerFloatingOverlays(
                             toolbarHeightPx = actualH,
                             edgeMarginPx = edgeMarginPx
                         )
+                        ui.penDockWidthFraction = targetWidthDp.value / maxAllowedWidthDp.value
                         ui.floatingToolbarOffsetX = centered.x
                         ui.floatingToolbarOffsetY = centered.y
                         ui.floatingToolbarInitialized = true
@@ -2230,7 +2237,7 @@ private fun PdfViewerFloatingOverlays(
             val latestClampedY by rememberUpdatedState(clampedY)
             val latestDockFraction by rememberUpdatedState(ui.penDockWidthFraction)
             val latestDockScale by rememberUpdatedState(ui.penDockScale)
-            val latestParentDir by rememberUpdatedState(parentDirection)
+            val latestMinWidth by rememberUpdatedState(with(density) { minWidthDp.toPx() })
             var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var dragHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var topGripCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -2253,11 +2260,7 @@ private fun PdfViewerFloatingOverlays(
                             requireUnconsumed = false,
                             pass = PointerEventPass.Initial
                         )
-                        val down = if (key == "resize") {
-                            val held = awaitLongPressOrCancellation(first.id) ?: return@awaitEachGesture
-                            held.consume()
-                            held
-                        } else first
+                        val down = first
                         val startFraction = latestDockFraction
                         val startScale = latestDockScale
                         val startWidth = latestToolbarSize.width.toFloat().coerceAtLeast(1f)
@@ -2273,7 +2276,6 @@ private fun PdfViewerFloatingOverlays(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
                                 ?: break
                             if (change.changedToUpIgnoreConsumed() || !change.pressed) {
                                 if (engaged) change.consume()
@@ -2294,11 +2296,12 @@ private fun PdfViewerFloatingOverlays(
                             if (engaged) {
                                 change.consume()
                                 if (resizing) {
-                                    val rtl = latestParentDir == LayoutDirection.Rtl
                                     val next = FloatingToolbarViewportMath.computeResizeState(
                                         startFraction, startScale, startOffsetX, startWidth, dx, dy,
                                         latestViewportW, latestEdgeMarginPx,
-                                        isRtl = if (key == "side") !rtl else rtl
+                                        isRtl = startPos.x < startOffsetX + startWidth / 2f,
+                                        minFraction = 0f,
+                                        minWidthPx = latestMinWidth
                                     )
                                     ui.penDockWidthFraction = next.widthFraction
                                     ui.penDockScale = next.dockScale
@@ -2433,9 +2436,6 @@ private fun PdfViewerFloatingOverlays(
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
                     onInsertImage = onInsertImage,
                     onMinimizeToolbar = {
-                        ui.localPenCorner = if (ui.localUndoRedoCorner == PdfFloatingCorner.BOTTOM_RIGHT)
-                            PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT
-                        onPenFloatingCornerChanged(ui.localPenCorner)
                         ui.showPenStripExpanded = false
                     },
                     dockScale = (ui.penDockScale * (targetWidthDp.value / 650f).coerceIn(0.85f, 1.12f)).coerceIn(0.84f, 1.25f),
@@ -2610,8 +2610,8 @@ private fun PdfViewerFloatingOverlays(
             !isFullscreen &&
             !ui.showTextOverlay &&
             !isOfficeVisualFormat &&
-            gestureState.interactionMode == PdfInteractionMode.READ &&
-            gestureState.zoomScale <= 1.05f &&
+            (showCollapsedPenPill ||
+                (gestureState.interactionMode == PdfInteractionMode.READ && gestureState.zoomScale <= 1.05f)) &&
             doc.activeSelection == null &&
             (ui.isReadingBarVisible || ui.manualReadingBarOverride == true)
 
@@ -2622,7 +2622,10 @@ private fun PdfViewerFloatingOverlays(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 10.dp)
+                .padding(bottom = if (showCollapsedPenPill || showFloatingUndoRedoPill) {
+                    val stacked = showCollapsedPenPill && ui.localPenCorner == ui.localUndoRedoCorner
+                    if (stacked && !ui.localPenCorner.isTop) 122.dp else 68.dp
+                } else 10.dp)
         ) {
             PdfReadingControlsBar(
                 currentPageNumber = currentPageNumber,

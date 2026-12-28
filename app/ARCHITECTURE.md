@@ -67,3 +67,9 @@ Topic sections may include a short cited recap in their Markdown. TopicPractice 
 SmartTeacherEngine supplies the short page label used by both page actions. TutorConversations keeps page evidence scoped to the active file and page, separate from the saved request. Explicit text-selection questions retain their quoted snippets. AcademicResponseFormatter filters stock opening phrases in teaching replies.
 
 The topic reader omits the three detail and progress items when computing list positions. Inline citations and manual reading anchors remain available. Standalone comparison tables in topic lessons use FormattedAcademicBody. Other text keeps the bilingual renderer. On a tablet, verify both language directions, a saved reading position, an in-text source jump and horizontal scrolling on a narrow split screen.
+
+### Pen dock and topic management
+
+The resize dot stays on the physical right of the pen toolbar. Resize starts from the measured width and respects the viewport and minimum width in the current density. A tap minimizes. The minimized dock permits page navigation controls during page changes. Verify dragging, minimizing, scrolling, fullscreen and page selection on a tablet in RTL and LTR.
+
+The document summary is available beside file selection. New lessons omit the related-topics appendix. The reader also skips the generated closing section in older versions. TopicRemoval distinguishes deleting a saved explanation from deleting an index entry and its explanations. The latter promotes child nodes. Both preserve the source file and its summary. A signed-in deletion checks the remote record before applying the local Room transaction. A future explicit index rebuild can extract a removed topic from the document again.

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -89,6 +90,7 @@ import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.TopicExplanationEntity
+import com.example.data.local.TopicRemoval
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
 import kotlinx.coroutines.delay
@@ -137,6 +139,7 @@ fun InteractiveKnowledgeMapSection(
     onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     onExplainCurrentPage: (pageNumber: Int, pdfFileId: String?) -> Unit,
+    onRemoveTopic: (TopicRemoval) -> Unit = {},
     onOpenCachedExplanation: (String) -> Unit,
     onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
@@ -277,6 +280,40 @@ fun InteractiveKnowledgeMapSection(
             ?: activeDocumentSummary?.takeIf { it.explanationId == expId }
     }
 
+    var pendingDelete by remember(subjectId, activeDocId) { mutableStateOf<TopicRemoval?>(null) }
+    pendingDelete?.let { request ->
+        val indexed = request.topic
+        val canDelete = !state.isTeachingTopic && !state.isIndexing &&
+            (indexed == null || indexed in activeTopics) &&
+            (request.lesson == null || request.lesson in activeDocExplanations)
+        val action = if (indexed != null) {
+            if (isAr) "حذف الموضوع" else "Delete topic"
+        } else if (isAr) "حذف الشرح" else "Delete explanation"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(action) },
+            text = {
+                val title = indexed?.title ?: request.lesson?.title.orEmpty()
+                Text(when {
+                    indexed != null && isAr -> "سيُحذف «$title» من الفهرس مع شروحاته ونسخها وتقدّمها. ستبقى المواضيع الفرعية في المستوى الأعلى. لن يتأثر الملف أو ملخّصه."
+                    indexed != null -> "Remove “$title” from the index with its explanations, versions and progress? Subtopics move up one level. The file and summary stay intact."
+                    isAr -> "سيُحذف شرح «$title» وكل نسخه وتقدّم دراسته. سيبقى الموضوع في الفهرس ويمكنك شرحه مجددًا."
+                    else -> "Delete the explanation for “$title”, its versions and progress? The topic stays in the index."
+                })
+            },
+            confirmButton = {
+                TextButton(enabled = canDelete, onClick = {
+                    pendingDelete = null
+                    onRemoveTopic(request)
+                }, modifier = Modifier.testTag("confirm_delete_saved_topic")) {
+                    Text(action, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(if (isAr) "إلغاء" else "Cancel") }
+            }
+        )
+    }
     var toolsOpen by rememberSaveable(activeDocId) { mutableStateOf(false) }
     val showTools = toolsOpen || state.isIndexing || allFileBatchTopics.isEmpty()
     LazyColumn(
@@ -408,6 +445,132 @@ fun InteractiveKnowledgeMapSection(
                                 },
                                 modifier = Modifier.testTag("kb_file_chip_${file.id}")
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4.5 Compact Independent Whole-Document Summary ("ملخص الملف")
+        if (activeFile != null) {
+            item(key = "independent_document_summary_card_${activeFile.id}") {
+                val summaryPages = remember(activeDocumentSummary?.sourcePageNumbersJson) {
+                    activeDocumentSummary?.let { decodeJsonInts(it.sourcePageNumbersJson) }.orEmpty()
+                }
+                Surface(
+                    onClick = {
+                        if (activeDocumentSummary != null) {
+                            onOpenCachedExplanation(activeDocumentSummary.explanationId)
+                        } else if (!state.isTeachingTopic && !state.isIndexing) {
+                            onGenerateOrOpenDocumentSummary(activeFile.id, false, "")
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = 0.85.dp,
+                        color = if (activeDocumentSummary != null) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        }
+                    ),
+                    color = if (activeDocumentSummary != null) {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.30f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("document_summary_entry_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = if (isAr) "ملخص الملف" else "File summary",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (activeDocumentSummary != null) {
+                                    val count = summaryPages.size.takeIf { it > 0 } ?: activeFile.pageCount
+                                    if (isAr) "جاهز ($count ص • v${activeDocumentSummary.versionNumber})"
+                                    else "Ready (${count}p • v${activeDocumentSummary.versionNumber})"
+                                } else {
+                                    if (isAr) "الأولويات، المقارنات والأسئلة المتوقعة"
+                                    else "Priorities, comparisons & exam Q&A"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (activeDocumentSummary != null) {
+                            IconButton(
+                                onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, true, "") },
+                                enabled = !state.isTeachingTopic && !state.isIndexing,
+                                modifier = Modifier.testTag("refresh_document_summary_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = if (isAr) "تحديث ملخص الملف" else "Refresh Document Summary",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onOpenCachedExplanation(activeDocumentSummary.explanationId) },
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("open_document_summary_button")
+                            ) {
+                                Text(
+                                    text = if (isAr) "فتح" else "Open",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, false, "") },
+                                enabled = !state.isTeachingTopic && !state.isIndexing,
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("generate_document_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAr) "إنشاء" else "Create",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -784,6 +947,9 @@ fun InteractiveKnowledgeMapSection(
                                                 modifier = Modifier.size(15.dp)
                                             )
                                         },
+                                        trailingIcon = if (exp.workflowType == "TOPIC") {
+                                            { TopicDeleteMenu(null, exp, isAr, state.isTeachingTopic || state.isIndexing) { pendingDelete = it } }
+                                        } else null,
                                         modifier = Modifier.testTag("cached_explanation_chip_${exp.explanationId}")
                                     )
                                 }
@@ -802,132 +968,6 @@ fun InteractiveKnowledgeMapSection(
                                         }
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4.5 Compact Independent Whole-Document Summary ("ملخص الملف")
-        if (toolsOpen && activeFile != null) {
-            item(key = "independent_document_summary_card_${activeFile.id}") {
-                val summaryPages = remember(activeDocumentSummary?.sourcePageNumbersJson) {
-                    activeDocumentSummary?.let { decodeJsonInts(it.sourcePageNumbersJson) }.orEmpty()
-                }
-                Surface(
-                    onClick = {
-                        if (activeDocumentSummary != null) {
-                            onOpenCachedExplanation(activeDocumentSummary.explanationId)
-                        } else if (!state.isTeachingTopic && !state.isIndexing) {
-                            onGenerateOrOpenDocumentSummary(activeFile.id, false, "")
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        width = 0.85.dp,
-                        color = if (activeDocumentSummary != null) {
-                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        }
-                    ),
-                    color = if (activeDocumentSummary != null) {
-                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.30f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("document_summary_entry_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Text(
-                                text = if (isAr) "ملخص الملف للامتحان" else "Exam Study Summary",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (activeDocumentSummary != null) {
-                                    val count = summaryPages.size.takeIf { it > 0 } ?: activeFile.pageCount
-                                    if (isAr) "جاهز ($count ص • v${activeDocumentSummary.versionNumber})"
-                                    else "Ready (${count}p • v${activeDocumentSummary.versionNumber})"
-                                } else {
-                                    if (isAr) "الأولويات، المقارنات والأسئلة المتوقعة"
-                                    else "Priorities, comparisons & exam Q&A"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (activeDocumentSummary != null) {
-                            IconButton(
-                                onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, true, "") },
-                                enabled = !state.isTeachingTopic && !state.isIndexing,
-                                modifier = Modifier.testTag("refresh_document_summary_button")
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = if (isAr) "تحديث ملخص الملف" else "Refresh Document Summary",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { onOpenCachedExplanation(activeDocumentSummary.explanationId) },
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("open_document_summary_button")
-                            ) {
-                                Text(
-                                    text = if (isAr) "فتح" else "Open",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, false, "") },
-                                enabled = !state.isTeachingTopic && !state.isIndexing,
-                                shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("generate_document_summary_button")
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (isAr) "إنشاء" else "Create",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
                         }
                     }
@@ -977,13 +1017,14 @@ fun InteractiveKnowledgeMapSection(
                     childrenByParent = childrenByParent,
                     isExpanded = isExpanded,
                     isAr = isAr,
-                    isTeaching = state.isTeachingTopic,
+                    isTeaching = state.isTeachingTopic || state.isIndexing,
                     resolveSavedExplanation = { t ->
                         state.savedExplanationForTopic(t.documentId, t.topicId, t.title)
                     },
                     onToggleExpand = { expandedTopicIds[root.topicId] = !isExpanded },
                     onTeachTopic = { t -> onTeachTopic(t.title, t.topicId, t.documentId, false) },
                     onOpenSavedExplanation = onOpenCachedExplanation,
+                    onRequestDelete = { pendingDelete = it },
                     onJumpToPage = { page -> onJumpToPage(root.documentId, page) }
                 )
             }
@@ -1182,6 +1223,41 @@ private fun KnowledgeMapHeaderCard(
     }
 }
 
+@Composable
+private fun TopicDeleteMenu(
+    topic: KnowledgeTopicEntity?,
+    saved: TopicExplanationEntity?,
+    isAr: Boolean,
+    busy: Boolean,
+    onRequest: (TopicRemoval) -> Unit
+) {
+    var open by remember(topic?.topicId, saved?.explanationId) { mutableStateOf(false) }
+    val key = topic?.topicId ?: saved?.explanationId.orEmpty()
+    val title = topic?.title ?: saved?.title.orEmpty()
+    Box {
+        IconButton(
+            enabled = !busy,
+            onClick = { open = true },
+            modifier = Modifier.testTag("topic_delete_menu_$key")
+        ) {
+            Icon(Icons.Rounded.DeleteOutline,
+                contentDescription = if (isAr) "خيارات حذف $title" else "Delete options for $title",
+                modifier = Modifier.size(19.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (saved != null) DropdownMenuItem(
+                text = { Text(if (isAr) "حذف الشرح فقط" else "Delete explanation only") },
+                onClick = { open = false; onRequest(TopicRemoval(null, saved)) }
+            )
+            if (topic != null) DropdownMenuItem(
+                text = { Text(if (isAr) "حذف الموضوع من الفهرس" else "Delete topic from index",
+                    color = MaterialTheme.colorScheme.error) },
+                onClick = { open = false; onRequest(TopicRemoval(topic, saved)) }
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KnowledgeTopicNodeCard(
@@ -1195,6 +1271,7 @@ private fun KnowledgeTopicNodeCard(
     onToggleExpand: () -> Unit,
     onTeachTopic: (KnowledgeTopicEntity) -> Unit,
     onOpenSavedExplanation: (String) -> Unit,
+    onRequestDelete: (TopicRemoval) -> Unit,
     onJumpToPage: (Int) -> Unit
 ) {
     val savedExplanation = resolveSavedExplanation(topic)
@@ -1248,6 +1325,7 @@ private fun KnowledgeTopicNodeCard(
                         )
                     }
                 }
+                TopicDeleteMenu(topic, savedExplanation, isAr, isTeaching, onRequestDelete)
                 if (savedExplanation != null) {
                     Button(
                         onClick = { onOpenSavedExplanation(savedExplanation.explanationId) },
@@ -1461,6 +1539,7 @@ private fun KnowledgeTopicNodeCard(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             val subSaved = resolveSavedExplanation(sub)
+                                            TopicDeleteMenu(sub, subSaved, isAr, isTeaching, onRequestDelete)
                                             if (subSaved != null) {
                                                 Button(
                                                     onClick = { onOpenSavedExplanation(subSaved.explanationId) },

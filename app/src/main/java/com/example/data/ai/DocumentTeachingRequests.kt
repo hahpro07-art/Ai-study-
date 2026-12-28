@@ -201,7 +201,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             - Explain ONLY "$topicTitle" using ONLY the topic-scoped source blocks provided below.
             - NEVER drift into, summarize, or mix content from other topics or chapters of the PDF.
             - Follow the EXACT ascending page order of the provided blocks — NEVER skip a single page or delay a page's details to the end!
-            - Do NOT invent a "Related Topics" section inside this main body (any genuinely related topics are handled separately after the main explanation).
+            - Do not append related topics, recommended reading or links to other topics.
 
             1. Start each page with ${if (language == AppLanguage.AR) "### 📄 صفحة X — [عنوان واضح للفكرة]" else "### 📄 Page X — [Clear Concept Title]"}.
             $directTeachingOpening

@@ -49,6 +49,17 @@ class DocumentIntelligenceUnitTest {
         assertTrue(TopicPractice.parse(mcq.replace("|2|3|", "|2|2|")) == null)
     }
 
+    @Test
+    fun legacyTopicAppendixIsNotShownOrExported() {
+        val lesson = com.example.data.local.TopicExplanationEntity(
+            explanationId = "e", subjectId = "s", documentId = "doc", workflowType = "TOPIC",
+            materialHash = "h", title = "Lesson",
+            fullMarkdown = "## Lesson\nBody\n\n## ${DeepTopicTeachingEngine.RELATED_TOPICS_SECTION_TITLE}\nOther topic"
+        )
+        val parsed = com.example.domain.intelligence.DeepTeachingStructureParser.parse(lesson)
+        assertEquals("Body", parsed.sections.single().rawMarkdown)
+    }
+
     private fun samplePdfFile(id: String = "pdf_bio_180", pages: Int = 180) = PdfFileEntity(
         id = id,
         subjectId = "subj_bio",

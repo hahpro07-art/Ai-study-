@@ -11,6 +11,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+internal fun StudySession.removeTopic(request: com.example.data.local.TopicRemoval) {
+    if (request.subjectId != _workspace.value.activeSubjectId || documentIntelligenceState.value.isIndexing ||
+        documentIntelligenceState.value.isTeachingTopic) return
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val removed = cloudRepo.removeTopic(request)
+            _topicPositionsByKey.update { positions ->
+                positions.filterValues { it.explanationId !in removed }
+            }
+            if (_docIntelControl.value.activeExplanationId in removed) dismissActiveTopicExplanation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _docIntelControl.update { it.copy(teachingError = if (preferences.value.language == AppLanguage.AR)
+                "تعذّر إتمام الحذف. تحقّق من الاتصال وافتح أحدث نسخة ثم حاول مجدداً."
+                else "Could not complete deletion. Check your connection and reopen the latest version.") }
+        }
+    }
+}
+
 internal fun StudySession.openCachedTopicExplanation(explanationId: String) {
     val found = documentIntelligenceState.value.cachedExplanations
         .firstOrNull { it.explanationId == explanationId }
