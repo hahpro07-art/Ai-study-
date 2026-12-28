@@ -51,6 +51,8 @@ targets:
       - package: Firebase
         product: FirebaseAuth
       - package: Firebase
+        product: FirebaseAI
+      - package: Firebase
         product: FirebaseFirestore
       - package: GoogleSignIn
         product: GoogleSignIn

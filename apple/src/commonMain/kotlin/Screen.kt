@@ -19,11 +19,18 @@ class Session {
     internal var entries by mutableStateOf(emptyList<Entry>())
     internal var failure by mutableStateOf(false)
     internal var loading by mutableStateOf(false)
+    internal var asking by mutableStateOf(false)
+    internal var sent by mutableStateOf(0)
+    fun answered(success: Boolean) {
+        asking = false
+        if (success) sent++ else failed()
+    }
     internal var reading by mutableStateOf(false)
     internal var available by mutableStateOf(false)
     internal var offline by mutableStateOf(false)
     fun configure(enabled: Boolean) { available = enabled }
     fun account(owner: String, label: String) {
+        asking = false
         uid = owner
         name = label
         subjects = emptyList()
@@ -79,6 +86,7 @@ internal fun StudyApp(s: Session, host: Platform) {
                     val current = s.subjects.find { it.id == id }
                     LaunchedEffect(current?.id, section) {
                         s.entries = emptyList()
+                        s.asking = false
                         s.reading = current != null
                         host.watch(current?.id.orEmpty(), section.path)
                     }
@@ -136,6 +144,20 @@ internal fun StudyApp(s: Session, host: Platform) {
                                     }
                                 }
                                 key(id, section) {
+                                    if (section == Section.Tutor) {
+                                        var question by remember { mutableStateOf("") }
+                                        LaunchedEffect(s.sent) { if (s.sent > 0) question = "" }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            OutlinedTextField(question, { question = it.take(4000) }, Modifier.weight(1f),
+                                                enabled = !s.asking, maxLines = 3,
+                                                label = { Text(tr("اسأل المعلم","Ask the tutor")) })
+                                            if (s.asking) CircularProgressIndicator(Modifier.size(32.dp))
+                                            else TextButton(enabled = !s.reading && question.isNotBlank(), onClick = {
+                                                s.asking = true
+                                                host.ask(question.trim(), current.title + "\n" + s.entries.recentChat())
+                                            }) { Text(tr("إرسال","Send")) }
+                                        }
+                                    }
                                     if (s.reading) CircularProgressIndicator()
                                     else if (s.entries.isEmpty()) Text(tr("لا يوجد محتوى محفوظ","No saved content"))
                                     if (section == Section.Cards) Practice(s.entries, ar, host)
@@ -147,7 +169,12 @@ internal fun StudyApp(s: Session, host: Platform) {
                                         }) { Text(if (section == Section.Tutor) tr("تصدير رسائل المعلم PDF", "Export tutor replies PDF")
                                             else tr("تصدير القسم PDF", "Export section PDF")) }
                                     }
-                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val scroll = rememberLazyListState()
+                                    LaunchedEffect(s.entries.size) {
+                                        if (section == Section.Tutor && s.entries.isNotEmpty())
+                                            scroll.scrollToItem(s.entries.lastIndex)
+                                    }
+                                    LazyColumn(state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         items(s.entries.ordered(section), key = { it.id }) { entry ->
                                             var flipped by remember { mutableStateOf(false) }
                                             val card = section == Section.Cards

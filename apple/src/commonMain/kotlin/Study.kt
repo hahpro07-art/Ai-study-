@@ -25,6 +25,7 @@ internal fun List<Entry>.ordered(section: Section) = when (section) {
 
 interface Platform {
     fun login()
+    fun ask(question: String, context: String)
     fun logout()
     fun create(title: String)
     fun watch(subject: String, collection: String)
@@ -52,3 +53,6 @@ internal fun practice(rows: List<Entry>): List<Question> {
 internal fun List<Entry>.pdfText(section: Section) = ordered(section)
     .filter { section != Section.Tutor || it.title == "TUTOR" }
     .joinToString("\n\n") { if (section == Section.Tutor) it.body else it.title + "\n" + it.body }
+
+internal fun List<Entry>.recentChat() = ordered(Section.Tutor).takeLast(6)
+    .joinToString("\n") { it.title + " · " + it.body.take(1200) }

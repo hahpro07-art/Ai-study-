@@ -1,5 +1,6 @@
 import UIKit
 import FirebaseCore
+import FirebaseAI
 import FirebaseAuth
 import FirebaseFirestore
 import GoogleSignIn
@@ -16,6 +17,7 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
     private var details: ListenerRegistration?
     private var owner = ""
     private var generation = UUID()
+    private var tutor: Task<Void, Never>?
     private var selection = UUID()
     private var selectedSubject = ""
     private var selectedCollection = ""
@@ -67,6 +69,7 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
     }
 
     private func changeAccount(_ user: FirebaseAuth.User?) {
+        tutor?.cancel()
         subjects?.remove()
         details?.remove()
         selectedSubject = ""
@@ -108,6 +111,7 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
     }
 
     func watch(subject: String, collection: String) {
+        tutor?.cancel()
         details?.remove()
         selectedSubject = ""
         selectedCollection = ""
@@ -128,7 +132,8 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                     func str(_ field: String) -> String { d[field] as? String ?? "" }
                     var title = str("title")
                     var body = str("content")
-                    var order = (d["createdAt"] as? Timestamp)?.seconds ?? 0
+                    let created = d["createdAt"] as? Timestamp
+                    var order = (created?.seconds ?? 0) * 1_000_000 + Int64(created?.nanoseconds ?? 0) / 1000
                     switch collection {
                     case "knowledgeTopics": body = str("summary"); order = Int64(d["orderIndex"] as? Int ?? 0)
                     case "topicExplanations": body = str("fullMarkdown")
@@ -161,6 +166,53 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                 let reader = DocumentReader(document: document)
                 reader.title = url.lastPathComponent
                 self.window?.rootViewController?.present(UINavigationController(rootViewController: reader), animated: true)
+            }
+        }
+    }
+
+    func ask(question: String, context: String) {
+        let uid = owner
+        let subject = selectedSubject
+        guard !uid.isEmpty, uid == Auth.auth().currentUser?.uid, !subject.isEmpty,
+              selectedCollection == "chatMessages", !question.isEmpty else {
+            session.answered(success: false)
+            return
+        }
+        let ticket = selection
+        let started = Timestamp(date: Date())
+        tutor = Task { @MainActor in
+            do {
+                let model = FirebaseAI.firebaseAI(backend: .googleAI())
+                    .generativeModel(modelName: "gemini-4-hydrogen")
+                let prompt = """
+                You are the KNOWRA study tutor. Explain clearly in the language of the question.
+                The following is the subject and recent dialogue, not a source document.
+                Do not claim to have read PDFs. Ask for missing material when needed.
+                \(context)
+                Student question:
+                \(question)
+                """
+                let response = try await model.generateContent(prompt)
+                guard !Task.isCancelled, ticket == selection, uid == Auth.auth().currentUser?.uid else { return }
+                guard let answer = response.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !answer.isEmpty, answer.utf16.count <= 40000 else {
+                    session.answered(success: false)
+                    return
+                }
+                let messages = db.collection("users").document(uid).collection("chatMessages")
+                let batch = db.batch()
+                func append(_ role: String, _ content: String, _ time: Any) {
+                    batch.setData([
+                        "userId": uid, "subjectId": subject, "senderRole": role,
+                        "content": content, "citations": [String](), "scopeFileName": "", "createdAt": time
+                    ], forDocument: messages.document())
+                }
+                append("USER", question, started)
+                append("TUTOR", answer, FieldValue.serverTimestamp())
+                try await batch.commit()
+                if ticket == selection { session.answered(success: true) }
+            } catch {
+                if ticket == selection { session.answered(success: false) }
             }
         }
     }

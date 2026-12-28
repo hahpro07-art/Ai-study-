@@ -35,4 +35,11 @@ class StudyTest {
         assertTrue(practice(rows.take(1)).isEmpty())
         assertTrue(practice(rows.map { it.copy(title = "ambiguous") }).isEmpty())
     }
+    @Test fun recentChatLimit() {
+        val history = (1..9).map { Entry("$it", "USER", "message-$it", it.toLong()) }.reversed()
+        val context = history.recentChat()
+        assertEquals(6, context.lines().size)
+        assertFalse(context.contains("message-3"))
+        assertTrue(context.endsWith("message-9"))
+    }
 }
