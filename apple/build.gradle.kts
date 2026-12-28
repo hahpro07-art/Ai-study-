@@ -6,6 +6,7 @@ plugins {
 }
 
 kotlin {
+    compilerOptions { optIn.add("kotlin.uuid.ExperimentalUuidApi") }
     jvm()
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
