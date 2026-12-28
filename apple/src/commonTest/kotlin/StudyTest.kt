@@ -19,4 +19,20 @@ class StudyTest {
         assertEquals(a,listOf(b,a).ordered(Section.Tutor).first())
         assertEquals(b,listOf(a,b).ordered(Section.Lessons).first())
     }
+    @Test fun tutorExportOnly() {
+        val a = Entry("a", "TUTOR", "شرح", 1)
+        val b = Entry("b", "USER", "private", 2)
+        assertEquals("شرح", listOf(b,a).pdfText(Section.Tutor))
+    }
+    @Test fun quizChoices() {
+        val rows = (1..20).map { Entry("$it", "Q$it", "A$it", 0) }
+        val quiz = practice(rows)
+        assertEquals(10, quiz.size)
+        quiz.forEach {
+            assertEquals(4, it.options.distinct().size)
+            assertEquals(1, it.options.count { option -> option == it.answer })
+        }
+        assertTrue(practice(rows.take(1)).isEmpty())
+        assertTrue(practice(rows.map { it.copy(title = "ambiguous") }).isEmpty())
+    }
 }

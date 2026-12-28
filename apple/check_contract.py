@@ -22,5 +22,10 @@ payload = swift.split(".setData([",1)[1].split("])",1)[0]
 fields = set(re.findall(r'"(\w+)":',payload))
 allowed = rules.split("match /subjects/",1)[1].split("hasOnly([",1)[1].split("])",1)[0]
 assert fields == set(re.findall(r"'(\w+)'",allowed))
-assert swift.count(".setData(") == 1
-print("Database, seven collections and subject fields match the Android contract.")
+quiz = swift.split(".setData([",2)[2].split("])",1)[0]
+quiz_fields = rules.split("match /quizResults/",1)[1].split("hasOnly([",1)[1].split("])",1)[0]
+assert set(re.findall(r'"(\w+)":',quiz)) == set(re.findall(r"'(\w+)'",quiz_fields))
+review = swift.split(".updateData([",1)[1].split("])",1)[0]
+review_fields = rules.split("match /flashcards/",1)[1].split("affectedKeys().hasOnly([",1)[1].split("])",1)[0]
+assert set(re.findall(r'"(\w+)":',review)) == set(re.findall(r"'(\w+)'",review_fields))
+print("Database, seven collections, subject, review and quiz fields match Android.")

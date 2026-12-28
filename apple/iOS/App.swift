@@ -17,6 +17,8 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
     private var owner = ""
     private var generation = UUID()
     private var selection = UUID()
+    private var selectedSubject = ""
+    private var selectedCollection = ""
     private lazy var db = Firestore.firestore(database: "ai-studio-android-aistudy-a3321980-094a-4876-9933-4571184c008b")
 
     func application(_ application: UIApplication,
@@ -67,6 +69,8 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
     private func changeAccount(_ user: FirebaseAuth.User?) {
         subjects?.remove()
         details?.remove()
+        selectedSubject = ""
+        selectedCollection = ""
         generation = UUID()
         selection = UUID()
         owner = user?.uid ?? ""
@@ -105,9 +109,13 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
 
     func watch(subject: String, collection: String) {
         details?.remove()
+        selectedSubject = ""
+        selectedCollection = ""
         selection = UUID()
         let uid = owner
         guard !uid.isEmpty, !subject.isEmpty, Auth.auth().currentUser?.uid == uid else { return }
+        selectedSubject = subject
+        selectedCollection = collection
         let ticket = selection
         details = db.collection("users").document(uid).collection(collection)
             .whereField("subjectId", isEqualTo: subject)
@@ -150,15 +158,47 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
             let document = PDFDocument(url: url)
             DispatchQueue.main.async {
                 guard let document, !document.isLocked else { self.session.failed(); return }
-                let reader = UIViewController()
-                let pdf = PDFView()
-                reader.view = pdf
-                pdf.document = document
-                pdf.autoScales = true
+                let reader = DocumentReader(document: document)
                 reader.title = url.lastPathComponent
-                reader.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
-                    primaryAction: UIAction { [weak reader] _ in reader?.dismiss(animated: true) })
                 self.window?.rootViewController?.present(UINavigationController(rootViewController: reader), animated: true)
+            }
+        }
+    }
+
+    func review(card: String, mastered: Bool) {
+        guard selectedCollection == "flashcards", !owner.isEmpty, owner == Auth.auth().currentUser?.uid else { return }
+        let ticket = generation
+        db.collection("users").document(owner).collection("flashcards").document(card).updateData([
+            "mastered": mastered, "reviewCount": FieldValue.increment(Int64(1)),
+            "updatedAt": FieldValue.serverTimestamp()
+        ]) { [weak self] error in
+            if let self, self.generation == ticket, error != nil { self.session.failed() }
+        }
+    }
+
+    func saveScore(title: String, correct: Int32, total: Int32) {
+        guard selectedCollection == "flashcards", !selectedSubject.isEmpty, !owner.isEmpty,
+              owner == Auth.auth().currentUser?.uid, total > 0, total <= 200,
+              correct >= 0, correct <= total else { return }
+        let ticket = generation
+        db.collection("users").document(owner).collection("quizResults").document().setData([
+            "userId": owner, "subjectId": selectedSubject, "quizTitle": title,
+            "score": Int(correct), "totalQuestions": Int(total),
+            "percentage": Int((Double(correct) * 100 / Double(total)).rounded()),
+            "summaryNote": "", "createdAt": FieldValue.serverTimestamp()
+        ]) { [weak self] error in
+            if let self, self.generation == ticket, error != nil { self.session.failed() }
+        }
+    }
+
+    func exportPdf(heading: String, text: String) {
+        let ticket = generation
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = StudyPDF.render(heading, text)
+            DispatchQueue.main.async {
+                guard ticket == self.generation, let root = self.window?.rootViewController else { return }
+                guard let data else { self.session.failed(); return }
+                StudyPDF.share(data, from: root)
             }
         }
     }

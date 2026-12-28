@@ -138,6 +138,15 @@ internal fun StudyApp(s: Session, host: Platform) {
                                 key(id, section) {
                                     if (s.reading) CircularProgressIndicator()
                                     else if (s.entries.isEmpty()) Text(tr("لا يوجد محتوى محفوظ","No saved content"))
+                                    if (section == Section.Cards) Practice(s.entries, ar, host)
+                                    if (section == Section.Tutor || section == Section.Lessons || section == Section.Topics) {
+                                        val hasContent = s.entries.any { section != Section.Tutor || it.title == "TUTOR" }
+                                        if (hasContent) TextButton(onClick = {
+                                            host.exportPdf(current.title + " · " + if (ar) section.ar else section.en,
+                                                s.entries.pdfText(section))
+                                        }) { Text(if (section == Section.Tutor) tr("تصدير رسائل المعلم PDF", "Export tutor replies PDF")
+                                            else tr("تصدير القسم PDF", "Export section PDF")) }
+                                    }
                                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         items(s.entries.ordered(section), key = { it.id }) { entry ->
                                             var flipped by remember { mutableStateOf(false) }
@@ -147,6 +156,19 @@ internal fun StudyApp(s: Session, host: Platform) {
                                             Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(16.dp)).padding(16.dp)) {
                                                 Text(title, color = blue, style = MaterialTheme.typography.titleMedium)
                                                 if (!card || flipped) Text(entry.body, Modifier.padding(top = 8.dp))
+                                                if (section == Section.Lessons || section == Section.Topics) {
+                                                    TextButton(onClick = { host.exportPdf(title, entry.body) }) {
+                                                        Text(tr("تصدير PDF", "Export PDF"))
+                                                    }
+                                                }
+                                                if (card && flipped) Row {
+                                                    TextButton(onClick = { host.review(entry.id, true); flipped = false }) {
+                                                        Text(tr("أتقنتها", "Mastered"))
+                                                    }
+                                                    TextButton(onClick = { host.review(entry.id, false); flipped = false }) {
+                                                        Text(tr("أراجعها", "Review again"))
+                                                    }
+                                                }
                                                 if (card) TextButton(onClick = { flipped = !flipped }) {
                                                     Text(if (flipped) tr("إخفاء","Hide") else tr("عرض الإجابة","Reveal answer"))
                                                 }

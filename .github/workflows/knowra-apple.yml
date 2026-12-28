@@ -6,6 +6,19 @@ on:
 permissions:
   contents: read
 jobs:
+  common:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: python3 apple/check_contract.py
+      - run: bash gradlew -p apple jvmTest
   simulator:
     runs-on: macos-15
     timeout-minutes: 55
@@ -18,7 +31,6 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: python3 apple/check_contract.py
-      - run: bash gradlew -p apple jvmTest
       - run: brew install xcodegen
       - run: python3 apple/prepare.py
       - run: |

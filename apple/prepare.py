@@ -9,7 +9,7 @@ import subprocess
 
 os.chdir(Path(__file__).resolve().parent)
 config = Path("iOS/GoogleService-Info.plist")
-bundle, callback = "app.knowra.preview", "knowra-preview"
+bundle, callback = "com.knowra.study", "knowra-preview"
 if config.exists():
     with config.open("rb") as handle:
         settings = plistlib.load(handle)

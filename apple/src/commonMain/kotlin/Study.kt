@@ -29,4 +29,26 @@ interface Platform {
     fun create(title: String)
     fun watch(subject: String, collection: String)
     fun openPdf()
+    fun exportPdf(heading: String, text: String)
+    fun review(card: String, mastered: Boolean)
+    fun saveScore(title: String, correct: Int, total: Int)
 }
+
+internal data class Question(val prompt: String, val answer: String, val options: List<String>)
+
+internal fun practice(rows: List<Entry>): List<Question> {
+    val cards = rows.filter { it.title.isNotBlank() && it.body.isNotBlank() }
+        .groupBy { it.title.trim() }.filterValues { group -> group.map { it.body.trim() }.distinct().size == 1 }
+        .map { it.value.first() }
+    val answers = cards.map { it.body.trim() }.distinct()
+    if (answers.size < 2) return emptyList()
+    return cards.shuffled().take(10).map { card ->
+        val correct = card.body.trim()
+        val others = answers.filterNot { it == correct }.shuffled().take(3)
+        Question(card.title, correct, (others + correct).shuffled())
+    }
+}
+
+internal fun List<Entry>.pdfText(section: Section) = ordered(section)
+    .filter { section != Section.Tutor || it.title == "TUTOR" }
+    .joinToString("\n\n") { if (section == Section.Tutor) it.body else it.title + "\n" + it.body }
