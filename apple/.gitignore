@@ -1,0 +1,8 @@
+.gradle/
+.kotlin/
+build/
+*.xcodeproj/
+iOS/GoogleService-Info.plist
+Local.xcconfig
+iOS/Info.plist
+iOS/Assets.xcassets/

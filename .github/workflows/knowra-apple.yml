@@ -1,0 +1,27 @@
+name: KNOWRA Apple simulator
+on:
+  pull_request:
+    paths: ['apple/**', '.github/workflows/knowra-apple.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: python3 apple/check_contract.py
+      - run: bash gradlew -p apple jvmTest
+      - run: brew install xcodegen
+      - run: python3 apple/prepare.py
+      - run: |
+          xcodebuild -project apple/Knowra.xcodeproj -scheme Knowra -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/AppleBuild" \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build
