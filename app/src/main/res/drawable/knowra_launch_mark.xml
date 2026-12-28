@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep the 31:32 artwork inside Android's circular splash and launcher masks. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/knowra_mark"
+    android:insetLeft="19%"
+    android:insetRight="19%"
+    android:insetTop="18%"
+    android:insetBottom="18%" />

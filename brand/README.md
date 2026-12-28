@@ -10,14 +10,12 @@ A minimal document-and-fountain-pen mark with a white background and a restraine
 - White: #FFFFFF
 
 ## Android resources
-- Adaptive icon: `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`
-- Round adaptive icon: `app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml`
-- Legacy vector launcher fallback: `app/src/main/res/mipmap-anydpi/ic_launcher.xml`
-- Foreground vector: `app/src/main/res/drawable/ic_launcher_foreground.xml`
-- Monochrome themed icon: `app/src/main/res/drawable/ic_launcher_monochrome.xml`
-- Master vector mark: `app/src/main/res/drawable/knowra_logo_master.xml`
+The approved opaque artwork is `app/src/main/res/drawable-nodpi/knowra_mark.webp`.
+Compose displays it directly. The Android splash and adaptive icons use
+`drawable/knowra_launch_mark.xml` to preserve the aspect ratio within system masks.
+API 24–25 use the supplied density-specific PNGs. The earlier SVG and vector
+drawables remain for reference only.
 
-The existing manifest references to `@mipmap/ic_launcher` and `@mipmap/ic_launcher_round` are preserved. The launcher vector is scaled into the adaptive icon safe zone. Density-specific PNGs remain in the repository as fallback resources.
-
-## Source
-The editable vector master is available at `brand/knowra-master.svg`.
+On an RTL and an LTR tablet, cold-start in portrait and landscape, including
+dark mode. Check that the blue pen points down-left, the folded corner stays
+visible, and the background stays white until the workspace appears.
