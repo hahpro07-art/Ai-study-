@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -90,6 +91,7 @@ import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.TopicExplanationEntity
+import com.example.data.local.TopicGrouping
 import com.example.data.local.TopicRemoval
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
@@ -139,6 +141,7 @@ fun InteractiveKnowledgeMapSection(
     onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     onExplainCurrentPage: (pageNumber: Int, pdfFileId: String?) -> Unit,
+    onGroupTopics: (TopicGrouping) -> Unit = {},
     onRemoveTopic: (TopicRemoval) -> Unit = {},
     onOpenCachedExplanation: (String) -> Unit,
     onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
@@ -278,6 +281,54 @@ fun InteractiveKnowledgeMapSection(
         val expId = savedKbPos?.lastOpenedExplanationId?.takeIf { it.isNotBlank() } ?: return@remember null
         activeDocExplanations.firstOrNull { it.explanationId == expId }
             ?: activeDocumentSummary?.takeIf { it.explanationId == expId }
+    }
+
+    var grouping by remember(activeDocId) { mutableStateOf(false) }
+    val canGroup = !state.isTeachingTopic && !state.isIndexing && allFileBatchTopics.size >= 2
+    if (grouping && canGroup) {
+        var name by remember { mutableStateOf("") }
+        var picked by remember { mutableStateOf(emptySet<String>()) }
+        val selected = allFileBatchTopics.filter { it.topicId in picked }
+        val normalized = com.example.domain.rag.RagRetriever.normalizeForSearch(name.trim())
+        val duplicate = normalized.isNotBlank() && state.topicsForDocument(activeDocId).any { it.normalizedTitle == normalized }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { grouping = false },
+            title = { Text(if (isAr) "دمج المواضيع" else "Group topics") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (isAr) "اختر موضوعين أو أكثر. ستبقى شروحاتها محفوظة، ويمكنك طلب شرح واحد للعنوان الجديد."
+                         else "Select at least two topics. Existing lessons stay available. Open the new title for a combined lesson.")
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it.take(120) }, singleLine = true,
+                        label = { Text(if (isAr) "العنوان الجامع" else "Group title") }, isError = duplicate
+                    )
+                    if (duplicate) Text(if (isAr) "هذا العنوان مستخدم" else "Title already in use",
+                        color = MaterialTheme.colorScheme.error)
+                    LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                        items(allFileBatchTopics, key = { it.topicId }) { topic ->
+                            val checked = topic.topicId in picked
+                            Row(Modifier.fillMaxWidth().clickable {
+                                picked = if (checked) picked - topic.topicId else picked + topic.topicId
+                            }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = null)
+                                Text(topic.title)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = selected.size >= 2 && normalized.isNotBlank() && !duplicate, onClick = {
+                    grouping = false
+                    searchQuery = ""
+                    onGroupTopics(TopicGrouping(name.trim(), selected))
+                }) { Text((if (isAr) "دمج" else "Group") + " (" + selected.size + ")") }
+            },
+            dismissButton = {
+                TextButton(onClick = { grouping = false }) { Text(if (isAr) "إلغاء" else "Cancel") }
+            }
+        )
     }
 
     var pendingDelete by remember(subjectId, activeDocId) { mutableStateOf<TopicRemoval?>(null) }
@@ -579,6 +630,14 @@ fun InteractiveKnowledgeMapSection(
 
         item(key = "topic_search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (allFileBatchTopics.size >= 2) {
+                    TextButton(enabled = canGroup, onClick = { grouping = true },
+                        modifier = Modifier.testTag("group_file_topics")) {
+                        Icon(Icons.Rounded.AccountTree, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "دمج مواضيع تحت عنوان واحد" else "Group topics under one title")
+                    }
+                }
                 if (hasFiles) {
                     OutlinedTextField(
                         value = searchQuery,

@@ -239,6 +239,7 @@ fun KnowledgeBasePane(
     onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
+    onGroupTopics: (com.example.data.local.TopicGrouping) -> Unit = {},
     onRemoveTopic: (com.example.data.local.TopicRemoval) -> Unit = {},
     onOpenCachedExplanation: (String) -> Unit = {},
     onDismissActiveExplanation: () -> Unit = {},
@@ -397,23 +398,15 @@ fun KnowledgeBasePane(
 
                 val cleanTitle = activeExp.title.trim()
                 val cleanQuery = activeExp.topicQuery.trim()
-                var currentIdx = orderedTopics.indexOfFirst { topic ->
-                    (activeExp.topicId.isNotBlank() && topic.topicId == activeExp.topicId) ||
-                        (cleanTitle.isNotBlank() && topic.title.trim().equals(cleanTitle, ignoreCase = true)) ||
-                        (cleanQuery.isNotBlank() && topic.title.trim().equals(cleanQuery, ignoreCase = true))
-                }
-                // If active topic is a nested subtopic, locate it in the full scoped list
-                val effectiveList = if (currentIdx < 0 && scopedTopics.size > orderedTopics.size) {
-                    val flatSorted = scopedTopics.sortedBy { it.orderIndex }
-                    currentIdx = flatSorted.indexOfFirst { topic ->
-                        (activeExp.topicId.isNotBlank() && topic.topicId == activeExp.topicId) ||
-                            (cleanTitle.isNotBlank() && topic.title.trim().equals(cleanTitle, ignoreCase = true)) ||
-                            (cleanQuery.isNotBlank() && topic.title.trim().equals(cleanQuery, ignoreCase = true))
+                val activeTopic = scopedTopics.firstOrNull { it.topicId == activeExp.topicId }
+                    ?: orderedTopics.firstOrNull { topic ->
+                        topic.title.trim().equals(cleanTitle, ignoreCase = true) ||
+                            topic.title.trim().equals(cleanQuery, ignoreCase = true)
                     }
-                    flatSorted
-                } else {
-                    orderedTopics
-                }
+                val effectiveList = if (activeTopic != null && activeTopic !in orderedTopics) {
+                    scopedTopics.sortedBy { it.orderIndex }
+                } else orderedTopics
+                val currentIdx = effectiveList.indexOfFirst { it.topicId == activeTopic?.topicId }
 
                 val nextTopic = if (currentIdx in effectiveList.indices && currentIdx + 1 < effectiveList.size) {
                     effectiveList[currentIdx + 1]
@@ -650,6 +643,7 @@ fun KnowledgeBasePane(
             onTeachAllFileTopics = onTeachAllFileTopics,
             onGenerateOrOpenDocumentSummary = onGenerateOrOpenDocumentSummary,
             onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
+            onGroupTopics = onGroupTopics,
             onRemoveTopic = onRemoveTopic,
             onOpenCachedExplanation = onOpenCachedExplanation,
             onJumpToPage = { docId, page ->

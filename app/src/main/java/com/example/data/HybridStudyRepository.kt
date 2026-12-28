@@ -1192,6 +1192,24 @@ class HybridStudyRepository(
         }
     }
 
+    suspend fun groupTopics(request: com.example.data.local.TopicGrouping) {
+        val dao = checkNotNull(docIntelligenceDao)
+        val doc = request.roots.first().documentId
+        val map = checkNotNull(dao.getKnowledgeMapForDocument(doc))
+        val before = dao.getTopicsForMap(map.mapId)
+        val after = request.grouped(map, before)
+        val updated = map.copy(totalTopics = after.size, updatedAtMillis = System.currentTimeMillis())
+        val uid = activeCloudUid()
+        if (uid != null && !isVirtualUnfiledSubject(map.subjectId)) {
+            val coverage = checkNotNull(dao.getCoverageForDocument(doc))
+            check(coverage.subjectId == map.subjectId)
+            cloudRepo.syncKnowledgeMapAndTopics(updated, after, coverage).getOrThrow()
+            check(activeCloudUid() == uid)
+        }
+        dao.applyTopicGrouping(map, before, updated, after)
+        lastSyncedMapHashByDocId.remove(doc)
+    }
+
     suspend fun removeTopic(request: com.example.data.local.TopicRemoval): Set<String> {
         val dao = checkNotNull(docIntelligenceDao)
         val lessons = dao.getTopicExplanationsForDocument(request.documentId).filter(request::matches)

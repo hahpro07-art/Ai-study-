@@ -506,6 +506,38 @@ object AcademicResponseFormatter {
         return (spaces / 2).coerceIn(0, 3)
     }
 
+    // Keep prose and raw source anchors in the bilingual renderer, even for cached
+    // lessons where the model omitted blank lines or the outside pipes.
+    internal fun topicParts(markdown: String, isArabic: Boolean): List<Pair<String, FormattedAcademicResponse?>> {
+        if ('|' !in markdown || "```" in markdown || "$$" in markdown) return listOf(markdown to null)
+        val lines = markdown.lines()
+        val parts = mutableListOf<Pair<String, FormattedAcademicResponse?>>()
+        var start = 0
+        var i = 0
+        while (i + 2 < lines.size) {
+            if ('|' !in lines[i] || '|' !in lines[i + 1] || !isTableSeparatorRow(lines[i + 1].trim()) ||
+                '|' !in lines[i + 2]) {
+                i++
+                continue
+            }
+            var end = i + 3
+            while (end < lines.size && '|' in lines[end]) end++
+            val raw = lines.subList(i, end).joinToString("\n")
+            val table = format(raw, isArabic)
+            val block = table.blocks.singleOrNull() as? AcademicBlock.Table
+            if (block != null && block.rows.isNotEmpty()) {
+                if (start < i) parts.add(lines.subList(start, i).joinToString("\n") to null)
+                val refs = (inlineCitationRegex.findAll(raw) + standalonePageRefRegex.findAll(raw))
+                    .map { it.value }.distinct().joinToString(" ")
+                parts.add(refs to table)
+                start = end
+            }
+            i = end
+        }
+        if (start < lines.size) parts.add(lines.drop(start).joinToString("\n") to null)
+        return parts
+    }
+
     private fun isTableSeparatorRow(line: String): Boolean {
         if (!line.contains('-')) return false
         return tableSepRegex.matches(line)

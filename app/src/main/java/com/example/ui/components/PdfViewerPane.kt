@@ -1616,9 +1616,9 @@ private fun PdfViewerScrollAndPositionEffects(
         ui.programmaticScrollTarget = -1
     }
 
-    val minimizedPen = gestureState.interactionMode != PdfInteractionMode.READ && !ui.showPenStripExpanded
-    LaunchedEffect(currentPageNumber, gestureState.zoomScale, selectedFile?.id, minimizedPen) {
-        if (selectedFile == null || (gestureState.zoomScale > 1.05f && !minimizedPen)) {
+    val penActive = gestureState.interactionMode != PdfInteractionMode.READ
+    LaunchedEffect(currentPageNumber, gestureState.zoomScale, selectedFile?.id, penActive) {
+        if (selectedFile == null || (gestureState.zoomScale > 1.05f && !penActive)) {
             ui.isReadingBarVisible = false
             if (ui.manualReadingBarOverride == true) {
                 ui.manualReadingBarOverride = null
@@ -2606,23 +2606,25 @@ private fun PdfViewerFloatingOverlays(
             )
         }
 
+        val barAtTop = isAnnotationToolbarVisible && ui.floatingToolbarOffsetY >= viewportHeightPx / 2f
         val showReadingCapsule = selectedFile != null &&
             !isFullscreen &&
             !ui.showTextOverlay &&
             !isOfficeVisualFormat &&
-            (showCollapsedPenPill ||
-                (gestureState.interactionMode == PdfInteractionMode.READ && gestureState.zoomScale <= 1.05f)) &&
+            (isAnnotationToolbarVisible || showCollapsedPenPill || gestureState.zoomScale <= 1.05f) &&
             doc.activeSelection == null &&
-            (ui.isReadingBarVisible || ui.manualReadingBarOverride == true)
+            (isAnnotationToolbarVisible || ui.isReadingBarVisible || ui.manualReadingBarOverride == true)
 
         AnimatedVisibility(
             visible = showReadingCapsule,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .zIndex(31f)
+                .align(if (barAtTop) Alignment.TopCenter else Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (showCollapsedPenPill || showFloatingUndoRedoPill) {
+                .padding(top = if (!barAtTop) 0.dp else if (showFloatingUndoRedoPill && ui.localUndoRedoCorner.isTop) 68.dp else 10.dp)
+                .padding(bottom = if (barAtTop) 0.dp else if (showCollapsedPenPill || showFloatingUndoRedoPill) {
                     val stacked = showCollapsedPenPill && ui.localPenCorner == ui.localUndoRedoCorner
                     if (stacked && !ui.localPenCorner.isTop) 122.dp else 68.dp
                 } else 10.dp)

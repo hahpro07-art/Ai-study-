@@ -162,7 +162,7 @@ fun DeepTopicExplanationReaderView(
     var showReexplainDialog by remember { mutableStateOf(false) }
     var reexplainCustomNote by remember { mutableStateOf("") }
     var selectedReexplainPreset by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    val listState = androidx.compose.runtime.key(explanation.explanationId) { rememberLazyListState() }
     val coroutineScope = rememberCoroutineScope()
     val topicRestoreGuard = remember { com.example.data.local.ReadingPositionRestoreGuard() }
     val topicGuardKey = remember(explanation.documentId, explanation.topicId, explanation.explanationId) {
@@ -634,7 +634,7 @@ fun DeepTopicExplanationReaderView(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTopic) 7.dp else 12.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -1117,7 +1117,7 @@ fun DeepTopicExplanationReaderView(
                         )
                         Button(
                             onClick = onOpenNextTopic,
-                            enabled = !isRegenerating,
+                            enabled = nextTopicHasSavedExplanation || !isRegenerating,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier

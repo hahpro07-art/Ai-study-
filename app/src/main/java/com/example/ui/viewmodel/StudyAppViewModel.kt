@@ -739,6 +739,7 @@ class StudyAppViewModel(
         forceRegenerate: Boolean = false
     ) = session.explainPageCompletely(pageNumber, pdfFileId, forceRegenerate)
 
+    fun groupTopics(request: com.example.data.local.TopicGrouping) = session.groupTopics(request)
     fun removeTopic(request: com.example.data.local.TopicRemoval) = session.removeTopic(request)
     fun openCachedTopicExplanation(explanationId: String) = session.openCachedTopicExplanation(explanationId)
 

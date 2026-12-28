@@ -11,6 +11,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+internal fun StudySession.groupTopics(request: com.example.data.local.TopicGrouping) {
+    if (request.roots.firstOrNull()?.subjectId != _workspace.value.activeSubjectId ||
+        documentIntelligenceState.value.isIndexing || documentIntelligenceState.value.isTeachingTopic) return
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            cloudRepo.groupTopics(request)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _docIntelControl.update { it.copy(teachingError = if (preferences.value.language == AppLanguage.AR)
+                "تعذّر دمج المواضيع. تحقق من الاتصال وحدّث القائمة ثم حاول مجددًا."
+                else "Could not group topics. Check your connection and refresh the list.") }
+        }
+    }
+}
+
 internal fun StudySession.removeTopic(request: com.example.data.local.TopicRemoval) {
     if (request.subjectId != _workspace.value.activeSubjectId || documentIntelligenceState.value.isIndexing ||
         documentIntelligenceState.value.isTeachingTopic) return

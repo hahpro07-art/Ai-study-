@@ -494,6 +494,7 @@ fun SubjectWorkspaceScreen(
                 onTeachAllFileTopics = knowledgeActions.onTeachAllFileTopics,
                 onGenerateOrOpenDocumentSummary = knowledgeActions.onGenerateOrOpenDocumentSummary,
                 onExplainPageCompletely = knowledgeActions.onExplainPageCompletely,
+                onGroupTopics = knowledgeActions.onGroupTopics,
                 onRemoveTopic = knowledgeActions.onRemoveTopic,
                 onOpenCachedExplanation = knowledgeActions.onOpenCachedExplanation,
                 onDismissActiveExplanation = knowledgeActions.onDismissActiveExplanation,

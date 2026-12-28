@@ -690,8 +690,8 @@ internal fun StudySession.teachAllTopicsInFileDeeply(
                 it.copy(
                     isTeachingTopic = false,
                     teachingProgress = null,
-                    activeExplanationId = lastExplanation?.explanationId ?: it.activeExplanationId,
-                    activeExplanationOverride = lastExplanation ?: it.activeExplanationOverride
+                    activeExplanationId = it.activeExplanationId ?: lastExplanation?.explanationId,
+                    activeExplanationOverride = if (it.activeExplanationId == null) lastExplanation else it.activeExplanationOverride
                 )
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {

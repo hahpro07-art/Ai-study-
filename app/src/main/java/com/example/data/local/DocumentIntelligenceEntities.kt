@@ -538,3 +538,41 @@ data class TopicRemoval(
         return result.values.toList()
     }
 }
+
+/** Keep source ownership and saved lesson IDs on the original nodes. */
+data class TopicGrouping(val title: String, val roots: List<KnowledgeTopicEntity>) {
+    fun grouped(map: KnowledgeMapEntity, nodes: List<KnowledgeTopicEntity>): List<KnowledgeTopicEntity> {
+        val ids = roots.map { it.topicId }.toSet()
+        require(ids.size >= 2 && ids.size == roots.size)
+        require(nodes.all { it.mapId == map.mapId && it.subjectId == map.subjectId && it.documentId == map.documentId })
+        val byId = nodes.associateBy { it.topicId }
+        require(roots.all { it.level == 0 && it.parentTopicId.isBlank() && byId[it.topicId] == it })
+        val name = title.trim()
+        val normalized = com.example.domain.rag.RagRetriever.normalizeForSearch(name)
+        require(name.length in 1..120 && normalized.isNotBlank() && nodes.none { it.normalizedTitle == normalized })
+        val groupId = "group_" + java.util.UUID.randomUUID()
+        val now = System.currentTimeMillis()
+        val children = nodes.groupBy { it.parentTopicId }
+        val subtree = ids.toMutableSet()
+        val queue = ArrayDeque(ids)
+        while (queue.isNotEmpty()) {
+            children[queue.removeFirst()].orEmpty().forEach { if (subtree.add(it.topicId)) queue.addLast(it.topicId) }
+        }
+        val pages = nodes.filter { it.topicId in subtree }.flatMap {
+            com.example.domain.intelligence.DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson)
+        }.distinct().sorted()
+        val parent = KnowledgeTopicEntity(
+            topicId = groupId, subjectId = map.subjectId, documentId = map.documentId, mapId = map.mapId,
+            orderIndex = roots.minOf { it.orderIndex }, title = name, normalizedTitle = normalized,
+            pageNumbersJson = com.example.domain.intelligence.DocumentStructureExtractor.encodeIntList(pages),
+            updatedAtMillis = now
+        )
+        return nodes.map { node ->
+            when (node.topicId) {
+                in ids -> node.copy(parentTopicId = groupId, level = 1, nodeType = "SUBTOPIC", updatedAtMillis = now)
+                in subtree -> node.copy(level = 2, updatedAtMillis = now)
+                else -> node
+            }
+        } + parent
+    }
+}
