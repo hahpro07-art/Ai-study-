@@ -38,7 +38,7 @@ kotlin.sourceSets.commonMain {
         implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
         implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
         implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.7.1")
-        implementation(compose.components.resources)
+        implementation("org.jetbrains.compose.components:components-resources:1.10.1")
     }
 }
 
