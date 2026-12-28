@@ -9,6 +9,7 @@ import com.example.data.local.TeachingLearningProgressEntity
 import com.example.data.local.TeachingSectionProgressEntity
 import com.example.data.local.TeachingSectionStatus
 import com.example.data.local.TopicExplanationEntity
+import com.example.domain.assistant.InteractivePracticeQuestion
 import java.security.MessageDigest
 
 /**
@@ -35,13 +36,41 @@ data class ParsedTeachingSubsection(
     val blocks: List<ParsedTeachingBlock>
 )
 
+internal object TopicPractice {
+    private const val marker = "KNOWRA_CHECK"
+
+    fun extract(raw: String, pages: List<Int>): Pair<String, String> {
+        val lines = raw.lines()
+        val checks = lines.filter { it.trimStart().startsWith(marker) }
+        if (checks.isEmpty()) return raw to ""
+        val lesson = lines.filterNot { it.trimStart().startsWith(marker) }.joinToString("\n").trim()
+        val line = checks.singleOrNull()?.trim().orEmpty()
+        val page = parse(line)?.sourcePage
+        return lesson to if (page != null && page in pages) line else ""
+    }
+
+    fun parse(line: String): InteractivePracticeQuestion? {
+        if (line.isBlank() || line.length > 1800) return null
+        val parts = line.split('|').map { it.trim() }
+        if (parts.size !in listOf(7, 9) || parts.first() != marker || parts.any { it.isBlank() }) return null
+        val page = parts[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val options = parts.subList(3, parts.size - 2)
+        if (options.distinctBy { it.lowercase() }.size != options.size) return null
+        if (options.size == 2 && options.map { it.lowercase() } !in
+            listOf(listOf("صح", "خطأ"), listOf("true", "false"))) return null
+        val correct = parts[parts.lastIndex - 1].toIntOrNull()?.takeIf { it in 1..options.size } ?: return null
+        return InteractivePracticeQuestion("topic_${line.hashCode()}", parts[2], options, correct - 1, parts.last(), page)
+    }
+}
+
 data class ParsedTeachingSection(
     val sectionId: String,
     val sectionIndex: Int,
     val title: String,
     val pageRangeLabel: String,
     val rawMarkdown: String,
-    val subsections: List<ParsedTeachingSubsection>
+    val subsections: List<ParsedTeachingSubsection>,
+    val practice: InteractivePracticeQuestion? = null
 ) {
     val allBlocks: List<ParsedTeachingBlock>
         get() = subsections.flatMap { it.blocks }
@@ -100,7 +129,8 @@ object DeepTeachingStructureParser {
                 title = raw.title.ifBlank { explanation.title },
                 pageRangeLabel = raw.pageRangeLabel,
                 rawMarkdown = raw.contentMarkdown,
-                subsections = subsections
+                subsections = subsections,
+                practice = TopicPractice.parse(raw.practiceLine)
             )
         }
 
@@ -124,18 +154,20 @@ object DeepTeachingStructureParser {
     private data class RawSectionSpec(
         val title: String,
         val pageRangeLabel: String,
-        val contentMarkdown: String
+        val contentMarkdown: String,
+        val practiceLine: String = ""
     )
 
     private fun extractRawSections(explanation: TopicExplanationEntity): List<RawSectionSpec> {
         val decoded = decodeSectionsPureKotlin(explanation.sectionsJson)
-        if (decoded.size >= 2) {
+        if (decoded.size >= 2 || decoded.singleOrNull()?.practiceLine?.isNotBlank() == true) {
             return decoded.map { sec ->
                 val cleanedBody = stripLeadingDuplicateH2(sec.contentMarkdown, sec.title)
                 RawSectionSpec(
                     title = sec.title.ifBlank { extractFirstHeading(sec.contentMarkdown) ?: explanation.title },
                     pageRangeLabel = sec.pageRangeLabel,
-                    contentMarkdown = cleanedBody
+                    contentMarkdown = cleanedBody,
+                    practiceLine = sec.practiceLine
                 )
             }
         }
@@ -170,6 +202,7 @@ object DeepTeachingStructureParser {
                     title = m.strVal("title"),
                     pageRangeLabel = m.strVal("pageRangeLabel"),
                     contentMarkdown = md,
+                    practiceLine = m.strVal("practiceLine"),
                     coveredBlockIds = (m["coveredBlockIds"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
                 )
             }

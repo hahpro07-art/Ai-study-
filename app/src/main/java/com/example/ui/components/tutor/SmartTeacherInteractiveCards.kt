@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,11 +66,11 @@ fun InteractivePracticeMcqCard(
     question: InteractivePracticeQuestion,
     questionNumber: Int,
     isArabic: Boolean,
-    onSaveAsFlashcard: (StructuredQaItem) -> Unit,
+    onSaveAsFlashcard: ((StructuredQaItem) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    var selectedIdx by remember(question.id) { mutableIntStateOf(-1) }
-    var checked by remember(question.id) { mutableStateOf(false) }
+    var selectedIdx by rememberSaveable(question.id) { mutableIntStateOf(-1) }
+    var checked by rememberSaveable(question.id) { mutableStateOf(false) }
 
     val colors = MaterialTheme.scholarColors
     val isCorrect = checked && selectedIdx == question.correctOptionIndex
@@ -198,7 +199,7 @@ fun InteractivePracticeMcqCard(
                     }
                 }
 
-                TextButton(
+                if (onSaveAsFlashcard != null) TextButton(
                     onClick = {
                         val correctText = question.options.getOrElse(question.correctOptionIndex) { "" }
                         val answerBody = buildString {

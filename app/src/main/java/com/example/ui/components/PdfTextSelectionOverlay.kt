@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -71,7 +72,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -227,11 +227,11 @@ fun Modifier.pdfFingerPageInteraction(
 }
 
 /**
- * Renders selected line highlights and draggable teardrop Start / End handles strictly responding to
+ * Renders selected line highlights and draggable circular Start / End handles strictly responding to
  * Finger (`PointerType.Touch` / `Mouse`) and completely transparent to Stylus/Eraser strokes.
  *
  * Handle dragging runs in the stationary parent page coordinate space (with initial finger-to-caret
- * offset compensation) so the moving teardrop never fights its own coordinate origin.
+ * offset compensation) so the moving handle never fights its own coordinate origin.
  */
 @Composable
 fun PdfPageTextSelectionLayer(
@@ -279,25 +279,30 @@ fun PdfPageTextSelectionLayer(
         val dropGapPx = with(density) { 14.dp.toPx() }
         val handleHitRadiusPx = with(density) { 32.dp.toPx() }
 
-        // Separate Start & End teardrops slightly outward when they sit close together (e.g. single short word)
-        val rawStartX = (startAnchorNormX * pageWidthPx).coerceIn(0f, pageWidthPx)
-        val rawStartY = (startAnchorNormY * pageHeightPx).coerceIn(0f, pageHeightPx)
-        val rawEndX = (endAnchorNormX * pageWidthPx).coerceIn(0f, pageWidthPx)
-        val rawEndY = (endAnchorNormY * pageHeightPx).coerceIn(0f, pageHeightPx)
-        val sameLineSingleGap = kotlin.math.abs(rawStartY - rawEndY) < with(density) { 12.dp.toPx() } &&
-            kotlin.math.abs(rawEndX - rawStartX) < with(density) { 26.dp.toPx() }
-        val spreadPx = if (sameLineSingleGap) with(density) { 8.dp.toPx() } else 0f
-        val startDirSign = if (startWord.isRtl) 1f else -1f
-        val endDirSign = if (endWord.isRtl) -1f else 1f
-
-        val startHandleCenterPx = Offset(
-            x = (rawStartX + startDirSign * spreadPx).coerceIn(handleVisualPx * 0.3f, pageWidthPx - handleVisualPx * 0.3f),
-            y = (rawStartY + dropGapPx).coerceIn(0f, pageHeightPx)
+        // Page coordinates have a physical top-left origin in both UI directions.
+        val startAnchor = Offset(startAnchorNormX * pageWidthPx, startAnchorNormY * pageHeightPx)
+        val endAnchor = Offset(endAnchorNormX * pageWidthPx, endAnchorNormY * pageHeightPx)
+        val insetX = minOf(handleVisualPx / 2, pageWidthPx / 2)
+        val insetY = minOf(handleVisualPx / 2, pageHeightPx / 2)
+        fun handleCenter(anchor: Offset) = Offset(
+            anchor.x.coerceIn(insetX, pageWidthPx - insetX),
+            (anchor.y + dropGapPx).coerceIn(insetY, pageHeightPx - insetY)
         )
-        val endHandleCenterPx = Offset(
-            x = (rawEndX + endDirSign * spreadPx).coerceIn(handleVisualPx * 0.3f, pageWidthPx - handleVisualPx * 0.3f),
-            y = (rawEndY + dropGapPx).coerceIn(0f, pageHeightPx)
-        )
+        var startCenterPx = handleCenter(startAnchor)
+        var endCenterPx = handleCenter(endAnchor)
+        // Separate short selections by physical position, including mixed-direction text.
+        val gap = minOf(handleVisualPx, pageWidthPx - 2 * insetX)
+        if (kotlin.math.abs(startCenterPx.y - endCenterPx.y) < handleVisualPx &&
+            kotlin.math.abs(startCenterPx.x - endCenterPx.x) < gap
+        ) {
+            val startOnLeft = if (startAnchor.x == endAnchor.x) !startWord.isRtl else startAnchor.x < endAnchor.x
+            val left = ((startCenterPx.x + endCenterPx.x - gap) / 2)
+                .coerceIn(insetX, (pageWidthPx - insetX - gap).coerceAtLeast(insetX))
+            startCenterPx = startCenterPx.copy(x = if (startOnLeft) left else left + gap)
+            endCenterPx = endCenterPx.copy(x = if (startOnLeft) left + gap else left)
+        }
+        val startHandleCenterPx = startCenterPx
+        val endHandleCenterPx = endCenterPx
 
         val latestStartHandleCenter by rememberUpdatedState(startHandleCenterPx)
         val latestEndHandleCenter by rememberUpdatedState(endHandleCenterPx)
@@ -312,6 +317,7 @@ fun PdfPageTextSelectionLayer(
         val latestOnHandleDragEnd by rememberUpdatedState(onHandleDragEnd)
 
         Box(
+            contentAlignment = AbsoluteAlignment.TopLeft,
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(gestureState, pageWidthPx, pageHeightPx) {
@@ -347,7 +353,6 @@ fun PdfPageTextSelectionLayer(
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull { it.pressed }
                                 if (change == null || !change.pressed) {
                                     break
                                 }
@@ -387,9 +392,9 @@ fun PdfPageTextSelectionLayer(
                     )
                 }
 
-                // Crisp carets connecting text boundaries to Start & End teardrop handles
+                // Crisp carets connecting text boundaries to Start & End handles
                 val startTopY = (startWord.bounds.y * h).coerceIn(0f, h)
-                val startBotY = (startAnchorNormY * h).coerceIn(startTopY + 4f, h)
+                val startBotY = (startAnchorNormY * h).coerceIn(startTopY, h)
                 val startX = startAnchorNormX * w
                 drawLine(
                     color = selectionColor,
@@ -399,7 +404,7 @@ fun PdfPageTextSelectionLayer(
                 )
 
                 val endTopY = (endWord.bounds.y * h).coerceIn(0f, h)
-                val endBotY = (endAnchorNormY * h).coerceIn(endTopY + 4f, h)
+                val endBotY = (endAnchorNormY * h).coerceIn(endTopY, h)
                 val endX = endAnchorNormX * w
                 drawLine(
                     color = selectionColor,
@@ -407,11 +412,11 @@ fun PdfPageTextSelectionLayer(
                     end = Offset(endX, endBotY),
                     strokeWidth = 4f
                 )
+                drawLine(selectionColor, startAnchor, startHandleCenterPx, 2.dp.toPx())
+                drawLine(selectionColor, endAnchor, endHandleCenterPx, 2.dp.toPx())
             }
 
-            SelectionTeardropHandleVisual(
-                isStart = true,
-                pointTowardsRtl = startWord.isRtl,
+            SelectionHandleVisual(
                 centerPx = startHandleCenterPx,
                 visualSize = handleVisualSize,
                 visualPx = handleVisualPx,
@@ -419,9 +424,7 @@ fun PdfPageTextSelectionLayer(
                 testTagName = "pdf_selection_handle_start"
             )
 
-            SelectionTeardropHandleVisual(
-                isStart = false,
-                pointTowardsRtl = endWord.isRtl,
+            SelectionHandleVisual(
                 centerPx = endHandleCenterPx,
                 visualSize = handleVisualSize,
                 visualPx = handleVisualPx,
@@ -433,9 +436,7 @@ fun PdfPageTextSelectionLayer(
 }
 
 @Composable
-private fun SelectionTeardropHandleVisual(
-    isStart: Boolean,
-    pointTowardsRtl: Boolean,
+private fun SelectionHandleVisual(
     centerPx: Offset,
     visualSize: androidx.compose.ui.unit.Dp,
     visualPx: Float,
@@ -447,7 +448,7 @@ private fun SelectionTeardropHandleVisual(
 
     Box(
         modifier = Modifier
-            .offset { IntOffset(offsetX, offsetY) }
+            .absoluteOffset { IntOffset(offsetX, offsetY) }
             .size(visualSize)
             .testTag(testTagName),
         contentAlignment = Alignment.Center
@@ -455,20 +456,10 @@ private fun SelectionTeardropHandleVisual(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.minDimension * 0.34f
             val cx = size.width * 0.5f
-            val cy = size.height * 0.58f
-            val pointRight = (isStart && !pointTowardsRtl) || (!isStart && pointTowardsRtl)
-            val tipX = if (pointRight) cx + r * 0.92f else cx - r * 0.92f
-            val tipY = size.height * 0.08f
-            val path = Path().apply {
-                moveTo(tipX, tipY)
-                lineTo(cx + r, cy)
-                lineTo(cx - r, cy)
-                close()
-            }
+            val cy = size.height * 0.5f
             // Crisp white halo so handles stay visible over dark/highlighted text
             drawCircle(color = Color.White, radius = r + 2.2f, center = Offset(cx, cy))
             drawCircle(color = accentColor, radius = r, center = Offset(cx, cy))
-            drawPath(path = path, color = accentColor)
             drawCircle(color = Color.White, radius = r * 0.36f, center = Offset(cx, cy))
         }
     }

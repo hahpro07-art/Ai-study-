@@ -72,7 +72,8 @@ data class DeepTeachingSection(
     val title: String,
     val pageRangeLabel: String,
     val contentMarkdown: String,
-    val coveredBlockIds: List<String>
+    val coveredBlockIds: List<String>,
+    val practiceLine: String = ""
 )
 
 data class DeepTeachingProgress(
@@ -477,6 +478,12 @@ class DeepTopicTeachingEngine(
                     batchIndex = idx
                 )
             )
+            // Remove practice metadata before checking coverage or exporting the lesson.
+            val practicePages = partBlocks.filter {
+                it.extractionStatus == BlockExtractionStatus.COMPLETED && it.content.isNotBlank()
+            }.map { it.pageNumber }.distinct()
+            val (lesson, practiceLine) = TopicPractice.extract(sectionMarkdown, practicePages)
+            sectionMarkdown = lesson
             if (sectionMarkdown.isBlank()) {
                 throw IllegalStateException(
                     if (language == AppLanguage.AR)
@@ -533,7 +540,8 @@ class DeepTopicTeachingEngine(
                 title = secTitle,
                 pageRangeLabel = rangeLabel,
                 contentMarkdown = sectionMarkdown,
-                coveredBlockIds = completedInPart
+                coveredBlockIds = completedInPart,
+                practiceLine = practiceLine
             )
             DeepTeachingSectionCheckpointStore.saveCompletedSection(checkpointKey, completedSection)
             generatedSections += completedSection
@@ -1412,6 +1420,7 @@ class DeepTopicTeachingEngine(
                         put("pageRangeLabel", s.pageRangeLabel)
                         put("contentMarkdown", s.contentMarkdown)
                         put("coveredBlockIds", JSONArray(s.coveredBlockIds))
+                        if (s.practiceLine.isNotBlank()) put("practiceLine", s.practiceLine)
                     }
                 )
             }
@@ -1437,7 +1446,8 @@ class DeepTopicTeachingEngine(
                         title = obj.optString("title"),
                         pageRangeLabel = obj.optString("pageRangeLabel"),
                         contentMarkdown = obj.optString("contentMarkdown"),
-                        coveredBlockIds = ids
+                        coveredBlockIds = ids,
+                        practiceLine = obj.optString("practiceLine")
                     )
                 }
             }

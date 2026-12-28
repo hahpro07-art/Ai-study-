@@ -149,6 +149,9 @@ object DocumentSummaryPromptBuilder {
             4. SEPARATE SOURCE FROM EXAMPLES: Stay 100% faithful to the source material. If you ever add a brief clarifying external example, explicitly tag it `[مثال توضيحي خارجي]` / `[External Example]`.
             5. AVOID REPETITION: Do not duplicate identical bullet lines across different sections; cross-reference cleanly instead.
             6. $incompleteNotice
+            7. When combining notes, merge only equivalent claims. Preserve the exact pages for each,
+               and keep different conditions, units and exceptions distinct. Flag conflicting figures with
+               their respective pages instead of guessing. Connect concepts only through supported relationships.
             ${if (specialElementsDirective.isNotBlank()) "\n$specialElementsDirective\n" else ""}
             $regenLine
             $sectionGuide

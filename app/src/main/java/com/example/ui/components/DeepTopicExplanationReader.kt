@@ -1040,6 +1040,37 @@ fun DeepTopicExplanationReaderView(
                             },
                             onNavigateToSourceAnchor = onNavigateToSourceAnchor
                         )
+                        val section = item.section
+                        val practice = section.practice
+                        if (practice != null && section.subsections.lastOrNull { it.blocks.isNotEmpty() }
+                                ?.blocks?.lastOrNull()?.blockId == blk.blockId
+                        ) {
+                            var expanded by rememberSaveable(practice.id) { mutableStateOf(false) }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = { expanded = !expanded }) {
+                                    Text(
+                                        when {
+                                            expanded -> if (isAr) "إخفاء السؤال" else "Hide question"
+                                            practice.options.size == 2 -> if (isAr) "اختبر فهمك · صح أم خطأ؟" else "Quick check · True or false?"
+                                            else -> if (isAr) "اختبر فهمك · اختر الإجابة" else "Quick check · Multiple choice"
+                                        }
+                                    )
+                                }
+                                if (expanded) {
+                                    com.example.ui.components.tutor.InteractivePracticeMcqCard(
+                                        question = practice,
+                                        questionNumber = section.sectionIndex + 1,
+                                        isArabic = isAr,
+                                        onSaveAsFlashcard = null
+                                    )
+                                    Text(
+                                        text = if (isAr) "المصدر · صفحة ${practice.sourcePage}" else "Source · Page ${practice.sourcePage}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(8.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
