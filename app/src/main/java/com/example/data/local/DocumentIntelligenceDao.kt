@@ -8,6 +8,15 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DocumentIntelligenceDao {
+    @androidx.room.Transaction
+    suspend fun applyTopicGrouping(previous: KnowledgeMapEntity, before: List<KnowledgeTopicEntity>,
+                                   updated: KnowledgeMapEntity, after: List<KnowledgeTopicEntity>) {
+        check(getKnowledgeMapForDocument(previous.documentId) == previous)
+        check(getTopicsForMap(previous.mapId) == before)
+        upsertKnowledgeMap(updated)
+        upsertTopics(after)
+    }
+
     /** Recover extracted material when a page has no searchable chunk yet. */
     @Query("""
         SELECT b.* FROM document_blocks b

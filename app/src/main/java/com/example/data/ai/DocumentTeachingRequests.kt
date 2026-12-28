@@ -17,7 +17,7 @@ internal const val directTeachingOpening =
         "ابدأ بالفكرة أو عنوانها مباشرة، دون تحية أو تعريف بنفسك أو مناداة المتعلّم أو افتراض مرحلته الدراسية."
 
 internal const val topicComparisonGuide =
-    "When two concepts are meaningfully comparable, show their key differences once in a compact Markdown table. " +
+    "Check for paired types, stages, alternatives or mechanisms. When the evidence gives two shared criteria, a compact Markdown comparison table is REQUIRED, even if the source uses prose. " +
         "Use a standalone paragraph with a blank line before and after it. Start and end each row with |. " +
         "Use three columns (criterion and the two actual concept names), a |---|---|---| separator and 2–4 short rows. " +
         "Prefer purpose, inputs, outputs and when each is preferable, only where the evidence supports them. " +
@@ -220,6 +220,8 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             Treat file summary notes only as context. Resolve discrepancies using the actual page and omit unsupported links.
             If the part has multiple concepts, a subtle distinction or a multi-step mechanism, add exactly ONE self-check
             testing the most challenging relationship. For a simple single idea omit it. Use a single supporting page with COMPLETED evidence.
+            For a supported check prefer ${if ((sectionIndex + topicTitle.hashCode()) % 2 == 0) "a four-option application scenario" else "a true/false misconception about a cause, condition or exception"}.
+            Test reasoning rather than repeating a definition. Explain why the tempting alternative fails.
             The VERY LAST line must then use one of these plain formats (no code fences, no extra pipes):
             KNOWRA_CHECK|page number|statement|True|False|correct choice number|reasoned answer
             KNOWRA_CHECK|page number|question|option 1|option 2|option 3|option 4|correct choice number|reasoned answer

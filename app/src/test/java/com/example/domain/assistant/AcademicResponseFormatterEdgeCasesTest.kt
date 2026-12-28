@@ -33,6 +33,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AcademicResponseFormatterEdgeCasesTest {
+    @Test
+    fun topicTablePreservesAdjacentProseAndCitation() {
+        val parts = AcademicResponseFormatter.topicParts(
+            "مقارنة\nالمعيار | A | B\n---|---|---\nالقيمة | 3 [ص 2] | 4\nخلاصة", true
+        )
+        assertEquals(listOf("مقارنة", "[ص 2]", "خلاصة"), parts.map { it.first })
+        val table = parts[1].second!!.blocks.single() as AcademicBlock.Table
+        assertEquals(3, table.headers.size)
+        assertEquals(1, table.rows.size)
+    }
+
 
     @get:Rule
     val composeRule = createComposeRule()

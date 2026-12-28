@@ -73,3 +73,9 @@ The topic reader omits the three detail and progress items when computing list p
 The resize dot stays on the physical right of the pen toolbar. Resize starts from the measured width and respects the viewport and minimum width in the current density. A tap minimizes. The minimized dock permits page navigation controls during page changes. Verify dragging, minimizing, scrolling, fullscreen and page selection on a tablet in RTL and LTR.
 
 The document summary is available beside file selection. New lessons omit the related-topics appendix. The reader also skips the generated closing section in older versions. TopicRemoval distinguishes deleting a saved explanation from deleting an index entry and its explanations. The latter promotes child nodes. Both preserve the source file and its summary. A signed-in deletion checks the remote record before applying the local Room transaction. A future explicit index rebuild can extract a removed topic from the document again.
+
+### Reader navigation and topic groups
+
+The PDF overlay keeps page controls opposite the expanded pen dock. A cached next lesson can be opened independently of the active batch job. The bilingual reader renders topic tables through AcademicResponseFormatter and keeps raw page links interactive.
+
+TopicGrouping creates one main topic in the current file map. Existing IDs and evidence remain on descendants so subtree retrieval can produce one lesson and PDF export while individual lessons remain available. Grouping edits the current index only. A full index rebuild can replace manual groups. No schema change is required.

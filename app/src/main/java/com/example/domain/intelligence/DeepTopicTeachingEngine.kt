@@ -360,6 +360,9 @@ class DeepTopicTeachingEngine(
         // NEVER inject other topics or cross-chapter related topics into the main explanation body!
         val scopedTopicContext = buildString {
             pkg.primaryTopic?.let { primary ->
+                val comparisons = DocumentStructureExtractor.parseJsonStringList(primary.comparisonsJson)
+                if (comparisons.isNotEmpty()) appendLine("Compare these pairs only where confirmed by the current evidence: " +
+                    comparisons.take(4).joinToString(" | ").take(600))
                 val defs = DocumentStructureExtractor.parseJsonStringList(primary.definitionsJson)
                 val eqs = DocumentStructureExtractor.parseJsonStringList(primary.equationsJson)
                 val mechs = DocumentStructureExtractor.parseJsonStringList(primary.mechanismsJson)

@@ -365,7 +365,8 @@ object DeepTeachingStructureParser {
 
         fun flushBlock() {
             val text = current.joinToString("\n").trim()
-            if (text.isNotEmpty()) blocks.add(text)
+            val visible = text.filterNot { it.isWhitespace() || it.category == CharCategory.FORMAT }
+            if (visible.isNotEmpty() && visible !in setOf("---", "***", "___", "**", "##", "###", "####")) blocks.add(text)
             current.clear()
         }
 

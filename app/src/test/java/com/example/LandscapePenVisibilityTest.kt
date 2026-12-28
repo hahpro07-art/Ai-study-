@@ -87,6 +87,8 @@ class LandscapePenVisibilityTest {
 
         composeTestRule.onNodeWithTag("pdf_floating_undo_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_floating_redo_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_page_navigator_button").assertIsDisplayed()
         val toolbarNode = composeTestRule.onNodeWithTag("pdf_annotation_toolbar")
         val toolbarExists = runCatching {
             toolbarNode.assertExists()

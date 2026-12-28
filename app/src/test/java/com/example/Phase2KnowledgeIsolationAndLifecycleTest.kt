@@ -418,6 +418,26 @@ class Phase2KnowledgeIsolationAndLifecycleTest {
         assertEquals(childLesson, dao.getTopicExplanationById("childLesson"))
     }
 
+    @Test
+    fun groupingKeepsChildLessonsAndRejectsForeignNodes() = runBlocking {
+        seedFullDocumentTree("doc", "subj", "hash", "lesson")
+        val dao = db.documentIntelligenceDao()
+        val map = requireNotNull(dao.getKnowledgeMapForDocument("doc"))
+        val first = requireNotNull(dao.getTopicById("topic_doc"))
+        val second = first.copy(topicId = "second", title = "Other", normalizedTitle = "other", orderIndex = 2)
+        dao.upsertTopics(listOf(second))
+        val before = dao.getTopicsForMap(map.mapId)
+        val request = com.example.data.local.TopicGrouping("Joint lesson", listOf(first, second))
+        check(runCatching { request.grouped(map, before + second.copy(documentId = "foreign")) }.isFailure)
+        val after = request.grouped(map, before)
+        dao.applyTopicGrouping(map, before, map.copy(totalTopics = after.size), after)
+        val parent = dao.getTopicsForMap(map.mapId).single { it.level == 0 }
+        assertEquals("Joint lesson", parent.title)
+        assertEquals(parent.topicId, dao.getTopicById(first.topicId)?.parentTopicId)
+        assertEquals(parent.topicId, dao.getTopicById(second.topicId)?.parentTopicId)
+        assertEquals(first.topicId, dao.getTopicExplanationById("lesson")?.topicId)
+    }
+
     private suspend fun seedFullDocumentTree(docId: String, subjectId: String, hash: String, expId: String) {
         val localDao = db.studyLocalDao()
         val workspaceDao = db.workspaceLocalDao()

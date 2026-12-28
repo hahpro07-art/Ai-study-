@@ -735,14 +735,14 @@ fun DeepTeachingContentBlockCard(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = highlightBg,
+        color = if (renderTopicTables && !isHighlighted) androidx.compose.ui.graphics.Color.Transparent else highlightBg,
         border = if (isHighlighted) BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier
             .fillMaxWidth()
             .testTag("teaching_content_block_${block.blockId}")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = if (renderTopicTables) 2.dp else 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (hasVisibleIndicator) {
@@ -825,23 +825,16 @@ fun DeepTeachingContentBlockCard(
                 }
             }
 
-            // A topic table is a standalone paragraph. Keep citations and prose in
-            // the bilingual renderer so their source links remain interactive.
-            val comparison = remember(block.markdown, renderTopicTables, isAr) {
-                if (renderTopicTables && block.markdown.trimStart().startsWith("|") &&
-                    block.markdown.lineSequence().all { it.trim().startsWith("|") }
-                ) {
-                    com.example.domain.assistant.AcademicResponseFormatter.format(block.markdown, isAr)
-                        .takeIf { it.blocks.singleOrNull() is com.example.domain.assistant.AcademicBlock.Table &&
-                            it.extractedReferences.isEmpty() }
-                } else null
+            val parts = remember(block.markdown, renderTopicTables, isAr) {
+                if (renderTopicTables) com.example.domain.assistant.AcademicResponseFormatter.topicParts(block.markdown, isAr)
+                else listOf(block.markdown to null)
             }
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (comparison != null) FormattedAcademicBody(comparison)
-                else BilingualEducationalText(
-                    rawText = block.markdown,
+            parts.forEach { (text, table) ->
+                if (table != null) FormattedAcademicBody(table)
+                if (text.isNotBlank()) BilingualEducationalText(
+                    rawText = text,
                     language = language,
-                    bodyStyle = MaterialTheme.typography.bodyMedium,
+                    bodyStyle = if (renderTopicTables) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                     pdfFiles = pdfFiles,
                     pdfPages = pdfPages,
                     pdfChunks = pdfChunks,
