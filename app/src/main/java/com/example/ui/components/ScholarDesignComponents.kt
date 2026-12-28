@@ -73,7 +73,7 @@ enum class ScholarBadgeTone {
 }
 
 /**
- * KNOWRA brand emblem — displays the official vector mark
+ * KNOWRA brand emblem — displays the approved full-color mark
  * with clean white backing and preserves its aspect ratio.
  */
 @Composable
@@ -88,7 +88,7 @@ fun ScholarAtelierMonogram(
         modifier = modifier.size(size)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.knowra_logo_master),
+            painter = painterResource(id = R.drawable.knowra_mark),
             contentDescription = "KNOWRA",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
