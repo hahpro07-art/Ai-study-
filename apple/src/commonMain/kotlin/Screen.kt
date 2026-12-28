@@ -66,7 +66,7 @@ internal fun StudyApp(s: Session, host: Platform) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("KNOWRA", Modifier.weight(1f), color = navy, style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = { ar = !ar }) { Text(tr("English","العربية")) }
-                    if (s.uid.isNotEmpty()) TextButton(onClick = host::logout) { Text(tr("خروج","Sign out")) }
+                    if (s.uid.isNotEmpty() && host !is Preview) TextButton(onClick = host::logout) { Text(tr("خروج","Sign out")) }
                 }
                 if (s.failure) AlertDialog(onDismissRequest = { s.failure = false },
                     text = { Text(tr("تعذّر إكمال العملية. تحقق من الاتصال والحساب.","Could not complete the request. Check your connection and account.")) },
@@ -145,6 +145,7 @@ internal fun StudyApp(s: Session, host: Platform) {
                                 }
                                 key(id, section) {
                                     if (section == Section.Tutor) {
+                                        if (host is Preview) Text(tr("محادثة تجريبية محفوظة","Sample conversation")) else {
                                         var question by remember { mutableStateOf("") }
                                         LaunchedEffect(s.sent) { if (s.sent > 0) question = "" }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -157,6 +158,7 @@ internal fun StudyApp(s: Session, host: Platform) {
                                                 host.ask(question.trim(), current.title + "\n" + s.entries.recentChat())
                                             }) { Text(tr("إرسال","Send")) }
                                         }
+                                    }
                                     }
                                     if (s.reading) CircularProgressIndicator()
                                     else if (s.entries.isEmpty()) Text(tr("لا يوجد محتوى محفوظ","No saved content"))

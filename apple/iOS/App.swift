@@ -27,6 +27,13 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
         self.window = window
+        #if targetEnvironment(simulator)
+        if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") == nil {
+            window.rootViewController = AppleKt.previewController(session: session, platform: self)
+            window.makeKeyAndVisible()
+            return true
+        }
+        #endif
         window.rootViewController = AppleKt.controller(session: session, platform: self)
         window.makeKeyAndVisible()
         guard let file = Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist"),
@@ -152,6 +159,13 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
     }
 
     func openPdf() {
+        #if targetEnvironment(simulator)
+        if FirebaseApp.app() == nil, let data = StudyPDF.render("الفيزياء", "قطع درّاج ١٢٠ مترًا في ٢٠ ثانية. احسب سرعته المتوسطة.\n\nجرّب كتابة الحل بالقلم في المساحة أدناه."), let doc = PDFDocument(data: data) {
+            let reader = DocumentReader(document: doc)
+            window?.rootViewController?.present(UINavigationController(rootViewController: reader), animated: true)
+            return
+        }
+        #endif
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
         picker.delegate = self
         window?.rootViewController?.present(picker, animated: true)

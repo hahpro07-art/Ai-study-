@@ -5,7 +5,7 @@ This standalone Gradle build uses the repository wrapper, Kotlin Multiplatform a
 ## Build on an Apple silicon Mac
 1. Install Xcode with the iOS SDK, JDK 21, Python 3 and XcodeGen. From the repository root run `python3 apple/check_contract.py` and `bash gradlew -p apple jvmTest`.
 2. For account testing, register the approved iOS bundle ID under the **same Firebase project as Android** with Google login enabled. Put the downloaded Apple configuration at `apple/iOS/GoogleService-Info.plist`. Keep this file local. Confirm its PROJECT_ID against Android before testing. If App Check is enforced, configure its Apple provider before testing protected operations. Never disable enforcement.
-3. Run `python3 apple/prepare.py` after any configuration change. Without the plist, the app uses the proposed com.knowra.study identifier, skips Firebase and offers local PDF viewing.
+3. Run `python3 apple/prepare.py` after any configuration change. Without the plist, the app uses the proposed com.knowra.study identifier, skips Firebase and opens a temporary study workspace on the simulator. The Appetize ZIP contains only the ARM64 simulator app and no Firebase plist. Upload the ZIP directly without unpacking it.
 4. Open `apple/Knowra.xcodeproj` and run Knowra on an arm64 simulator. Select the approved team for devices. The build phase compiles the corresponding static Kotlin framework. No IPA or store publishing is configured.
 
 ## Rollout checks
