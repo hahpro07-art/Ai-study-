@@ -45,6 +45,20 @@ data class FormattedAcademicResponse(
 )
 
 object AcademicResponseFormatter {
+    // Only strip stock openings at the very start, never quotations or lesson examples.
+    private val greeting = Regex(
+        """^(?:[أا]هلً?اً?|مرحبً?اً?)(?: بك[م]?)?(?:[،, ]+يا (?:بطل|أخي الطالب|عزيزي الطالب|طالب(?:ي)? العزيز|صديقي)(?: في [^.!؟،\n]{1,55})?)?[!،,.\s]+"""
+    )
+    private val introduction = Regex(
+        """^(?:أنا|معك) (?:نورا|نورَا|نورى|KNOWRA|Knowra|معلّمك|معلمك|أستاذك)(?:[،, ]+(?:مدرّ?س|أستاذ|معلّ?م|مرشد)[^.!؟\n]{0,80})?[!.؟\n]+\s*"""
+    )
+
+    fun directOpening(raw: String): String {
+        val start = raw.trimStart()
+        val body = start.replaceFirst(greeting, "").replaceFirst(introduction, "")
+        return if (body.isBlank() || body == start) raw else body
+    }
+
 
     private val thinkBlockRegex = Regex("""<think\b[^>]*>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
     private val internalBlockRegex = Regex(

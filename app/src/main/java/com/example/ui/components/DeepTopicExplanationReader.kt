@@ -156,6 +156,7 @@ fun DeepTopicExplanationReaderView(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    val isTopic = explanation.workflowType == "TOPIC"
     val topicExport = rememberStudyExport("Topic", isAr, explanation.title)
     var showLessonDetails by rememberSaveable(explanation.explanationId) { mutableStateOf(false) }
     var showReexplainDialog by remember { mutableStateOf(false) }
@@ -213,8 +214,9 @@ fun DeepTopicExplanationReaderView(
 
     val hasResumeBanner = learningProgress != null && learningProgress.lastSectionId.isNotBlank()
     val hasVersionStrip = versions.size > 1
-    // Fixed items preceding readerItems: Header (0), [VersionStrip?], [ResumeBanner?], Progress+DuplicateBar, CoverageCard
-    val bodyStartOffset = 3 + (if (hasVersionStrip) 1 else 0) + (if (hasResumeBanner) 1 else 0)
+    // Topic lessons open directly on content. Only history and resume can precede it.
+    val bodyStartOffset = (if (isTopic) 0 else 3) +
+        (if (hasVersionStrip) 1 else 0) + (if (hasResumeBanner) 1 else 0)
 
     val anchorToLazyIndex = remember(readerItems, bodyStartOffset) {
         buildMap<String, Int> {
@@ -437,6 +439,26 @@ fun DeepTopicExplanationReaderView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // Optional External Knowledge Toggle (for Workflow B)
+                    if (isTopic) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isAr) "تضمين معلومات إضافية خارجية (C) بوضوح" else "Include clearly labeled External Knowledge (C)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = includeExternalKnowledge,
+                                onCheckedChange = onToggleExternalKnowledge
+                            )
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -618,7 +640,7 @@ fun DeepTopicExplanationReaderView(
                 .fillMaxWidth()
                 .testTag("deep_topic_explanation_reader")
         ) {
-        item(key = "deep_exp_header") {
+        if (!isTopic) item(key = "deep_exp_header") {
             Column {
                 TextButton(
                     onClick = { showLessonDetails = !showLessonDetails },
@@ -770,7 +792,7 @@ fun DeepTopicExplanationReaderView(
         }
 
         // 2. Learning Progress Summary + Hide Repeated Information Toggle
-        item(key = "deep_exp_progress_and_dup_bar") {
+        if (!isTopic) item(key = "deep_exp_progress_and_dup_bar") {
             DeepTeachingProgressAndDuplicateBar(
                 summary = progressSummary,
                 detectedRepeatCount = visibleDuplicateFindings.size,
@@ -783,7 +805,7 @@ fun DeepTopicExplanationReaderView(
         }
 
         // 3. Truthful Coverage Verification & Provenance Legend Card
-        item(key = "deep_exp_coverage_card") {
+        if (!isTopic) item(key = "deep_exp_coverage_card") {
             if (showLessonDetails || uncoveredReasons.isNotEmpty()) {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -867,26 +889,6 @@ fun DeepTopicExplanationReaderView(
                             label = if (isAr) "C • إثراء خارجي" else "C • External Knowledge",
                             color = MaterialTheme.colorScheme.tertiary
                         )
-                    }
-
-                    // Optional External Knowledge Toggle (for Workflow B)
-                    if (explanation.workflowType == "TOPIC") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (isAr) "تضمين معلومات إضافية خارجية (C) بوضوح" else "Include clearly labeled External Knowledge (C)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = includeExternalKnowledge,
-                                onCheckedChange = onToggleExternalKnowledge
-                            )
-                        }
                     }
 
                     if (uncoveredReasons.isNotEmpty()) {
@@ -1019,11 +1021,12 @@ fun DeepTopicExplanationReaderView(
 
                     is DeepReaderListItem.ContentBlock -> {
                         val blk = item.block
-                        val finding = duplicateFindingsByBlockId[blk.blockId]
+                        val finding = if (isTopic) null else duplicateFindingsByBlockId[blk.blockId]
                         val isTempExpanded = temporarilyExpandedBlockIds[blk.blockId] == true
 
                         DeepTeachingContentBlockCard(
                             block = blk,
+                            renderTopicTables = isTopic,
                             duplicateFinding = finding,
                             hideRepeatedInformation = hideRepeatedInformation,
                             isTemporarilyExpanded = isTempExpanded,

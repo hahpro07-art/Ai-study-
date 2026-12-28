@@ -778,7 +778,7 @@ internal class StudyMaterialRequests(private val service: StudyAiService) {
         val external = if (language == AppLanguage.AR) "[توضيح علمي إضافي خارج الملفات]" else "[Supplementary External Scientific Context]"
         val learning = com.example.core.AcademicLanguageRuntime.currentLearningLanguage
         val prompt = buildString {
-            appendLine("KNOWRA university tutor • $subjectTitle")
+            appendLine("Subject context: $subjectTitle")
             appendLine(com.example.core.AcademicLanguageConfig(learningLanguage = learning).buildLearningPromptDirective())
             appendLine(teachingStyle.promptDirective)
             appendLine("Explain reasoning clearly with short Markdown sections. Preserve scientific terms, symbols and units. Put equations on separate lines.")
@@ -798,6 +798,8 @@ internal class StudyMaterialRequests(private val service: StudyAiService) {
             else if (earlierConversationSummary.isNotBlank() && !earlierConversationSummary.contains(question.trim()))
                 appendLine(earlierConversationSummary.take(300))
             appendLine(focusTutorSelection(sources, selectedSnippet, question))
+            appendLine(directTeachingOpening)
+            appendLine("For a page explanation, lead with the page's main idea, then explain it in detail. Keep the file name in citations only.")
             append("QUESTION: ${question.trim()}")
         }
 

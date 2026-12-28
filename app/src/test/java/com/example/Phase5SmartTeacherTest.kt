@@ -55,6 +55,24 @@ class Phase5SmartTeacherTest {
     @Config(qualifiers = "w1280dp-h800dp-land")
     fun quotedQuestionLtr() = checkQuestion(LayoutDirection.Ltr, "Explain", "Show excerpt")
 
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land")
+    fun pageActionShowsOnlyTheRequestEvenInOlderConversations() {
+        val old = "اشرح محتوى الصفحة 12 من ملف Lesson.pdf بالتفصيل الأكاديمي المنهجي.\n\n> \"Excerpt\""
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                com.example.ui.components.TutorQuestion(old, true)
+            }
+        }
+        composeTestRule.onNodeWithText("اشرح صفحة 12").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("question_details").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Lesson.pdf", substring = true).assertDoesNotExist()
+        assertEquals("Explain page 12", SmartTeacherEngine.buildActionPrompt(
+            SmartTeacherAction.EXPLAIN_PAGE, AppLanguage.EN, "Lesson.pdf", 12, false
+        ))
+        assertTrue(SmartTeacherEngine.pageActionLabel("اشرح صفحة 12 مع مثال") == null)
+    }
+
     private fun checkQuestion(direction: LayoutDirection, prompt: String, action: String) {
         val full = prompt + "\n\n> \"PDF excerpt\""
         composeTestRule.setContent {

@@ -192,20 +192,14 @@ fun SubjectWorkspaceScreen(
     }
 
     val openTutorAndExplainPage: () -> Unit = {
-        val fileLabel = selectedPdf?.displayName.orEmpty()
         val pageNum = workspace.currentPageNumber
-        val pageExcerpt = workspace.currentPageEntity?.extractedText.orEmpty().take(550)
-        tutorActions.onSetSelectedSnippet(pageExcerpt)
+        tutorActions.onSetSelectedSnippet("")
         assistantTab = WorkspaceDestination.TUTOR
         phoneDestination = WorkspaceDestination.TUTOR
         if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
             splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
         }
-        val prompt = if (isArabic) {
-            "اشرح محتوى الصفحة $pageNum من ملف $fileLabel بالتفصيل الأكاديمي المنهجي."
-        } else {
-            "Explain the content of page $pageNum of $fileLabel in structured academic detail."
-        }
+        val prompt = com.example.domain.assistant.SmartTeacherEngine.pageQuestion(pageNum, language)
         tutorActions.onSendTutorQuestion(prompt)
     }
 

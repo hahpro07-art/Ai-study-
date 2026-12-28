@@ -61,3 +61,9 @@ The selection layer uses physical top-left page coordinates for highlights, hand
 DocumentTeachingRequests shares topicTeachingStyle between the initial topic lesson and missing-page recovery. Existing explanations remain stored until the student requests a new version.
 
 Topic sections may include a short cited recap in their Markdown. TopicPractice separates the optional final question from the prose before page recovery. Only a valid question referencing a completed page is retained in the optional practiceLine field of sectionsJson. The reader reuses InteractivePracticeMcqCard after the last block of the section. Legacy lessons without the field render unchanged. Verify the collapsed question, submission and retry in both tablet layout directions.
+
+### Page questions and topic comparisons
+
+SmartTeacherEngine supplies the short page label used by both page actions. TutorConversations keeps page evidence scoped to the active file and page, separate from the saved request. Explicit text-selection questions retain their quoted snippets. AcademicResponseFormatter filters stock opening phrases in teaching replies.
+
+The topic reader omits the three detail and progress items when computing list positions. Inline citations and manual reading anchors remain available. Standalone comparison tables in topic lessons use FormattedAcademicBody. Other text keeps the bilingual renderer. On a tablet, verify both language directions, a saved reading position, an in-text source jump and horizontal scrolling on a narrow split screen.

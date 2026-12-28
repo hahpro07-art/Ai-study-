@@ -779,7 +779,12 @@ fun AiTutorPane(
                 }
             }
 
-            items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
+            items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { stored ->
+                val msg = remember(stored) {
+                    if (stored.senderRole == "TUTOR") stored.copy(
+                        content = com.example.domain.assistant.AcademicResponseFormatter.directOpening(stored.content)
+                    ) else stored
+                }
                 var collapsed by rememberSaveable(msg.id) { mutableStateOf(false) }
                 if (msg.senderRole == "TUTOR" && msg.content.isNotBlank()) Row(
                     Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically
@@ -1464,6 +1469,12 @@ private fun ConversationHistoryDialog(
 
 @Composable
 internal fun TutorQuestion(content: String, isAr: Boolean) {
+    val pageLabel = remember(content) { SmartTeacherEngine.pageActionLabel(content) }
+    if (pageLabel != null) {
+        Text(pageLabel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodyLarge)
+        return
+    }
     // Stored selections follow the question in TutorConversations.
     val split = content.lastIndexOf("\n\n> \"")
     val hasQuote = split > 0 && content.endsWith('"')
