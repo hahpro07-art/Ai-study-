@@ -12,6 +12,11 @@ import UniformTypeIdentifiers
 final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerDelegate {
     var window: UIWindow?
     private let session = Session()
+    private let pdfView = PDFView()
+    private var targetSubject = ""
+    private var importGeneration = UUID()
+    private var openID = ""
+    private var pendingOpen = false
     private var authListener: AuthStateDidChangeListenerHandle?
     private var subjects: ListenerRegistration?
     private var details: ListenerRegistration?
@@ -27,14 +32,7 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
         self.window = window
-        #if targetEnvironment(simulator)
-        if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") == nil {
-            window.rootViewController = AppleKt.previewController(session: session, platform: self)
-            window.makeKeyAndVisible()
-            return true
-        }
-        #endif
-        window.rootViewController = AppleKt.controller(session: session, platform: self)
+        window.rootViewController = AppleKt.controller(session: session, platform: self, pdfView: pdfView)
         window.makeKeyAndVisible()
         guard let file = Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist"),
               let config = FirebaseOptions(contentsOfFile: file),
@@ -81,6 +79,12 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
         details?.remove()
         selectedSubject = ""
         selectedCollection = ""
+        if owner != (user?.uid ?? "") {
+            pdfView.document = nil
+            openID = ""
+            pendingOpen = false
+            window?.rootViewController?.dismiss(animated: false)
+        }
         generation = UUID()
         selection = UUID()
         owner = user?.uid ?? ""
@@ -97,18 +101,26 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                     let time = (d["updatedAt"] ?? d["createdAt"]) as? Timestamp
                     return Subject(id: doc.documentID, title: title, summary: d["description"] as? String ?? "",
                         files: Int32(d["fileCount"] as? Int ?? 0), progress: Int32(d["progressPercent"] as? Int ?? 0),
-                        updated: time?.seconds ?? 0)
+                        updated: time?.seconds ?? 0, color: Int32(d["colorIndex"] as? Int ?? 0), icon: d["iconKey"] as? String ?? "science")
                 }
                 self.session.library(owner: uid, rows: rows, cached: snap.metadata.isFromCache)
             }
     }
 
-    func create(title: String) {
+    func saveSubject(id: String, title: String, summary: String, color: Int32, icon: String) {
         let uid = owner
         guard !uid.isEmpty, uid == Auth.auth().currentUser?.uid, !title.isEmpty else { return }
         let ticket = generation
+        if !id.isEmpty {
+            let updates: [String: Any] = ["title": title, "description": summary, "colorIndex": Int(color),
+                "iconKey": icon, "updatedAt": FieldValue.serverTimestamp()]
+            db.collection("users").document(uid).collection("subjects").document(id).updateData(updates) { [weak self] error in
+                if let self, self.generation == ticket, error != nil { self.session.failed() }
+            }
+            return
+        }
         db.collection("users").document(uid).collection("subjects").document().setData([
-            "title": title, "userId": uid, "description": "", "colorIndex": 0, "iconKey": "science",
+            "title": title, "userId": uid, "description": summary, "colorIndex": Int(color), "iconKey": icon,
             "fileCount": 0, "totalPages": 0, "progressPercent": 0, "lastFileName": "",
             "lastPageRead": 0, "knowledgeSummary": "", "createdAt": FieldValue.serverTimestamp(),
             "updatedAt": FieldValue.serverTimestamp()
@@ -156,32 +168,6 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                 }
                 self.session.content(owner: uid, rows: rows)
             }
-    }
-
-    func openPdf() {
-        #if targetEnvironment(simulator)
-        if FirebaseApp.app() == nil, let data = StudyPDF.render("الفيزياء", "قطع درّاج ١٢٠ مترًا في ٢٠ ثانية. احسب سرعته المتوسطة.\n\nجرّب كتابة الحل بالقلم في المساحة أدناه."), let doc = PDFDocument(data: data) {
-            let reader = DocumentReader(document: doc)
-            window?.rootViewController?.present(UINavigationController(rootViewController: reader), animated: true)
-            return
-        }
-        #endif
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
-        picker.delegate = self
-        window?.rootViewController?.present(picker, animated: true)
-    }
-
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let document = PDFDocument(url: url)
-            DispatchQueue.main.async {
-                guard let document, !document.isLocked else { self.session.failed(); return }
-                let reader = DocumentReader(document: document)
-                reader.title = url.lastPathComponent
-                self.window?.rootViewController?.present(UINavigationController(rootViewController: reader), animated: true)
-            }
-        }
     }
 
     func ask(question: String, context: String) {
@@ -266,6 +252,138 @@ final class App: UIResponder, UIApplicationDelegate, Platform, UIDocumentPickerD
                 guard let data else { self.session.failed(); return }
                 StudyPDF.share(data, from: root)
             }
+        }
+    }
+}
+
+extension App {
+    private var storageKey: String { "knowra.library." + (owner.isEmpty ? "guest" : "user." + owner) }
+    func loadLibrary() -> String { UserDefaults.standard.string(forKey: storageKey) ?? "" }
+    func persistLibrary(value: String) { UserDefaults.standard.set(value, forKey: storageKey) }
+
+    private func location(_ id: String) -> URL {
+        let scope = Data(storageKey.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(scope).appendingPathComponent(id + ".pdf")
+    }
+
+    func importDocument(subject: String, images: Bool) {
+        targetSubject = subject
+        importGeneration = generation
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: images ? [.image] : [.pdf], asCopy: true)
+        picker.delegate = self
+        window?.rootViewController?.present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first, generation == importGeneration else { return }
+        storeDocument(targetSubject, url.deletingPathExtension().lastPathComponent, "PDF") {
+            if url.pathExtension.lowercased() == "pdf" { return try? Data(contentsOf: url) }
+            guard let image = UIImage(contentsOfFile: url.path), let page = PDFPage(image: image) else { return nil }
+            let doc = PDFDocument()
+            doc.insert(page, at: 0)
+            return doc.dataRepresentation()
+        }
+    }
+
+    private func storeDocument(_ subject: String, _ title: String, _ kind: String, make: @escaping () -> Data?) {
+        let ticket = generation
+        let id = UUID().uuidString
+        let url = location(id)
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                guard let data = make(), let doc = PDFDocument(data: data), !doc.isLocked,
+                      doc.pageCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                let pages = Int32(doc.pageCount)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+                DispatchQueue.main.async {
+                    guard ticket == self.generation else {
+                        DispatchQueue.global().async { try? FileManager.default.removeItem(at: url) }
+                        return
+                    }
+                    self.session.attachDocument(id: id, subject: subject, title: title, pages: pages,
+                                                bytes: Int64(data.count), kind: kind)
+                }
+            } catch {
+                DispatchQueue.main.async { if ticket == self.generation { self.session.failed() } }
+            }
+        }
+    }
+
+    func notebook(subject: String, title: String, kind: String, template: String, paper: Int32, lines: Int32, pages: Int32) {
+        storeDocument(subject, title, kind) {
+            let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+            func color(_ n: Int32) -> CGColor {
+                UIColor(red: CGFloat((n >> 16) & 255)/255, green: CGFloat((n >> 8) & 255)/255,
+                        blue: CGFloat(n & 255)/255, alpha: 1).cgColor
+            }
+            return UIGraphicsPDFRenderer(bounds: bounds).pdfData { renderer in
+                for _ in 0..<max(1, min(500, Int(pages))) {
+                    renderer.beginPage()
+                    let g = renderer.cgContext
+                    g.setFillColor(color(paper))
+                    g.fill(bounds)
+                    if template == "BLANK" { continue }
+                    g.setStrokeColor(color(lines))
+                    g.setFillColor(color(lines))
+                    g.setLineWidth(0.6)
+                    for y in stride(from: 44, through: 800, by: 24) {
+                        if template == "DOTTED" {
+                            for x in stride(from: 34, through: 565, by: 24) {
+                                g.fillEllipse(in: CGRect(x: x, y: y, width: 2, height: 2))
+                            }
+                        } else {
+                            g.move(to: CGPoint(x: 34, y: y))
+                            g.addLine(to: CGPoint(x: 562, y: y))
+                        }
+                    }
+                    if template == "GRID" || template == "CORNELL" {
+                        for x in template == "GRID" ? Array(stride(from: 34, through: 562, by: 24)) : [178] {
+                            g.move(to: CGPoint(x: x, y: 44))
+                            g.addLine(to: CGPoint(x: x, y: 788))
+                        }
+                    }
+                    g.strokePath()
+                }
+            }
+        }
+    }
+
+    func selectDocument(id: String) {
+        guard UUID(uuidString: id) != nil else { return }
+        if id == openID, pdfView.document != nil { return }
+        openID = id
+        pendingOpen = false
+        pdfView.document = nil
+        let url = location(id)
+        let ticket = generation
+        DispatchQueue.global(qos: .userInitiated).async {
+            let document = PDFDocument(url: url)
+            DispatchQueue.main.async {
+                guard self.openID == id, self.generation == ticket else { return }
+                guard let document else { self.pendingOpen = false; self.session.failed(); return }
+                self.pdfView.document = document
+                self.pdfView.autoScales = true
+                if self.pendingOpen { self.openPdf() }
+            }
+        }
+    }
+
+    func openPdf() {
+        guard let doc = pdfView.document else { pendingOpen = true; return }
+        pendingOpen = false
+        let reader = DocumentReader(document: doc)
+        window?.rootViewController?.present(UINavigationController(rootViewController: reader), animated: true)
+    }
+
+    func removeDocument(id: String) {
+        guard UUID(uuidString: id) != nil else { return }
+        let url = location(id)
+        if id == openID { pdfView.document = nil; openID = ""; pendingOpen = false }
+        DispatchQueue.global().async {
+            do { try FileManager.default.removeItem(at: url) }
+            catch { DispatchQueue.main.async { self.session.failed() } }
         }
     }
 }

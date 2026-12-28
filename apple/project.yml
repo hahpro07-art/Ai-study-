@@ -13,7 +13,11 @@ targets:
   Knowra:
     type: application
     platform: iOS
-    sources: [iOS]
+    sources:
+      - path: iOS
+      - path: compose-resources
+        type: folder
+        buildPhase: resources
     configFiles:
       Debug: Local.xcconfig
       Release: Local.xcconfig

@@ -43,3 +43,24 @@ class StudyTest {
         assertTrue(context.endsWith("message-9"))
     }
 }
+
+class AndroidLibraryTest {
+    @Test fun androidStorage() {
+        val subject = com.example.data.remote.StudySubject(id="s",title="رياضيات",colorIndex=4)
+        val doc = com.example.data.local.PdfFileEntity("d","s","Unit","d",3,123,0)
+        val lib = DeviceLibrary(listOf(subject)).replace(doc).replace(doc.copy(isTrashed=true))
+        assertEquals(lib, DeviceLibrary.decode(lib.encode()))
+        assertEquals(1, lib.documents.size)
+        assertTrue(lib.documents.single().isTrashed)
+        assertTrue(DeviceLibrary.decode("").subjects.isEmpty())
+    }
+    @Test fun originalFolderRules() {
+        val folders = listOf(com.example.domain.core.SemesterFolder("1","الفصل",setOf("s")),
+            com.example.domain.core.SemesterFolder("2","Semester",emptySet()))
+        val moved = com.example.domain.core.SemesterFolder.assignSubject(folders,"s","2")
+        assertTrue(moved.first().subjectIds.isEmpty())
+        assertEquals(setOf("s"),moved.last().subjectIds)
+        assertEquals(moved, com.example.domain.core.SemesterFolder.decode(com.example.domain.core.SemesterFolder.encode(moved)))
+        assertEquals("KNOWRA",com.example.core.stringsFor(com.example.core.AppLanguage.AR).appTitle)
+    }
+}

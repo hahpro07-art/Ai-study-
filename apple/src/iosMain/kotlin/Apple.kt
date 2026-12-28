@@ -1,12 +1,12 @@
 package knowra
 
+import androidx.compose.ui.viewinterop.UIKitView
 import androidx.compose.ui.window.ComposeUIViewController
+import platform.UIKit.UIView
 import platform.UIKit.UIViewController
 
-fun previewController(session: Session, platform: Platform): UIViewController {
-    val preview = Preview(session, platform)
-    return ComposeUIViewController { StudyApp(session, preview) }
-}
-
-fun controller(session: Session, platform: Platform): UIViewController =
-    ComposeUIViewController { StudyApp(session, platform) }
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+fun controller(session: Session, platform: Platform, pdfView: UIView): UIViewController =
+    ComposeUIViewController {
+        StudyApp(session, platform) { modifier -> UIKitView(factory = { pdfView }, modifier = modifier) }
+    }

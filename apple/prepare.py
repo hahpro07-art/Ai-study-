@@ -33,4 +33,5 @@ catalog("LaunchWhite.colorset", colors=[{"idiom":"universal","color":{"color-spa
     "components":dict.fromkeys(["red","green","blue","alpha"],"1.000")}}])
 folder = catalog("LaunchMark.imageset", images=[dict(filename="Mark.png", idiom="universal", scale="3x")])
 subprocess.run(["sips", "-Z", "552", "Mark.png", "--out", str(folder / "Mark.png")], check=True)
+shutil.copytree("../app/src/main/res/font", "compose-resources/composeResources/knowra.assets/font", dirs_exist_ok=True)
 subprocess.run(["xcodegen", "generate"], check=True)

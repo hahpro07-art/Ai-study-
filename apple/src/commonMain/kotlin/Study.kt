@@ -1,7 +1,7 @@
 package knowra
 
 data class Subject(val id: String, val title: String, val summary: String,
-                   val files: Int, val progress: Int, val updated: Long)
+                   val files: Int, val progress: Int, val updated: Long, val color: Int = 0, val icon: String = "science")
 data class Entry(val id: String, val title: String, val body: String, val order: Long)
 
 internal fun subjectTitle(raw: String) = raw.trim().take(120).trimEnd()
@@ -27,7 +27,13 @@ interface Platform {
     fun login()
     fun ask(question: String, context: String)
     fun logout()
-    fun create(title: String)
+    fun saveSubject(id: String, title: String, summary: String, color: Int, icon: String)
+    fun loadLibrary(): String
+    fun persistLibrary(value: String)
+    fun importDocument(subject: String, images: Boolean)
+    fun notebook(subject: String, title: String, kind: String, template: String, paper: Int, lines: Int, pages: Int)
+    fun selectDocument(id: String)
+    fun removeDocument(id: String)
     fun watch(subject: String, collection: String)
     fun openPdf()
     fun exportPdf(heading: String, text: String)
