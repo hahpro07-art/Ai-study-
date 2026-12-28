@@ -31,6 +31,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: python3 apple/check_contract.py
+      - run: bash gradlew -p apple linkDebugFrameworkIosSimulatorArm64 --no-daemon
       - run: brew install xcodegen
       - run: python3 apple/prepare.py
       - run: |
