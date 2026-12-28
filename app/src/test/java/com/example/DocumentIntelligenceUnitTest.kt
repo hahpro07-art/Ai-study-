@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.core.AppLanguage
+import com.example.data.ai.topicTeachingStyle
 import com.example.data.local.DocumentBlockEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
@@ -11,6 +13,7 @@ import com.example.domain.intelligence.DocumentIntelligenceEngine
 import com.example.domain.intelligence.DocumentStructureExtractor
 import com.example.domain.intelligence.QueryWorkflowIntent
 import com.example.domain.intelligence.WorkflowIntentClassifier
+import com.example.domain.intelligence.TopicPractice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,6 +25,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DocumentIntelligenceUnitTest {
+    @Test
+    fun topicLessonsRequestAcademicExplanationWithoutRepetition() {
+        val arabic = topicTeachingStyle(AppLanguage.AR)
+        assertTrue(arabic.contains("فصحى"))
+        assertTrue(arabic.contains("مثالًا محلولًا"))
+        assertTrue(arabic.contains("دون تكرار"))
+        assertTrue(topicTeachingStyle(AppLanguage.EN).contains("conditions and exceptions"))
+    }
+
+
+    @Test
+    fun topicPracticeSeparatesAnswersAndRejectsInvalidQuestions() {
+        val tf = "KNOWRA_CHECK|7|هل يتساوى العددان ٢ و٣؟|صح|خطأ|2|٣ أكبر من ٢"
+        val mcq = "KNOWRA_CHECK|8|What is 2 + 3?|2|3|4|5|4|Adding three to two gives five."
+        assertEquals("شرح" to tf, TopicPractice.extract("شرح\n$tf", listOf(7)))
+        assertEquals(1, TopicPractice.parse(tf)?.correctOptionIndex)
+        assertEquals(3, TopicPractice.parse(mcq)?.correctOptionIndex)
+        assertEquals("شرح" to "", TopicPractice.extract("شرح\n$tf", listOf(8)))
+        assertEquals("شرح" to "", TopicPractice.extract("شرح\n$tf\n$mcq", listOf(7, 8)))
+        assertEquals("legacy" to "", TopicPractice.extract("legacy", emptyList()))
+        assertTrue(TopicPractice.parse(tf.replace("|2|", "|3|")) == null)
+        assertTrue(TopicPractice.parse(mcq.replace("|2|3|", "|2|2|")) == null)
+    }
 
     private fun samplePdfFile(id: String = "pdf_bio_180", pages: Int = 180) = PdfFileEntity(
         id = id,

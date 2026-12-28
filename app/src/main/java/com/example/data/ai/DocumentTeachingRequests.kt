@@ -11,6 +11,24 @@ import com.example.domain.pdf.PdfSelectionAiAction
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.delay
 
+internal fun topicTeachingStyle(language: AppLanguage): String = if (language == AppLanguage.AR) {
+    """
+    اشرح بأسلوب أستاذ جامعي يخاطب طالبًا يتعرّف إلى المفهوم للمرة الأولى. استخدم فصحى واضحة ودقيقة، وتجنّب العامية والمقدمات الإنشائية والترجمة الحرفية.
+    - بعد عنوان الصفحة، ابدأ بسؤال علمي محدد أو بعبارة تبيّن ما سيفهمه الطالب. عرّف المصطلح عند أول ورود له، وأثبت مقابله الإنجليزي بين قوسين إن ورد في المصدر.
+    - ابنِ الشرح في فقرات قصيرة مترابطة. انتقل من المبدأ إلى آلية عمله ثم إلى النتيجة، وبيّن سبب كل خطوة. عند المقارنة حدّد وجه الاختلاف وأثره. لا تستنتج علاقة سببية من مجرد تزامن.
+    - اختر عناوين فرعية تصف مضمون الفكرة عند الحاجة. تجنّب تكرار قالب واحد في كل صفحة. اربط الفكرة بما سبقها في المادة المتاحة دون إعادة الشرح.
+    - عند وجود معادلة، عرّف الرموز والوحدات وفسّر النتيجة. عند وجود رسم أو جدول، وجّه نظر الطالب إلى علاقة محددة واشرح ما تدل عليه القيم.
+    - إذا سمحت المعطيات، قدّم مثالًا محلولًا من المادة يبيّن طريقة التفكير. ميّز الاستنتاج التفسيري بعبارة **توضيح الأستاذ:** ولا تختلق أرقامًا أو مراجع.
+    - اشرح التفاصيل المؤثرة والشروط والاستثناءات دون تكرار. احذف أي جملة لا تضيف معلومة أو تفسّر علاقة أو تحلّ إشكالًا.
+    """.trimIndent()
+} else {
+    """
+    Teach in clear, formal academic prose. Open with a focused question or learning goal, define terms on first use, and explain each step from principle to result without literal translation.
+    Use short connected paragraphs and descriptive subheadings only where useful. Interpret figures, units and variables. Work through a source-based example when supported, labeling interpretation **Professor Explanation:**.
+    Preserve conditions and exceptions. Omit filler and repeated explanations. Avoid repetitive templates, invented data and exam predictions.
+    """.trimIndent()
+}
+
 internal class DocumentTeachingRequests(private val service: StudyAiService) {
     /**
      * Analyzes one manageable semantic batch of a document to extract hierarchical topics,
@@ -162,7 +180,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
         }
 
         val prompt = """
-            You are an elite, charismatic University Professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
+            You are a university professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
             ${languagePrompt(language, assembledEvidence.take(1200), documentTitle = documentName, includeExternalContext = includeExternalKnowledge)}
             $sectionDirective
 
@@ -172,30 +190,27 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             - Follow the EXACT ascending page order of the provided blocks — NEVER skip a single page or delay a page's details to the end!
             - Do NOT invent a "Related Topics" section inside this main body (any genuinely related topics are handled separately after the main explanation).
 
-            COMPREHENSION-FIRST & ANTI-TRANSLATION STANDARDS (CRITICAL):
-            1. **NEVER DO LITERAL TRANSLATION!** Do NOT merely translate English slide bullets into stiff Arabic sentences. Your #1 mission is to make the student genuinely UNDERSTAND *what the information is trying to say*, *WHY it happens*, and *HOW it works* — as if you are explaining it face-to-face to a smart student!
-            2. **CLEAN VISUAL STRUCTURE PER PAGE / CONCEPT:**
-               - Start every page (or logical page block) with a clear heading:
-                 ${if (language == AppLanguage.AR) "`### 📄 صفحة X — [عنوان واضح للفكرة]`" else "`### 📄 Page X — [Clear Concept Title]`"}
-               - Organize each concept cleanly with short, airy paragraphs (max 2–3 sentences per paragraph — NO walls of text!) and clear sub-headings whenever applicable:
-                 ${if (language == AppLanguage.AR) """
-                 - `#### 💡 شو الفكرة ببساطة؟` — اشرح المعنى الحقيقي للمعلومة بلغة سلسة مفهومة قبل التفاصيل، مع إبقاء المصطلح الإنجليزي بين قوسين.
-                 - `#### 🔍 ليش وكيف بصير هيك؟ (السبب والآلية)` — لا تكتفِ بذكر الحقيقة؛ فسّر دائماً **ليش صار هذا الشيء؟** و**كيف تقود كل خطوة للخطوة التي تليها؟** (السبب ← الآلية ← النتيجة).
-                 - `#### 🧠 مثال أو تشبيه يرسّخ الفهم` — اربط الفكرة بمثال عملي أو إكلينيكي أو تشبيه ذكي يثبّتها في الذهن.
-                 - `#### 📐 المعادلات / الجداول / التفاصيل الدقيقة` — فقط عند وجودها في الصفحة: اكتب المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة واشرح كل رمز، وفسّر الجداول والمخططات بوضوح.
-                 - `#### 🎯 الزبدة ونقطة الامتحان` — أهم 2–3 نقاط يجب أن يخرج بها الطالب والأخطاء الشائعة في الامتحان.
-                 """.trimIndent() else """
-                 - `#### 💡 Core Idea (What Is This Actually Saying?)` — intuitive plain-language explanation before jargon.
-                 - `#### 🔍 Why & How Does This Happen? (Cause → Mechanism → Effect)` — never merely state a fact; explain WHY it occurs and HOW each step triggers the next.
-                 - `#### 🧠 Intuitive Example / Applied Link` — concrete real-life, clinical, or worked example that makes the concept click.
-                 - `#### 📐 Equations, Tables & Figures` — only when present: standalone ${'$'}${'$'} ... ${'$'}${'$'} equations with every variable explained, plus clear interpretation of tables/diagrams.
-                 - `#### 🎯 Key Takeaway & Exam Edge` — 2–3 crisp bullets + common student misconceptions.
-                 """.trimIndent()}
+            1. Start each page with ${if (language == AppLanguage.AR) "### 📄 صفحة X — [عنوان واضح للفكرة]" else "### 📄 Page X — [Clear Concept Title]"}.
+            ${topicTeachingStyle(language)}
+            2. Write equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
             3. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
             4. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
             5. NEVER output internal block headers like [B:p2_1|P2|P|COMPLETED] or block IDs (p2_1) in the explanation text; cite pages ONLY using $citationFmt.
 
             $provenanceLegend
+
+            Close this part with **${if (language == AppLanguage.AR) "خلاصة الأفكار" else "Key ideas"}**.
+            Give 1–3 distinct takeaways, each with its exact $citationFmt. Connect related concepts only when supported.
+            Preserve units, exceptions and conditions. Prefer one precise contrast to repeated definitions.
+            Treat file summary notes only as context. Resolve discrepancies using the actual page and omit unsupported links.
+            If the part has multiple concepts, a subtle distinction or a multi-step mechanism, add exactly ONE self-check
+            testing the most challenging relationship. For a simple single idea omit it. Use a single supporting page with COMPLETED evidence.
+            The VERY LAST line must then use one of these plain formats (no code fences, no extra pipes):
+            KNOWRA_CHECK|page number|statement|True|False|correct choice number|reasoned answer
+            KNOWRA_CHECK|page number|question|option 1|option 2|option 3|option 4|correct choice number|reasoned answer
+            Use ASCII digits, 1-based numbering and the lesson language for all text (Arabic true/false choices: صح and خطأ).
+            Use distinct plausible options, exactly one correct. Verify the answer against the cited page.
+            Do not give the question or its solution elsewhere. If ambiguous or unsupported, omit the check.
 
             ${if (relatedTopicsContext.isNotBlank()) "SELECTED TOPIC METADATA (STRICTLY SCOPED):\n$relatedTopicsContext\n" else ""}
             TOPIC-SCOPED ORIGINAL DOCUMENT BLOCKS (IN STRICT PAGE ORDER — COVER EVERY PAGE):
@@ -550,7 +565,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             RULES:
             - Explain ONLY these missing source blocks in strict ascending page order (do NOT repeat earlier sections).
             - Open each recovered page directly with `$pageHeadingSample` so it merges cleanly in exact page order.
-            - NEVER do literal translation! Explain clearly **what the concept actually means**, **WHY it happens**, and **HOW the mechanism works**, with clean short paragraphs and bold bullet lead-ins.
+            ${topicTeachingStyle(language)}
             - Cite $citationFmt for every fact, write every formula on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines with every variable explained, and never output internal block IDs like [B:p2_1|...].
 
             UNCOVERED SOURCE BLOCKS:

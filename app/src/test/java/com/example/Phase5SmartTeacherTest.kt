@@ -433,4 +433,25 @@ class Phase5SmartTeacherTest {
         assertTrue(actionLabels.none { it.contains("3d") || it.contains("smartboard") || it.contains("سبورة") })
         assertEquals(listOf("DOCUMENT", "TUTOR", "EXAMS", "KNOWLEDGE"), WorkspaceDestination.entries.map { it.name })
     }
+    @Test
+    fun arabicTopicCheckHidesReasonUntilSubmissionAndSupportsRetry() {
+        val question = requireNotNull(com.example.domain.intelligence.TopicPractice.parse(
+            "KNOWRA_CHECK|4|المربع له أربعة أضلاع.|صح|خطأ|1|للمربع أربعة أضلاع متساوية."
+        ))
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                StudyCompanionTheme(darkTheme = false) {
+                    InteractivePracticeMcqCard(question, 1, true, onSaveAsFlashcard = null)
+                }
+            }
+        }
+        composeTestRule.onNodeWithText(question.explanation).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("mcq_1_save_flashcard_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("mcq_1_option_0").performClick()
+        composeTestRule.onNodeWithTag("mcq_1_check_button").performClick()
+        composeTestRule.onNodeWithText(question.explanation).assertIsDisplayed()
+        composeTestRule.onNodeWithText("حاول مجدداً").performClick()
+        composeTestRule.onNodeWithTag("mcq_1_check_button").assertIsNotEnabled()
+    }
+
 }

@@ -53,3 +53,11 @@ For repository-wide wiring, ownership, actual runtime paths, known hotspots and 
 - The knowledge map, coverage dashboard and explanation reader are sibling components. StudyWorkspaceHosts in ui/app connects global dialogs and the active workspace to the ViewModel.
 - Gateway routing, authentication and updates live in `gateway/cloudflare-worker/`. This is a separate deployment; it is not currently the Android production AI or update transport.
 - Keep shared state in StudySession private when possible. Add feature logic alongside related commands and expose only actions and read-only state needed by screens through StudyAppViewModel.
+
+### PDF selection and topic explanations
+
+The selection layer uses physical top-left page coordinates for highlights, handle positions and pointer hits. Word direction determines the selected edge. Verify dragging across lines at different zoom levels with both Arabic and English tablet interfaces, including a second finger and stylus input.
+
+DocumentTeachingRequests shares topicTeachingStyle between the initial topic lesson and missing-page recovery. Existing explanations remain stored until the student requests a new version.
+
+Topic sections may include a short cited recap in their Markdown. TopicPractice separates the optional final question from the prose before page recovery. Only a valid question referencing a completed page is retained in the optional practiceLine field of sectionsJson. The reader reuses InteractivePracticeMcqCard after the last block of the section. Legacy lessons without the field render unchanged. Verify the collapsed question, submission and retry in both tablet layout directions.
