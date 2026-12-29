@@ -1,5 +1,7 @@
 package com.example.ui.components.pdf
 
+import androidx.compose.ui.draw.rotate
+import com.example.ui.components.readerEntrance
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.tourAnchor
 import androidx.compose.animation.AnimatedVisibility
@@ -96,13 +98,13 @@ fun PdfViewerTopBar(
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
             IconButton(onClick = onBack, modifier = Modifier.size(38.dp).testTag("workspace_back_button")) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isAr) "العودة إلى المكتبة" else "Back to library",
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+                Icon(ReaderIcons.ArrowLeft, if (isAr) "العودة إلى المكتبة" else "Back to library",
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if (LocalLayoutDirection.current == LayoutDirection.Rtl) 180f else 0f))
             }
         }
         Box(Modifier.weight(1f)) {
             Row(
-                Modifier.testTag("workspace_document_switcher_button")
+                Modifier.readerEntrance(documentTitle).testTag("workspace_document_switcher_button")
                     .clickable { if (onToggleFilesDrawer != null) onToggleFilesDrawer() else showFileSwitcherMenu = true }
                     .padding(horizontal = 5.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -113,7 +115,7 @@ fun PdfViewerTopBar(
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subject != null && document != null) {
+                if (subject != null && document != null && !subject.trim().equals(document.substringBeforeLast('.').trim(), true)) {
                     Text("  /  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                     Text(document, modifier = Modifier.weight(1.6f, fill = false),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -607,7 +609,7 @@ fun PdfFullscreenCornerControls(
                 modifier = Modifier.testTag("pdf_fullscreen_exit_fab")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.FullscreenExit,
+                    imageVector = ReaderIcons.Minimize,
                     contentDescription = if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)

@@ -834,6 +834,38 @@ class LandscapePenVisibilityTest {
         assertTrue(bounds.right - bounds.left > bounds.bottom - bounds.top)
     }
 
+    private fun verifyPhysicalPlacement(direction: LayoutDirection) {
+        val placement = com.example.ui.components.ObjectPlacement().apply { text = true }
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                StudyCompanionTheme(darkTheme = false) {
+                    Box(Modifier.fillMaxSize().testTag("placement_test")) {
+                        com.example.ui.components.PlacementOverlay(placement, direction == LayoutDirection.Rtl,
+                            pages = { listOf(com.example.domain.pdf.PageViewportRect(4, 50f, 60f, 800f, 600f)) },
+                            onText = {}, save = {}, delete = {})
+                    }
+                }
+            }
+        }
+        val pane = composeTestRule.onNodeWithTag("placement_test")
+        pane.performTouchInput { click(Offset(20f, 320f)) }
+        composeTestRule.runOnIdle { assertTrue(placement.active && placement.anchor == null) }
+        pane.performTouchInput { click(Offset(250f, 360f)) }
+        composeTestRule.runOnIdle {
+            val (page, point) = requireNotNull(placement.anchor)
+            assertTrue(page == 4 && !placement.active)
+            assertTrue(kotlin.math.abs(point.x - .25f) < .001f && kotlin.math.abs(point.y - .5f) < .001f)
+        }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun placeTextOnTabletInLtr() = verifyPhysicalPlacement(LayoutDirection.Ltr)
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun placeTextOnTabletInRtl() = verifyPhysicalPlacement(LayoutDirection.Rtl)
+
     @Test
     fun subjectLongPressKeepsActionsOnReleaseAndDraggingDoesNotOpenThem() {
         var opened = false

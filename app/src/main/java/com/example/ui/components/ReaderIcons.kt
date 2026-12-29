@@ -60,6 +60,9 @@ internal object ReaderIcons {
             )
         }.build()
 
+    val Chat by lazy { lineIcon("chat", "M4 4H20Q22 4 22 6V15Q22 17 20 17H10L4 21V17Q2 17 2 15V6Q2 4 4 4Z", "M7 9H17M7 13H13") }
+    val Prompt by lazy { lineIcon("prompt", "M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4Z", "M19 2V8M16 5H22") }
+    val Send by lazy { lineIcon("send", "M2 3L22 12L2 21L5 12Z", "M5 12H21") }
     val Bell by lazy { lineIcon("bell",
         "M5 10C5 1 19 1 19 10V13L21 17H3L5 13Z", "M10 20Q12 22 14 20") }
     val Folder by lazy { lineIcon("folder",
@@ -142,11 +145,9 @@ internal object ReaderIcons {
         "M17.5 3a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0Z",
         "M19.5 21a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0Z",
         "M19.5 8a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0Z") }
-    val ArrowRightLeft by lazy { lineIcon("arrow-right-left",
-        "m16 3 4 4-4 4",
-        "M20 7H4",
-        "m8 21-4-4 4-4",
-        "M4 17h16") }
+    val ArrowRightLeft by lazy { lineIcon("swap-panes",
+        "M3 11V10Q3 7 6 7H20L16 3M20 7L16 11",
+        "M21 13V14Q21 17 18 17H4L8 21M4 17L8 13") }
     val Settings2 by lazy { lineIcon("settings-2",
         "M14 17H5",
         "M19 7h-9",
@@ -199,11 +200,27 @@ internal object ReaderIcons {
     val X by lazy { lineIcon("x",
         "M18 6 6 18",
         "m6 6 12 12") }
-    val Maximize by lazy { lineIcon("maximize",
-        "M8 3H5a2 2 0 0 0-2 2v3",
-        "M21 8V5a2 2 0 0 0-2-2h-3",
-        "M3 16v3a2 2 0 0 0 2 2h3",
-        "M16 21h3a2 2 0 0 0 2-2v-3") }
+    val Maximize by lazy { lineIcon("expand-view",
+        "M4 10V4H10M4 4L10 10M14 14L20 20M14 20H20V14",
+        "M15 4H18Q20 4 20 6V9M4 15V18Q4 20 6 20H9") }
+    val Minimize by lazy { lineIcon("restore-view",
+        "M4 4L10 10M4 10H10V4M20 20L14 14M20 14H14V20",
+        "M15 4H18Q20 4 20 6V9M4 15V18Q4 20 6 20H9") }
+    val KeepAwake by lazy { lineIcon("keep-awake",
+        "M7 12A5 5 0 1 0 17 12A5 5 0 1 0 7 12Z",
+        "M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.5 6.5M17.5 17.5L19 19M5 19L6.5 17.5M17.5 6.5L19 5") }
+    val Night by lazy { lineIcon("night-reading",
+        "M10 3A9 9 0 1 0 21 14A8.5 8.5 0 0 1 10 3Z",
+        "M18 3V9M15 6H21") }
+    val InkOptions by lazy { lineIcon("ink-options",
+        "M3 17L6 8L14 4L20 10L16 18L7 21ZM3 17L10 13M14 4L16 2L22 8L20 10",
+        "M10 12A1.5 1.5 0 1 0 13 12A1.5 1.5 0 1 0 10 12Z") }
+    val NewChat by lazy { lineIcon("start-chat",
+        "M13 4H7Q3 4 3 8V17Q3 21 7 21H16Q20 21 20 17V12",
+        "M9 15L10 11L19 2L22 5L13 14Z") }
+    val Tune by lazy { lineIcon("tune-options",
+        "M3 7H6M12 7H21M3 17H12M18 17H21",
+        "M6 7A3 3 0 1 0 12 7A3 3 0 1 0 6 7ZM12 17A3 3 0 1 0 18 17A3 3 0 1 0 12 17Z") }
     val Check by lazy { lineIcon("check",
         "M20 6 9 17l-5-5") }
     val Trash by lazy { lineIcon("trash",

@@ -444,7 +444,7 @@ private fun ClassroomBoardCore(
                                     modifier = Modifier.testTag("toggle_board_fullscreen_button")
                                 ) {
                                     Icon(
-                                        Icons.Rounded.FullscreenExit,
+                                        ReaderIcons.Minimize,
                                         contentDescription = if (isAr) "خروج من ملء الشاشة" else "Exit Fullscreen",
                                         tint = ClassroomInkPrimary,
                                         modifier = Modifier.size(22.dp)
@@ -566,7 +566,7 @@ private fun ClassroomBoardCore(
                                 .heightIn(min = 46.dp)
                                 .testTag("toggle_board_fullscreen_button")
                         ) {
-                            Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(ReaderIcons.Maximize, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isAr) "دخول الفصل الافتراضي بملء الشاشة" else "Enter Fullscreen Virtual Classroom",

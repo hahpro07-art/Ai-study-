@@ -210,3 +210,9 @@ On RTL and LTR tablets, verify lasso contrast on light and dark trays, close ink
 KnowraMenu.kt owns shared alert, dialog, menu and sheet styling. Dialog callers retain their own dismissal policy. Sheets use Material motion and a common grip. The short entrance transform skips low-RAM devices. Split swaps reuse the same movable panels and animate placement without tweening PDF viewport dimensions. The notebook and board thumbnails share NotebookPdfGenerator drawing rules with PDF output, with minimum stroke widths for previews only.
 
 Device checks include light and dark template contrast, RTL and LTR pane swaps with ink and chat state preserved, split dragging, stylus input and dismissing overlays with system animation disabled.
+
+### Reader placement and navigation motion
+
+`PdfViewerPane` shares the live page rectangles between the pen dispatcher and `PdfObjectPlacement`. The latter owns one document-scoped draft. A page tap anchors text or previews the chosen photo. A finger hold on a photo in continuous PDF mode enters the same editor before OCR. Dragging the photo or its corner changes only the draft. Confirm uses the existing annotation add/update commands, and cancel leaves the stored object intact. Images use exact two-point bounds without pen padding. Existing JPEG payloads and the database format are unchanged. Office placement uses the Office viewport. Paged PDF modes enter continuous view for placement.
+
+`readerEntrance` animates the active content layer. Main tabs keep saveable state and the library limits thumbnail work to two background tasks. Dock preferences describe the pen row, excluding the temporary settings panel. Check phone and split tablet layouts with RTL and LTR, reduced motion, corner resizing, and opening the palette near either screen edge.

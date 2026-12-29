@@ -270,7 +270,7 @@ fun PdfSplitWorkspace(
                                     modifier = Modifier.testTag("split_ratio_reset_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.FullscreenExit,
+                                        imageVector = ReaderIcons.Minimize,
                                         contentDescription = if (isArBar) "إعادة ضبط التقسيم 50/50" else "Reset split 50/50",
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -283,7 +283,7 @@ fun PdfSplitWorkspace(
                             modifier = Modifier.testTag("split_quick_restore_icon_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.FullscreenExit,
+                                imageVector = ReaderIcons.Minimize,
                                 contentDescription = if (isArBar) "العودة للشاشة المقسمة" else "Return to split view",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -586,18 +586,18 @@ private fun SplitModePill(
 private fun DividerGrip(vertical: Boolean, active: Boolean, label: String) {
     val scheme = MaterialTheme.colorScheme
     val tint by androidx.compose.animation.animateColorAsState(
-        if (active) scheme.primary else scheme.surfaceContainerHigh,
+        if (active) scheme.primary else scheme.primaryContainer,
         animationSpec = tween(120), label = "divider_grip"
     )
     Surface(
-        modifier = if (vertical) Modifier.size(22.dp, 62.dp) else Modifier.size(62.dp, 22.dp),
+        modifier = if (vertical) Modifier.size(22.dp, 48.dp) else Modifier.size(48.dp, 22.dp),
         shape = CircleShape, color = tint,
         border = BorderStroke(1.dp, if (active) scheme.primary else scheme.outlineVariant)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(ReaderIcons.ArrowRightLeft, label,
                 Modifier.size(16.dp).rotate(if (vertical) 0f else 90f),
-                tint = if (active) scheme.onPrimary else scheme.onSurfaceVariant)
+                tint = if (active) scheme.onPrimary else scheme.onPrimaryContainer)
         }
     }
 }

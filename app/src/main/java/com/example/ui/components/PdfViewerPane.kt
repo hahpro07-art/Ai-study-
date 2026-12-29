@@ -456,27 +456,33 @@ fun PdfViewerPane(
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
-    fun annotationPageNumber(): Int = if (selectedFile?.docFormat?.uppercase() in setOf("DOCX", "PPTX")) 1 else currentPageNumber
-    fun officeNoteAnchor(): NormalizedStrokePoint? {
-        val web = officeOutput.source?.view as? DocumentWebView ?: return null
-        val bounds = web.currentBounds()
-        if (bounds.width <= 0f || bounds.height <= 0f) return null
-        return NormalizedStrokePoint(((web.width * .15f - bounds.left) / bounds.width).coerceIn(0f, .95f),
-            ((web.height * .20f - bounds.top) / bounds.height).coerceIn(0f, .95f), 1f)
+    val placement = remember(selectedFile?.id) { ObjectPlacement() }
+    val latestFileId by rememberUpdatedState(selectedFile?.id)
+    var pickerFileId by remember { mutableStateOf<String?>(null) }
+    fun preparePlacement() {
+        ui.showTextOverlay = false
+        ui.showToolSettingsPopover = false
+        ui.lassoSelection = null
+        doc.activeSelection = null
+        doc.pdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL
+        liveDrawingState.cancelAllActive()
+        placement.reset()
     }
-    val latestAnnotationCallback by rememberUpdatedState(onAddAnnotation)
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         val file = selectedFile
-        val page = annotationPageNumber()
-        val anchor = officeNoteAnchor()
-        if (uri != null && file != null) coroutineScope.launch {
-            val photo = withContext(Dispatchers.IO) { com.example.domain.pdf.readAnnotationImage(context, uri) }
-            if (photo != null) {
-                val ann = com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, page, photo.first, photo.second, anchor)
-                liveDrawingState.commitStrokeOptimistically(ann)
-                latestAnnotationCallback(ann)
+        if (uri != null && file != null && pickerFileId == file.id) coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                com.example.domain.pdf.readAnnotationImage(context, uri)?.let { (bytes, aspect) ->
+                    com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, 1, bytes, aspect) to aspect
+                }
+            }
+            if (latestFileId != file.id || placement.active) return@launch
+            if (result != null) {
+                preparePlacement()
+                placement.aspect = result.second
+                placement.pending = result.first
             } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else "Could not read image", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
@@ -757,6 +763,8 @@ fun PdfViewerPane(
 
                 val readingSurface: @Composable (PdfFileEntity, PageViewportRect?) -> Unit = { file, officeRect ->
                     PdfViewerContinuousReadingList(
+                        placement = placement,
+                        onUpdateAnnotation = onUpdateAnnotation,
                         selectedFile = file,
                         officeRect = officeRect,
                         currentPageNumber = currentPageNumber,
@@ -795,7 +803,7 @@ fun PdfViewerPane(
                 // Keep viewport gestures on the content sibling, outside the floating control hit path.
                 Box(Modifier.fillMaxSize().readerEntrance(selectedFile?.id)
                     .then(
-                        if (!isOfficeVisualFormat) {
+                        if (!isOfficeVisualFormat && !placement.active) {
                             Modifier.pdfViewportZoomPanRouter(
                                 gestureState = gestureState,
                                 palmRejectionStylusOnly = handwritingSettings.palmRejectionStylusOnly,
@@ -837,7 +845,7 @@ fun PdfViewerPane(
                             val ink: @Composable (com.example.ui.components.office.OfficeViewport) -> Unit = { area ->
                                 val sheet = if (selectedFile.docFormat.equals("XLSX", true)) currentPageNumber.coerceAtLeast(1) else 1
                                 val rect = PageViewportRect(sheet, area.left, area.top, area.width, area.height)
-                                if (gestureState.interactionMode != PdfInteractionMode.READ || fileAnnotations.isNotEmpty()) {
+                                if (gestureState.interactionMode != PdfInteractionMode.READ || placement.active || fileAnnotations.isNotEmpty()) {
                                     readingSurface(selectedFile, rect)
                                 }
                             }
@@ -901,7 +909,7 @@ fun PdfViewerPane(
                 }
                 }
 
-                PdfViewerFloatingOverlays(
+                if (!placement.active) PdfViewerFloatingOverlays(
                     dockActions = dockActions,
                     scope = this,
                     selectedFile = selectedFile,
@@ -909,7 +917,8 @@ fun PdfViewerPane(
                     safeTotalPages = safeTotalPages,
                     isFullscreen = isFullscreen,
                     isOfficeVisualFormat = isOfficeVisualFormat,
-                    onInsertImage = { imagePicker.launch(arrayOf("image/*")) },
+                    onPlaceText = { preparePlacement(); placement.text = true },
+                    onInsertImage = { pickerFileId = selectedFile?.id; imagePicker.launch(arrayOf("image/*")) },
                     keepScreenOn = keepScreenOn, onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onNightModeChanged = onNightModeChanged,
                     isAr = isAr,
@@ -1007,12 +1016,12 @@ fun PdfViewerPane(
         showAddToKbDialog = ui.showAddToKbDialog,
         onDismissAddToKbDialog = { ui.showAddToKbDialog = false },
         onAddPagesToKnowledgeBase = onAddPagesToKnowledgeBase,
-        showAddTextNoteDialog = ui.showAddTextNoteDialog,
-        textAnnotationPage = annotationPageNumber(),
-        textAnnotationAnchor = officeNoteAnchor(),
+        showAddTextNoteDialog = placement.anchor != null,
+        textAnnotationPage = placement.anchor?.first ?: currentPageNumber,
+        textAnnotationAnchor = placement.anchor?.second,
         textNoteDraft = ui.textNoteDraft,
         onTextNoteDraftChange = { ui.textNoteDraft = it },
-        onDismissAddTextNoteDialog = { ui.showAddTextNoteDialog = false },
+        onDismissAddTextNoteDialog = { placement.anchor = null; ui.textNoteDraft = "" },
         onAddAnnotation = onAddAnnotation,
         onUpdateAnnotation = onUpdateAnnotation,
         onDeleteAnnotations = onDeleteAnnotations,
@@ -1185,7 +1194,6 @@ private class PdfViewerUiState(
     var showClearPageConfirmDialog by mutableStateOf(false)
     var showToolSettingsPopover by mutableStateOf(false)
     var showPenStripExpanded by mutableStateOf(true)
-    var showAddTextNoteDialog by mutableStateOf(false)
     var textNoteDraft by mutableStateOf("")
     var floatingToolbarOffsetX by mutableFloatStateOf(0f)
     var floatingToolbarOffsetY by mutableFloatStateOf(0f)
@@ -1626,8 +1634,9 @@ private fun PdfViewerScrollAndPositionEffects(
         if (isListScrolling) return@LaunchedEffect
         val file = pdfLocalFile ?: return@LaunchedEffect
         val renderer = pdfPageRenderer ?: return@LaunchedEffect
-        if (!file.exists() || safeTotalPages <= 1) return@LaunchedEffect
+        if (safeTotalPages <= 1) return@LaunchedEffect
         delay(140L)
+        if (!withContext(Dispatchers.IO) { file.exists() }) return@LaunchedEffect
         renderer.prefetchNearbyPages(file = file, centerPageNumber = currentPageNumber, totalPages = safeTotalPages, baseDimension = 960, radius = 1)
     }
 
@@ -1688,6 +1697,8 @@ private fun PdfViewerScrollAndPositionEffects(
 
 @Composable
 private fun PdfViewerContinuousReadingList(
+    placement: ObjectPlacement,
+    onUpdateAnnotation: (PdfPageAnnotation) -> Unit,
     officeRect: PageViewportRect? = null,
     selectedFile: PdfFileEntity,
     currentPageNumber: Int,
@@ -1728,8 +1739,18 @@ private fun PdfViewerContinuousReadingList(
                 !gestureState.isSelectingTextOrHandle
         }
     }
-    val annotationsByPage = remember(fileAnnotations) {
-        fileAnnotations.groupBy { it.pageNumber }
+    // All lazy items use one version snapshot. No stat calls during page composition.
+    val fileVersion by androidx.compose.runtime.produceState<Pair<Long, Long>?>(
+        null, effectivePdfLocalFile, doc.isRecoveringPdfFromCloud, selectedFile.id
+    ) {
+        value = null
+        val file = effectivePdfLocalFile ?: return@produceState
+        value = withContext(Dispatchers.IO) { file.lastModified() to file.length() }
+    }
+    val editingId = placement.original?.id
+    val annotationsByPage = remember(fileAnnotations, editingId) {
+        val visible = if (editingId == null) fileAnnotations else fileAnnotations.filterNot { it.id == editingId }
+        visible.groupBy { it.pageNumber }
     }
     val latestOffice by rememberUpdatedState(officeRect)
     val liveOfficeViewport = com.example.ui.components.office.LocalOfficeViewportState.current
@@ -1752,6 +1773,37 @@ private fun PdfViewerContinuousReadingList(
         }
     }
 
+    val visibleRects: () -> List<PageViewportRect> = rects@{
+        val baseOffice = latestOffice
+        if (baseOffice != null) {
+            val live = liveOfficeViewport
+            val liveRect = if (live != null && live.hasBounds) {
+                PageViewportRect(
+                    pageNumber = baseOffice.pageNumber,
+                    leftPx = live.leftPx,
+                    topPx = live.topPx,
+                    widthPx = live.widthPx,
+                    heightPx = live.heightPx
+                )
+            } else baseOffice
+            return@rects listOf(liveRect)
+        }
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        if (visibleItems.isNotEmpty()) {
+            val pageW = (basePageWidthPx * minOf(gestureState.zoomScale, PdfGestureState.maxZoomForPage(basePageWidthPx))).coerceAtLeast(1f)
+            val pageLeft = (viewportWidthPx - pageW) * 0.5f + gestureState.panOffsetX
+            visibleItems.map { item ->
+                PageViewportRect(
+                    pageNumber = item.index + 1,
+                    leftPx = pageLeft,
+                    topPx = item.offset.toFloat() + listState.layoutInfo.beforeContentPadding,
+                    widthPx = pageW,
+                    heightPx = item.size.toFloat().coerceAtLeast(1f)
+                )
+            }
+        } else emptyList()
+    }
+    Box(Modifier.fillMaxSize()) {
     Box(
         modifier = if (officeRect != null && gestureState.interactionMode == PdfInteractionMode.READ) Modifier.fillMaxSize()
         else Modifier.fillMaxSize()
@@ -1759,36 +1811,7 @@ private fun PdfViewerContinuousReadingList(
                 gestureState = gestureState,
                 handwritingSettings = handwritingSettings,
                 allowCrossPageContinuation = allowCrossPageForTool,
-                getVisiblePageRects = {
-                    val baseOffice = latestOffice
-                    if (baseOffice != null) {
-                        val live = liveOfficeViewport
-                        val liveRect = if (live != null && live.hasBounds) {
-                            PageViewportRect(
-                                pageNumber = baseOffice.pageNumber,
-                                leftPx = live.leftPx,
-                                topPx = live.topPx,
-                                widthPx = live.widthPx,
-                                heightPx = live.heightPx
-                            )
-                        } else baseOffice
-                        return@pdfDocumentStylusDispatcher listOf(liveRect)
-                    }
-                    val visibleItems = listState.layoutInfo.visibleItemsInfo
-                    if (visibleItems.isNotEmpty()) {
-                        val pageW = (basePageWidthPx * gestureState.zoomScale).coerceAtLeast(1f)
-                        val pageLeft = (viewportWidthPx - pageW) * 0.5f + gestureState.panOffsetX
-                        visibleItems.map { item ->
-                            PageViewportRect(
-                                pageNumber = item.index + 1,
-                                leftPx = pageLeft,
-                                topPx = item.offset.toFloat(),
-                                widthPx = pageW,
-                                heightPx = item.size.toFloat().coerceAtLeast(1f)
-                            )
-                        }
-                    } else emptyList()
-                },
+                getVisiblePageRects = visibleRects,
                 onAutoEdgeScroll = { deltaPx -> if (latestOffice == null) listState.dispatchRawDelta(deltaPx) },
                 onPageActivated = { activatedPage -> liveDrawingState.activePageNumber = activatedPage },
                 onStylusTrigger = executeStylusTrigger,
@@ -2014,6 +2037,7 @@ private fun PdfViewerContinuousReadingList(
                     pdfPageRenderer = pdfPageRenderer,
                     pageEntity = pagesByNumber[pageNum],
                     isRecoveringPdfFromCloud = doc.isRecoveringPdfFromCloud,
+                    fileVersion = fileVersion,
                     fallbackCurrentPageBitmap = if (renderedBitmap != null && pageNum == currentPageNumber) renderedBitmap else null,
                     isFallbackRendering = if (renderedBitmap != null && pageNum == currentPageNumber) isRendering else false,
                     gestureState = gestureState,
@@ -2032,6 +2056,18 @@ private fun PdfViewerContinuousReadingList(
                     nightMode = doc.pdfNightMode,
                     onLongPressSelectWord = { targetPage, normX, normY ->
                         if (listState.isScrollInProgress) return@PdfContinuousPageSurface
+                        val images = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
+                        val hit = images.lastOrNull { item ->
+                            item.isInlineImage && item.boundingBox.let { b ->
+                                normX in b.x..(b.x + b.width) && normY in b.y..(b.y + b.height)
+                            }
+                        }
+                        if (hit != null) {
+                            doc.activeSelection = null
+                            ui.lassoSelection = null
+                            placement.edit(hit)
+                            return@PdfContinuousPageSurface
+                        }
                         coroutineScope.launch {
                             val fallbackOcr = pagesByNumber[targetPage]?.extractedText.orEmpty()
                             val layout = doc.loadedPageLayouts[targetPage]
@@ -2096,6 +2132,7 @@ private fun PdfViewerContinuousReadingList(
                         val effectivePageAnns = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
                         val tappedAnnotation = PdfAnnotationGeometry.hitTestTapAnnotation(effectivePageAnns, normX, normY)
                         when {
+                            tappedAnnotation?.isInlineImage == true -> doc.activeSelection = null
                             tappedAnnotation != null -> {
                                 doc.activeSelection = null
                                 ui.editingAnnotation = tappedAnnotation
@@ -2114,6 +2151,14 @@ private fun PdfViewerContinuousReadingList(
             }
         }
     }
+        PlacementOverlay(placement, isAr, visibleRects, onText = { ui.textNoteDraft = "" },
+            save = { changed ->
+                if (placement.original == null) {
+                    liveDrawingState.commitStrokeOptimistically(changed)
+                    onAddAnnotation(changed)
+                } else onUpdateAnnotation(changed)
+            }, delete = { onDeleteAnnotations(listOf(it)) })
+    }
 }
 
 @Composable
@@ -2125,6 +2170,7 @@ private fun PdfViewerFloatingOverlays(
     safeTotalPages: Int,
     isFullscreen: Boolean,
     isOfficeVisualFormat: Boolean,
+    onPlaceText: () -> Unit,
     onInsertImage: () -> Unit,
     keepScreenOn: Boolean,
     onToggleKeepScreenOn: (() -> Unit)?,
@@ -2193,6 +2239,7 @@ private fun PdfViewerFloatingOverlays(
             }
             val context = LocalContext.current
             val prefs = remember(context) { context.getSharedPreferences("reader_dock", 0) }
+            var barPx by remember { mutableStateOf(0) }
             var trayPx by remember { mutableStateOf(0) }
             // Fixed controls: grip, utilities, resize dot, row spacing and padding.
             val contentLimit = if (trayPx > 0) with(density) { trayPx.toDp() + 110.dp } else 760.dp
@@ -2203,7 +2250,10 @@ private fun PdfViewerFloatingOverlays(
             } else (maxAllowedWidthDp * prefs.getFloat("width", .9f))
                 .coerceIn(minWidthDp, if (prefs.contains("width")) maxWidthDp else minOf(maxWidthDp, 580.dp))
             val actualW = toolbarSize.width.toFloat().coerceAtLeast(1f)
-            val actualH = toolbarSize.height.toFloat().coerceAtLeast(1f)
+            // Persist the pen row position independently of the popover above/below it.
+            val fullHeight = toolbarSize.height.toFloat().coerceAtLeast(1f)
+            val actualH = if (barPx == 0) fullHeight else with(density) { barPx + 13.dp.toPx() }
+            val barSize = IntSize(toolbarSize.width, actualH.roundToInt())
             val clampedInitial = FloatingToolbarViewportMath.clampOffset(
                 offsetX = ui.floatingToolbarOffsetX,
                 offsetY = ui.floatingToolbarOffsetY,
@@ -2215,8 +2265,8 @@ private fun PdfViewerFloatingOverlays(
             )
 
             // Restore relative to available travel so a bottom placement survives rotation and split changes.
-            LaunchedEffect(viewportWidthPx, viewportHeightPx, toolbarSize.width, toolbarSize.height) {
-                if (toolbarSize.width <= 0 || toolbarSize.height <= 0) return@LaunchedEffect
+            LaunchedEffect(viewportWidthPx, viewportHeightPx, toolbarSize.width > 0 && barPx > 0) {
+                if (toolbarSize.width <= 0 || barPx <= 0) return@LaunchedEffect
                 val firstLayout = !ui.floatingToolbarInitialized
                 if (firstLayout) {
                     ui.penDockWidthFraction = prefs.getFloat("width", targetWidthDp.value / maxAllowedWidthDp.value)
@@ -2228,6 +2278,7 @@ private fun PdfViewerFloatingOverlays(
                     val travelY = (viewportHeightPx - actualH - 2 * edgeMarginPx).coerceAtLeast(0f)
                     ui.floatingToolbarOffsetX = edgeMarginPx + prefs.getFloat("x", .5f) * travelX
                     ui.floatingToolbarOffsetY = edgeMarginPx + prefs.getFloat("y", 0f) * travelY
+                    dockBelowCenter = prefs.getFloat("y", 0f) >= .5f
                 } else {
                     ui.floatingToolbarOffsetX = clampedInitial.x
                     ui.floatingToolbarOffsetY = clampedInitial.y
@@ -2248,12 +2299,6 @@ private fun PdfViewerFloatingOverlays(
                 ).x
             }
             val clampedY = clampedInitial.y
-            LaunchedEffect(viewportHeightPx, ui.floatingToolbarOffsetY, actualH) {
-                if (viewportHeightPx > 0 && actualH > 1f) {
-                    dockBelowCenter = if (prefs.contains("y")) prefs.getFloat("y", 0f) >= .5f
-                        else clampedY + actualH / 2f >= viewportHeightPx / 2f
-                }
-            }
             val preferExpandUpward = dockBelowCenter
             val maxPopoverHeightDp = with(density) {
                 val spaceAbove = clampedY - edgeMarginPx - 8.dp.toPx()
@@ -2272,7 +2317,7 @@ private fun PdfViewerFloatingOverlays(
             // Live references on the stationary viewport container (zero layout feedback oscillation!)
             val latestViewportW by rememberUpdatedState(viewportWidthPx)
             val latestViewportH by rememberUpdatedState(viewportHeightPx)
-            val latestToolbarSize by rememberUpdatedState(toolbarSize)
+            val latestToolbarSize by rememberUpdatedState(barSize)
             val latestEdgeMarginPx by rememberUpdatedState(edgeMarginPx)
             val latestClampedX by rememberUpdatedState(clampedX)
             val latestClampedY by rememberUpdatedState(clampedY)
@@ -2306,14 +2351,14 @@ private fun PdfViewerFloatingOverlays(
                         val startFraction = latestDockFraction
                         val startScale = latestDockScale
                         val startWidth = latestToolbarSize.width.toFloat().coerceAtLeast(1f)
-                        var resizing = key == "resize"
+                        val resizing = key == "resize"
                         val cCoords = containerCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                         val hCoords = getHandleCoords()?.takeIf { it.isAttached } ?: return@awaitEachGesture
                         val startPos = cCoords.localPositionOf(hCoords, down.position)
                         val startOffsetX = latestClampedX
                         val startOffsetY = latestClampedY
                         var engaged = false
-                        val slopPx = (viewConfiguration.touchSlop * 0.3f).coerceIn(2f, 8f)
+                        val slopPx = if (resizing) viewConfiguration.touchSlop else viewConfiguration.touchSlop * .5f
 
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -2339,9 +2384,6 @@ private fun PdfViewerFloatingOverlays(
                             val dx = currPos.x - startPos.x
                             val dy = currPos.y - startPos.y
                             if (!engaged && hypot(dx, dy) >= slopPx) {
-                                if (key == "side" && change.uptimeMillis - first.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
-                                    resizing = true
-                                }
                                 engaged = true
                                 ui.floatingToolbarInitialized = true
                             }
@@ -2372,7 +2414,6 @@ private fun PdfViewerFloatingOverlays(
                                 )
                                 ui.floatingToolbarOffsetX = clamped.x
                                 ui.floatingToolbarOffsetY = clamped.y
-                                dockBelowCenter = clamped.y + curSize.height * .5f >= latestViewportH * .5f
                             }
                         }
                     }
@@ -2396,7 +2437,10 @@ private fun PdfViewerFloatingOverlays(
                             .align(Alignment.TopStart)
                             .width(targetWidthDp)
                             .offset {
-                                IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                                val shift = if (preferExpandUpward) (fullHeight - actualH).coerceAtLeast(0f) else 0f
+                                val top = (clampedY - shift).coerceIn(edgeMarginPx,
+                                    (viewportHeightPx - fullHeight - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+                                IntOffset(clampedX.roundToInt(), top.roundToInt())
                             }
                             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                             .tourAnchor(StudyTour.PEN, isAr)
@@ -2485,11 +2529,13 @@ private fun PdfViewerFloatingOverlays(
                         ui.showToolSettingsPopover = next
                     },
                     onToggleFullscreen = onToggleFullscreen,
+                    isFullscreen = isFullscreen,
+                    onBarMeasured = { barPx = it },
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     keepScreenOn = keepScreenOn,
                     night = doc.pdfNightMode,
                     onNight = { doc.pdfNightMode = !doc.pdfNightMode; onNightModeChanged?.invoke(doc.pdfNightMode) },
-                    onAddTextNote = { ui.showAddTextNoteDialog = true },
+                    onAddTextNote = onPlaceText,
                     onInsertImage = onInsertImage,
                     onMinimizeToolbar = {
                         val bottom = if (ui.floatingToolbarOffsetX + toolbarSize.width / 2f < viewportWidthPx / 2f)
@@ -2498,7 +2544,7 @@ private fun PdfViewerFloatingOverlays(
                         onPenFloatingCornerChanged(bottom)
                         ui.showPenStripExpanded = false
                     },
-                    dockScale = (ui.penDockScale * (targetWidthDp.value / 650f).coerceIn(0.85f, 1.12f)).coerceIn(0.84f, 1.25f),
+                    dockScale = ui.penDockScale.coerceIn(0.85f, 1.25f),
                     preferExpandUpward = preferExpandUpward,
                     maxPopoverHeightDp = maxPopoverHeightDp,
                     dragHandleModifier = sideDragMod,

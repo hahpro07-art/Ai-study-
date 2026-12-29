@@ -1,5 +1,7 @@
 package com.example.ui.components.materials
 
+import androidx.compose.foundation.selection.toggleable
+import com.example.ui.components.readerEntrance
 import com.example.ui.components.KnowraAlert as AlertDialog
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.DialogBadge
@@ -611,7 +613,7 @@ fun MaterialsFolderSidebar(
                                 .testTag("sidebar_settings_button")
                         ) {
                             Icon(
-                                imageVector = ReaderIcons.Settings2,
+                                imageVector = Icons.Rounded.Settings,
                                 contentDescription = strings.navSettings,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
@@ -1035,9 +1037,9 @@ internal fun SemesterFolderEditor(folder: SemesterFolder, subjects: List<StudySu
         onDismissRequest = onDismiss,
         title = { Text(if (onDelete == null) {
             if (isAr) "مجلد رئيسي جديد" else "New folder"
-        } else if (isAr) "تعديل المجلد" else "Edit folder") },
+        } else if (isAr) "اسم المجلد والمواد" else "Folder name and subjects") },
         text = {
-            Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.readerEntrance(folder.id).heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
                 androidx.compose.material3.OutlinedTextField(name, { name = it.take(80) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     label = { Text(if (isAr) "اسم المجلد" else "Folder name") })
@@ -1046,11 +1048,14 @@ internal fun SemesterFolderEditor(folder: SemesterFolder, subjects: List<StudySu
                     modifier = Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.labelLarge
                 )
                 subjects.forEach { subject ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Checkbox(subject.id in members, {
+                    val checked = subject.id in members
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (checked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .toggleable(checked) {
                             members = if (it) members + subject.id else members - subject.id
-                        })
-                        Text(subject.title)
+                        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked, onCheckedChange = null)
+                        Text(subject.title, Modifier.padding(horizontal = 10.dp))
                     }
                 }
                 if (onDelete != null) TextButton(onClick = onDelete) {
