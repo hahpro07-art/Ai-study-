@@ -98,6 +98,8 @@ fun PdfAnnotationToolbar(
     language: AppLanguage = AppLanguage.AR,
     showSettingsPanel: Boolean? = null,
     onToggleSettingsPanel: ((Boolean) -> Unit)? = null,
+    onToggleFullscreen: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
     onBarMeasured: (Int) -> Unit = {},
     onToggleKeepScreenOn: (() -> Unit)? = null,
     keepScreenOn: Boolean = false,
@@ -150,14 +152,24 @@ fun PdfAnnotationToolbar(
                     quickActions = false
                     onOpenStylusSettings()
                 }, modifier = Modifier.testTag("pdf_open_stylus_settings_button")) {
-                    Icon(Icons.Default.Gesture, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = MaterialTheme.colorScheme.onSurface)
+                    Icon(ReaderIcons.InkOptions, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = MaterialTheme.colorScheme.onSurface)
+                }
+                if (onToggleFullscreen != null) IconButton(
+                    onClick = { quickActions = false; onToggleFullscreen() },
+                    modifier = Modifier.testTag("pdf_dock_fullscreen_toggle")
+                ) {
+                    Icon(if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,
+                        if (isFullscreen) {
+                            if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen"
+                        } else if (isAr) "ملء الشاشة" else "Fullscreen",
+                        tint = MaterialTheme.colorScheme.onSurface)
                 }
                 if (onToggleKeepScreenOn != null) IconButton(onClick = onToggleKeepScreenOn) {
-                    Icon(Icons.Default.LightMode, if (isAr) "إبقاء الشاشة مضاءة" else "Keep awake",
+                    Icon(ReaderIcons.KeepAwake, if (isAr) "إبقاء الشاشة مضاءة" else "Keep awake",
                         tint = if (keepScreenOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
                 if (onNight != null) IconButton(onClick = onNight) {
-                    Icon(Icons.Default.DarkMode, if (isAr) "قراءة ليلية" else "Night mode",
+                    Icon(ReaderIcons.Night, if (isAr) "قراءة ليلية" else "Night mode",
                         tint = if (night) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
             }
@@ -384,7 +396,7 @@ fun PdfAnnotationToolbar(
                                 if (isAr) "إدراج صورة" else "Insert image", Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
                             dockActions()
                         }
-                        DockAction(ReaderIcons.SlidersHorizontal, if (isAr) "أدوات سريعة" else "Quick tools",
+                        DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else "Quick tools",
                             Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {
                             setSettingsExpanded(false)
                             quickActions = !quickActions

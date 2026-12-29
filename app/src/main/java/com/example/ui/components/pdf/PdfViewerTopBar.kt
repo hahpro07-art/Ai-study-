@@ -1,5 +1,6 @@
 package com.example.ui.components.pdf
 
+import androidx.compose.ui.draw.rotate
 import com.example.ui.components.readerEntrance
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.tourAnchor
@@ -97,8 +98,8 @@ fun PdfViewerTopBar(
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
             IconButton(onClick = onBack, modifier = Modifier.size(38.dp).testTag("workspace_back_button")) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isAr) "العودة إلى المكتبة" else "Back to library",
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+                Icon(ReaderIcons.ArrowLeft, if (isAr) "العودة إلى المكتبة" else "Back to library",
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if (LocalLayoutDirection.current == LayoutDirection.Rtl) 180f else 0f))
             }
         }
         Box(Modifier.weight(1f)) {
@@ -608,7 +609,7 @@ fun PdfFullscreenCornerControls(
                 modifier = Modifier.testTag("pdf_fullscreen_exit_fab")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.FullscreenExit,
+                    imageVector = ReaderIcons.Minimize,
                     contentDescription = if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)

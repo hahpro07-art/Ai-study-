@@ -2528,6 +2528,8 @@ private fun PdfViewerFloatingOverlays(
                     onToggleSettingsPanel = { next ->
                         ui.showToolSettingsPopover = next
                     },
+                    onToggleFullscreen = onToggleFullscreen,
+                    isFullscreen = isFullscreen,
                     onBarMeasured = { barPx = it },
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     keepScreenOn = keepScreenOn,

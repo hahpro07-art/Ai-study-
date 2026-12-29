@@ -270,7 +270,7 @@ fun PdfSplitWorkspace(
                                     modifier = Modifier.testTag("split_ratio_reset_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.FullscreenExit,
+                                        imageVector = ReaderIcons.Minimize,
                                         contentDescription = if (isArBar) "إعادة ضبط التقسيم 50/50" else "Reset split 50/50",
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -283,7 +283,7 @@ fun PdfSplitWorkspace(
                             modifier = Modifier.testTag("split_quick_restore_icon_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.FullscreenExit,
+                                imageVector = ReaderIcons.Minimize,
                                 contentDescription = if (isArBar) "العودة للشاشة المقسمة" else "Return to split view",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)

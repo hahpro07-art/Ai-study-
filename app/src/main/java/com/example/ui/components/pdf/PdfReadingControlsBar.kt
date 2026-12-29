@@ -1,5 +1,6 @@
 package com.example.ui.components.pdf
 
+import com.example.ui.components.ReaderIcons
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -187,7 +188,7 @@ fun PdfReadingControlsBar(
                     modifier = Modifier.testTag("pdf_fullscreen_toggle_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Fullscreen,
+                        imageVector = ReaderIcons.Maximize,
                         contentDescription = if (isAr) "قراءة بملء الشاشة" else "Fullscreen reading",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)

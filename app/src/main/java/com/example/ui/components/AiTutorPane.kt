@@ -380,7 +380,7 @@ fun AiTutorPane(
                     .testTag("tutor_new_conversation_button")
             ) {
                 Icon(
-                    imageVector = ReaderIcons.Plus,
+                    imageVector = ReaderIcons.NewChat,
                     contentDescription = if (isAr) "محادثة جديدة" else "New Conversation",
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(6.dp).size(16.dp)
@@ -405,7 +405,7 @@ fun AiTutorPane(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = ReaderIcons.SlidersHorizontal,
+                            imageVector = ReaderIcons.Tune,
                             contentDescription = if (isAr) "خيارات المساعد الذكي" else "AI Options",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(19.dp)
@@ -442,7 +442,7 @@ fun AiTutorPane(
                                 )
                             }
                         },
-                        leadingIcon = { Icon(ReaderIcons.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        leadingIcon = { Icon(ReaderIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             showAiOptionsMenu = false
                             showStyleMenu = true
