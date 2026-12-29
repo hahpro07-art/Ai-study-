@@ -1634,8 +1634,9 @@ private fun PdfViewerScrollAndPositionEffects(
         if (isListScrolling) return@LaunchedEffect
         val file = pdfLocalFile ?: return@LaunchedEffect
         val renderer = pdfPageRenderer ?: return@LaunchedEffect
-        if (!file.exists() || safeTotalPages <= 1) return@LaunchedEffect
+        if (safeTotalPages <= 1) return@LaunchedEffect
         delay(140L)
+        if (!withContext(Dispatchers.IO) { file.exists() }) return@LaunchedEffect
         renderer.prefetchNearbyPages(file = file, centerPageNumber = currentPageNumber, totalPages = safeTotalPages, baseDimension = 960, radius = 1)
     }
 
@@ -1738,6 +1739,14 @@ private fun PdfViewerContinuousReadingList(
                 !gestureState.isSelectingTextOrHandle
         }
     }
+    // All lazy items use one version snapshot. No stat calls during page composition.
+    val fileVersion by androidx.compose.runtime.produceState<Pair<Long, Long>?>(
+        null, effectivePdfLocalFile, doc.isRecoveringPdfFromCloud, selectedFile.id
+    ) {
+        value = null
+        val file = effectivePdfLocalFile ?: return@produceState
+        value = withContext(Dispatchers.IO) { file.lastModified() to file.length() }
+    }
     val editingId = placement.original?.id
     val annotationsByPage = remember(fileAnnotations, editingId) {
         val visible = if (editingId == null) fileAnnotations else fileAnnotations.filterNot { it.id == editingId }
@@ -1781,7 +1790,7 @@ private fun PdfViewerContinuousReadingList(
         }
         val visibleItems = listState.layoutInfo.visibleItemsInfo
         if (visibleItems.isNotEmpty()) {
-            val pageW = (basePageWidthPx * gestureState.zoomScale).coerceAtLeast(1f)
+            val pageW = (basePageWidthPx * minOf(gestureState.zoomScale, PdfGestureState.maxZoomForPage(basePageWidthPx))).coerceAtLeast(1f)
             val pageLeft = (viewportWidthPx - pageW) * 0.5f + gestureState.panOffsetX
             visibleItems.map { item ->
                 PageViewportRect(
@@ -2028,6 +2037,7 @@ private fun PdfViewerContinuousReadingList(
                     pdfPageRenderer = pdfPageRenderer,
                     pageEntity = pagesByNumber[pageNum],
                     isRecoveringPdfFromCloud = doc.isRecoveringPdfFromCloud,
+                    fileVersion = fileVersion,
                     fallbackCurrentPageBitmap = if (renderedBitmap != null && pageNum == currentPageNumber) renderedBitmap else null,
                     isFallbackRendering = if (renderedBitmap != null && pageNum == currentPageNumber) isRendering else false,
                     gestureState = gestureState,
@@ -2243,7 +2253,7 @@ private fun PdfViewerFloatingOverlays(
             // Persist the pen row position independently of the popover above/below it.
             val fullHeight = toolbarSize.height.toFloat().coerceAtLeast(1f)
             val actualH = if (barPx == 0) fullHeight else with(density) { barPx + 13.dp.toPx() }
-            val barSize = toolbarSize.copy(height = actualH.roundToInt())
+            val barSize = IntSize(toolbarSize.width, actualH.roundToInt())
             val clampedInitial = FloatingToolbarViewportMath.clampOffset(
                 offsetX = ui.floatingToolbarOffsetX,
                 offsetY = ui.floatingToolbarOffsetY,

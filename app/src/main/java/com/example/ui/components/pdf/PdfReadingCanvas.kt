@@ -1,5 +1,7 @@
 package com.example.ui.components.pdf
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -145,6 +147,7 @@ internal fun PdfContinuousPageSurface(
     pdfPageRenderer: PdfPageRenderer?,
     pageEntity: PdfPageEntity?,
     isRecoveringPdfFromCloud: Boolean,
+    fileVersion: Pair<Long, Long>?,
     fallbackCurrentPageBitmap: Bitmap?,
     isFallbackRendering: Boolean,
     gestureState: PdfGestureState,
@@ -170,26 +173,15 @@ internal fun PdfContinuousPageSurface(
     onAspectRatioMeasured: (Int, Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit
 ) {
-    val fileMeta = remember(pdfFileId, pdfLocalFile?.absolutePath, isRecoveringPdfFromCloud) {
-        val f = pdfLocalFile
-        val exists = f != null && f.exists() && f.length() > 0L
-        val mod = if (exists) f.lastModified() else 0L
-        val len = if (exists) f.length() else 0L
-        Triple(exists, mod, len)
-    }
-    val fileExists = fileMeta.first
-    val fileModified = fileMeta.second
-    val fileLength = fileMeta.third
+    val fileModified = fileVersion?.first ?: 0L
+    val fileLength = fileVersion?.second ?: 0L
+    val fileExists = fileLength > 0L
     val adaptiveBaseWidthPx = remember(basePageWidthPx) {
         com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(basePageWidthPx.coerceAtLeast(720), 1.0f)
     }
 
     var lastValidBitmap by remember(pdfFileId, pageNumber, fileModified, fileLength) {
-        mutableStateOf(
-            pdfLocalFile?.takeIf { fileExists }?.let { file ->
-                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, 1.0f)
-            } ?: fallbackCurrentPageBitmap
-        )
+        mutableStateOf(fallbackCurrentPageBitmap)
     }
     var isPageRenderInFlight by remember(pdfFileId, pageNumber, fileExists, fileModified, fileLength) {
         mutableStateOf(fileExists && lastValidBitmap == null)
@@ -211,9 +203,7 @@ internal fun PdfContinuousPageSurface(
     }
 
     val pageBitmap by produceState<Bitmap?>(
-        initialValue = lastValidBitmap ?: pdfLocalFile?.takeIf { fileExists }?.let { file ->
-            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
-        } ?: fallbackCurrentPageBitmap,
+        initialValue = lastValidBitmap ?: fallbackCurrentPageBitmap,
         pdfFileId,
         pageNumber,
         adaptiveBaseWidthPx,
@@ -227,7 +217,12 @@ internal fun PdfContinuousPageSurface(
         val renderer = pdfPageRenderer
         if (file != null && renderer != null && fileExists) {
             // Fast path: exact target-resolution cache hit avoids mutex contention & re-render
-            val exact = renderer.getExactCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+            val (exact, preview) = withContext(Dispatchers.IO) {
+                val hit = renderer.getExactCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+                hit to if (hit == null || hit.isRecycled) {
+                    renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+                } else null
+            }
             if (exact != null && !exact.isRecycled) {
                 lastValidBitmap = exact
                 value = exact
@@ -235,7 +230,6 @@ internal fun PdfContinuousPageSurface(
                 return@produceState
             }
             // Instant zero-flicker preview from best available bucket while exact bucket renders
-            val preview = renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
             if (preview != null && !preview.isRecycled) {
                 lastValidBitmap = preview
                 value = preview
@@ -398,7 +392,7 @@ internal fun PdfContinuousPageSurface(
                         }
                     }
                 }
-            } else if (isPageRenderInFlight || isFallbackRendering || isRecoveringPdfFromCloud) {
+            } else if (isPageRenderInFlight || isFallbackRendering || isRecoveringPdfFromCloud || (pdfLocalFile != null && fileVersion == null)) {
                 Box(
                     modifier = directInkModifier,
                     contentAlignment = Alignment.Center

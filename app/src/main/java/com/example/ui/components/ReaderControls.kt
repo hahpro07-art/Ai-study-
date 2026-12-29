@@ -33,6 +33,7 @@ internal fun Modifier.readerEntrance(key: Any?): Modifier {
     LaunchedEffect(phase) { phase.animateTo(1f, tween(160)) }
     return graphicsLayer {
         val remaining = 1f - phase.value
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
         alpha = 1f - .18f * remaining
         translationY = remaining * 11.dp.toPx()
         scaleX = 1f - .018f * remaining

@@ -29,7 +29,7 @@ internal class ObjectPlacement {
     var anchor by mutableStateOf<Pair<Int, NormalizedStrokePoint>?>(null)
     var original by mutableStateOf<PdfPageAnnotation?>(null)
     var draft by mutableStateOf<PdfPageAnnotation?>(null)
-    val active get() = text || pending != null || draft != null
+    val active get() = text || pending != null || original != null
     fun reset() {
         pending = null
         text = false
