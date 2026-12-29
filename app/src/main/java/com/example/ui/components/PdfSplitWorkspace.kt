@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -102,15 +108,25 @@ fun PdfSplitWorkspace(
     val currentSwapped by rememberUpdatedState(swapped)
     val currentIsRtl by rememberUpdatedState(isRtl != swapped)
     var open by remember { mutableStateOf(false) }
-    val swapOptions: @Composable () -> Unit = {
+    val swapOptions: @Composable (Boolean) -> Unit = { portrait ->
 
         Box(Modifier.size(1.dp)) {
             KnowraMenu(open, { open = false }) {
                 KnowraMenuItem(
                     text = { Text(if (isRtl) "تبديل مكان الملف والمساعد" else "Swap document and AI") },
-                    leadingIcon = { Icon(ReaderIcons.ArrowRightLeft, null) },
+                    leadingIcon = { Icon(ReaderIcons.ArrowRightLeft, null, Modifier.rotate(if (portrait) 90f else 0f)) },
                     modifier = Modifier.testTag("swap_reader_panels"),
                     onClick = { open = false; swapped = !swapped }
+                )
+                KnowraMenuItem(
+                    text = { Text(if (isRtl) "تقسيم بالتساوي" else "Equal split") },
+                    leadingIcon = { Icon(ReaderIcons.Grid2x2, null) },
+                    modifier = Modifier.testTag("balance_reader_panels"),
+                    onClick = {
+                        open = false
+                        currentOnSplitRatioChange(.5f)
+                        currentOnSplitRatioCommit?.invoke(.5f)
+                    }
                 )
             }
         }
@@ -146,6 +162,21 @@ fun PdfSplitWorkspace(
         val totalWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
         val totalHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
         val isWideTabletOrLandscape = maxWidth >= 680.dp || maxWidth > maxHeight
+
+        // Reposition the same two panels once. Only placement changes during the short settle.
+        val travel = remember { Animatable(0f) }
+        var previousSide by remember { mutableStateOf(swapped) }
+        LaunchedEffect(swapped) {
+            if (previousSide != swapped) {
+                previousSide = swapped
+                travel.snapTo(1f)
+                travel.animateTo(0f, tween(175))
+            }
+        }
+        fun Modifier.arrive(side: Int) = offset {
+            val shift = (12.dp.toPx() * travel.value * side).toInt()
+            if (isWideTabletOrLandscape) IntOffset(shift, 0) else IntOffset(0, shift)
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional Split-Screen Control Bar (hidden when merged into the slim unified workspace bar or fullscreen!)
@@ -292,6 +323,7 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight(clampedRatio)
                                     .fillMaxHeight()
+                                    .arrive(1)
                             ) {
                                 if (swapped) movableAiPanel(Modifier.fillMaxSize()) else movablePdfPanel(Modifier.fillMaxSize())
                             }
@@ -300,7 +332,7 @@ fun PdfSplitWorkspace(
                             var hDividerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                             Box(
                                 modifier = Modifier
-                                    .width(18.dp)
+                                    .width(24.dp)
                                     .fillMaxHeight()
                                     .onGloballyPositioned { coords -> hDividerCoords = coords }
                                     .pointerInput(Unit) {
@@ -367,7 +399,7 @@ fun PdfSplitWorkspace(
                                     .testTag("split_workspace_draggable_divider"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                swapOptions()
+                                swapOptions(false)
                                 // Vertical track line
                                 Box(
                                     modifier = Modifier
@@ -379,35 +411,8 @@ fun PdfSplitWorkspace(
                                             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                         )
                                 )
-                                // Center pill grip handle
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isDraggingDivider) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.secondaryContainer,
-                                    tonalElevation = if (isDraggingDivider) 6.dp else 3.dp,
-                                    modifier = Modifier
-                                        .width(14.dp)
-                                        .height(54.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            repeat(3) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(4.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (isDraggingDivider) MaterialTheme.colorScheme.primary
-                                                            else MaterialTheme.colorScheme.onSecondaryContainer
-                                                        )
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                DividerGrip(vertical = true, active = isDraggingDivider || open,
+                                    label = if (isRtl) "تبديل اللوحتين أو ضبط التقسيم" else "Swap or balance panes")
                             }
 
                             // AI ASSISTANT PANEL
@@ -415,6 +420,7 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight((1f - clampedRatio).coerceIn(0.25f, 0.75f))
                                     .fillMaxHeight()
+                                    .arrive(-1)
                             ) {
                                 if (swapped) movablePdfPanel(Modifier.fillMaxSize()) else movableAiPanel(Modifier.fillMaxSize())
                             }
@@ -432,6 +438,7 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight(clampedRatio)
                                     .fillMaxWidth()
+                                    .arrive(1)
                             ) {
                                 if (swapped) movableAiPanel(Modifier.fillMaxSize()) else movablePdfPanel(Modifier.fillMaxSize())
                             }
@@ -441,7 +448,7 @@ fun PdfSplitWorkspace(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(22.dp)
+                                    .height(24.dp)
                                     .onGloballyPositioned { coords -> vDividerCoords = coords }
                                     .pointerInput(Unit) {
                                         detectTapGestures(
@@ -496,7 +503,7 @@ fun PdfSplitWorkspace(
                                     .testTag("split_workspace_portrait_divider"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                swapOptions()
+                                swapOptions(true)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(0.92f)
@@ -507,34 +514,15 @@ fun PdfSplitWorkspace(
                                             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                         )
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isDraggingDivider) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.secondaryContainer,
-                                    tonalElevation = 3.dp,
-                                    modifier = Modifier
-                                        .width(52.dp)
-                                        .height(12.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            repeat(3) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(4.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.onSecondaryContainer)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                DividerGrip(vertical = false, active = isDraggingDivider || open,
+                                    label = if (isRtl) "تبديل اللوحتين أو ضبط التقسيم" else "Swap or balance panes")
                             }
 
                             Box(
                                 modifier = Modifier
                                     .weight((1f - clampedRatio).coerceIn(0.28f, 0.72f))
                                     .fillMaxWidth()
+                                    .arrive(-1)
                             ) {
                                 if (swapped) movablePdfPanel(Modifier.fillMaxSize()) else movableAiPanel(Modifier.fillMaxSize())
                             }
@@ -590,6 +578,26 @@ private fun SplitModePill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun DividerGrip(vertical: Boolean, active: Boolean, label: String) {
+    val scheme = MaterialTheme.colorScheme
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (active) scheme.primary else scheme.surfaceContainerHigh,
+        animationSpec = tween(120), label = "divider_grip"
+    )
+    Surface(
+        modifier = if (vertical) Modifier.size(22.dp, 62.dp) else Modifier.size(62.dp, 22.dp),
+        shape = CircleShape, color = tint,
+        border = BorderStroke(1.dp, if (active) scheme.primary else scheme.outlineVariant)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(ReaderIcons.ArrowRightLeft, label,
+                Modifier.size(16.dp).rotate(if (vertical) 0f else 90f),
+                tint = if (active) scheme.onPrimary else scheme.onSurfaceVariant)
         }
     }
 }

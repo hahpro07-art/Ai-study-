@@ -1,5 +1,7 @@
 package com.example.ui.components.materials
 
+import com.example.ui.components.KnowraDialog as Dialog
+import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.foundation.layout.widthIn
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.DialogBadge
@@ -35,12 +37,18 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import com.example.ui.components.KnowraMenu as DropdownMenu
 import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.Role
+import com.example.ui.components.readerEntrance
+import com.example.domain.pdf.NotebookPdfGenerator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +71,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
@@ -242,6 +249,23 @@ fun CreationPlusDropdownMenu(
     }
 }
 
+@Composable
+private fun PaperSample(template: NotebookPaperTemplate, paper: NotebookPaperColor,
+    board: Boolean, modifier: Modifier, chosen: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.aspectRatio(NotebookPdfGenerator.paperAspect(board)),
+        shape = RoundedCornerShape(8.dp), color = Color(paper.bgColorInt),
+        border = BorderStroke(if (chosen) 2.dp else 1.dp,
+            if (chosen) scheme.primary else scheme.outlineVariant),
+        shadowElevation = 1.dp
+    ) {
+        Canvas(Modifier.fillMaxWidth()) {
+            NotebookPdfGenerator.drawPreview(drawContext.canvas.nativeCanvas, size.width, board, template, paper)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NewNotebookCreatorDialog(
@@ -276,12 +300,12 @@ fun NewNotebookCreatorDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = com.example.ui.components.KnowraDialogShape,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             tonalElevation = 0.dp,
             modifier = Modifier
-                .widthIn(max = 560.dp).fillMaxWidth(0.94f)
+                .widthIn(max = 740.dp).fillMaxWidth(0.96f)
                 .padding(ScholarSpacing.sm)
         ) {
             Column(
@@ -317,88 +341,67 @@ fun NewNotebookCreatorDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(if (isAr) "اسم المستند" else "Document Title") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("notebook_title_input")
-                )
-
-                Text(
-                    text = if (isAr) "نمط الصفحة" else "Page Template",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    NotebookPaperTemplate.entries.forEach { template ->
-                        val isSel = selectedTemplate == template
-                        FilterChip(
-                            selected = isSel,
-                            onClick = { selectedTemplate = template },
-                            label = {
-                                Text(if (isAr) template.titleAr else template.titleEn)
-                            },
-                            leadingIcon = if (isSel) {
-                                { Icon(ReaderIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            modifier = Modifier
-                                .heightIn(min = ScholarSizes.minTouchTarget)
-                                .testTag("template_${template.name}")
-                        )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    PaperSample(selectedTemplate, selectedPaperColor, isWhiteboard,
+                        Modifier.fillMaxWidth(if (isWhiteboard) .3f else .2f)
+                            .readerEntrance(selectedTemplate to selectedPaperColor).testTag("notebook_live_preview"))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = title, onValueChange = { title = it },
+                            label = { Text(if (isAr) "اسم المستند" else "Document title") },
+                            singleLine = true, shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("notebook_title_input"))
+                        val format = if (isWhiteboard) "1280 × 820" else "A4"
+                        val pattern = if (isAr) selectedTemplate.titleAr else selectedTemplate.titleEn
+                        Text("$format  ·  $pattern", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-
-                Text(
-                    text = if (isAr) "لون الورق" else "Paper Color",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    NotebookPaperColor.entries.forEach { paper ->
-                        val isSel = selectedPaperColor == paper
-                        val dotColor = Color(paper.bgColorInt)
-                        Surface(
-                            onClick = { selectedPaperColor = paper },
-                            shape = RoundedCornerShape(ScholarRadius.md),
-                            color = if (isSel) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(
-                                width = if (isSel) 2.dp else 1.dp,
-                                color = if (isSel) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = ScholarSizes.minTouchTarget)
-                                .testTag("paper_color_${paper.name}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor)
-                                )
-                                Text(
-                                    text = if (isAr) paper.titleAr else paper.titleEn,
+                androidx.compose.material3.HorizontalDivider()
+                Text(if (isAr) "نمط الصفحة" else "Page template", style = MaterialTheme.typography.titleSmall)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val cell = ((maxWidth - 48.dp) / 5).coerceIn(92.dp, 138.dp)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        NotebookPaperTemplate.entries.forEach { template ->
+                            val chosen = template == selectedTemplate
+                            Column(Modifier.width(cell).clip(RoundedCornerShape(12.dp))
+                                .selectable(chosen, role = Role.RadioButton) { selectedTemplate = template }
+                                .testTag("template_${template.name}").padding(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PaperSample(template, selectedPaperColor, isWhiteboard, Modifier.fillMaxWidth(), chosen)
+                                Text(if (isAr) template.titleAr else template.titleEn,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                )
+                                    color = if (chosen) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+                    }
+                }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val paperName = if (isAr) selectedPaperColor.titleAr else selectedPaperColor.titleEn
+                    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(if (isAr) "لون الورق  ·  $paperName" else "Paper  ·  $paperName",
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                    NotebookPaperColor.entries.forEach { paper ->
+                        val chosen = paper == selectedPaperColor
+                        Box(Modifier.size(48.dp).clip(CircleShape)
+                            .selectable(chosen, role = Role.RadioButton) { selectedPaperColor = paper }
+                            .testTag("paper_color_${paper.name}"), contentAlignment = Alignment.Center) {
+                            Surface(shape = CircleShape, color = Color(paper.bgColorInt), modifier = Modifier.size(34.dp),
+                                border = BorderStroke(if (chosen) 2.dp else 1.dp,
+                                    if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(ReaderIcons.Check, if (isAr) paper.titleAr else paper.titleEn,
+                                        Modifier.size(18.dp), tint = when {
+                                            !chosen -> Color.Transparent
+                                            paper == NotebookPaperColor.SOFT_DARK -> Color.White
+                                            else -> Color.Black
+                                        })
+                                }
                             }
                         }
                     }
@@ -411,7 +414,8 @@ fun NewNotebookCreatorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (isAr) "عدد الصفحات المبدئي" else "Initial Pages",
+                            modifier = Modifier.weight(1f),
+                            text = if (isAr) "عدد الصفحات" else "Pages",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -433,7 +437,7 @@ fun NewNotebookCreatorDialog(
                                 fontWeight = FontWeight.Bold
                             )
                             OutlinedButton(
-                                onClick = { if (pageCount < 40) pageCount += 2 },
+                                onClick = { if (pageCount < 40) pageCount++ },
                                 enabled = pageCount < 40,
                                 contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier.size(ScholarSizes.minTouchTarget)

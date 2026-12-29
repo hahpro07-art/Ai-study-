@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.components.KnowraDialog as Dialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -49,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.example.core.AppLanguage
 import com.example.domain.rag.PdfSourceAnchor
 
@@ -196,7 +196,7 @@ private fun AiSourcePreviewDialog(
     val isAr = language == AppLanguage.AR
     Dialog(onDismissRequest = onDismiss) {
         Card(
-            shape = RoundedCornerShape(20.dp),
+            shape = com.example.ui.components.KnowraDialogShape,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
             modifier = Modifier.fillMaxWidth()

@@ -24,11 +24,18 @@ internal val readerSurface: Color
 
 @Composable
 internal fun Modifier.readerEntrance(key: Any?): Modifier {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lowRam = remember(context) {
+        context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
+    }
+    if (lowRam || (android.os.Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled())) return this
     val phase = remember(key) { Animatable(0f) }
-    LaunchedEffect(phase) { phase.animateTo(1f, tween(145)) }
+    LaunchedEffect(phase) { phase.animateTo(1f, tween(160)) }
     return graphicsLayer {
-        alpha = .55f + phase.value * .45f
-        translationY = (1f - phase.value) * 4.dp.toPx()
+        val remaining = 1f - phase.value
+        translationY = remaining * 7.dp.toPx()
+        scaleX = 1f - .018f * remaining
+        scaleY = scaleX
     }
 }
 
@@ -44,7 +51,7 @@ internal fun DockAction(icon: ImageVector, label: String, modifier: Modifier = M
         IconButton(onClick = onClick, modifier = modifier.size(44.dp)) {
             Box(Modifier.size(34.dp).background(
                 if (active) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = .055f), RoundedCornerShape(11.dp)),
+                else Color.Transparent, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Icon(icon, label, Modifier.size(20.dp), tint = if (active) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurface)

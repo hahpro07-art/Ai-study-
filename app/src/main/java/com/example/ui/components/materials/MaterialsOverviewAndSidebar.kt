@@ -1,5 +1,6 @@
 package com.example.ui.components.materials
 
+import com.example.ui.components.KnowraAlert as AlertDialog
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.DialogBadge
 import androidx.compose.foundation.gestures.*
@@ -45,7 +46,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import com.example.ui.components.KnowraMenu as DropdownMenu
 import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
@@ -1027,7 +1027,7 @@ internal fun SemesterFolderEditor(folder: SemesterFolder, subjects: List<StudySu
     onDismiss: () -> Unit, onSave: (SemesterFolder) -> Unit, onDelete: (() -> Unit)?) {
     var name by remember(folder.id) { mutableStateOf(folder.name) }
     var members by remember(folder.id) { mutableStateOf(folder.subjectIds) }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         icon = { DialogBadge(if (onDelete == null) ReaderIcons.FolderPlus else ReaderIcons.PencilLine) },
         tonalElevation = 0.dp,
         shape = RoundedCornerShape(28.dp),

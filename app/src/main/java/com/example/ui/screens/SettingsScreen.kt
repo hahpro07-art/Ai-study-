@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.*
 import com.example.ui.components.ReaderIcons
@@ -619,7 +620,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
             } finally { busy = false }
         }
     }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
         onDismissRequest = { if (!busy) open = false },
         containerColor = readerSurface,

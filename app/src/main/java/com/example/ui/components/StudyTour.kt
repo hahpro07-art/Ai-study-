@@ -90,8 +90,8 @@ internal fun Modifier.tourAnchor(step: StudyTour, ar: Boolean, enabled: Boolean 
         if (target.width > 0 && target.height > 0) {
             Popup(popupPositionProvider = TipPosition(target, 8), onDismissRequest = { complete(false) },
                 properties = PopupProperties(focusable = true)) {
-                Surface(Modifier.padding(horizontal = 12.dp).widthIn(max = 312.dp).heightIn(max = 220.dp),
-                    shape = RoundedCornerShape(20.dp), shadowElevation = 10.dp,
+                Surface(Modifier.readerEntrance(step).padding(horizontal = 12.dp).widthIn(max = 312.dp).heightIn(max = 220.dp),
+                    shape = RoundedCornerShape(20.dp), shadowElevation = 4.dp,
                     color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (ar) step.arabic else step.english, style = MaterialTheme.typography.titleMedium)

@@ -1,5 +1,6 @@
 package com.example.ui.components.office
 
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -577,7 +578,7 @@ internal fun ReaderLayoutItem(
     alternateEn: String,
     onClick: () -> Unit
 ) {
-    androidx.compose.material3.DropdownMenuItem(
+    DropdownMenuItem(
         text = {
             Text(
                 if (original) {

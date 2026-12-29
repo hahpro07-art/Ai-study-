@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.components.KnowraDialog as Dialog
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,7 +33,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 
@@ -78,7 +78,7 @@ fun KnowraOnboardingDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .testTag("onboarding_welcome_dialog"),
-            shape = RoundedCornerShape(28.dp),
+            shape = com.example.ui.components.KnowraDialogShape,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
         ) {

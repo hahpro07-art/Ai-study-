@@ -91,9 +91,11 @@ fun VoicePickerSheet(
     }
 
     ModalBottomSheet(
+        shape = com.example.ui.components.KnowraSheetShape,
+        dragHandle = { com.example.ui.components.KnowraSheetGrip() },
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = com.example.ui.components.readerSurface,
         modifier = Modifier.testTag("offline_voice_picker_sheet")
     ) {
         LazyColumn(

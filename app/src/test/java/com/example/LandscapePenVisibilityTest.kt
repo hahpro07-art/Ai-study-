@@ -795,6 +795,46 @@ class LandscapePenVisibilityTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun paperSelectionMatchesCreationInLtr() {
+        var result = ""
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                StudyCompanionTheme(darkTheme = false) {
+                    com.example.ui.components.materials.NewNotebookCreatorDialog(
+                        isWhiteboard = false, language = AppLanguage.EN, onDismiss = {},
+                        onConfirm = { _, template, paper, count -> result = "${template.name}:${paper.name}:$count" }
+                    )
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag("notebook_live_preview").assertExists()
+        composeTestRule.onNodeWithTag("template_GRID").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("template_GRID").assertIsSelected()
+        composeTestRule.onNodeWithTag("paper_color_SOFT_DARK").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("notebook_confirm_create_button").performScrollTo().performClick()
+        composeTestRule.runOnIdle { assertTrue(result == "GRID:SOFT_DARK:6") }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun whiteboardUsesLandscapePreviewInRtl() {
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                StudyCompanionTheme(darkTheme = true) {
+                    com.example.ui.components.materials.NewNotebookCreatorDialog(
+                        isWhiteboard = true, language = AppLanguage.AR, onDismiss = {},
+                        onConfirm = { _, _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag("template_BLANK").assertIsSelected()
+        val bounds = composeTestRule.onNodeWithTag("notebook_live_preview").getUnclippedBoundsInRoot()
+        assertTrue(bounds.right - bounds.left > bounds.bottom - bounds.top)
+    }
+
+    @Test
     fun subjectLongPressKeepsActionsOnReleaseAndDraggingDoesNotOpenThem() {
         var opened = false
         var drops = 0

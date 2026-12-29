@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.components.KnowraDialog as Dialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,7 +50,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 import com.example.domain.pdf.HandwritingToolSettings
@@ -85,7 +85,7 @@ fun HandwritingToolSettingsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.xl),
+            shape = com.example.ui.components.KnowraDialogShape,
             color = MaterialTheme.colorScheme.surface,
             border = studioHairlineBorder(0.85f),
             tonalElevation = 2.dp,

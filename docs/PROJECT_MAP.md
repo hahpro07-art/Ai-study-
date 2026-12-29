@@ -204,3 +204,9 @@ Every step should be its own small PR with tests. Do not combine large moves, be
 The reading bar remains the page navigator when the file drawer is available. The reader observes visible page changes during a fling and persists pixel offsets on settle or disposal. The tutor retains up to 32 formatted history rows per conversation, language and document list. Folder names in import and move dialogs describe the destination subject. File ownership still uses the subject ID.
 
 On RTL and LTR tablets, verify lasso contrast on light and dark trays, close ink settings above and below the tray, fling a document and reopen it, and scroll back through tutor tables. Check duplicate subject names in different folders, import and move a file, then rename the parent. Inspect the notification silhouette and the update dialog in landscape.
+
+### Android overlay and stationery rendering
+
+KnowraMenu.kt owns shared alert, dialog, menu and sheet styling. Dialog callers retain their own dismissal policy. Sheets use Material motion and a common grip. The short entrance transform skips low-RAM devices. Split swaps reuse the same movable panels and animate placement without tweening PDF viewport dimensions. The notebook and board thumbnails share NotebookPdfGenerator drawing rules with PDF output, with minimum stroke widths for previews only.
+
+Device checks include light and dark template contrast, RTL and LTR pane swaps with ink and chat state preserved, split dragging, stylus input and dismissing overlays with system animation disabled.

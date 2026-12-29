@@ -2,6 +2,8 @@
 
 package com.example.ui.components.office
 
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
+import com.example.ui.components.KnowraMenu as DropdownMenu
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -281,7 +283,7 @@ internal fun ImageAndScanViewer(
                         IconButton(onClick = { more = true }, modifier = Modifier.testTag("image_more_button")) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
                         }
-                        androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
@@ -308,7 +310,7 @@ internal fun ImageAndScanViewer(
                                     Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Zoom in")
                                 }
                             }
-                            if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
+                            if (onOpenExternally != null) DropdownMenuItem(
                                 text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
                                 modifier = Modifier.testTag("office_open_external_button"),
                                 onClick = { more = false; onOpenExternally() }

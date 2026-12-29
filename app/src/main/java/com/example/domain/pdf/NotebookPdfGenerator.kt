@@ -267,24 +267,44 @@ object NotebookPdfGenerator {
         }.getOrDefault(bitmap)
     }
 
+    internal fun paperAspect(board: Boolean) = if (board)
+        WHITEBOARD_WIDTH_PT.toFloat() / WHITEBOARD_HEIGHT_PT else A4_WIDTH_PT.toFloat() / A4_HEIGHT_PT
+
+    internal fun drawPreview(canvas: Canvas, widthPx: Float, board: Boolean,
+        template: NotebookPaperTemplate, paper: NotebookPaperColor) {
+        if (widthPx <= 0f) return
+        val width = if (board) WHITEBOARD_WIDTH_PT.toFloat() else A4_WIDTH_PT.toFloat()
+        val height = if (board) WHITEBOARD_HEIGHT_PT.toFloat() else A4_HEIGHT_PT.toFloat()
+        val scale = widthPx / width
+        val saved = canvas.save()
+        try {
+            canvas.scale(scale, scale)
+            canvas.clipRect(0f, 0f, width, height)
+            drawTemplateBackground(canvas, width, height, template, paper, 1f / scale)
+        } finally {
+            canvas.restoreToCount(saved)
+        }
+    }
+
     private fun drawTemplateBackground(
         canvas: Canvas,
         width: Float,
         height: Float,
         template: NotebookPaperTemplate,
-        paperColor: NotebookPaperColor
+        paperColor: NotebookPaperColor,
+        minStroke: Float = 0f
     ) {
         canvas.drawColor(paperColor.bgColorInt)
         if (template == NotebookPaperTemplate.BLANK) return
 
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paperColor.lineColorInt
-            strokeWidth = 0.85f
+            strokeWidth = maxOf(0.85f, minStroke)
             style = Paint.Style.STROKE
         }
         val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paperColor.accentLineColorInt
-            strokeWidth = 1.25f
+            strokeWidth = maxOf(1.25f, minStroke * 1.5f)
             style = Paint.Style.STROKE
         }
 
@@ -328,7 +348,7 @@ object NotebookPdfGenerator {
                 while (y < height - 12f) {
                     var x = step
                     while (x < width - 12f) {
-                        canvas.drawCircle(x, y, 1.35f, dotPaint)
+                        canvas.drawCircle(x, y, maxOf(1.35f, minStroke), dotPaint)
                         x += step
                     }
                     y += step

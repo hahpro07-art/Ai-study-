@@ -1,5 +1,6 @@
 package com.example.ui.components.settings
 
+import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll

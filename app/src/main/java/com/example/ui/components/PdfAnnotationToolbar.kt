@@ -240,6 +240,7 @@ fun PdfAnnotationToolbar(
         // Expandable Auto-Closing Contextual Pen Settings Popover
         if (isSettingsExpanded) {
             PdfPenSettingsPopover(
+                modifier = Modifier.readerEntrance(Unit),
                 onSelectInk = { inkStyle = it; onSelectTool(it) },
                 interactionMode = interactionMode,
                 activeTool = activeTool,
@@ -294,8 +295,8 @@ fun PdfAnnotationToolbar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = (4f * dockScale).coerceIn(3f, 7f).dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 if (preferExpandUpward) {
                     contextualPanels()
@@ -305,7 +306,7 @@ fun PdfAnnotationToolbar(
                 Box(
                     modifier = topGripModifier
                         .fillMaxWidth()
-                        .height(10.dp)
+                        .height(9.dp)
                         .testTag("pdf_toolbar_top_grip"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -377,6 +378,8 @@ fun PdfAnnotationToolbar(
                                         if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
                                 }
                             }
+                            Spacer(Modifier.padding(horizontal = 6.dp).size(1.dp, 24.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant))
                             if (onAddTextNote != null) DockAction(ReaderIcons.Type,
                                 if (isAr) "إضافة نص" else "Add text", Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
                             if (onInsertImage != null) DockAction(ReaderIcons.Image,
