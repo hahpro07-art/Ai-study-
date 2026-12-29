@@ -69,8 +69,10 @@ fun SubjectEditorDialog(
     var iconKey by remember { mutableStateOf(existing?.iconKey ?: "science") }
 
     AlertDialog(
+        icon = { DialogBadge(if (existing == null) ReaderIcons.BookOpen else ReaderIcons.PencilLine) },
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(ScholarRadius.xl),
+        shape = RoundedCornerShape(28.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
@@ -81,6 +83,7 @@ fun SubjectEditorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 OutlinedTextField(
+                    shape = RoundedCornerShape(16.dp),
                     value = title,
                     onValueChange = { if (it.length <= 120) title = it },
                     label = { Text(strings.subjectNameLabel) },
@@ -90,6 +93,7 @@ fun SubjectEditorDialog(
                         .testTag("subject_title_input")
                 )
                 OutlinedTextField(
+                    shape = RoundedCornerShape(16.dp),
                     value = description,
                     onValueChange = { if (it.length <= 400) description = it },
                     label = { Text(strings.subjectDescLabel) },
@@ -192,8 +196,10 @@ fun PickSubjectForPdfDialog(
     onSubjectPicked: (StudySubject) -> Unit
 ) {
     AlertDialog(
+        icon = { DialogBadge(ReaderIcons.FolderInput) },
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(ScholarRadius.xl),
+        shape = RoundedCornerShape(28.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(strings.selectTargetSubject, style = MaterialTheme.typography.titleLarge) },
         text = {
@@ -267,12 +273,15 @@ fun RenamePdfDialog(
     }
     var name by remember(currentName) { mutableStateOf(initialBase) }
     AlertDialog(
+        icon = { DialogBadge(ReaderIcons.PencilLine) },
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(ScholarRadius.xl),
+        shape = RoundedCornerShape(28.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(strings.rename, style = MaterialTheme.typography.titleLarge) },
         text = {
             OutlinedTextField(
+                shape = RoundedCornerShape(16.dp),
                 value = name,
                 onValueChange = { if (it.length <= 160) name = it },
                 singleLine = true,

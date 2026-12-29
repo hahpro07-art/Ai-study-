@@ -139,7 +139,7 @@ fun PdfAnnotationToolbar(
     val iconActiveBlue = MaterialTheme.colorScheme.primary
 
     val contextualPanels: @Composable () -> Unit = {
-        AnimatedVisibility(visible = quickActions) {
+        if (quickActions) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                     .testTag("pdf_dock_quick_actions_strip"),
@@ -238,7 +238,7 @@ fun PdfAnnotationToolbar(
         }
 
         // Expandable Auto-Closing Contextual Pen Settings Popover
-        AnimatedVisibility(visible = isSettingsExpanded) {
+        if (isSettingsExpanded) {
             PdfPenSettingsPopover(
                 onSelectInk = { inkStyle = it; onSelectTool(it) },
                 interactionMode = interactionMode,
@@ -285,11 +285,11 @@ fun PdfAnnotationToolbar(
             shape = RoundedCornerShape(capsuleRadius),
             color = obsidianSurface,
             border = BorderStroke(
-                width = if (anyPopoverOpen) 1.5.dp else 1.dp,
+                width = 1.dp,
                 color = obsidianRim
             ),
             tonalElevation = 0.dp,
-            shadowElevation = 8.dp
+            shadowElevation = 3.dp
         ) {
             Column(
                 modifier = Modifier

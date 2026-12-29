@@ -99,10 +99,10 @@ fun AppUpdateDialog(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.lg),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("scholarai_app_update_dialog")
@@ -110,6 +110,7 @@ fun AppUpdateDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(ScholarSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
             ) {
@@ -124,22 +125,10 @@ fun AppUpdateDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
-                            color = semantic.obsidianSurface,
-                            border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.5f)),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdate,
-                                contentDescription = null,
-                                tint = semantic.brassOnDark,
-                                modifier = Modifier.padding(9.dp)
-                            )
-                        }
+                        ScholarAtelierMonogram(size = 46.dp)
                         Column {
                             Text(
-                                text = if (isAr) "تحديث جديد متاح لـ KNOWRA" else "KNOWRA Update Available",
+                                text = if (isAr) "تحديث KNOWRA" else "KNOWRA update",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -165,7 +154,7 @@ fun AppUpdateDialog(
                 // Mandatory Explanation Banner (Never force-closes the app)
                 if (updateState.isMandatory) {
                     Surface(
-                        shape = RoundedCornerShape(ScholarRadius.sm),
+                        shape = RoundedCornerShape(16.dp),
                         color = semantic.warningContainer,
                         border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -199,7 +188,7 @@ fun AppUpdateDialog(
 
                 // Version Comparison & File Size Metadata Strip
                 Surface(
-                    shape = RoundedCornerShape(ScholarRadius.sm),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = studioHairlineBorder(0.65f),
                     modifier = Modifier.fillMaxWidth()
@@ -287,7 +276,7 @@ fun AppUpdateDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             border = studioHairlineBorder(0.6f),
                             modifier = Modifier
@@ -310,7 +299,7 @@ fun AppUpdateDialog(
                 when (updateState.stage) {
                     UpdateProcessStage.DOWNLOADING -> {
                         Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -365,7 +354,7 @@ fun AppUpdateDialog(
 
                     UpdateProcessStage.VERIFYING -> {
                         Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -400,7 +389,7 @@ fun AppUpdateDialog(
                     UpdateProcessStage.INSTALLING,
                     UpdateProcessStage.INSTALL_CANCELLED -> {
                         Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            shape = RoundedCornerShape(16.dp),
                             color = semantic.successContainer,
                             border = BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f)),
                             modifier = Modifier
@@ -439,7 +428,7 @@ fun AppUpdateDialog(
 
                     UpdateProcessStage.PERMISSION_REQUIRED -> {
                         Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            shape = RoundedCornerShape(16.dp),
                             color = semantic.warningContainer,
                             border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -474,7 +463,7 @@ fun AppUpdateDialog(
                     UpdateProcessStage.ERROR -> {
                         if (!updateState.errorMessage.isNullOrBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -513,7 +502,7 @@ fun AppUpdateDialog(
                     OutlinedButton(
                         onClick = onRemindMeLaterClick,
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(ScholarRadius.sm),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(ScholarSizes.buttonHeight)
@@ -537,7 +526,7 @@ fun AppUpdateDialog(
                         UpdateProcessStage.INSTALL_CANCELLED -> {
                             Button(
                                 onClick = onInstallVerifiedApkClick,
-                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary
                                 ),
@@ -563,7 +552,7 @@ fun AppUpdateDialog(
                         UpdateProcessStage.PERMISSION_REQUIRED -> {
                             Button(
                                 onClick = onGrantInstallPermissionClick,
-                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .weight(1.15f)
                                     .height(ScholarSizes.buttonHeight)
@@ -587,7 +576,7 @@ fun AppUpdateDialog(
                             Button(
                                 onClick = onUpdateNowClick,
                                 enabled = !isBusy,
-                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .weight(1.15f)
                                     .height(ScholarSizes.buttonHeight)
@@ -597,7 +586,7 @@ fun AppUpdateDialog(
                                     imageVector = if (updateState.stage == UpdateProcessStage.ERROR || updateState.hasPartialResumableDownload) {
                                         Icons.Rounded.Refresh
                                     } else {
-                                        Icons.Rounded.CloudDownload
+                                        ReaderIcons.FileDown
                                     },
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
@@ -643,10 +632,10 @@ fun ConfigureUpdateEndpointDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.lg),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("configure_update_endpoint_dialog")

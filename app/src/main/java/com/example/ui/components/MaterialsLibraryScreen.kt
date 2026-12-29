@@ -692,17 +692,17 @@ fun MaterialsLibraryScreen(
                                     )
                                     if (onOpenSubjectTools != null) KnowraMenuItem(
                                         text = { Text(if (isAr) "أدوات المادة" else "Subject tools") },
-                                        leadingIcon = { Icon(Icons.Rounded.Build, null) },
+                                        leadingIcon = { Icon(ReaderIcons.Settings2, null) },
                                         onClick = { open = false; onOpenSubjectTools(subject) }
                                     )
                                     KnowraMenuItem(
                                         text = { Text(if (isAr) "تعديل المادة" else "Edit subject") },
-                                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                        leadingIcon = { Icon(ReaderIcons.PencilLine, null) },
                                         onClick = { open = false; onEditFolder(subject) }
                                     )
                                     KnowraMenuItem(
                                         text = { Text(if (isAr) "حذف المادة" else "Delete subject", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = { Icon(Icons.Rounded.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(ReaderIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
                                         onClick = { open = false; folderToConfirmDelete = subject }
                                     )
                                 }
@@ -745,7 +745,7 @@ fun MaterialsLibraryScreen(
                                     .heightIn(min = ScholarSizes.minTouchTarget)
                                     .testTag("library_empty_trash_button")
                             ) {
-                                Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(ReaderIcons.Trash, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = if (isAr) "إفراغ السلة" else "Empty Trash",
@@ -770,7 +770,7 @@ fun MaterialsLibraryScreen(
                                 imageVector = if (layoutMode == LibraryLayoutMode.GRID) {
                                     Icons.AutoMirrored.Rounded.ViewList
                                 } else {
-                                    Icons.Rounded.GridView
+                                    ReaderIcons.Grid2x2
                                 },
                                 contentDescription = if (layoutMode == LibraryLayoutMode.GRID) {
                                     if (isAr) "عرض كقائمة" else "List view"
@@ -790,7 +790,7 @@ fun MaterialsLibraryScreen(
                                     .tourAnchor(StudyTour.ADD, isAr)
                                     .testTag("library_plus_create_button")
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(ReaderIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = if (isAr) "إضافة" else "Add",
@@ -1080,7 +1080,7 @@ fun MaterialsLibraryScreen(
                                     onClick = onDismissBanner,
                                     modifier = Modifier.size(ScholarSizes.minTouchTarget)
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = strings.cancel)
+                                    Icon(ReaderIcons.X, contentDescription = strings.cancel)
                                 }
                             }
                         }
@@ -1370,6 +1370,7 @@ fun MaterialsLibraryScreen(
     docToMove?.let { movingDoc ->
         MoveDocumentToSubjectDialog(
             documentTitle = movingDoc.displayName,
+            folders = semesterFolders,
             currentSubjectId = if (movingDoc.subjectId.isBlank() || movingDoc.subjectId == UNFILED_SUBJECT_ID) {
                 UNFILED_SUBJECT_ID
             } else {
@@ -1461,6 +1462,7 @@ fun MaterialsLibraryScreen(
 
 @Composable
 private fun MoveDocumentToSubjectDialog(
+    folders: List<SemesterFolder>,
     documentTitle: String,
     currentSubjectId: String,
     subjects: List<StudySubject>,
@@ -1471,6 +1473,10 @@ private fun MoveDocumentToSubjectDialog(
 ) {
     val isAr = language == AppLanguage.AR
     AlertDialog(
+        icon = { DialogBadge(ReaderIcons.FolderInput) },
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -1531,7 +1537,7 @@ private fun MoveDocumentToSubjectDialog(
                                 )
                                 if (isCurrent) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = ReaderIcons.Check,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
@@ -1566,22 +1572,23 @@ private fun MoveDocumentToSubjectDialog(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Folder,
+                                    imageVector = ReaderIcons.Folder,
                                     contentDescription = null,
                                     tint = accent,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = subject.title,
+                                    text = folders.firstOrNull { subject.id in it.subjectIds }
+                                        ?.let { "${it.name}  /  ${subject.title}" } ?: subject.title,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (isCurrent) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = ReaderIcons.Check,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)

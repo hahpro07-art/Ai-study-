@@ -56,6 +56,8 @@ fun StationeryPenItem(
     modifier: Modifier = Modifier,
     ruler: Boolean = false
 ) {
+    val loopColor = if (isSelected) androidx.compose.material3.MaterialTheme.colorScheme.primary
+        else androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val safeScale = dockScale.coerceIn(0.84f, 1.25f)
     val slotW: Dp = (36f * safeScale).dp
     val slotH: Dp = (52f * safeScale).dp
@@ -119,11 +121,11 @@ fun StationeryPenItem(
                 PdfAnnotationTool.ERASER -> drawPinkEraser()
                 PdfAnnotationTool.LASER_POINTER -> drawLaserPointer()
                 PdfAnnotationTool.LASSO -> {
-                    drawOval(Color.White, Offset(size.width * .1f, size.height * .27f),
+                    drawOval(loopColor, Offset(size.width * .1f, size.height * .27f),
                         androidx.compose.ui.geometry.Size(size.width * .80f, size.height * .44f),
                         style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),
-                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(7f, 4f))))
-                    drawLine(Color.Cyan, Offset(size.width * .38f, size.height * .66f),
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()))))
+                    drawLine(loopColor, Offset(size.width * .38f, size.height * .66f),
                         Offset(size.width * .75f, size.height * .92f), 2.dp.toPx())
                 }
             }

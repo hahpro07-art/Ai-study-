@@ -285,13 +285,19 @@ fun AiTutorPane(
         else messages.subList(messages.size - visibleMessageWindow, messages.size)
     }
 
+    // Keep parsed cards across lazy row disposal, scoped to this conversation and file list.
+    val historyCards = remember(activeConversationId, language, pdfFiles) {
+        android.util.LruCache<TutorChatMessage, Pair<TutorChatMessage, CentralAssistantResponse?>>(32)
+    }
     val newestMessageKey = messages.lastOrNull()?.id
     LaunchedEffect(newestMessageKey, isResponding) {
         val totalItems = visibleMessages.size +
-            (if (hiddenEarlierCount > 0) 1 else 0) +
+            (if (hiddenEarlierCount > 0 || hasOlderMessages) 1 else 0) +
             (if (isResponding || !streamingReply.isNullOrBlank()) 1 else 0)
-        if (totalItems > 0) {
-            runCatching { listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0)) }
+        if (totalItems > 0 && !listState.isScrollInProgress) {
+            val target = totalItems - 1
+            if (kotlin.math.abs(target - listState.firstVisibleItemIndex) > 4) listState.scrollToItem(target)
+            else listState.animateScrollToItem(target)
         }
     }
 
@@ -779,11 +785,16 @@ fun AiTutorPane(
                 }
             }
 
-            items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { stored ->
-                val msg = remember(stored) {
-                    if (stored.senderRole == "TUTOR") stored.copy(
-                        content = com.example.domain.assistant.AcademicResponseFormatter.directOpening(stored.content)
-                    ) else stored
+            items(visibleMessages, contentType = { it.senderRole }, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { stored ->
+                val (msg, structured) = remember(historyCards, stored) {
+                    if (stored.senderRole != "TUTOR") stored to null
+                    else historyCards.get(stored) ?: run {
+                        val formatted = stored.copy(
+                            content = com.example.domain.assistant.AcademicResponseFormatter.directOpening(stored.content)
+                        )
+                        (formatted to hydrateStructuredCardFromHistory(formatted, language, pdfFiles))
+                            .also { historyCards.put(stored, it) }
+                    }
                 }
                 var collapsed by rememberSaveable(msg.id) { mutableStateOf(false) }
                 if (msg.senderRole == "TUTOR" && msg.content.isNotBlank()) Row(
@@ -820,10 +831,6 @@ fun AiTutorPane(
                     Text(msg.content.replace('\n', ' '), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
                 } else {
-                val structured = remember(msg.id, msg.content, msg.citations, language, pdfFiles) {
-                    if (msg.senderRole != "TUTOR") null
-                    else hydrateStructuredCardFromHistory(msg, language, pdfFiles)
-                }
                 if (structured != null) {
                     CentralAssistantDynamicOutputCard(
                         response = structured,

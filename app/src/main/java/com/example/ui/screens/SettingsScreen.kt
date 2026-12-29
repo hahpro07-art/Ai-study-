@@ -251,7 +251,7 @@ fun SettingsScreen(
                         )
 
                         SettingsCategoryRailRow(
-                            icon = Icons.Rounded.Draw,
+                            icon = ReaderIcons.PencilLine,
                             title = if (isAr) "إعدادات القلم" else "Pen Settings",
                             valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
                                 if (isAr) "رفض راحة اليد مفعّل" else "Palm rejection on"
@@ -273,7 +273,7 @@ fun SettingsScreen(
                         )
 
                         SettingsCategoryRailRow(
-                            icon = Icons.Rounded.NotificationsActive,
+                            icon = ReaderIcons.Bell,
                             title = if (isAr) "الإشعارات" else "Notifications",
                             valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
                             selected = selectedTabletCategory == SettingsCategory.NOTIFICATIONS,
@@ -282,7 +282,7 @@ fun SettingsScreen(
                         )
 
                         SettingsCategoryRailRow(
-                            icon = Icons.Rounded.Psychology,
+                            icon = ReaderIcons.BrainCircuit,
                             title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory",
                             valueSummary = if (hasActiveGlobalMemory) {
                                 if (isAr) "مفعّلة" else "Active"
@@ -296,7 +296,7 @@ fun SettingsScreen(
                         GeminiKeySetting(prefsRepo, isAr, userEmail)
 
                         SettingsCategoryRailRow(
-                            icon = Icons.Rounded.SystemUpdate,
+                            icon = ReaderIcons.Update,
                             title = if (isAr) "التحديثات وحول" else "Updates & About",
                             valueSummary = "v${updateUiState.installedVersionName}",
                             selected = selectedTabletCategory == SettingsCategory.UPDATES_AND_ABOUT,
@@ -482,7 +482,7 @@ fun SettingsScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsCategoryRailRow(
-                        icon = Icons.Rounded.NotificationsActive,
+                        icon = ReaderIcons.Bell,
                         title = if (isAr) "الإشعارات" else "Notifications",
                         valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
                         selected = false,
@@ -491,7 +491,7 @@ fun SettingsScreen(
                     )
 
                     SettingsCategoryRailRow(
-                        icon = Icons.Rounded.Psychology,
+                        icon = ReaderIcons.BrainCircuit,
                         title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory",
                         valueSummary = if (hasActiveGlobalMemory) {
                             if (isAr) "تعليمات مخصصة وملاحظات" else "Instructions & notes"
@@ -505,7 +505,7 @@ fun SettingsScreen(
                     GeminiKeySetting(prefsRepo, isAr, userEmail)
 
                     SettingsCategoryRailRow(
-                        icon = Icons.Rounded.Draw,
+                        icon = ReaderIcons.PencilLine,
                         title = if (isAr) "إعدادات القلم" else "Pen Settings",
                         valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
                             if (isAr) "الحساسية ورفض راحة اليد" else "Sensitivity & palm rejection"
@@ -518,7 +518,7 @@ fun SettingsScreen(
                     )
 
                     SettingsCategoryRailRow(
-                        icon = Icons.Rounded.SystemUpdate,
+                        icon = ReaderIcons.Update,
                         title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
                         valueSummary = "v${updateUiState.installedVersionName}",
                         selected = false,

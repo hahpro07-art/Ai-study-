@@ -1604,9 +1604,9 @@ private fun StudyAppShell(
             }
 
             val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
-                Triple(AppNavTab.LIBRARY, strings.navMaterials, Icons.Rounded.FolderCopy),
-                Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.DocumentScanner),
-                Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
+                Triple(AppNavTab.LIBRARY, strings.navMaterials, com.example.ui.components.ReaderIcons.Folder),
+                Triple(AppNavTab.SOLVER, strings.navSolver, com.example.ui.components.ReaderIcons.ScanText),
+                Triple(AppNavTab.SETTINGS, strings.navSettings, com.example.ui.components.ReaderIcons.Settings2)
             )
 
             val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
@@ -2005,6 +2005,9 @@ private fun StudyAppShell(
             reviewState = review,
             subjects = subjects,
             language = prefs.language,
+            folders = remember(prefs.semesterFolders) {
+                com.example.domain.core.SemesterFolder.decode(prefs.semesterFolders)
+            },
             onCreateSubjectClick = { showCreateSubjectDialog = true },
             onDismiss = { pendingImportReview = null },
             onConfirm = { targetSubjectId, resolvedFiles ->
@@ -2020,6 +2023,9 @@ private fun StudyAppShell(
             reviewState = imageReview,
             subjects = subjects,
             language = prefs.language,
+            folders = remember(prefs.semesterFolders) {
+                com.example.domain.core.SemesterFolder.decode(prefs.semesterFolders)
+            },
             onCreateSubjectClick = { showCreateSubjectDialog = true },
             onDismiss = { pendingImageImportReview = null },
             onConfirm = { targetSubjectId, imageUris ->

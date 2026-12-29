@@ -144,7 +144,7 @@ object BackgroundTaskNotificationHelper {
         val cancelLabel = if (language == AppLanguage.AR) "إيقاف آمن" else "Safe Cancel"
 
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(safeTitle)
             .setContentText(safeStage)
             .setStyle(NotificationCompat.BigTextStyle().bigText(safeStage))
@@ -204,7 +204,7 @@ object BackgroundTaskNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_TERMINAL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

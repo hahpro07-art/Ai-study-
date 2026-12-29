@@ -60,6 +60,14 @@ internal object ReaderIcons {
             )
         }.build()
 
+    val Bell by lazy { lineIcon("bell",
+        "M5 10C5 1 19 1 19 10V13L21 17H3L5 13Z", "M10 20Q12 22 14 20") }
+    val Folder by lazy { lineIcon("folder",
+        "M3 7Q3 4 6 4H10L13 7H19Q21 7 21 9V18Q21 20 19 20H5Q3 20 3 18Z") }
+    val FolderOpen by lazy { lineIcon("open-folder",
+        "M3 18V6Q3 4 5 4H10L13 7H19Q21 7 21 9", "M3 19L6 11H22L19 20H4Z") }
+    val Update by lazy { lineIcon("update",
+        "M5 6A9 9 0 1 1 3 14", "M5 2V7H10", "M12 9V16M9 13L12 16L15 13") }
     val Type by lazy { lineIcon("type",
         "M12 4v16",
         "M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2",

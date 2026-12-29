@@ -152,7 +152,7 @@ object StudyNotificationManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_FLASHCARDS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -222,7 +222,7 @@ object StudyNotificationManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_STUDY_SESSIONS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(openPending)
@@ -275,7 +275,7 @@ object StudyNotificationManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_STUDY_SESSIONS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -328,7 +328,7 @@ object StudyNotificationManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_EXAMS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -375,7 +375,7 @@ object StudyNotificationManager {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_AI_PROCESSING)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(message)
             .setContentIntent(openPending)
