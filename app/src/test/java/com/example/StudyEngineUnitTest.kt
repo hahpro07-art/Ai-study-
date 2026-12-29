@@ -2484,6 +2484,25 @@ class StudyEngineUnitTest {
     }
 
     @Test
+    fun extremePdfZoomStaysMeasurableAfterPinchRestoreAndResize() {
+        val gesture = com.example.ui.components.PdfGestureState()
+        for (width in listOf(720f, 960f, 1440f, 2560f, 4096f)) {
+            gesture.updateViewportSize(width, 1200f, width)
+            gesture.setViewportTransform(15f, 100000f)
+            repeat(60) { gesture.applyFocalZoomAndPanX(1.18f, 4f, width / 2) }
+            val w = (width * gesture.zoomScale).toInt()
+            val h = (width * gesture.zoomScale / .45f).toInt()
+            val bounds = androidx.compose.ui.unit.Constraints.fixed(w, h)
+            assertEquals(w, bounds.maxWidth)
+            assertEquals(h, bounds.maxHeight)
+            assertTrue(w <= 14400 && h <= 32001)
+            assertTrue(gesture.panOffsetX <= gesture.computeMaxPanX())
+            gesture.updateViewportSize(3840f, 2160f)
+            assertTrue(gesture.zoomScale <= 3.75f)
+        }
+    }
+
+    @Test
     fun pdfZoomAnchorMathPreventsPageJumpWhenZoomingOnLaterPageAndFindsDominantPage() {
         // Scenario: User already zoomed to 1.8x on Page 1, then scrolled down to Page 5 (index 4).
         // Now Page 4 (index 3) has a tiny bottom sliver visible at the top, and Page 5 fills the viewport.
