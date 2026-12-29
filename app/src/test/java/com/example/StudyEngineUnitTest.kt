@@ -2807,7 +2807,7 @@ class StudyEngineUnitTest {
         val defaultPrefs = com.example.core.AppPreferences()
         assertEquals(com.example.domain.pdf.InkSmoothingLevel.MEDIUM, defaultPrefs.handwritingSettings.smoothingLevel)
         assertEquals("SPLIT", defaultPrefs.workspaceSplitDisplayMode)
-        assertEquals(0.56f, defaultPrefs.workspaceSplitRatio, 0.001f)
+        assertEquals(0.64f, defaultPrefs.workspaceSplitRatio, 0.001f)
     }
 
     @Test

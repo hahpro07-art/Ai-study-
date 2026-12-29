@@ -663,13 +663,13 @@ fun PdfViewerPane(
     val dockActions: @Composable () -> Unit = {
         val direction = if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            createAction()
             IconButton(onClick = {
                 ui.inDocSearchInitialQuery = ""
                 ui.showInDocSearchDialog = true
             }, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Rounded.Search, if (isAr) "بحث في الملف" else "Search document", tint = Color.White)
             }
+            createAction()
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
                 IconButton(onClick = {
                     gestureState.interactionMode = PdfInteractionMode.READ
@@ -686,7 +686,7 @@ fun PdfViewerPane(
                         Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات المستند" else "Document options", tint = Color.White)
                     }
                     KnowraMenu(ui.showToolsOverflowMenu, { ui.showToolsOverflowMenu = false }) {
-                        menuItems { ui.showToolsOverflowMenu = false }
+                        ReaderSections(isAr) { menuItems { ui.showToolsOverflowMenu = false } }
                     }
                 }
             }
@@ -2188,11 +2188,17 @@ private fun PdfViewerFloatingOverlays(
             val maxAllowedWidthDp = with(density) {
                 (viewportWidthPx - edgeMarginPx * 2f).coerceAtLeast(1f).toDp()
             }
-            val minWidthDp = 210.dp.coerceAtMost(maxAllowedWidthDp)
-            // 580dp is the initial size, not a limit on the user's chosen width.
+            val context = LocalContext.current
+            val prefs = remember(context) { context.getSharedPreferences("reader_dock", 0) }
+            var trayPx by remember { mutableStateOf(0) }
+            // Fixed controls: grip, utilities, resize dot, row spacing and padding.
+            val contentLimit = if (trayPx > 0) with(density) { trayPx.toDp() + 110.dp } else 760.dp
+            val maxWidthDp = minOf(maxAllowedWidthDp, contentLimit)
+            val minWidthDp = minOf(maxWidthDp, (maxAllowedWidthDp * .45f).coerceIn(248.dp, 340.dp))
             val targetWidthDp = if (ui.floatingToolbarInitialized) {
-                (maxAllowedWidthDp * ui.penDockWidthFraction).coerceIn(minWidthDp, maxAllowedWidthDp)
-            } else (maxAllowedWidthDp * 0.90f).coerceIn(minWidthDp, maxAllowedWidthDp.coerceAtMost(580.dp))
+                (maxAllowedWidthDp * ui.penDockWidthFraction).coerceIn(minWidthDp, maxWidthDp)
+            } else (maxAllowedWidthDp * prefs.getFloat("width", .9f))
+                .coerceIn(minWidthDp, if (prefs.contains("width")) maxWidthDp else minOf(maxWidthDp, 580.dp))
             val actualW = toolbarSize.width.toFloat().coerceAtLeast(1f)
             val actualH = toolbarSize.height.toFloat().coerceAtLeast(1f)
             val clampedInitial = FloatingToolbarViewportMath.clampOffset(
@@ -2205,43 +2211,23 @@ private fun PdfViewerFloatingOverlays(
                 edgeMarginPx = edgeMarginPx
             )
 
-            // Center at top inside physical viewport bounds on first measure; always re-clamp on resize/rotation/split change
-            LaunchedEffect(
-                viewportWidthPx,
-                viewportHeightPx,
-                toolbarSize.width,
-                toolbarSize.height,
-                ui.penDockWidthFraction,
-                ui.penDockScale
-            ) {
-                if (viewportWidthPx > 0f && viewportHeightPx > 0f && toolbarSize.width > 0 && toolbarSize.height > 0) {
-                    if (!ui.floatingToolbarInitialized) {
-                        val centered = FloatingToolbarViewportMath.clampOffset(
-                            offsetX = (viewportWidthPx - actualW) * 0.5f,
-                            offsetY = edgeMarginPx,
-                            viewportWidthPx = viewportWidthPx,
-                            viewportHeightPx = viewportHeightPx,
-                            toolbarWidthPx = actualW,
-                            toolbarHeightPx = actualH,
-                            edgeMarginPx = edgeMarginPx
-                        )
-                        ui.penDockWidthFraction = targetWidthDp.value / maxAllowedWidthDp.value
-                        ui.floatingToolbarOffsetX = centered.x
-                        ui.floatingToolbarOffsetY = centered.y
-                        ui.floatingToolbarInitialized = true
-                    } else {
-                        val reClamped = FloatingToolbarViewportMath.clampOffset(
-                            offsetX = ui.floatingToolbarOffsetX,
-                            offsetY = ui.floatingToolbarOffsetY,
-                            viewportWidthPx = viewportWidthPx,
-                            viewportHeightPx = viewportHeightPx,
-                            toolbarWidthPx = actualW,
-                            toolbarHeightPx = actualH,
-                            edgeMarginPx = edgeMarginPx
-                        )
-                        ui.floatingToolbarOffsetX = reClamped.x
-                        ui.floatingToolbarOffsetY = reClamped.y
-                    }
+            // Restore relative to available travel so a bottom placement survives rotation and split changes.
+            LaunchedEffect(viewportWidthPx, viewportHeightPx, toolbarSize.width, toolbarSize.height) {
+                if (toolbarSize.width <= 0 || toolbarSize.height <= 0) return@LaunchedEffect
+                val firstLayout = !ui.floatingToolbarInitialized
+                if (firstLayout) {
+                    ui.penDockWidthFraction = prefs.getFloat("width", targetWidthDp.value / maxAllowedWidthDp.value)
+                    ui.penDockScale = prefs.getFloat("scale", 1f)
+                    ui.floatingToolbarInitialized = true
+                }
+                if (firstLayout || prefs.contains("x")) {
+                    val travelX = (viewportWidthPx - actualW - 2 * edgeMarginPx).coerceAtLeast(0f)
+                    val travelY = (viewportHeightPx - actualH - 2 * edgeMarginPx).coerceAtLeast(0f)
+                    ui.floatingToolbarOffsetX = edgeMarginPx + prefs.getFloat("x", .5f) * travelX
+                    ui.floatingToolbarOffsetY = edgeMarginPx + prefs.getFloat("y", 0f) * travelY
+                } else {
+                    ui.floatingToolbarOffsetX = clampedInitial.x
+                    ui.floatingToolbarOffsetY = clampedInitial.y
                 }
             }
 
@@ -2283,6 +2269,7 @@ private fun PdfViewerFloatingOverlays(
             val latestClampedY by rememberUpdatedState(clampedY)
             val latestDockFraction by rememberUpdatedState(ui.penDockWidthFraction)
             val latestDockScale by rememberUpdatedState(ui.penDockScale)
+            val latestMaxFraction by rememberUpdatedState(maxWidthDp.value / maxAllowedWidthDp.value)
             val latestMinWidth by rememberUpdatedState(with(density) { minWidthDp.toPx() })
             var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var dragHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -2324,7 +2311,16 @@ private fun PdfViewerFloatingOverlays(
                             val change = event.changes.firstOrNull { it.id == down.id }
                                 ?: break
                             if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                                if (engaged) change.consume()
+                                if (engaged) {
+                                    change.consume()
+                                    val dxRoom = latestViewportW - latestToolbarSize.width - 2 * latestEdgeMarginPx
+                                    val dyRoom = latestViewportH - latestToolbarSize.height - 2 * latestEdgeMarginPx
+                                    val edit = prefs.edit()
+                                    if (dxRoom > 1f) edit.putFloat("x", ((ui.floatingToolbarOffsetX - latestEdgeMarginPx) / dxRoom).coerceIn(0f, 1f))
+                                    if (dyRoom > 1f) edit.putFloat("y", ((ui.floatingToolbarOffsetY - latestEdgeMarginPx) / dyRoom).coerceIn(0f, 1f))
+                                    if (resizing) edit.putFloat("width", ui.penDockWidthFraction).putFloat("scale", ui.penDockScale)
+                                    edit.apply()
+                                }
                                 break
                             }
                             val curContainer = containerCoords?.takeIf { it.isAttached } ?: break
@@ -2346,7 +2342,7 @@ private fun PdfViewerFloatingOverlays(
                                         startFraction, startScale, startOffsetX, startWidth, dx, dy,
                                         latestViewportW, latestEdgeMarginPx,
                                         isRtl = startPos.x < startOffsetX + startWidth / 2f,
-                                        minFraction = 0f,
+                                        minFraction = 0f, maxFraction = latestMaxFraction,
                                         minWidthPx = latestMinWidth
                                     )
                                     ui.penDockWidthFraction = next.widthFraction
@@ -2396,6 +2392,7 @@ private fun PdfViewerFloatingOverlays(
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
+                    onTrayMeasured = { trayPx = it },
                     dockActions = dockActions,
                     interactionMode = gestureState.interactionMode,
                     activeTool = ui.activeTool,

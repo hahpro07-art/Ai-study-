@@ -88,7 +88,7 @@ data class AppPreferences(
         com.example.domain.pdf.CustomPenPreset.defaultPresets(),
     val favoritePenColors: List<Long> = DEFAULT_FAVORITE_PEN_COLORS,
     val workspaceSplitDisplayMode: String = "SPLIT",
-    val workspaceSplitRatio: Float = 0.56f,
+    val workspaceSplitRatio: Float = 0.64f,
     val hideRepeatedInformation: Boolean = false,
     val pdfPenFloatingCorner: com.example.domain.pdf.PdfFloatingCorner =
         com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
@@ -467,7 +467,7 @@ class PreferencesRepository(private val context: Context) {
             customPenPresets = penPresets,
             favoritePenColors = favColors,
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
-            workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.56f).coerceIn(0.25f, 0.75f),
+            workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.64f).coerceIn(0.25f, 0.75f),
             hideRepeatedInformation = prefs[Keys.HIDE_REPEATED_INFORMATION] ?: false,
             pdfPenFloatingCorner = com.example.domain.pdf.PdfFloatingCorner.entries
                 .firstOrNull { it.name == prefs[Keys.PDF_PEN_FLOATING_CORNER] }

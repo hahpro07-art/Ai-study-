@@ -319,28 +319,36 @@ internal fun SidebarSubjectItemRow(
                         onRegisterDocDropZone?.invoke("sidebar:${subject.id}", coords.boundsInRoot())
                     }
                 }
-                .then(
-                    if (onDragStart != null) {
-                        Modifier.pointerInput(subject.id, parentFolderId) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { localOffset ->
-                                    val rootPos = rowCoords?.takeIf { it.isAttached }
-                                        ?.localToRoot(localOffset) ?: localOffset
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    latestOnDragStart?.invoke(latestSubject, latestParentId, rootPos)
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val rootPos = rowCoords?.takeIf { it.isAttached }
-                                        ?.localToRoot(change.position) ?: change.position
-                                    latestOnDragMove?.invoke(rootPos)
-                                },
-                                onDragEnd = { latestOnDragEnd?.invoke() },
-                                onDragCancel = { latestOnDragCancel?.invoke() }
-                            )
+                .pointerInput(subject.id, parentFolderId) {
+                    var origin = Offset.Zero
+                    var moving = false
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { point ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            origin = point
+                            moving = false
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val coords = rowCoords?.takeIf { it.isAttached }
+                            if (!moving && latestOnDragStart != null &&
+                                (change.position - origin).getDistance() > viewConfiguration.touchSlop) {
+                                moving = true
+                                showMenu = false
+                                latestOnDragStart?.invoke(latestSubject, latestParentId, coords?.localToRoot(origin) ?: origin)
+                            }
+                            if (moving) latestOnDragMove?.invoke(coords?.localToRoot(change.position) ?: change.position)
+                        },
+                        onDragEnd = {
+                            if (moving) latestOnDragEnd?.invoke() else showMenu = true
+                            moving = false
+                        },
+                        onDragCancel = {
+                            if (moving) latestOnDragCancel?.invoke()
+                            moving = false
                         }
-                    } else Modifier
-                )
+                    )
+                }
                 .clip(RoundedCornerShape(ScholarRadius.md))
                 .clickable(onClick = onSelect)
                 .testTag("sidebar_folder_${subject.id}")
@@ -352,24 +360,6 @@ internal fun SidebarSubjectItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Color-coded Subject badge distinguishes Subjects from parent Folders at a glance
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f)
-                            else accent.copy(alpha = 0.16f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MenuBook,
-                        contentDescription = if (isAr) "مادة دراسية" else "Subject",
-                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else accent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
                 Text(
                     text = subject.title,
                     style = MaterialTheme.typography.bodyMedium,
@@ -398,14 +388,6 @@ internal fun SidebarSubjectItemRow(
                         text = "$docCount",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (onDragStart != null && !isSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragIndicator,
-                        contentDescription = if (isAr) "اسحب مطولاً للنقل إلى مجلد" else "Long-press to drag into folder",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(14.dp)
                     )
                 }
                 Box {

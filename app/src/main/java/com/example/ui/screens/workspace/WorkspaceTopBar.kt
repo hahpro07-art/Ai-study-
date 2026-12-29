@@ -30,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.example.ui.components.ReaderSection
+import com.example.ui.components.ReaderSections
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -203,77 +205,80 @@ fun WorkspaceActionMenu(
         onDismissRequest = onDismiss
     ) {
         val readerItems = com.example.ui.components.LocalReaderMenu.current?.items?.value
-        if (readerItems != null) {
-            readerItems(onDismiss)
-            HorizontalDivider()
-        }
-        if (isWideWorkspace) {
-            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
-                            if (isArabic) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
-                        } else {
-                            if (isArabic) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + Assistant)"
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
-                },
-                modifier = Modifier.testTag("split_mode_restore_button")
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                            if (isArabic) "✓ تركيز على المستند" else "✓ Focus on Document"
-                        } else {
-                            if (isArabic) "تركيز على المستند" else "Focus on Document"
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onSelectSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_PDF, null)
-                },
-                modifier = Modifier.testTag("split_mode_maximize_pdf_button")
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
-                            if (isArabic) "✓ تركيز على المساعد" else "✓ Focus on Assistant"
-                        } else {
-                            if (isArabic) "تركيز على المساعد" else "Focus on Assistant"
-                        }
-                    )
-                },
-                leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onSelectSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_AI, null)
-                },
-                modifier = Modifier.testTag("split_mode_maximize_ai_button")
-            )
-            HorizontalDivider()
-        }
+        val workspaceActions: @Composable (ReaderSection?) -> Unit = { section ->
+            if (isWideWorkspace && (section == null || section == ReaderSection.VIEW)) {
+                val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
+                                if (isArabic) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                            } else {
+                                if (isArabic) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + Assistant)"
+                            }
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        onDismiss()
+                        onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.64f)
+                    },
+                    modifier = Modifier.testTag("split_mode_restore_button")
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                                if (isArabic) "✓ تركيز على المستند" else "✓ Focus on Document"
+                            } else {
+                                if (isArabic) "تركيز على المستند" else "Focus on Document"
+                            }
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        onDismiss()
+                        onSelectSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_PDF, null)
+                    },
+                    modifier = Modifier.testTag("split_mode_maximize_pdf_button")
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
+                                if (isArabic) "✓ تركيز على المساعد" else "✓ Focus on Assistant"
+                            } else {
+                                if (isArabic) "تركيز على المساعد" else "Focus on Assistant"
+                            }
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        onDismiss()
+                        onSelectSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_AI, null)
+                    },
+                    modifier = Modifier.testTag("split_mode_maximize_ai_button")
+                )
+                HorizontalDivider()
+            }
 
-        if (showFilesActionInMenu && onToggleFilesDrawer != null) {
-            DropdownMenuItem(
-                text = {
-                    Text(if (isArabic) "الملفات والفصول" else "Files & Chapters")
-                },
-                leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    onDismiss()
-                    onToggleFilesDrawer()
-                }
-            )
+            if ((section == null || section == ReaderSection.FILE) && showFilesActionInMenu && onToggleFilesDrawer != null) {
+                DropdownMenuItem(
+                    text = {
+                        Text(if (isArabic) "الملفات والفصول" else "Files & Chapters")
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        onDismiss()
+                        onToggleFilesDrawer()
+                    }
+                )
+            }
+        }
+        if (readerItems == null) workspaceActions(null)
+        else ReaderSections(isArabic) { section ->
+            readerItems(onDismiss)
+            workspaceActions(section)
         }
     }
 }

@@ -2,6 +2,10 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -29,13 +33,15 @@ internal fun KnowraMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
-        modifier = modifier.widthIn(min = 224.dp, max = 336.dp),
+        modifier = modifier.widthIn(min = 248.dp, max = 336.dp),
         shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)),
+        containerColor = if (dark) Color(0xFF141C2B) else Color.White,
+        tonalElevation = 0.dp,
+        shadowElevation = 14.dp,
+        border = BorderStroke(1.dp, Color(0x337391B5)),
         content = content
     )
 }
@@ -48,17 +54,17 @@ internal fun KnowraMenuItem(
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    colors: MenuItemColors = MenuDefaults.itemColors(),
+    colors: MenuItemColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.primary),
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
 ) {
-    val palette = MaterialTheme.colorScheme
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
     DropdownMenuItem(
         modifier = modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(16.dp)).background(palette.surface).heightIn(min = 52.dp),
+            .clip(RoundedCornerShape(16.dp)).background(if (dark) Color(0xFF1E2B40) else Color(0xFFF4F7FC)).heightIn(min = 52.dp),
         text = { ProvideTextStyle(MaterialTheme.typography.labelLarge) { text() } },
         leadingIcon = leadingIcon?.let { icon ->
             @Composable {
-                Box(Modifier.size(34.dp).background(palette.secondaryContainer.copy(alpha = .58f), CircleShape),
+                Box(Modifier.size(34.dp).background(if (dark) Color(0xFF304866) else Color(0xFFE0EDFF), RoundedCornerShape(11.dp)),
                     contentAlignment = Alignment.Center) { icon() }
             }
         },
@@ -102,3 +108,36 @@ internal class ReaderMenu {
     var items by mutableStateOf<State<ReaderItems>?>(null)
 }
 internal val LocalReaderMenu = staticCompositionLocalOf<ReaderMenu?> { null }
+
+internal enum class ReaderSection(val ar: String, val en: String) {
+    PAGE("الصفحة", "Page"), FILE("الملف", "File"), VIEW("العرض", "View")
+}
+
+internal val LocalReaderSection = compositionLocalOf { ReaderSection.PAGE }
+
+@Composable
+internal fun ReaderSections(isAr: Boolean, content: @Composable (ReaderSection) -> Unit) {
+    var current by remember { mutableStateOf(ReaderSection.PAGE) }
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
+    Row(
+        Modifier.padding(horizontal = 8.dp, vertical = 5.dp).fillMaxWidth()
+            .background(if (dark) Color(0xFF243248) else Color(0xFFEAF0FA), RoundedCornerShape(16.dp))
+            .padding(4.dp)
+    ) {
+        ReaderSection.entries.forEach { section ->
+            val active = current == section
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .background(if (active) Color(0xFF225CC0) else Color.Transparent)
+                    .selectable(active, role = Role.Tab) { current = section }
+                    .heightIn(min = 42.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (isAr) section.ar else section.en, style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalReaderSection provides current) { content(current) }
+}
