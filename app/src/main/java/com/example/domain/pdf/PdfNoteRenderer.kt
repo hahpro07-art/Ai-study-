@@ -26,8 +26,8 @@ internal fun drawTextNoteOnAndroidCanvas(
     val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
     val textSizePx = (baseDim * 0.021f).coerceIn(13f, 28f)
     val maxBoxWidth = (canvasW * 0.44f).coerceIn(120f, 380f)
-    val padH = textSizePx * 0.65f
-    val padV = textSizePx * 0.48f
+    val padH = 0f
+    val padV = 0f
 
     val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.argb(
@@ -55,27 +55,7 @@ internal fun drawTextNoteOnAndroidCanvas(
     val boxH = layout.height + padV * 2f
     val left = (anchor.x * canvasW).coerceIn(8f, max(8f, canvasW - boxW - 8f))
     val top = (anchor.y * canvasH).coerceIn(8f, max(8f, canvasH - boxH - 8f))
-    val rect = RectF(left, top, left + boxW, top + boxH)
-    val cornerR = (textSizePx * 0.45f).coerceIn(6f, 14f)
-
-    // Soft translucent warm paper card backdrop so note is legible over any PDF text/diagram
-    paint.reset()
-    paint.isAntiAlias = true
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.argb(232, 255, 252, 242)
-    canvas.drawRoundRect(rect, cornerR, cornerR, paint)
-
-    // Subtle colored academic hairline border
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = max(1.4f, baseDim * 0.0022f)
-    paint.color = AndroidColor.argb(
-        180,
-        AndroidColor.red(colorArgb),
-        AndroidColor.green(colorArgb),
-        AndroidColor.blue(colorArgb)
-    )
-    canvas.drawRoundRect(rect, cornerR, cornerR, paint)
-
+    // Text is ink on the page. Sticky notes retain their separate badge renderer.
     canvas.save()
     canvas.translate(left + padH, top + padV)
     layout.draw(canvas)

@@ -116,7 +116,7 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
                     }
                 }
                 Text(if (ar) "رصيد إضافي  $credits كريدت" else "Extra balance  $credits credits", style = MaterialTheme.typography.titleMedium)
-                Text(if (ar) "لا يُخصم من الرصيد في التجربة. استخدام مفتاحك الشخصي منفصل عن حصة KNOWRA."
+                Text(if (ar) "لا يُخصم من الرصيد في التجربة. استخدام مفتاحك الشخصي منفصل عن حصة Knowra."
                     else "Credits are not spent in preview. Personal key usage is separate.")
                 OutlinedButton(onClick = { open = false; StudyTour.restart(context) }) { Text(if (ar) "جولة سريعة" else "Quick tour") }
             }

@@ -274,9 +274,9 @@ fun stringsFor(language: AppLanguage): StudyStrings = when (language) {
 }
 
 private val ArabicStrings: StudyStrings = object : StudyStrings {
-    override val appTitle = "KNOWRA"
+    override val appTitle = "Knowra"
     override val appSubtitle = "منصة الدراسة الذكية"
-    override val signInTitle = "مرحباً بك في KNOWRA"
+    override val signInTitle = "مرحباً بك في Knowra"
     override val signInSubtitle = "حوّل محاضراتك وملفات PDF إلى بيئة تعليمية متكاملة مع مدرّس ذكي وملخصات واختبارات وبطاقات محفوظة دائماً."
     override val signInWithGoogle = "تسجيل الدخول عبر Google"
     override val signOut = "تسجيل الخروج"
@@ -527,9 +527,9 @@ private val ArabicStrings: StudyStrings = object : StudyStrings {
 }
 
 private val EnglishStrings: StudyStrings = object : StudyStrings {
-    override val appTitle = "KNOWRA"
+    override val appTitle = "Knowra"
     override val appSubtitle = "Smart Study Platform"
-    override val signInTitle = "Welcome to KNOWRA"
+    override val signInTitle = "Welcome to Knowra"
     override val signInSubtitle = "Transform your PDF lectures into an interactive study workspace with cited AI tutoring, summaries, quizzes, and flashcards synced permanently."
     override val signInWithGoogle = "Sign in with Google"
     override val signOut = "Sign Out"

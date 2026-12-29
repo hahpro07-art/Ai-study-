@@ -87,6 +87,7 @@ fun AppUpdateDialog(
     val isBusy = updateState.stage == UpdateProcessStage.DOWNLOADING ||
         updateState.stage == UpdateProcessStage.VERIFYING
 
+    var details by rememberSaveable(manifest.versionCode) { mutableStateOf(false) }
     Dialog(
         onDismissRequest = {
             if (!isBusy) {
@@ -128,26 +129,21 @@ fun AppUpdateDialog(
                         ScholarAtelierMonogram(size = 46.dp)
                         Column {
                             Text(
-                                text = if (isAr) "تحديث KNOWRA" else "KNOWRA update",
+                                text = if (isAr) "تحديث Knowra" else "Knowra update",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = manifest.apkFileName,
+                                text = "v${manifest.versionName}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    ScholarStatusBadge(
-                        label = if (updateState.isMandatory) {
-                            if (isAr) "إلزامي" else "Required"
-                        } else {
-                            "v${manifest.versionName}"
-                        },
-                        tone = if (updateState.isMandatory) ScholarBadgeTone.WARNING else ScholarBadgeTone.PRIMARY
+                    if (updateState.isMandatory) ScholarStatusBadge(
+                        label = if (isAr) "إلزامي" else "Required", tone = ScholarBadgeTone.WARNING
                     )
                 }
 
@@ -186,112 +182,123 @@ fun AppUpdateDialog(
                     }
                 }
 
-                // Version Comparison & File Size Metadata Strip
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = studioHairlineBorder(0.65f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(ScholarSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (isAr) "الإصدار الحالي المثبت:" else "Installed Version:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "v${updateState.installedVersionName} (${updateState.installedVersionCode})",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (isAr) "الإصدار الجديد:" else "New Version:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "v${manifest.versionName} (${manifest.versionCode})",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (manifest.fileSizeBytes > 0L) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (isAr) "حجم التحديث:" else "Update Size:",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatBytesToMb(manifest.fileSizeBytes),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "SHA-256:",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${manifest.sha256.take(10)}…${manifest.sha256.takeLast(8)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                TextButton(onClick = { details = !details }, modifier = Modifier.testTag("update_details_toggle")) {
+                    Text(if (details) {
+                        if (isAr) "عرض أقل" else "See less"
+                    } else if (isAr) "عرض المزيد" else "See more")
                 }
-
-                // Release Notes Box
-                if (manifest.releaseNotes.isNotBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (isAr) "ملاحظات الإصدار:" else "Release Notes:",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                androidx.compose.animation.AnimatedVisibility(visible = details) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(manifest.apkFileName, style = MaterialTheme.typography.labelSmall)
+                        // Version Comparison & File Size Metadata Strip
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = studioHairlineBorder(0.6f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 150.dp)
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = studioHairlineBorder(0.65f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = manifest.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(ScholarSpacing.sm)
-                            )
+                            Column(
+                                modifier = Modifier.padding(ScholarSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isAr) "الإصدار الحالي المثبت:" else "Installed Version:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "v${updateState.installedVersionName} (${updateState.installedVersionCode})",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isAr) "الإصدار الجديد:" else "New Version:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "v${manifest.versionName} (${manifest.versionCode})",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (manifest.fileSizeBytes > 0L) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isAr) "حجم التحديث:" else "Update Size:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = formatBytesToMb(manifest.fileSizeBytes),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "SHA-256:",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${manifest.sha256.take(10)}…${manifest.sha256.takeLast(8)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
+
+                        // Release Notes Box
+                        if (manifest.releaseNotes.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (isAr) "ملاحظات الإصدار:" else "Release Notes:",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = studioHairlineBorder(0.6f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 150.dp)
+                                ) {
+                                    Text(
+                                        text = manifest.releaseNotes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(ScholarSpacing.sm)
+                                    )
+                                }
+                            }
+                        }
+
                     }
                 }
 
@@ -448,9 +455,9 @@ fun AppUpdateDialog(
                                 )
                                 Text(
                                     text = if (isAr) {
-                                        "اسمح بتثبيت التحديثات من KNOWRA ثم عد للإكمال."
+                                        "اسمح بتثبيت التحديثات من Knowra ثم عد للإكمال."
                                     } else {
-                                        "Allow installs from KNOWRA, then return to continue."
+                                        "Allow installs from Knowra, then return to continue."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,

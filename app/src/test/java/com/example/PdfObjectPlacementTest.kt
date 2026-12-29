@@ -46,4 +46,16 @@ class PdfObjectPlacementTest {
         assertFalse(state.active)
         assertNull(state.original)
     }
+
+    @Test fun allCornersKeepOppositeCornerFixed() {
+        val original = photo(.5f, .5f)
+        val b = original.boundingBox
+        for (left in listOf(true, false)) for (top in listOf(true, false)) {
+            val scaled = transformImage(original, if (left) .1f else -.1f, 0f, true, left, top).boundingBox
+            assertEquals(.3f, scaled.width, .0001f)
+            assertEquals(b.height * .75f, scaled.height, .0001f)
+            assertEquals(if (left) b.right else b.x, if (left) scaled.right else scaled.x, .0001f)
+            assertEquals(if (top) b.bottom else b.y, if (top) scaled.bottom else scaled.y, .0001f)
+        }
+    }
 }

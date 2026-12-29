@@ -41,7 +41,6 @@ fun PdfViewerSheetsHost(
     language: AppLanguage,
     allDocumentPages: List<PdfPageEntity>,
     fileAnnotations: List<PdfPageAnnotation>,
-    activeToolColorArgb: Long,
     handwritingSettings: HandwritingToolSettings,
     missingKnowledgeBasePages: List<Int>,
     liveDrawingState: PdfLiveDrawingState,
@@ -53,12 +52,6 @@ fun PdfViewerSheetsHost(
     showAddToKbDialog: Boolean,
     onDismissAddToKbDialog: () -> Unit,
     onAddPagesToKnowledgeBase: ((List<Int>, Boolean) -> Unit)?,
-    showAddTextNoteDialog: Boolean,
-    textAnnotationPage: Int = currentPageNumber,
-    textAnnotationAnchor: NormalizedStrokePoint? = null,
-    textNoteDraft: String,
-    onTextNoteDraftChange: (String) -> Unit,
-    onDismissAddTextNoteDialog: () -> Unit,
     onAddAnnotation: (PdfPageAnnotation) -> Unit,
     onUpdateAnnotation: (PdfPageAnnotation) -> Unit,
     onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit,
@@ -191,82 +184,6 @@ fun PdfViewerSheetsHost(
             onConfirm = { pages, generateExplanation ->
                 onDismissAddToKbDialog()
                 onAddPagesToKnowledgeBase(pages, generateExplanation)
-            }
-        )
-    }
-
-    if (showAddTextNoteDialog && selectedFile != null) {
-        AlertDialog(
-            onDismissRequest = onDismissAddTextNoteDialog,
-            title = {
-                Text(
-                    if (isAr) "إضافة ملاحظة نصية على الصفحة $currentPageNumber"
-                    else "Add Text Note on Page $currentPageNumber"
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (isAr) {
-                            "ستُحفظ الملاحظة مباشرة على الصفحة ويمكن مسحها أو تحريكها بالتحديد الحر (Lasso) وتضمينها عند التصدير."
-                        } else {
-                            "Saved directly on the page. Movable via Lasso, erasable, and included in PDF export."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = textNoteDraft,
-                        onValueChange = onTextNoteDraftChange,
-                        placeholder = {
-                            Text(if (isAr) "اكتب ملاحظتك الدراسية هنا..." else "Type your study note...")
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 96.dp)
-                            .testTag("pdf_text_note_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val clean = textNoteDraft.trim()
-                        if (clean.isNotEmpty()) {
-                            val existingNotesOnPage = fileAnnotations.count {
-                                it.pageNumber == textAnnotationPage && it.textOverlay.isNotBlank()
-                            }
-                            val anchorY = (0.14f + (existingNotesOnPage % 6) * 0.12f).coerceIn(0.08f, 0.84f)
-                            val anchorX = (0.10f + ((existingNotesOnPage / 6) % 2) * 0.38f).coerceIn(0.06f, 0.56f)
-                            val noteAnn = PdfPageAnnotation(
-                                subjectId = selectedFile.subjectId,
-                                pdfFileId = selectedFile.id,
-                                pageNumber = textAnnotationPage,
-                                tool = PdfAnnotationTool.STANDARD_PEN,
-                                colorArgb = activeToolColorArgb,
-                                strokeWidthNormalized = 0.004f,
-                                opacity = 1f,
-                                pressureSensitive = false,
-                                points = listOf(textAnnotationAnchor ?: NormalizedStrokePoint(anchorX, anchorY, 1f)),
-                                textOverlay = clean
-                            )
-                            liveDrawingState.commitStrokeOptimistically(noteAnn)
-                            onAddAnnotation(noteAnn)
-                            onTextNoteDraftChange("")
-                            onDismissAddTextNoteDialog()
-                            onShowToast(if (isAr) "تمت إضافة الملاحظة النصية" else "Text note added")
-                        }
-                    },
-                    enabled = textNoteDraft.isNotBlank(),
-                    modifier = Modifier.testTag("confirm_add_text_note_button")
-                ) {
-                    Text(if (isAr) "إضافة على الصفحة" else "Add Note")
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = onDismissAddTextNoteDialog) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
-                }
             }
         )
     }

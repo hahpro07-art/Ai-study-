@@ -727,7 +727,7 @@ internal fun StudySession.generateActiveStudyMode(
                             it.copy(
                                 statusBannerMessage = if (lang == AppLanguage.AR)
                                     "بدأ التوليد في الخلفية عبر مركز المهام — سيستمر العمل حتى لو غادرت التطبيق."
-                                else "Generation started in Background Task Center — continues even if you leave KNOWRA."
+                                else "Generation started in Background Task Center — continues even if you leave Knowra."
                             )
                         }
                         return@launch

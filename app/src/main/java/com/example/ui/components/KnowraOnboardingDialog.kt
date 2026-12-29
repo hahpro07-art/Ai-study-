@@ -99,7 +99,7 @@ fun KnowraOnboardingDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = if (isAr) "أيقونة نُورَا" else "KNOWRA icon",
+                            contentDescription = if (isAr) "أيقونة نُورَا" else "Knowra icon",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier
                                 .padding(12.dp)
@@ -108,7 +108,7 @@ fun KnowraOnboardingDialog(
                     }
                     Column {
                         Text(
-                            text = if (isAr) "مرحبًا بك في KNOWRA" else "Welcome to KNOWRA",
+                            text = if (isAr) "مرحبًا بك في Knowra" else "Welcome to Knowra",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
