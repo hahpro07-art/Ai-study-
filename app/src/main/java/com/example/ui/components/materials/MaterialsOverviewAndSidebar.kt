@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -273,6 +274,7 @@ fun MaterialsFolderSidebar(
     onEditFolder: (StudySubject) -> Unit,
     onRequestDeleteFolder: (StudySubject) -> Unit,
     onCollapseSidebar: (() -> Unit)? = null,
+    onOpenPlans: (() -> Unit)? = null,
     onOpenSolver: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     hoveredDropTargetId: String? = null,
@@ -631,6 +633,12 @@ fun MaterialsFolderSidebar(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
+                        }
+                    }
+                    if (onOpenPlans != null) {
+                        IconButton(onClick = onOpenPlans, modifier = Modifier.testTag("sidebar_plans_button")) {
+                            Icon(Icons.Rounded.Star, if (isAr) "الاشتراكات" else "Subscriptions",
+                                tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     if (onOpenSolver != null) {

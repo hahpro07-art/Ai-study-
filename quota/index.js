@@ -43,7 +43,7 @@ exports.refreshKnowraPreview = onSchedule({schedule: 'every 60 minutes', maxInst
   const plans = new Map();
   for (let i = 0; i < users.length; i += 200) {
     const docs = await db.getAll(...users.slice(i, i + 200).map(uid => db.collection('planAccounts').doc(uid)));
-    for (const doc of docs) plans.set(doc.id, doc.get('plan'));
+    for (const doc of docs) plans.set(doc.id, (doc.get('expires') ?? Infinity) > Date.now() ? doc.get('plan') : 'free');
   }
   let limit = null;
   try { limit = await googleDailyLimit(config); }
@@ -53,4 +53,88 @@ exports.refreshKnowraPreview = onSchedule({schedule: 'every 60 minutes', maxInst
   if (users.length) Object.assign(update, activeCounts(users, plans));
   if (limit !== null) Object.assign(update, {dailyRequests: limit, verifiedAt: FieldValue.serverTimestamp()});
   await ref.update(update, {lastUpdateTime: snapshot.updateTime});
+});
+
+const {onCall, HttpsError} = require('firebase-functions/v2/https');
+const {onMessagePublished} = require('firebase-functions/v2/pubsub');
+const {digest, accountId, entitlement} = require('./subscription');
+const packageName = 'com.aistudio.studycompanion.kxmvrt';
+const publisher = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/' + packageName;
+
+// Mint a short-lived token for a dedicated Play service account. No key files in the app.
+async function playRequest(path, acknowledge = false) {
+  const service = process.env.PLAY_SERVICE_ACCOUNT;
+  if (!service) throw new HttpsError('failed-precondition', 'Play unavailable');
+  const {access_token} = await credential.getAccessToken();
+  const auth = await fetch('https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' +
+    encodeURIComponent(service) + ':generateAccessToken', {
+    method: 'POST', headers: {Authorization: 'Bearer ' + access_token, 'Content-Type': 'application/json'},
+    body: JSON.stringify({scope: ['https://www.googleapis.com/auth/androidpublisher']}),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!auth.ok) throw new Error('Play identity unavailable');
+  const {accessToken} = await auth.json();
+  const response = await fetch(publisher + path, {
+    method: acknowledge ? 'POST' : 'GET', body: acknowledge ? '{}' : undefined,
+    headers: {Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error('Publisher HTTP ' + response.status);
+  if (!acknowledge) return response.json();
+}
+
+async function reconcile(uid, token) {
+  const id = digest(token);
+  const record = db.collection('playReceipts').doc(id);
+  const account = db.collection('planAccounts').doc(uid);
+  const encoded = encodeURIComponent(token);
+  const data = await playRequest('/purchases/subscriptionsv2/tokens/' + encoded);
+  const grant = entitlement(data, uid);
+  await db.runTransaction(async tx => {
+    const [receipt, current] = await Promise.all([tx.get(record), tx.get(account)]);
+    if (receipt.exists && receipt.get('uid') !== uid) throw new Error('Invalid receipt owner');
+    if (!grant) {
+      if (current.get('playId') === id) tx.set(account, {plan:'free', playId:null, product:null,
+        tier:null, period:null, expires:0}, {merge:true});
+      return;
+    }
+    if (current.get('playId') && current.get('playId') !== id && current.get('expires') > Date.now() &&
+        (!data.linkedPurchaseToken || digest(data.linkedPurchaseToken) !== current.get('playId')))
+      throw new Error('Conflicting subscription');
+    tx.set(record, {uid, token});
+    tx.set(account, {...grant, playId:id}, {merge:true});
+  });
+  if (grant && data.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING') {
+    await playRequest('/purchases/subscriptions/' + grant.product + '/tokens/' + encoded + ':acknowledge', true);
+  }
+  return grant?.product || null;
+}
+
+exports.knowraSubscription = onCall({enforceAppCheck:true}, async request => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in');
+  const token = request.data?.token;
+  const account = accountId(uid);
+  if (token != null) {
+    if (typeof token !== 'string' || !token || token.length > 4096)
+      throw new HttpsError('invalid-argument', 'Invalid purchase');
+    return {account, product: await reconcile(uid, token)};
+  }
+  const current = await db.collection('planAccounts').doc(uid).get();
+  if (current.get('playId')) {
+    const receipt = await db.collection('playReceipts').doc(current.get('playId')).get();
+    const product = await reconcile(uid, receipt.get('token'));
+    if (product) return {account, product};
+  }
+  if (process.env.PLAY_CHECKOUT_ENABLED !== 'true' || !process.env.PLAY_SERVICE_ACCOUNT)
+    throw new HttpsError('failed-precondition', 'Checkout unavailable');
+  return {account, product:null};
+});
+
+exports.knowraPlayUpdates = onMessagePublished({topic:'knowra-play', retry:true}, async event => {
+  const notice = event.data.message.json;
+  const token = notice.subscriptionNotification?.purchaseToken;
+  if (!token || notice.packageName !== packageName) return;
+  const receipt = await db.collection('playReceipts').doc(digest(token)).get();
+  if (receipt.exists) await reconcile(receipt.get('uid'), token);
 });

@@ -95,11 +95,11 @@ fun PdfViewerTopBar(
     val safeTotal = totalPages.coerceAtLeast(1)
     val safePage = currentPageNumber.coerceIn(1, safeTotal)
     var showFileSwitcherMenu by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = com.example.ui.components.headerArrangement(0.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
             IconButton(onClick = onBack, modifier = Modifier.size(38.dp).testTag("workspace_back_button")) {
                 Icon(ReaderIcons.ArrowLeft, if (isAr) "العودة إلى المكتبة" else "Back to library",
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if (LocalLayoutDirection.current == LayoutDirection.Rtl) 180f else 0f))
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if ((LocalLayoutDirection.current == LayoutDirection.Rtl) != com.example.ui.components.LocalHeadersReversed.current) 180f else 0f))
             }
         }
         Box(Modifier.weight(1f)) {
@@ -574,7 +574,8 @@ fun PdfFullscreenCornerControls(
     isAr: Boolean,
     onOpenPageNavigator: () -> Unit,
     onExitFullscreen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showPage: Boolean = true
 ) {
     Surface(
         shape = RoundedCornerShape(ScholarRadius.pill),
@@ -587,7 +588,7 @@ fun PdfFullscreenCornerControls(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(start = 10.dp, end = 2.dp)
         ) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            if (showPage) CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

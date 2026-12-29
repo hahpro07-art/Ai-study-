@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.ui.components.readerEntrance
+import androidx.compose.material.icons.rounded.Star
 import com.example.ui.components.KnowraDialog as Dialog
 import com.example.ui.components.KnowraAlert as AlertDialog
 import com.example.ui.app.StudyAppGlobalDialogsHost
@@ -152,7 +153,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-private enum class AppNavTab { LIBRARY, SOLVER, SETTINGS }
+private enum class AppNavTab { LIBRARY, SOLVER, PLANS, SETTINGS }
 
 class MainActivity : ComponentActivity() {
     internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
@@ -1608,6 +1609,7 @@ private fun StudyAppShell(
             val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
                 Triple(AppNavTab.LIBRARY, strings.navMaterials, com.example.ui.components.ReaderIcons.Folder),
                 Triple(AppNavTab.SOLVER, strings.navSolver, com.example.ui.components.ReaderIcons.ScanText),
+                Triple(AppNavTab.PLANS, if (prefs.language == AppLanguage.AR) "الاشتراكات" else "Plans", Icons.Rounded.Star),
                 Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
             )
 
@@ -1650,6 +1652,7 @@ private fun StudyAppShell(
                                     title = {
                                         Text(
                                             text = when (activeNavTab) {
+                                                AppNavTab.PLANS -> if (isArShell) "الاشتراكات" else "Subscriptions"
                                                 AppNavTab.SOLVER -> strings.navSolver
                                                 AppNavTab.SETTINGS -> strings.navSettings
                                                 AppNavTab.LIBRARY -> strings.navMaterials
@@ -1755,7 +1758,9 @@ private fun StudyAppShell(
                 ) { innerPadding ->
                     // Never compose two live tabs (and both sets of collectors) during navigation.
                     val tabState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                    Box(Modifier.fillMaxSize().padding(innerPadding).readerEntrance(activeNavTab)) {
+                    Box(Modifier.fillMaxSize().padding(innerPadding).then(
+                        if (activeNavTab == AppNavTab.SETTINGS) Modifier else Modifier.readerEntrance(activeNavTab)
+                    )) {
                         tabState.SaveableStateProvider(activeNavTab.name) {
                             when (activeNavTab) {
                                 AppNavTab.LIBRARY -> {
@@ -1847,6 +1852,7 @@ private fun StudyAppShell(
                                         onMoveDocumentToSubject = { doc, targetSubjectId ->
                                             viewModel.movePdfToSubject(doc, targetSubjectId)
                                         },
+                                        onOpenPlans = { activeNavTab = AppNavTab.PLANS },
                                         onOpenSolver = { activeNavTab = AppNavTab.SOLVER },
                                         onOpenSettings = { activeNavTab = AppNavTab.SETTINGS },
                                         isSignedIn = currentUser != null,
@@ -1869,6 +1875,9 @@ private fun StudyAppShell(
                                     )
                                 }
 
+                                AppNavTab.PLANS -> com.example.ui.components.SubscriptionScreen(
+                                    isArShell, currentUser?.uid
+                                )
                                 AppNavTab.SOLVER -> {
                                     val solverState by viewModel.solverState.collectAsStateWithLifecycle()
                                     val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()

@@ -117,8 +117,7 @@ internal fun ImageAndScanViewer(
 
     var lastStableBitmap by remember(file.absolutePath, fileMod, fileLen) { mutableStateOf<Bitmap?>(null) }
     var lastDecodedCap by remember(file.absolutePath, fileMod, fileLen) { mutableIntStateOf(0) }
-    val decodedBitmap by produceState<Bitmap?>(
-        initialValue = lastStableBitmap,
+    androidx.compose.runtime.LaunchedEffect(
         file.absolutePath,
         fileMod,
         fileLen,
@@ -127,8 +126,7 @@ internal fun ImageAndScanViewer(
         // Skip wasteful re-decode if we already decoded at or above the effective target cap
         val existing = lastStableBitmap
         if (existing != null && !existing.isRecycled && lastDecodedCap >= targetDecodeMaxPx) {
-            value = existing
-            return@produceState
+            return@LaunchedEffect
         }
         val loaded = MultiFormatDocumentExtractor.decodeImageForViewing(
             file = file,
@@ -138,10 +136,10 @@ internal fun ImageAndScanViewer(
         if (loaded != null) {
             lastStableBitmap = loaded
             lastDecodedCap = targetDecodeMaxPx
-            value = loaded
         }
     }
-    val activeBitmap = decodedBitmap ?: lastStableBitmap
+    // Never show the previous file while decoding a new image.
+    val activeBitmap = lastStableBitmap
 
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val next = (zoomScale * zoomChange).coerceIn(1f, 5.0f)
@@ -354,7 +352,11 @@ internal fun ImageAndScanViewer(
             contentAlignment = Alignment.Center
         ) {
             if (activeBitmap == null) {
-                CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(34.dp))
+                val showLoading by produceState(false, file.absolutePath, fileMod, fileLen) {
+                    kotlinx.coroutines.delay(180)
+                    value = true
+                }
+                if (showLoading) CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(34.dp))
             } else {
                 val imgBmp = remember(activeBitmap) { activeBitmap.asImageBitmap() }
                 val hasAlpha = activeBitmap.hasAlpha()

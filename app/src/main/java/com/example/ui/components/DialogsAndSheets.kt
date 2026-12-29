@@ -64,12 +64,8 @@ fun SubjectEditorDialog(
     onConfirm: (title: String, desc: String, colorIdx: Int, iconKey: String) -> Unit
 ) {
     var title by remember { mutableStateOf(existing?.title ?: "") }
-    var description by remember { mutableStateOf(existing?.description ?: "") }
     var colorIndex by remember { mutableIntStateOf(existing?.colorIndex ?: 0) }
-    var iconKey by remember { mutableStateOf(existing?.iconKey ?: "science") }
-
     AlertDialog(
-        icon = { DialogBadge(if (existing == null) ReaderIcons.BookOpen else ReaderIcons.PencilLine) },
         tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
@@ -92,17 +88,6 @@ fun SubjectEditorDialog(
                         .fillMaxWidth()
                         .testTag("subject_title_input")
                 )
-                OutlinedTextField(
-                    shape = RoundedCornerShape(16.dp),
-                    value = description,
-                    onValueChange = { if (it.length <= 400) description = it },
-                    label = { Text(strings.subjectDescLabel) },
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("subject_desc_input")
-                )
-
                 Text(strings.chooseColor, style = MaterialTheme.typography.labelLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -142,37 +127,11 @@ fun SubjectEditorDialog(
                     }
                 }
 
-                Text(strings.chooseIcon, style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SubjectIconOptions.forEach { (key, vector) ->
-                        val selected = key == iconKey
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clickable { iconKey = key }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = vector,
-                                    contentDescription = key,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(title.trim(), description.trim(), colorIndex, iconKey) },
+                onClick = { onConfirm(title.trim(), existing?.description.orEmpty(), colorIndex, existing?.iconKey ?: "science") },
                 enabled = title.trim().isNotEmpty(),
                 shape = RoundedCornerShape(ScholarRadius.sm),
                 modifier = Modifier.testTag("save_subject_button")

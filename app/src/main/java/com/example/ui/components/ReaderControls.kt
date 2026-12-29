@@ -30,14 +30,11 @@ internal fun Modifier.readerEntrance(key: Any?): Modifier {
     }
     if (lowRam || (android.os.Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled())) return this
     val phase = remember(key) { Animatable(0f) }
-    LaunchedEffect(phase) { phase.animateTo(1f, tween(160)) }
+    LaunchedEffect(phase) { phase.animateTo(1f, tween(190)) }
     return graphicsLayer {
         val remaining = 1f - phase.value
-        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-        alpha = 1f - .18f * remaining
-        translationY = remaining * 11.dp.toPx()
-        scaleX = 1f - .018f * remaining
-        scaleY = scaleX
+        // Keep layers opaque at their final scale so text and ink stay sharp.
+        translationY = remaining * 6.dp.toPx()
     }
 }
 

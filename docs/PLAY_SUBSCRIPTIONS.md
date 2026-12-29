@@ -1,0 +1,16 @@
+# Knowra subscriptions and reader checks
+
+The Android shell opens SubscriptionScreen through the plans tab or tablet sidebar. PlanMeter remains a read-only AI usage popup. PlaySubscriptions queries Google Play Billing 8.3.0 and passes purchases to the authenticated knowraSubscription callable. The existing quota codebase uses the named Firestore database. Clients may read their planAccounts entry. Only trusted server code should access playReceipts. Keep purchase tokens out of logs.
+
+## Before enabling payments
+
+1. In Play Console select com.aistudio.studycompanion.kxmvrt and create knowra_plus, knowra_plus_ai, knowra_pro, knowra_pro_ai. Each needs two auto-renewing base plans named monthly and yearly with one-month and one-year periods. Set country availability and prices for each. The app displays the matching recurring formatted price. Introductory offers are excluded.
+2. Decide and implement paid feature differences for app-only Plus and Pro before sale. App-only purchases set tier and keep the free AI weight. AI variants set plan to plus or pro. The existing allocation meter estimates the daily share. It cannot enforce a spending limit on direct model calls. Publish accurate plan descriptions and subscription terms before launch.
+3. Enable Google Play Android Developer API and IAM Service Account Credentials. Grant a dedicated service account app-specific subscription read and management permissions in Play Console. Grant the quota runtime identity Service Account Token Creator on that account only. Set PLAY_SERVICE_ACCOUNT to its email in the quota deployment environment. Keep PLAY_CHECKOUT_ENABLED disabled outside testing until the release checklist passes.
+4. Deploy the knowra-quota functions with Firebase App Check configured. Connect Play real-time developer notifications to the knowra-play Pub/Sub topic and give the Google Play notification publisher permission. Verify delivery. Verification binds the purchase to the signed-in account. Acknowledgement follows a successful entitlement write. Confirm the database denies client reads and writes to playReceipts.
+5. Use a closed test environment and license testers. Enable PLAY_CHECKOUT_ENABLED=true there. Test all eight prices and combinations, cancel, pending completion, wrong account, restore after reinstall, grace period, refunds and expiry. Check token acknowledgement in Play. If a notification is missed, opening plans or restoring purchases rechecks ownership. Manage existing subscriptions via Google Play. In-app plan replacement is disabled while subscribed.
+6. Disable new checkout by removing the flag and redeploying. Keep verification and notifications running for existing subscribers.
+
+## Device checks
+
+On Arabic and English tablets, swap unequal panes, check the header order, three-dot grip, drag direction, PDF position and pen strokes. Confirm no page capsule at file open. Move one page, then another within 2.8 seconds. Check timeout restarts. Minimize and restore the pen during the timeout. Check fullscreen exit remains reachable. Long press each quick tool, toggle night and keep-awake independently, and check both states. Check subject name and color editing preserves legacy descriptions and icons. Check the AI meter in guest and signed-in modes.

@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -141,144 +144,148 @@ fun PdfAnnotationToolbar(
     val iconActiveBlue = MaterialTheme.colorScheme.primary
 
     val contextualPanels: @Composable () -> Unit = {
-        if (quickActions) {
-            Row(
-                modifier = Modifier.readerEntrance(Unit).horizontalScroll(rememberScrollState())
-                    .testTag("pdf_dock_quick_actions_strip"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(onClick = {
-                    quickActions = false
-                    onOpenStylusSettings()
-                }, modifier = Modifier.testTag("pdf_open_stylus_settings_button")) {
-                    Icon(ReaderIcons.InkOptions, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                if (onToggleFullscreen != null) IconButton(
-                    onClick = { quickActions = false; onToggleFullscreen() },
-                    modifier = Modifier.testTag("pdf_dock_fullscreen_toggle")
-                ) {
-                    Icon(if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,
-                        if (isFullscreen) {
-                            if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen"
-                        } else if (isAr) "ملء الشاشة" else "Fullscreen",
-                        tint = MaterialTheme.colorScheme.onSurface)
-                }
-                if (onToggleKeepScreenOn != null) IconButton(onClick = onToggleKeepScreenOn) {
-                    Icon(ReaderIcons.KeepAwake, if (isAr) "إبقاء الشاشة مضاءة" else "Keep awake",
-                        tint = if (keepScreenOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                }
-                if (onNight != null) IconButton(onClick = onNight) {
-                    Icon(ReaderIcons.Night, if (isAr) "قراءة ليلية" else "Night mode",
-                        tint = if (night) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-
-        // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
-        AnimatedVisibility(visible = hasActiveLassoSelection || (activeTool == PdfAnnotationTool.LASSO && hasLassoClipboard)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ScholarRadius.sm))
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (hasActiveLassoSelection) {
-                        if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else "Drag to move or pull corner to resize"
-                    } else {
-                        if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else "Ready to paste copy on current page"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.weight(1f)
-                )
+        // Keep a persistent slot so opening, closing and switching tools share one size animation.
+        Column(
+            modifier = Modifier.fillMaxWidth().animateContentSize(
+                animationSpec = androidx.compose.animation.core.tween(200),
+                alignment = if (preferExpandUpward) Alignment.BottomCenter else Alignment.TopCenter
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (quickActions) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                        .testTag("pdf_dock_quick_actions_strip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (hasActiveLassoSelection) {
-                        TextButton(
-                            onClick = onCopyLassoSelection,
-                            modifier = Modifier.testTag("pdf_lasso_copy_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = if (isAr) "نسخ" else "Copy",
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(if (isAr) "نسخ" else "Copy", fontSize = 11.sp)
-                        }
+                    QuickTool(ReaderIcons.InkOptions, if (isAr) "إعدادات الكتابة" else "Handwriting settings",
+                        Modifier.testTag("pdf_open_stylus_settings_button")) {
+                        quickActions = false
+                        onOpenStylusSettings()
                     }
-                    if (hasLassoClipboard) {
-                        TextButton(
-                            onClick = onPasteLassoSelection,
-                            modifier = Modifier.testTag("pdf_lasso_paste_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentPaste,
-                                contentDescription = if (isAr) "لصق" else "Paste",
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(if (isAr) "لصق" else "Paste", fontSize = 11.sp)
-                        }
+                    if (onToggleFullscreen != null) QuickTool(
+                        if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,
+                        if (isFullscreen) (if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen")
+                        else (if (isAr) "ملء الشاشة" else "Fullscreen"),
+                        Modifier.testTag("pdf_dock_fullscreen_toggle")) {
+                        quickActions = false
+                        onToggleFullscreen()
                     }
-                    if (hasActiveLassoSelection) {
-                        TextButton(
-                            onClick = onDeleteLassoSelection,
-                            modifier = Modifier.testTag("pdf_lasso_delete_button")
-                        ) {
-                            Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                    if (onToggleKeepScreenOn != null) QuickTool(ReaderIcons.KeepAwake,
+                        if (isAr) "إبقاء الشاشة مضاءة" else "Keep screen awake",
+                        active = keepScreenOn, click = onToggleKeepScreenOn)
+                    if (onNight != null) QuickTool(ReaderIcons.Night,
+                        if (isAr) "القراءة الليلية" else "Night reading",
+                        active = night, click = onNight)
+                }
+            }
+
+            // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
+            AnimatedVisibility(visible = hasActiveLassoSelection || (activeTool == PdfAnnotationTool.LASSO && hasLassoClipboard)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ScholarRadius.sm))
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (hasActiveLassoSelection) {
+                            if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else "Drag to move or pull corner to resize"
+                        } else {
+                            if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else "Ready to paste copy on current page"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasActiveLassoSelection) {
+                            TextButton(
+                                onClick = onCopyLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_copy_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = if (isAr) "نسخ" else "Copy",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(if (isAr) "نسخ" else "Copy", fontSize = 11.sp)
+                            }
                         }
-                        TextButton(
-                            onClick = onClearLassoSelection,
-                            modifier = Modifier.testTag("pdf_lasso_clear_button")
-                        ) {
-                            Text(if (isAr) "إلغاء" else "Cancel", fontSize = 11.sp)
+                        if (hasLassoClipboard) {
+                            TextButton(
+                                onClick = onPasteLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_paste_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentPaste,
+                                    contentDescription = if (isAr) "لصق" else "Paste",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(if (isAr) "لصق" else "Paste", fontSize = 11.sp)
+                            }
+                        }
+                        if (hasActiveLassoSelection) {
+                            TextButton(
+                                onClick = onDeleteLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_delete_button")
+                            ) {
+                                Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = onClearLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_clear_button")
+                            ) {
+                                Text(if (isAr) "إلغاء" else "Cancel", fontSize = 11.sp)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Expandable Auto-Closing Contextual Pen Settings Popover
-        if (isSettingsExpanded) {
-            PdfPenSettingsPopover(
-                modifier = Modifier.readerEntrance(Unit),
-                onSelectInk = { inkStyle = it; onSelectTool(it) },
-                interactionMode = interactionMode,
-                activeTool = activeTool,
-                activeToolSettings = activeToolSettings,
-                activeShapeKind = activeShapeKind,
-                handwritingSettings = handwritingSettings,
-                eraserBehaviorMode = eraserBehaviorMode,
-                customPenPresets = customPenPresets,
-                favoritePenColors = favoritePenColors,
-                onSelectShapeKind = onSelectShapeKind,
-                onUpdateToolSettings = onUpdateToolSettings,
-                onUpdateHandwritingSettings = onUpdateHandwritingSettings,
-                onSelectEraserBehavior = onSelectEraserBehavior,
-                onApplyCustomPenPreset = { preset ->
-                    onApplyCustomPenPreset(preset)
-                    setSettingsExpanded(false)
-                },
-                onSaveCustomPenPreset = onSaveCustomPenPreset,
-                onDeleteCustomPenPreset = onDeleteCustomPenPreset,
-                onToggleFavoriteColor = onToggleFavoriteColor,
-                onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
-                onOpenStylusSettings = {
-                    setSettingsExpanded(false)
-                    onOpenStylusSettings()
-                },
-                onDismiss = { setSettingsExpanded(false) },
-                language = language,
-                maxHeightDp = maxPopoverHeightDp
-            )
+            // Expandable Auto-Closing Contextual Pen Settings Popover
+            if (isSettingsExpanded) {
+                PdfPenSettingsPopover(
+                    modifier = Modifier,
+                    onSelectInk = { inkStyle = it; onSelectTool(it) },
+                    interactionMode = interactionMode,
+                    activeTool = activeTool,
+                    activeToolSettings = activeToolSettings,
+                    activeShapeKind = activeShapeKind,
+                    handwritingSettings = handwritingSettings,
+                    eraserBehaviorMode = eraserBehaviorMode,
+                    customPenPresets = customPenPresets,
+                    favoritePenColors = favoritePenColors,
+                    onSelectShapeKind = onSelectShapeKind,
+                    onUpdateToolSettings = onUpdateToolSettings,
+                    onUpdateHandwritingSettings = onUpdateHandwritingSettings,
+                    onSelectEraserBehavior = onSelectEraserBehavior,
+                    onApplyCustomPenPreset = { preset ->
+                        onApplyCustomPenPreset(preset)
+                        setSettingsExpanded(false)
+                    },
+                    onSaveCustomPenPreset = onSaveCustomPenPreset,
+                    onDeleteCustomPenPreset = onDeleteCustomPenPreset,
+                    onToggleFavoriteColor = onToggleFavoriteColor,
+                    onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
+                    onOpenStylusSettings = {
+                        setSettingsExpanded(false)
+                        onOpenStylusSettings()
+                    },
+                    onDismiss = { setSettingsExpanded(false) },
+                    language = language,
+                    maxHeightDp = maxPopoverHeightDp
+                )
+            }
         }
 
     }
@@ -425,5 +432,24 @@ fun PdfAnnotationToolbar(
                 if (!preferExpandUpward) contextualPanels()
             }
         }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+                      modifier: Modifier = Modifier, active: Boolean? = null, click: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val enabled = active == true
+    Box(modifier.size(48.dp).clip(CircleShape)
+        .background(if (enabled) scheme.primary else scheme.surfaceVariant)
+        .semantics { if (active != null) selected = active }
+        .combinedClickable(onClick = click, onLongClickLabel = label, onLongClick = {
+            android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show()
+        }), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = if (enabled) scheme.onPrimary else scheme.onSurfaceVariant)
+        if (enabled) Text("✓", modifier = Modifier.align(Alignment.BottomCenter),
+            color = scheme.onPrimary, style = MaterialTheme.typography.labelSmall)
     }
 }
