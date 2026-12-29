@@ -86,7 +86,11 @@ class LandscapePenVisibilityTest {
         val penBtnBounds = penBtn.getUnclippedBoundsInRoot()
         println("[$scenario] pane=$paneBounds penBtn=$penBtnBounds")
         penBtn.assertIsDisplayed()
-        penBtn.performClick().assertIsSelected()
+        penBtn.performClick()
+        // The pen also supports double-tap to open settings. Let the single tap resolve.
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.waitForIdle()
+        penBtn.assertIsSelected()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("pdf_floating_undo_button").assertIsDisplayed()
