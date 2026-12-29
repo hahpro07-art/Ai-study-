@@ -257,9 +257,11 @@ fun WorkspaceStudyModeSelector(
     if (showCatalogSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
+        shape = com.example.ui.components.KnowraSheetShape,
+        dragHandle = { com.example.ui.components.KnowraSheetGrip() },
             onDismissRequest = { showCatalogSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = com.example.ui.components.readerSurface
         ) {
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),

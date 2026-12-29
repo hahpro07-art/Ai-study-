@@ -76,10 +76,11 @@ fun LanguageSelectionBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
+        shape = com.example.ui.components.KnowraSheetShape,
+        dragHandle = { com.example.ui.components.KnowraSheetGrip() },
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = ScholarRadius.xl, topEnd = ScholarRadius.xl),
+        containerColor = com.example.ui.components.readerSurface,
         modifier = Modifier.testTag("language_selection_bottom_sheet")
     ) {
         Column(

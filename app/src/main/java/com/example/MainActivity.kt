@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.ui.components.KnowraDialog as Dialog
+import com.example.ui.components.KnowraAlert as AlertDialog
 import com.example.ui.app.StudyAppGlobalDialogsHost
 import com.example.ui.app.ActiveSubjectWorkspaceHost
 import com.example.ui.app.MULTI_FORMAT_MIME_TYPES
@@ -143,7 +145,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1048,7 +1049,7 @@ private fun StudyAppShell(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     if (backupUiState.initialRestorePending && backupUiState.progress.state in setOf(
             com.example.data.backup.BackupState.RESTORING, com.example.data.backup.BackupState.VERIFYING)) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = {},
             title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
                 "استعادة بيانات الحساب" else "Restoring account") },
@@ -1070,7 +1071,7 @@ private fun StudyAppShell(
     }
     if (backupUiState.initialRestorePending && backupUiState.progress.state == com.example.data.backup.BackupState.ERROR &&
         !dismissedRestoreError) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { dismissedRestoreError = true },
             title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
                 "لم تكتمل الاستعادة" else "Restore incomplete") },

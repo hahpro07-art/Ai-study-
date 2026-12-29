@@ -50,10 +50,10 @@ internal fun KnowraMenu(
         shape = RoundedCornerShape(24.dp),
         containerColor = if (dark) Color(0xFF141C2B) else Color.White,
         tonalElevation = 0.dp,
-        shadowElevation = 9.dp,
+        shadowElevation = 4.dp,
         border = BorderStroke(1.dp, Color(0x337391B5)),
         content = {
-            Column(Modifier.fillMaxWidth().readerEntrance(expanded)) { content() }
+            Column(Modifier.fillMaxWidth().readerEntrance(Unit)) { content() }
         }
     )
 }
@@ -146,5 +146,67 @@ internal fun ReaderSections(isAr: Boolean, content: @Composable (ReaderSection) 
     }
     CompositionLocalProvider(LocalReaderSection provides current) {
         Column(Modifier.fillMaxWidth().readerEntrance(current)) { content(current) }
+    }
+}
+
+internal val KnowraDialogShape = RoundedCornerShape(26.dp)
+internal val KnowraSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+@Composable
+internal fun KnowraSheetGrip() {
+    Box(Modifier.padding(vertical = 14.dp).size(42.dp, 4.dp)
+        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f), CircleShape))
+}
+
+@Composable
+private fun OverlayTheme(content: @Composable () -> Unit) {
+    val shapes = MaterialTheme.shapes
+    val palette = MaterialTheme.colorScheme
+    val surface = readerSurface
+    MaterialTheme(
+        colorScheme = remember(palette, surface) { palette.copy(surface = surface) },
+        shapes = remember(shapes) {
+            shapes.copy(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(22.dp), extraLarge = KnowraDialogShape)
+        },
+        content = content
+    )
+}
+
+@Composable
+internal fun KnowraDialog(
+    onDismissRequest: () -> Unit,
+    properties: androidx.compose.ui.window.DialogProperties = androidx.compose.ui.window.DialogProperties(),
+    content: @Composable () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest, properties) {
+        OverlayTheme {
+            Box(Modifier.readerEntrance(Unit), propagateMinConstraints = true) { content() }
+        }
+    }
+}
+
+@Composable
+internal fun KnowraAlert(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    shape: androidx.compose.ui.graphics.Shape = KnowraDialogShape,
+    containerColor: Color = readerSurface,
+    tonalElevation: androidx.compose.ui.unit.Dp = 0.dp
+) {
+    OverlayTheme {
+        AlertDialog(
+            onDismissRequest = onDismissRequest,
+            modifier = Modifier.readerEntrance(Unit).then(Modifier.clip(shape)),
+            shape = shape, containerColor = containerColor, tonalElevation = tonalElevation,
+            icon = icon, iconContentColor = MaterialTheme.colorScheme.primary,
+            title = { ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)) { title() } },
+            text = { ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() } },
+            confirmButton = confirmButton, dismissButton = dismissButton
+        )
     }
 }

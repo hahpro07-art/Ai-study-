@@ -1,5 +1,6 @@
 package com.example.ui.ecosystem
 
+import com.example.ui.components.KnowraDialog as Dialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +52,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -123,7 +123,7 @@ fun IncomingImportPreviewDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.xl),
+            shape = com.example.ui.components.KnowraDialogShape,
             color = MaterialTheme.colorScheme.surface,
             border = studioHairlineBorder(0.9f),
             shadowElevation = 8.dp,

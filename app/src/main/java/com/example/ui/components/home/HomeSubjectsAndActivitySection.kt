@@ -1,5 +1,7 @@
 package com.example.ui.components.home
 
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
+import com.example.ui.components.KnowraMenu as DropdownMenu
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,8 +36,6 @@ import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton

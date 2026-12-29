@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.ui.components.KnowraDialog as Dialog
+import com.example.ui.components.KnowraAlert as AlertDialog
 import com.example.domain.text.MathExpressionParser
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
@@ -57,7 +59,6 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -89,7 +90,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 import com.example.data.ai.AutonomousTeachingState

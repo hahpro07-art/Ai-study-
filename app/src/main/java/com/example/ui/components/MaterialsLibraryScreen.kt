@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.foundation.verticalScroll
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -56,7 +57,6 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip

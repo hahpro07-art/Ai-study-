@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
+import com.example.ui.components.KnowraMenu as DropdownMenu
+import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -52,8 +55,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -291,7 +292,7 @@ fun InteractiveKnowledgeMapSection(
         val selected = allFileBatchTopics.filter { it.topicId in picked }
         val normalized = com.example.domain.rag.RagRetriever.normalizeForSearch(name.trim())
         val duplicate = normalized.isNotBlank() && state.topicsForDocument(activeDocId).any { it.normalizedTitle == normalized }
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { grouping = false },
             title = { Text(if (isAr) "دمج المواضيع" else "Group topics") },
             text = {
@@ -340,7 +341,7 @@ fun InteractiveKnowledgeMapSection(
         val action = if (indexed != null) {
             if (isAr) "حذف الموضوع" else "Delete topic"
         } else if (isAr) "حذف الشرح" else "Delete explanation"
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(action) },
             text = {

@@ -2,6 +2,9 @@
 
 package com.example.ui.components.office
 
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
+import com.example.ui.components.KnowraMenu as DropdownMenu
+import com.example.ui.components.KnowraDialog as Dialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -97,7 +100,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.office.OfficeTextAlign
 import com.example.domain.office.OfficeWpsHtmlEngine
@@ -548,16 +550,16 @@ internal fun PptxSlideDeckViewer(
                     IconButton(onClick = { more = true }, modifier = Modifier.testTag("pptx_more_menu_button")) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
                     }
-                    androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                         ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
                             useWpsWebView = !useWpsWebView
                             more = false
                         }
-                        if (zoomScale > 1.05f) androidx.compose.material3.DropdownMenuItem(
+                        if (zoomScale > 1.05f) DropdownMenuItem(
                             text = { Text(if (isAr) "إعادة ضبط التكبير" else "Reset zoom") },
                             onClick = { zoomScale = 1f; panOffset = Offset.Zero; more = false }
                         )
-                        if (onOpenExternally != null) androidx.compose.material3.DropdownMenuItem(
+                        if (onOpenExternally != null) DropdownMenuItem(
                             text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
                             modifier = Modifier.testTag("office_open_external_button"),
                             onClick = { more = false; onOpenExternally() }
@@ -582,7 +584,7 @@ internal fun PptxSlideDeckViewer(
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(ScholarRadius.lg),
+                    shape = com.example.ui.components.KnowraDialogShape,
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxSize()

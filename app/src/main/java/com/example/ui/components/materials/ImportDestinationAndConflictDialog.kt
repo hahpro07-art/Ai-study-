@@ -1,5 +1,6 @@
 package com.example.ui.components.materials
 
+import com.example.ui.components.KnowraDialog as Dialog
 import com.example.domain.core.SemesterFolder
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.DialogBadge
@@ -62,7 +63,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 import com.example.data.local.UNFILED_SUBJECT_ID
@@ -116,7 +116,7 @@ fun ImportDestinationAndConflictDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = com.example.ui.components.KnowraDialogShape,
             color = MaterialTheme.colorScheme.surface,
             border = studioHairlineBorder(0.9f),
             shadowElevation = 3.dp,
@@ -418,7 +418,7 @@ fun ImportImagesDestinationDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = com.example.ui.components.KnowraDialogShape,
             color = MaterialTheme.colorScheme.surface,
             border = studioHairlineBorder(0.9f),
             shadowElevation = 3.dp,

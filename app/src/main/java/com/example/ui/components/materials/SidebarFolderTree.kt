@@ -1,5 +1,6 @@
 package com.example.ui.components.materials
 
+import com.example.ui.components.KnowraAlert as AlertDialog
 import com.example.ui.components.ReaderIcons
 import com.example.ui.components.DialogBadge
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.AlertDialog
 import com.example.ui.components.KnowraMenu as DropdownMenu
 import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
 import androidx.compose.material3.Icon

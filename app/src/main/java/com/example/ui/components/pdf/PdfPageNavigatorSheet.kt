@@ -125,9 +125,11 @@ fun PdfPageNavigatorSheet(
     }
 
     ModalBottomSheet(
+        shape = com.example.ui.components.KnowraSheetShape,
+        dragHandle = { com.example.ui.components.KnowraSheetGrip() },
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = com.example.ui.components.readerSurface
     ) {
         Column(
             modifier = Modifier

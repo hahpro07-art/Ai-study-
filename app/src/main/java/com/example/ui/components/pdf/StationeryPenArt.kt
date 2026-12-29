@@ -1,7 +1,8 @@
 package com.example.ui.components.pdf
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -36,12 +37,12 @@ import com.example.domain.pdf.PdfAnnotationTool
 
 /**
  * Illustrated vertical stationery pen instruments rendered with crisp vector Compose [Canvas]
- * matching the dark obsidian Pin Floating capsule reference:
+ * with an ink band and a lifted selection state:
  * - Sculpted metallic fountain nibs, white-band ballpoint, calligraphy brush, graphite pencil
  * - Vibrant chisel highlighter, coral-pink matte eraser, hatched broad marker, drafting shape stylus
  * - Glowing red laser pointer with crisp power-ring glyph, and calibrated drafting ruler (lasso)
  *
- * Selected tools spring smoothly upward out of the capsule tray.
+ * Selected tools move smoothly upward out of the capsule tray.
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -60,10 +61,10 @@ fun StationeryPenItem(
         else androidx.compose.material3.MaterialTheme.colorScheme.onSurface
     val safeScale = dockScale.coerceIn(0.84f, 1.25f)
     val slotW: Dp = (36f * safeScale).dp
-    val slotH: Dp = (52f * safeScale).dp
+    val slotH: Dp = (46f * safeScale).dp
     val liftY by animateDpAsState(
-        targetValue = if (isSelected) (-9f * safeScale).dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        targetValue = if (isSelected) (-5f * safeScale).dp else 0.dp,
+        animationSpec = tween(145),
         label = "pen_lift_${tool.name}"
     )
 
@@ -81,32 +82,20 @@ fun StationeryPenItem(
             .testTag(if (ruler) "pdf_ruler" else "pdf_tool_${tool.name.lowercase()}"),
         contentAlignment = Alignment.BottomCenter
     ) {
-        // Subtle glow under active instrument
         if (isSelected) {
-            val glowColor = if (tool == PdfAnnotationTool.LASER_POINTER) Color(0xFFFF3B30)
-            else if (tool == PdfAnnotationTool.ERASER) Color(0xFFFF9CA3)
-            else inkColor
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-            ) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glowColor.copy(alpha = 0.34f), Color.Transparent),
-                        center = Offset(size.width * 0.5f, size.height * 0.35f),
-                        radius = size.width * 0.72f
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.35f),
-                    radius = size.width * 0.72f
-                )
+            val active = androidx.compose.material3.MaterialTheme.colorScheme.primary
+            Canvas(Modifier.fillMaxSize()) {
+                drawRoundRect(active.copy(alpha = .12f), cornerRadius = CornerRadius(14.dp.toPx()))
+                drawLine(active, Offset(size.width * .28f, size.height - 2.dp.toPx()),
+                    Offset(size.width * .72f, size.height - 2.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
             }
         }
 
         Canvas(
             modifier = Modifier
-                .width((28f * safeScale).dp)
-                .height((48f * safeScale).dp)
-                .offset(y = liftY + (4f * safeScale).dp)
+                .width((26f * safeScale).dp)
+                .height((43f * safeScale).dp)
+                .graphicsLayer { translationY = (liftY + (3f * safeScale).dp).toPx() }
         ) {
             if (ruler) drawDraftingRuler(isSelected) else when (tool) {
                 PdfAnnotationTool.FOUNTAIN_PEN -> drawFountainPen(inkColor, classicSilver = true)
@@ -132,6 +121,10 @@ fun StationeryPenItem(
         }
     }
 }
+
+private val porcelainBarrel = Brush.horizontalGradient(listOf(
+    Color(0xFF8895A7), Color(0xFFE2E7EF), Color.White, Color(0xFFD8DFE8), Color(0xFF8591A2)
+))
 
 private fun DrawScope.drawFountainPen(accent: Color, classicSilver: Boolean) {
     val w = size.width
@@ -168,7 +161,7 @@ private fun DrawScope.drawFountainPen(accent: Color, classicSilver: Boolean) {
 
     // Collar + body barrel
     drawRoundRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF101216), Color(0xFF343944), Color(0xFF0B0C0F))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.22f, h * 0.48f),
         size = Size(w * 0.44f, h * 0.54f),
         cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
@@ -209,7 +202,7 @@ private fun DrawScope.drawBallpointPen(accent: Color) {
     }
     drawPath(
         body,
-        brush = Brush.horizontalGradient(listOf(Color(0xFF0A0B0E), Color(0xFF2B3039), Color(0xFF08090C)))
+        brush = porcelainBarrel
     )
     // Signature crisp white mid-band
     drawRect(
@@ -250,7 +243,7 @@ private fun DrawScope.drawTechnicalFineliner(accent: Color) {
     }
     drawPath(collar, color = Color(0xFF22252D))
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF101216), Color(0xFF2F343E), Color(0xFF0A0B0E))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.24f, h * 0.50f),
         size = Size(w * 0.48f, h * 0.52f)
     )
@@ -287,7 +280,7 @@ private fun DrawScope.drawBrushPen(accent: Color) {
     }
     drawPath(neck, color = Color(0xFF1A1D24))
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF0E1014), Color(0xFF2E333D), Color(0xFF0A0B0E))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.25f, h * 0.52f),
         size = Size(w * 0.50f, h * 0.50f)
     )
@@ -347,9 +340,9 @@ private fun DrawScope.drawHighlighter(accent: Color) {
         lineTo(cx - w * 0.30f, h * 0.46f)
         close()
     }
-    drawPath(shoulder, color = Color(0xFF1A1D24))
+    drawPath(shoulder, brush = porcelainBarrel)
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF0A0B0E), Color(0xFF2B3039), Color(0xFF07080A))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.30f, h * 0.46f),
         size = Size(w * 0.60f, h * 0.56f)
     )
@@ -388,7 +381,7 @@ private fun DrawScope.drawHatchedMarker(accent: Color) {
         )
     }
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF0A0B0E), Color(0xFF2A2E38), Color(0xFF08090C))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.28f, h * 0.42f),
         size = Size(w * 0.56f, h * 0.60f)
     )
@@ -415,7 +408,7 @@ private fun DrawScope.drawShapeStylus(accent: Color) {
     drawPath(diamond, color = accent.copy(alpha = 0.28f))
     drawPath(diamond, color = accent, style = Stroke(width = w * 0.055f))
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF12141A), Color(0xFF313641), Color(0xFF0A0B0E))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.22f, h * 0.36f),
         size = Size(w * 0.44f, h * 0.66f)
     )
@@ -433,9 +426,9 @@ private fun DrawScope.drawPinkEraser() {
         size = Size(w * 0.54f, h * 0.38f),
         cornerRadius = CornerRadius(w * 0.14f, w * 0.14f)
     )
-    // Graphite sleeve
+    // Porcelain sleeve
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF101216), Color(0xFF333842), Color(0xFF0A0B0E))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.29f, h * 0.40f),
         size = Size(w * 0.58f, h * 0.62f)
     )
@@ -466,7 +459,7 @@ private fun DrawScope.drawLaserPointer() {
     drawRect(color = Color(0xFFE5E7EB), topLeft = Offset(cx - w * 0.28f, h * 0.30f), size = Size(w * 0.56f, h * 0.05f))
     // Sleek dark body
     drawRect(
-        brush = Brush.horizontalGradient(listOf(Color(0xFF0A0B0E), Color(0xFF2B303A), Color(0xFF07080A))),
+        brush = porcelainBarrel,
         topLeft = Offset(cx - w * 0.28f, h * 0.35f),
         size = Size(w * 0.56f, h * 0.67f)
     )
