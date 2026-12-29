@@ -49,6 +49,22 @@ class RtlDragAndPenDockTest {
     val composeTestRule = createComposeRule()
 
     @Test
+    fun tabletHeadersFollowSwappedPanesInBothLanguages() {
+        val density = androidx.compose.ui.unit.Density(1f)
+        for (direction in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+            for (reversed in listOf(false, true)) {
+                val positions = IntArray(3)
+                with(com.example.ui.components.paneArrangement(4.dp, reversed)) {
+                    with(density) { arrange(840, intArrayOf(48, 736, 48), direction, positions) }
+                }
+                val leftFirst = (direction == LayoutDirection.Ltr) != reversed
+                assertEquals(if (leftFirst) 0 else 792, positions.first())
+                assertEquals(if (leftFirst) 792 else 0, positions.last())
+            }
+        }
+    }
+
+    @Test
     fun resizeStartsAtMeasuredWidthAndKeepsLeftEdgeStable() {
         val dock = com.example.ui.components.FloatingToolbarViewportMath
         for (density in listOf(1f, 2f, 3f)) {

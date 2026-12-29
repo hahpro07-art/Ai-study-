@@ -19,6 +19,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -185,6 +187,9 @@ fun PdfSplitWorkspace(
             if (isWideTabletOrLandscape) IntOffset(shift, 0) else IntOffset(0, shift)
         }
 
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalHeadersReversed provides (swapped && !fullscreen && splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT && isWideTabletOrLandscape)
+        ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional Split-Screen Control Bar (hidden when merged into the slim unified workspace bar or fullscreen!)
             if (showTopControlBar && !fullscreen) {
@@ -529,6 +534,7 @@ fun PdfSplitWorkspace(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -586,15 +592,30 @@ private fun DividerGrip(vertical: Boolean, active: Boolean, label: String) {
         if (active) scheme.primary else scheme.primaryContainer,
         animationSpec = tween(120), label = "divider_grip"
     )
-    Surface(
-        modifier = if (vertical) Modifier.size(22.dp, 48.dp) else Modifier.size(48.dp, 22.dp),
-        shape = CircleShape, color = tint,
-        border = BorderStroke(1.dp, if (active) scheme.primary else scheme.outlineVariant)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(ReaderIcons.ArrowRightLeft, label,
-                Modifier.size(16.dp).rotate(if (vertical) 0f else 90f),
-                tint = if (active) scheme.onPrimary else scheme.onPrimaryContainer)
+    androidx.compose.foundation.Canvas(Modifier.size(22.dp, 44.dp)
+        .rotate(if (vertical) 0f else 90f).semantics { contentDescription = label }) {
+        for (i in -1..1) drawCircle(if (active) tint else scheme.onSurfaceVariant,
+            2.4.dp.toPx(), center.copy(y = center.y + i * 9.dp.toPx()))
+    }
+}
+
+internal val LocalHeadersReversed = androidx.compose.runtime.compositionLocalOf { false }
+
+// Reverse placement only. Text and menu contents keep the user's language direction.
+@Composable
+internal fun headerArrangement(gap: androidx.compose.ui.unit.Dp): Arrangement.Horizontal {
+    return paneArrangement(gap, LocalHeadersReversed.current)
+}
+
+internal fun paneArrangement(gap: androidx.compose.ui.unit.Dp, reversed: Boolean): Arrangement.Horizontal {
+    val base: Arrangement.Horizontal = Arrangement.spacedBy(gap)
+    if (!reversed) return base
+    return object : Arrangement.Horizontal by base {
+        override fun androidx.compose.ui.unit.Density.arrange(
+            totalSize: Int, sizes: IntArray, layoutDirection: LayoutDirection, outPositions: IntArray
+        ) {
+            val opposite = if (layoutDirection == LayoutDirection.Rtl) LayoutDirection.Ltr else LayoutDirection.Rtl
+            with(base) { arrange(totalSize, sizes, opposite, outPositions) }
         }
     }
 }

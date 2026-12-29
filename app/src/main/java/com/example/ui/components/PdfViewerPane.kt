@@ -1193,7 +1193,7 @@ private class PdfViewerUiState(
     var localPenCorner by mutableStateOf(initialPenCorner)
     var localUndoRedoCorner by mutableStateOf(initialUndoRedoCorner)
     var stylusToastMessage by mutableStateOf<String?>(null)
-    var isReadingBarVisible by mutableStateOf(true)
+    var isReadingBarVisible by mutableStateOf(false)
     val penTapTimes = ArrayDeque<Long>()
     var editingAnnotation by mutableStateOf<PdfPageAnnotation?>(null)
     var pendingStickyNoteAnchor by mutableStateOf<Triple<Int, NormalizedStrokePoint, String>?>(null)
@@ -1367,14 +1367,6 @@ private fun handlePenModeButtonToggle(
         gestureState.interactionMode = PdfInteractionMode.READ
         ui.lassoSelection = null
         liveDrawingState.cancelAllActive()
-        val currentlyShown = ui.isReadingBarVisible
-        if (currentlyShown) {
-            ui.isReadingBarVisible = false
-            ui.stylusToastMessage = if (isAr) "تم إخفاء شريط الصفحات" else "Page bar hidden"
-        } else {
-            ui.isReadingBarVisible = true
-            ui.stylusToastMessage = if (isAr) "تم إظهار شريط الصفحات" else "Page bar shown"
-        }
     }
 }
 
@@ -1659,7 +1651,16 @@ private fun PdfViewerScrollAndPositionEffects(
         ui.programmaticScrollTarget = -1
     }
 
-    LaunchedEffect(selectedFile?.id) { ui.isReadingBarVisible = true }
+    var lastPage by remember(selectedFile?.id) { mutableIntStateOf(currentPageNumber) }
+    LaunchedEffect(selectedFile?.id, currentPageNumber) {
+        val previous = lastPage
+        lastPage = currentPageNumber
+        ui.isReadingBarVisible = previous > 0 && previous != currentPageNumber && currentPageNumber > 0
+        if (ui.isReadingBarVisible) {
+            kotlinx.coroutines.delay(2800)
+            ui.isReadingBarVisible = false
+        }
+    }
 }
 
 @Composable
@@ -2207,6 +2208,8 @@ private fun PdfViewerFloatingOverlays(
     var dockBelowCenter by remember { mutableStateOf(false) }
     with(scope) {
         if (isAnnotationToolbarVisible) {
+            val fold = remember { androidx.compose.animation.core.Animatable(0f) }
+            val foldScope = rememberCoroutineScope()
             val parentDirection = LocalLayoutDirection.current
             val edgeMarginPx = with(density) { 8.dp.toPx() }
             var toolbarSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2419,6 +2422,17 @@ private fun PdfViewerFloatingOverlays(
                                 IntOffset(clampedX.roundToInt(), top.roundToInt())
                             }
                             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                            .graphicsLayer {
+                                val progress = fold.value
+                                val inset = 35.dp.toPx()
+                                val targetX = if (ui.localPenCorner == PdfFloatingCorner.BOTTOM_LEFT)
+                                    inset else viewportWidthPx - inset
+                                translationX = (targetX - clampedX - size.width / 2f) * progress
+                                translationY = (viewportHeightPx - inset - clampedY - size.height / 2f) * progress
+                                scaleX = 1f - progress * .92f
+                                scaleY = 1f - progress * .65f
+                                alpha = 1f - progress * .8f
+                            }
                             .tourAnchor(StudyTour.PEN, isAr)
                             .onSizeChanged { toolbarSize = it }
                     ) {
@@ -2518,7 +2532,10 @@ private fun PdfViewerFloatingOverlays(
                             PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT
                         ui.localPenCorner = bottom
                         onPenFloatingCornerChanged(bottom)
-                        ui.showPenStripExpanded = false
+                        if (!fold.isRunning) foldScope.launch {
+                            fold.animateTo(1f, androidx.compose.animation.core.tween(260))
+                            ui.showPenStripExpanded = false
+                        }
                     },
                     dockScale = ui.penDockScale.coerceIn(0.85f, 1.25f),
                     preferExpandUpward = preferExpandUpward,
@@ -2642,6 +2659,7 @@ private fun PdfViewerFloatingOverlays(
                 isAr = isAr,
                 onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
                 onExitFullscreen = onToggleFullscreen,
+                showPage = ui.isReadingBarVisible,
                 modifier = Modifier
                     // The pen dock uses zIndex 30. Keep the exit target on the opposite edge.
                     .zIndex(31f)

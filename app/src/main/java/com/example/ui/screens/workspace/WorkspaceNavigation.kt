@@ -179,7 +179,7 @@ fun WorkspaceAssistantTabs(
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = com.example.ui.components.headerArrangement(4.dp)
     ) {
         if (showBackAndFilesControls && onBack != null) {
             IconButton(
@@ -216,7 +216,7 @@ fun WorkspaceAssistantTabs(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = com.example.ui.components.headerArrangement(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEach { (tab, label, tag) ->

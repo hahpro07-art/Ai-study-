@@ -1,13 +1,7 @@
 package com.example.ui.components
 
-import com.example.ui.components.KnowraDialog as Dialog
 import android.content.SharedPreferences
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,7 +13,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.ai.PlanPreview
 import com.example.data.ai.PreviewBudget
 import com.google.firebase.firestore.ListenerRegistration
@@ -63,7 +56,8 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
                     doc?.getLong("plusUsers") ?: 0, doc?.getLong("proUsers") ?: 0)
             }
             registrations += db.collection("planAccounts").document(uid).addSnapshotListener { doc, _ ->
-                plan = doc?.getString("plan")?.takeIf { it == "plus" || it == "pro" } ?: "free"
+                val valid = (doc?.getLong("expires") ?: Long.MAX_VALUE) > System.currentTimeMillis()
+                plan = doc?.getString("plan")?.takeIf { valid && (it == "plus" || it == "pro") } ?: "free"
                 credits = (doc?.getLong("credits") ?: 0L).coerceAtLeast(0)
             }
             registrations += db.collection("previewUsage").document(uid).collection("days").document(date)
@@ -76,49 +70,26 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
     }
     val used = maxOf(local, cloud ?: 0L)
     val percent = budget.percent(used, plan)
-    val caption = if (ar) "استهلكت $percent% من حصة اليوم، عرض الباقات" else "$percent% used today, view plans"
-    IconButton(onClick = { open = true }, modifier = Modifier.tourAnchor(StudyTour.USAGE, ar).semantics { contentDescription = caption }) {
-        Box(contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(progress = { percent / 100f }, modifier = Modifier.size(39.dp),
-                strokeWidth = 3.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                color = if (percent >= 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            Text("$percent%", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    val remaining = (budget.limit(plan) - used).coerceAtLeast(0)
+    val caption = if (ar) "حصة الذكاء الاصطناعي، المتبقي $remaining" else "AI allowance, $remaining left"
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.tourAnchor(StudyTour.USAGE, ar).semantics { contentDescription = caption }) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(progress = { percent / 100f }, modifier = Modifier.size(39.dp),
+                    strokeWidth = 3.dp, trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (percent >= 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Text("$percent%", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
         }
-    }
-    if (open) Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (ar) "الاشتراكات والرصيد" else "Plans & credits", Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { open = false }) { Icon(Icons.Rounded.Close, if (ar) "إغلاق" else "Close") }
-                }
-                Text(if (ar) "استهلاك اليوم  $percent%" else "Today  $percent%", style = MaterialTheme.typography.titleLarge)
-                LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-                Text(if (ar) "تجريبي • لا حظر ولا دفع. يتجدد عند منتصف الليل بتوقيت المحيط الهادئ."
-                    else "Preview • No blocking or payments. Resets at midnight Pacific time.")
-                if (budget.configured && !verified) Text(if (ar) "تعذّر تأكيد الحد الحالي. نستخدم آخر ميزانية محفوظة." else "Using the last saved budget. Current limit unverified.")
-                if (!budget.configured) Text(if (ar) "الحصص المعروضة تقديرية." else "Allowances are illustrative.")
-                if (cloud == null) Text(if (ar) "العدّاد محلي على هذا الجهاز." else "Usage shown for this device.")
-                listOf("free", "plus", "pro").forEach { tier ->
-                    val active = tier == plan
-                    val label = when (tier) { "plus" -> "Plus"; "pro" -> "Pro"; else -> if (ar) "المجانية" else "Free" }
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor =
-                        if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
-                        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text(if (ar) "${budget.limit(tier)} طلب يوميًا" else "${budget.limit(tier)} daily requests")
-                            }
-                            Text(if (active) (if (ar) "باقتك" else "Current") else (if (ar) "معاينة" else "Preview"))
-                        }
-                    }
-                }
-                Text(if (ar) "رصيد إضافي  $credits كريدت" else "Extra balance  $credits credits", style = MaterialTheme.typography.titleMedium)
-                Text(if (ar) "لا يُخصم من الرصيد في التجربة. استخدام مفتاحك الشخصي منفصل عن حصة Knowra."
-                    else "Credits are not spent in preview. Personal key usage is separate.")
-                OutlinedButton(onClick = { open = false; StudyTour.restart(context) }) { Text(if (ar) "جولة سريعة" else "Quick tour") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Column(Modifier.widthIn(max = 260.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (ar) "رصيد الذكاء الاصطناعي" else "AI balance", style = MaterialTheme.typography.labelLarge)
+                Text(if (ar) "متبقي $remaining من ${budget.limit(plan)} طلب اليوم"
+                     else "$remaining of ${budget.limit(plan)} requests left today", fontWeight = FontWeight.Bold)
+                if (credits > 0) Text(if (ar) "رصيد إضافي $credits" else "$credits extra credits")
+                if (!verified || !budget.configured) Text(if (ar) "الحصة تقديرية" else "Estimated allowance")
+                if (cloud == null) Text(if (ar) "الاستخدام على هذا الجهاز" else "Device usage only")
             }
         }
     }
