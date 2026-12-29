@@ -269,6 +269,7 @@ internal fun SidebarSubjectItemRow(
     val accent = subjectFolderColor(subject.colorIndex)
     val haptics = LocalHapticFeedback.current
     var showMenu by remember { mutableStateOf(false) }
+    var holdingSubject by remember(subject.id) { mutableStateOf(false) }
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     DisposableEffect(subject.id, onUnregisterDocDropZone) {
@@ -325,6 +326,8 @@ internal fun SidebarSubjectItemRow(
                     detectDragGesturesAfterLongPress(
                         onDragStart = { point ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            holdingSubject = true
+                            showMenu = true
                             origin = point
                             moving = false
                         },
@@ -335,15 +338,19 @@ internal fun SidebarSubjectItemRow(
                                 (change.position - origin).getDistance() > viewConfiguration.touchSlop) {
                                 moving = true
                                 showMenu = false
+                                holdingSubject = false
                                 latestOnDragStart?.invoke(latestSubject, latestParentId, coords?.localToRoot(origin) ?: origin)
                             }
                             if (moving) latestOnDragMove?.invoke(coords?.localToRoot(change.position) ?: change.position)
                         },
                         onDragEnd = {
-                            if (moving) latestOnDragEnd?.invoke() else showMenu = true
+                            holdingSubject = false
+                            if (moving) latestOnDragEnd?.invoke()
                             moving = false
                         },
                         onDragCancel = {
+                            holdingSubject = false
+                            showMenu = false
                             if (moving) latestOnDragCancel?.invoke()
                             moving = false
                         }
@@ -405,6 +412,7 @@ internal fun SidebarSubjectItemRow(
                     }
                     DropdownMenu(
                         expanded = showMenu,
+                        focusable = !holdingSubject,
                         onDismissRequest = { showMenu = false }
                     ) {
                         DropdownMenuItem(

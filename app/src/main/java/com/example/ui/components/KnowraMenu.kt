@@ -31,11 +31,13 @@ internal fun KnowraMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    focusable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = focusable),
         modifier = modifier.widthIn(min = 248.dp, max = 336.dp),
         shape = RoundedCornerShape(24.dp),
         containerColor = if (dark) Color(0xFF141C2B) else Color.White,
