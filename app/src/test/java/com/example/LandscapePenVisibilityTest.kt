@@ -102,8 +102,8 @@ class LandscapePenVisibilityTest {
 
         composeTestRule.onNodeWithTag("pdf_floating_undo_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_floating_redo_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_page_navigator_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_page_navigator_button").assertDoesNotExist()
         val toolbarNode = composeTestRule.onNodeWithTag("pdf_annotation_toolbar")
         val toolbarExists = runCatching {
             toolbarNode.assertExists()
@@ -548,6 +548,7 @@ class LandscapePenVisibilityTest {
     fun minimizedPenPillAllowsStylusDrawingAndRestoresInLandscapeRtl() {
         val addedAnnotations = mutableStateListOf<PdfPageAnnotation>()
         val hostViewHolder = arrayOfNulls<android.view.View>(1)
+        var page by mutableStateOf(1)
         composeTestRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 StudyCompanionTheme(darkTheme = false) {
@@ -563,7 +564,7 @@ class LandscapePenVisibilityTest {
                             pdfPanelContent = { mod ->
                                 PdfViewerPane(
                                     selectedFile = sampleFile,
-                                    currentPageNumber = 1,
+                                    currentPageNumber = page,
                                     totalPages = 5,
                                     currentPageEntity = samplePage,
                                     renderedBitmap = null,
@@ -600,7 +601,7 @@ class LandscapePenVisibilityTest {
         val pill = composeTestRule.onNodeWithTag("pdf_toolbar_restore_fab")
         pill.assertIsDisplayed()
         composeTestRule.mainClock.advanceTimeBy(3500)
-        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertDoesNotExist()
         val pillBounds = pill.getUnclippedBoundsInRoot()
         assertTrue(pillBounds.left >= paneBounds.left - 1.dp && pillBounds.right <= paneBounds.right + 1.dp)
         assertTrue(pillBounds.top >= paneBounds.top - 1.dp && pillBounds.bottom <= paneBounds.bottom + 1.dp)
@@ -618,10 +619,19 @@ class LandscapePenVisibilityTest {
             addedAnnotations.isNotEmpty()
         )
 
-        // Tap restore pill -> full pen dock reappears
+        // Only page changes reveal navigation, including with the dock minimized.
+        composeTestRule.runOnIdle { page = 2 }
+        composeTestRule.mainClock.advanceTimeBy(500L)
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_page_navigator_button").assertIsDisplayed()
+        // Restoring the pen must not dismiss navigation or prevent its timeout.
         pill.performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("pdf_annotation_toolbar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(3600L)
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_page_navigator_button").assertDoesNotExist()
     }
 
     @Test
