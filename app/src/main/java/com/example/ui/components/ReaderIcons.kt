@@ -60,6 +60,9 @@ internal object ReaderIcons {
             )
         }.build()
 
+    val Chat by lazy { lineIcon("chat", "M4 4H20Q22 4 22 6V15Q22 17 20 17H10L4 21V17Q2 17 2 15V6Q2 4 4 4Z", "M7 9H17M7 13H13") }
+    val Prompt by lazy { lineIcon("prompt", "M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4Z", "M19 2V8M16 5H22") }
+    val Send by lazy { lineIcon("send", "M2 3L22 12L2 21L5 12Z", "M5 12H21") }
     val Bell by lazy { lineIcon("bell",
         "M5 10C5 1 19 1 19 10V13L21 17H3L5 13Z", "M10 20Q12 22 14 20") }
     val Folder by lazy { lineIcon("folder",

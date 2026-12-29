@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -53,7 +54,7 @@ fun PdfPenSettingsPopover(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isAr) activeTool.titleAr else activeTool.titleEn, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     IconButton(onClick = onOpenStylusSettings) {
-                        Icon(ReaderIcons.Settings2, if (isAr) "إعدادات الكتابة" else "Writing settings")
+                        Icon(Icons.Rounded.Settings, if (isAr) "إعدادات الكتابة" else "Writing settings")
                     }
                     IconButton(onClick = onDismiss) { Icon(ReaderIcons.X, if (isAr) "إغلاق" else "Close") }
                 }

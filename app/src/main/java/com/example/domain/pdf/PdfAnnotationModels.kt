@@ -535,6 +535,10 @@ data class PdfPageAnnotation(
             if (p.x > maxX) maxX = p.x
             if (p.y > maxY) maxY = p.y
         }
+        // Image points already describe the frame. Ink padding would grow it on each edit.
+        if (isInlineImage && maxX > minX && maxY > minY) {
+            return NormalizedPdfRect(minX, minY, maxX - minX, maxY - minY)
+        }
         val pad = (strokeWidthNormalized * 0.6f).coerceAtLeast(0.004f)
         val x = (minX - pad).coerceIn(0f, 0.98f)
         val y = (minY - pad).coerceIn(0f, 0.98f)

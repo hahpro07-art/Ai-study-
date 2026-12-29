@@ -98,7 +98,7 @@ fun PdfAnnotationToolbar(
     language: AppLanguage = AppLanguage.AR,
     showSettingsPanel: Boolean? = null,
     onToggleSettingsPanel: ((Boolean) -> Unit)? = null,
-    onToggleFullscreen: (() -> Unit)? = null,
+    onBarMeasured: (Int) -> Unit = {},
     onToggleKeepScreenOn: (() -> Unit)? = null,
     keepScreenOn: Boolean = false,
     night: Boolean = false,
@@ -141,7 +141,7 @@ fun PdfAnnotationToolbar(
     val contextualPanels: @Composable () -> Unit = {
         if (quickActions) {
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                modifier = Modifier.readerEntrance(Unit).horizontalScroll(rememberScrollState())
                     .testTag("pdf_dock_quick_actions_strip"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -151,9 +151,6 @@ fun PdfAnnotationToolbar(
                     onOpenStylusSettings()
                 }, modifier = Modifier.testTag("pdf_open_stylus_settings_button")) {
                     Icon(Icons.Default.Gesture, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                if (onToggleFullscreen != null) IconButton(onClick = { quickActions = false; onToggleFullscreen() }) {
-                    Icon(Icons.Default.Fullscreen, if (isAr) "ملء الشاشة" else "Fullscreen", tint = MaterialTheme.colorScheme.onSurface)
                 }
                 if (onToggleKeepScreenOn != null) IconButton(onClick = onToggleKeepScreenOn) {
                     Icon(Icons.Default.LightMode, if (isAr) "إبقاء الشاشة مضاءة" else "Keep awake",
@@ -296,6 +293,7 @@ fun PdfAnnotationToolbar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 if (preferExpandUpward) {
@@ -322,7 +320,7 @@ fun PdfAnnotationToolbar(
                 // Keep the physical resize dot on the right even when the lesson is RTL.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().onSizeChanged { onBarMeasured(it.height) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {

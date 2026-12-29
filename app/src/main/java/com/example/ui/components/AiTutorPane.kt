@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.ui.draw.rotate
 import com.example.ui.components.KnowraAlert as AlertDialog
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -322,8 +323,8 @@ fun AiTutorPane(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 6.dp, vertical = 2.dp).readerEntrance(activeConversation?.title),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Conversation History Switcher + New Chat Quick Action
@@ -344,7 +345,7 @@ fun AiTutorPane(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Forum,
+                        imageVector = ReaderIcons.Chat,
                         contentDescription = if (isAr) "سجل المحادثات" else "Conversations",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)
@@ -385,8 +386,6 @@ fun AiTutorPane(
                     modifier = Modifier.padding(6.dp).size(16.dp)
                 )
             }
-
-            Spacer(modifier = Modifier.weight(1f))
 
             // Grouped AI Options Button (Scope + Teaching Style + AI Memory + Clear Chat)
             Box {
@@ -522,7 +521,7 @@ fun AiTutorPane(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Visibility,
+                            imageVector = ReaderIcons.ScanText,
                             contentDescription = if (isAr) "محتوى الصفحة الظاهرة" else "Visible PDF Page Context",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(13.dp)
@@ -570,7 +569,7 @@ fun AiTutorPane(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
+                            imageVector = ReaderIcons.FolderOpen,
                             contentDescription = if (isAr) "نطاق الملفات" else "File Scope",
                             tint = if (isExplicitAllFilesScope) MaterialTheme.colorScheme.onSecondaryContainer
                             else MaterialTheme.colorScheme.secondary,
@@ -639,7 +638,7 @@ fun AiTutorPane(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
+                                imageVector = ReaderIcons.FolderOpen,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -715,7 +714,7 @@ fun AiTutorPane(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    Icons.Rounded.AutoAwesome,
+                                    ReaderIcons.Prompt,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -1068,7 +1067,7 @@ fun AiTutorPane(
                         .testTag("tutor_toggle_quick_prompts_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = ReaderIcons.Prompt,
                         contentDescription = if (isAr) "اقتراحات سريعة" else "Quick prompts",
                         tint = if (showQuickPrompts) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1080,7 +1079,7 @@ fun AiTutorPane(
                     if (attached != null) attached = null else picker.launch("image/*")
                 }, modifier = Modifier.testTag("tutor_attach_image")) {
                     if (loadingPhoto) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp))
-                    else if (attached == null) Icon(Icons.Rounded.Image, if (isAr) "إرفاق صورة" else "Attach image")
+                    else if (attached == null) Icon(ReaderIcons.Image, if (isAr) "إرفاق صورة" else "Attach image")
                     else {
                         val preview = remember(attached) {
                             val data = requireNotNull(attached)
@@ -1126,7 +1125,8 @@ fun AiTutorPane(
                         .testTag("tutor_send_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        imageVector = ReaderIcons.Send,
+                        modifier = Modifier.rotate(if (isAr) 180f else 0f).size(21.dp),
                         contentDescription = strings.send,
                         tint = if ((inputText.isNotBlank() || attached != null) && !loadingPhoto && !isResponding) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurfaceVariant

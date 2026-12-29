@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.material.icons.rounded.Settings
 import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.foundation.verticalScroll
 import android.graphics.Bitmap
@@ -137,6 +138,8 @@ import kotlinx.coroutines.withContext
 /**
  * In-memory LRU thumbnail cache keyed by "${file.id}:${file.contentHash}:${file.pageCount}".
  */
+private val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(2)
+
 private object DocumentThumbnailMemoryCache {
     private const val MAX_CACHE_KB = 12 * 1024
     private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_KB) {
@@ -666,8 +669,9 @@ fun MaterialsLibraryScreen(
                             }
                             Text(
                                 text = headerTitle,
-                                modifier = if (isWideTablet || activeSubjectFolder == null) Modifier
-                                    else Modifier.clickable { phoneActions = activeSubjectFolder },
+                                modifier = Modifier.readerEntrance(headerTitle).then(
+                                    if (isWideTablet || activeSubjectFolder == null) Modifier
+                                    else Modifier.clickable { phoneActions = activeSubjectFolder }),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -692,7 +696,7 @@ fun MaterialsLibraryScreen(
                                     )
                                     if (onOpenSubjectTools != null) KnowraMenuItem(
                                         text = { Text(if (isAr) "أدوات المادة" else "Subject tools") },
-                                        leadingIcon = { Icon(ReaderIcons.Settings2, null) },
+                                        leadingIcon = { Icon(Icons.Rounded.Settings, null) },
                                         onClick = { open = false; onOpenSubjectTools(subject) }
                                     )
                                     KnowraMenuItem(
@@ -892,10 +896,8 @@ fun MaterialsLibraryScreen(
                         OutlinedButton(
                             onClick = { showFilterSortBar = !showFilterSortBar },
                             shape = RoundedCornerShape(ScholarRadius.md),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = ScholarSizes.minTouchTarget)
-                                .testTag("library_filter_sort_toggle")
+                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
+                            modifier = Modifier.testTag("library_filter_sort_toggle")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Sort,
@@ -904,7 +906,7 @@ fun MaterialsLibraryScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isAr) "ترتيب" else "Sort",
+                                text = if (isAr) "ترتيب" else "Sort", style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1
                             )
                         }
@@ -990,7 +992,7 @@ fun MaterialsLibraryScreen(
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
                                     .testTag("library_sort_bar"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 LibraryDocSortOrder.entries.forEach { option ->
@@ -1002,16 +1004,8 @@ fun MaterialsLibraryScreen(
                                     FilterChip(
                                         selected = sortOrder == option,
                                         onClick = { sortOrder = option },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.Sort,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = { Text(label, maxLines = 1) },
+                                        label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                                         modifier = Modifier
-                                            .heightIn(min = ScholarSizes.minTouchTarget)
                                             .testTag("library_sort_${option.name.lowercase()}")
                                     )
                                 }
@@ -1089,20 +1083,11 @@ fun MaterialsLibraryScreen(
 
                 ScholarHairlineDivider()
 
-                // Main Content Area with smooth folder / layout transition
-                AnimatedContent(
-                    targetState = Triple(filterMode, selectedFolderId, layoutMode),
-                    transitionSpec = {
-                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 28 }) togetherWith
-                            (fadeOut(tween(140)) +
-                                slideOutVertically(tween(140)) { -it / 40 })
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    label = "library_folder_content_transition"
-                ) { (currentFilter, _, currentLayout) ->
+                // One lazy list per selection, with no outgoing duplicate thumbnail work.
+                val folderKey = Triple(filterMode, selectedFolderId, layoutMode)
+                Box(Modifier.weight(1f).fillMaxWidth().readerEntrance(folderKey)) {
+                    val currentFilter = filterMode
+                    val currentLayout = layoutMode
                     val currentFolder = if (currentFilter == LibraryFilterMode.FOLDER) activeSubjectFolder else null
                     if (emptyReason != null) {
                         MaterialsEmptyState(
@@ -1626,7 +1611,9 @@ private fun DocumentThumbnailPreview(
 
     LaunchedEffect(doc.id, doc.localPath, cacheKey) {
         if (bitmap == null && doc.localPath.isNotBlank()) {
-            val rendered = withContext(Dispatchers.IO) {
+            // Skip transient folders when rapidly stepping through subjects.
+            kotlinx.coroutines.delay(85)
+            val rendered = withContext(thumbnailDispatcher) {
                 runCatching {
                     val file = File(doc.localPath)
                     if (file.exists() && file.length() > 0L) {

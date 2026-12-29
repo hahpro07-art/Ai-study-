@@ -576,6 +576,8 @@ fun RenameDocumentDialog(
         },
         text = {
             OutlinedTextField(
+                leadingIcon = { Icon(ReaderIcons.FilePenLine, null) },
+                supportingText = { Text(initialTitle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 value = titleText,
                 onValueChange = { titleText = it },
                 label = { Text(if (isAr) "الاسم الجديد" else "New Title") },
@@ -583,7 +585,7 @@ fun RenameDocumentDialog(
                 shape = RoundedCornerShape(ScholarRadius.md),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("library_rename_doc_input")
+                    .readerEntrance(initialTitle).testTag("library_rename_doc_input")
             )
         },
         confirmButton = {
@@ -592,7 +594,7 @@ fun RenameDocumentDialog(
                     val trimmed = titleText.trim()
                     if (trimmed.isNotBlank()) onConfirm(trimmed)
                 },
-                enabled = titleText.trim().isNotBlank(),
+                enabled = titleText.trim().isNotBlank() && titleText.trim() != initialTitle.trim(),
                 modifier = Modifier
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("library_rename_doc_confirm")

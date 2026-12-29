@@ -325,7 +325,7 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 800.dp),
+                            .widthIn(max = 800.dp).readerEntrance(selectedTabletCategory),
                         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
                     ) {
                         when (selectedTabletCategory) {
@@ -377,7 +377,7 @@ fun SettingsScreen(
                 SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else "Appearance"
             }
 
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize().readerEntrance(currentPage)) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     border = studioHairlineBorder(0.6f),

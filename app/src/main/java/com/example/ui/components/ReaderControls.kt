@@ -33,7 +33,8 @@ internal fun Modifier.readerEntrance(key: Any?): Modifier {
     LaunchedEffect(phase) { phase.animateTo(1f, tween(160)) }
     return graphicsLayer {
         val remaining = 1f - phase.value
-        translationY = remaining * 7.dp.toPx()
+        alpha = 1f - .18f * remaining
+        translationY = remaining * 11.dp.toPx()
         scaleX = 1f - .018f * remaining
         scaleY = scaleX
     }
