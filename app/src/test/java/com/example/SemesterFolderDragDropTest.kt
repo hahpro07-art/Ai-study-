@@ -195,11 +195,11 @@ class SemesterFolderDragDropTest {
             // Root unassigned subject is always visible
             composeTestRule.onNodeWithTag("sidebar_folder_s2").assertIsDisplayed()
 
-            // Tapping parent folder expands it to reveal nested subject (and subject keeps its count "4")
+            // Tapping parent folder expands it to reveal nested subject (without its old count "4")
             composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()
             composeTestRule.mainClock.advanceTimeBy(500L)
             composeTestRule.onNodeWithTag("sidebar_folder_s1").assertIsDisplayed()
-            composeTestRule.onNodeWithText("4").assertIsDisplayed()
+            composeTestRule.onNodeWithText("4").assertDoesNotExist()
 
             // Collapse again, then re-expand to ensure toggle never gets stuck collapsed
             composeTestRule.onNodeWithTag("sidebar_semester_folder_f1").performClick()

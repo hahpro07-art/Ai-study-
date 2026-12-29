@@ -814,7 +814,9 @@ class LandscapePenVisibilityTest {
         row.performTouchInput { longClick() }
         composeTestRule.mainClock.advanceTimeBy(500)
         val action = composeTestRule.onNodeWithText("فتح مساحة الدراسة")
-        action.assertIsDisplayed().performClick()
+        action.assertExists()
+        action.assertIsDisplayed()
+        action.performClick()
         composeTestRule.waitForIdle()
         assertTrue(opened && drops == 0)
         row.performTouchInput {
