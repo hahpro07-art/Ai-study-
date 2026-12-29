@@ -1409,15 +1409,15 @@ private fun StudyAppShell(
         targetState = activeSubject != null,
         transitionSpec = {
             if (targetState) {
-                (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(170)) +
-                        scaleOut(targetScale = 1.02f, animationSpec = tween(170)))
+                (fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.985f, animationSpec = tween(160, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(110)) +
+                        scaleOut(targetScale = 1.02f, animationSpec = tween(110)))
             } else {
-                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.98f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(180)) +
-                        scaleOut(targetScale = 0.95f, animationSpec = tween(180)))
+                (fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.98f, animationSpec = tween(160, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(110)) +
+                        scaleOut(targetScale = 0.985f, animationSpec = tween(110)))
             }
         },
         modifier = Modifier.fillMaxSize(),
@@ -1756,13 +1756,13 @@ private fun StudyAppShell(
                         transitionSpec = {
                             val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
                             (slideInHorizontally(
-                                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                                initialOffsetX = { fullWidth -> dir * (fullWidth / 5) }
-                            ) + fadeIn(tween(220))) togetherWith
+                                animationSpec = tween(160, easing = FastOutSlowInEasing),
+                                initialOffsetX = { fullWidth -> dir * (fullWidth / 18) }
+                            ) + fadeIn(tween(160))) togetherWith
                                 (slideOutHorizontally(
-                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                    targetOffsetX = { fullWidth -> -dir * (fullWidth / 6) }
-                                ) + fadeOut(tween(150)))
+                                    animationSpec = tween(160, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { fullWidth -> -dir * (fullWidth / 22) }
+                                ) + fadeOut(tween(110)))
                         },
                         modifier = Modifier
                             .fillMaxSize()

@@ -1,5 +1,6 @@
 package com.example.ui.components.materials
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,6 +83,7 @@ import com.example.ui.theme.studioHairlineBorder
  * aggregate document count, and highlighted drop-target border when a subject is dragged over it.
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun SidebarParentFolderRow(
     folder: SemesterFolder,
     isExpanded: Boolean,
@@ -123,7 +125,7 @@ internal fun SidebarParentFolderRow(
                 }
             }
             .clip(RoundedCornerShape(ScholarRadius.md))
-            .clickable(onClick = onToggleExpanded)
+            .combinedClickable(onClick = onToggleExpanded, onLongClick = { showMenu = true })
             .testTag("sidebar_semester_folder_${folder.id}")
     ) {
         Row(
@@ -173,17 +175,6 @@ internal fun SidebarParentFolderRow(
                     .testTag("sidebar_semester_toggle_${folder.id}")
             )
             Box {
-                IconButton(
-                    onClick = { showMenu = true },
-                    modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = if (isAr) "خيارات المجلد" else "Folder options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
                 DropdownMenu(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false }
@@ -269,7 +260,6 @@ internal fun SidebarSubjectItemRow(
     val accent = subjectFolderColor(subject.colorIndex)
     val haptics = LocalHapticFeedback.current
     var showMenu by remember { mutableStateOf(false) }
-    var holdingSubject by remember(subject.id) { mutableStateOf(false) }
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     DisposableEffect(subject.id, onUnregisterDocDropZone) {
@@ -326,8 +316,6 @@ internal fun SidebarSubjectItemRow(
                     detectDragGesturesAfterLongPress(
                         onDragStart = { point ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            holdingSubject = true
-                            showMenu = true
                             origin = point
                             moving = false
                         },
@@ -338,18 +326,15 @@ internal fun SidebarSubjectItemRow(
                                 (change.position - origin).getDistance() > viewConfiguration.touchSlop) {
                                 moving = true
                                 showMenu = false
-                                holdingSubject = false
                                 latestOnDragStart?.invoke(latestSubject, latestParentId, coords?.localToRoot(origin) ?: origin)
                             }
                             if (moving) latestOnDragMove?.invoke(coords?.localToRoot(change.position) ?: change.position)
                         },
                         onDragEnd = {
-                            holdingSubject = false
-                            if (moving) latestOnDragEnd?.invoke()
+                            if (moving) latestOnDragEnd?.invoke() else showMenu = true
                             moving = false
                         },
                         onDragCancel = {
-                            holdingSubject = false
                             showMenu = false
                             if (moving) latestOnDragCancel?.invoke()
                             moving = false
@@ -358,6 +343,7 @@ internal fun SidebarSubjectItemRow(
                 }
                 .clip(RoundedCornerShape(ScholarRadius.md))
                 .clickable(onClick = onSelect)
+                .heightIn(min = 46.dp)
                 .testTag("sidebar_folder_${subject.id}")
         ) {
             Row(
@@ -377,42 +363,9 @@ internal fun SidebarSubjectItemRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (isSelected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    ) {
-                        Text(
-                            text = "$docCount",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "$docCount",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = if (isAr) "خيارات المادة" else "Subject options",
-                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                     DropdownMenu(
                         expanded = showMenu,
-                        focusable = !holdingSubject,
                         onDismissRequest = { showMenu = false }
                     ) {
                         DropdownMenuItem(

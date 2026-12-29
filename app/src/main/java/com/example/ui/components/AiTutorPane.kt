@@ -322,13 +322,13 @@ fun AiTutorPane(
         ) {
             // Conversation History Switcher + New Chat Quick Action
             Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(16.dp),
+                color = readerSurface,
                 border = studioHairlineBorder(0.6f),
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable { showConversationsDialog = true }
                     .testTag("tutor_conversations_button")
             ) {
@@ -341,7 +341,7 @@ fun AiTutorPane(
                         imageVector = Icons.Rounded.Forum,
                         contentDescription = if (isAr) "سجل المحادثات" else "Conversations",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = activeConversation?.title?.takeIf { it.isNotBlank() }
@@ -364,16 +364,16 @@ fun AiTutorPane(
             }
 
             Surface(
-                shape = RoundedCornerShape(9.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = !isResponding) { onNewConversation() }
                     .testTag("tutor_new_conversation_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = ReaderIcons.Plus,
                     contentDescription = if (isAr) "محادثة جديدة" else "New Conversation",
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(6.dp).size(16.dp)
@@ -385,12 +385,12 @@ fun AiTutorPane(
             // Grouped AI Options Button (Scope + Teaching Style + AI Memory + Clear Chat)
             Box {
                 Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    color = readerSurface,
                     border = studioHairlineBorder(0.6f),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { showAiOptionsMenu = true }
                         .testTag("tutor_options_menu_button")
                 ) {
@@ -400,10 +400,10 @@ fun AiTutorPane(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Tune,
+                            imageVector = ReaderIcons.SlidersHorizontal,
                             contentDescription = if (isAr) "خيارات المساعد الذكي" else "AI Options",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                         if (hasActiveAiMemory) {
                             Box(
@@ -422,7 +422,7 @@ fun AiTutorPane(
                 ) {
                     DropdownMenuItem(
                         text = { Text(if (isAr) "مراجعة البطاقات ($unmasteredCardsCount)" else "Review cards ($unmasteredCardsCount)") },
-                        leadingIcon = { Icon(Icons.Rounded.Style, contentDescription = null) },
+                        leadingIcon = { Icon(ReaderIcons.Copy, contentDescription = null) },
                         onClick = { showAiOptionsMenu = false; showFlashcardReviewDialog = true },
                         modifier = Modifier.testTag("tutor_flashcard_review_chip")
                     )
@@ -437,7 +437,7 @@ fun AiTutorPane(
                                 )
                             }
                         },
-                        leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        leadingIcon = { Icon(ReaderIcons.SlidersHorizontal, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             showAiOptionsMenu = false
                             showStyleMenu = true
@@ -455,7 +455,7 @@ fun AiTutorPane(
                             },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Rounded.DeleteSweep,
+                                    ReaderIcons.Trash,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(18.dp)
@@ -486,7 +486,7 @@ fun AiTutorPane(
                                 )
                             },
                             trailingIcon = if (isSelected) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                { Icon(ReaderIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             } else null,
                             onClick = {
                                 onSelectTeachingStyle(style)
@@ -501,12 +501,12 @@ fun AiTutorPane(
             // 1-Tap Explain Visible PDF Page Pill
             if (activePdfFile != null) {
                 Surface(
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable(enabled = !isResponding) { onAskAboutVisiblePdfPage() }
                         .testTag("tutor_ask_visible_pdf_page_chip")
                 ) {
@@ -612,7 +612,7 @@ fun AiTutorPane(
                                 )
                             },
                             trailingIcon = if (isSelected) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                { Icon(ReaderIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             } else null,
                             onClick = {
                                 onSelectScopeFile(file.id)
@@ -639,7 +639,7 @@ fun AiTutorPane(
                             )
                         },
                         trailingIcon = if (isExplicitAllFilesScope) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            { Icon(ReaderIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         } else null,
                         onClick = {
                             onSelectScopeFile(null)

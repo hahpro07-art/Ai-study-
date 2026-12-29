@@ -200,7 +200,7 @@ fun WorkspaceAssistantTabs(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = strings?.filesAndChapters ?: if (isAr) "الملفات والفصول" else "Files & Chapters",
+                    contentDescription = if (isAr) "ملفات المادة" else "Subject files",
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -289,7 +289,7 @@ fun WorkspaceAssistantTabs(
                     modifier = Modifier.testTag("workspace_tools_menu_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
+                        imageVector = com.example.ui.components.ReaderIcons.Ellipsis,
                         contentDescription = if (isAr) "خيارات مساحة العمل" else "Workspace options",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)

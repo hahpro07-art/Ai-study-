@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
+import com.example.ui.components.ReaderIcons
+import com.example.ui.components.readerSurface
+import com.example.ui.components.readerEntrance
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -571,7 +576,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
     var open by remember(owner) { mutableStateOf(false) }
     LaunchedEffect(owner) { active = repo.hasManualKey() }
     SettingsCategoryRailRow(
-        icon = Icons.Rounded.Key,
+        icon = ReaderIcons.KeyRound,
         title = if (ar) "مفتاح Gemini API" else "Gemini API key",
         valueSummary = if (active) (if (ar) "مفتاح شخصي مفعّل" else "Personal key active") else "Firebase AI Logic",
         selected = false, onClick = { open = true }, testTag = "settings_gemini_key"
@@ -617,10 +622,23 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
     androidx.compose.material3.AlertDialog(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
         onDismissRequest = { if (!busy) open = false },
-        title = { Text(if (ar) "مفتاح Gemini API" else "Gemini API key") },
+        containerColor = readerSurface,
+        tonalElevation = 0.dp,
+        icon = { androidx.compose.material3.Icon(ReaderIcons.KeyRound, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)) },
+        title = { Text(if (ar) "مفتاح Gemini API" else "Gemini API key", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.readerEntrance(owner).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .48f),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+                ) {
+                    Text(if (active) (if (ar) "المفتاح الشخصي مفعّل" else "Personal key active")
+                        else (if (ar) "حاليًا تستخدم Firebase AI Logic" else "Currently using Firebase AI Logic"),
+                        modifier = Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.labelLarge)
+                }
                 androidx.compose.material3.OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                     value = draft, onValueChange = { draft = it.take(513) }, singleLine = true, enabled = !busy,
                     label = { Text(if (ar) "ألصق مفتاحك هنا" else "Paste your key") },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -637,8 +655,9 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(enabled = draft.isNotBlank() && !busy, onClick = { applyKey(draft.trim()) }) {
-                Text(if (busy) "…" else if (ar) "تحقق وحفظ" else "Verify & save")
+            androidx.compose.material3.Button(modifier = Modifier.fillMaxWidth(), enabled = draft.isNotBlank() && !busy, onClick = { applyKey(draft.trim()) }) {
+                if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text(if (ar) "تحقق وحفظ" else "Verify & save")
             }
         },
         dismissButton = { androidx.compose.material3.TextButton(enabled = !busy, onClick = { open = false }) {

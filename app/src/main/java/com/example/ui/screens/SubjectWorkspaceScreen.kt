@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.readerEntrance
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -634,7 +635,7 @@ fun SubjectWorkspaceScreen(
                                             onSelectSplitMode = updateSplitMode,
                                         )
                                         Box(modifier = Modifier.weight(1f)) {
-                                            assistantContent(assistantTab, Modifier.fillMaxSize())
+                                            assistantContent(assistantTab, Modifier.fillMaxSize().readerEntrance(assistantTab))
                                         }
                                     }
                                 }
@@ -741,7 +742,7 @@ fun SubjectWorkspaceScreen(
                                         onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
                                     )
                                     Box(modifier = Modifier.weight(1f)) {
-                                        assistantContent(phoneDestination, Modifier.fillMaxSize())
+                                        assistantContent(phoneDestination, Modifier.fillMaxSize().readerEntrance(phoneDestination))
                                     }
                                 }
                             }

@@ -1,5 +1,7 @@
 package com.example.ui.components.materials
 
+import androidx.compose.foundation.gestures.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -701,32 +703,13 @@ private fun SidebarFilterRow(
                 else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
-            if (selected) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.onPrimary
-                ) {
-                    Text(
-                        text = "$count",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
-                }
-            } else {
-                Text(
-                    text = "$count",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }
 
 @Composable
 fun MaterialsPhoneScopeAndFoldersBar(
+    onSubjectOptions: (StudySubject) -> Unit = {},
     strings: StudyStrings,
     language: AppLanguage,
     subjects: List<StudySubject>,
@@ -820,20 +803,23 @@ fun MaterialsPhoneScopeAndFoldersBar(
                     val folderColor = subjectFolderColor(subject.colorIndex)
                     val isSel = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id
                     val isDropHovered = hoveredDropTargetId == subject.id
-                    val count = docsPerSubject[subject.id] ?: 0
                     FilterChip(
                         selected = isSel || isDropHovered,
                         onClick = { onSelectFolder(subject.id) },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(folderColor)
-                            )
-                        },
-                        label = { Text("${subject.title} ($count)", maxLines = 1) },
+                            label = { Text(subject.title, maxLines = 1) },
                         modifier = Modifier
+                            .pointerInput(subject.id) {
+                                awaitEachGesture {
+                                    val first = awaitFirstDown(requireUnconsumed = false)
+                                    val held = awaitLongPressOrCancellation(first.id) ?: return@awaitEachGesture
+                                    held.consume()
+                                    val end = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    if (end != null) {
+                                        end.consume()
+                                        onSubjectOptions(subject)
+                                    }
+                                }
+                            }
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .onGloballyPositioned { coords ->
                                 if (coords.isAttached) {

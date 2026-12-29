@@ -641,9 +641,8 @@ fun PdfViewerPane(
         if (onCreateQuickNote != null || onImportPdfOnly != null || onImportImages != null) {
             var showCreateMenu by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { showCreateMenu = true }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Add, if (isAr) "إنشاء أو استيراد" else "Create or import",
-                        tint = if (selectedFile == null) MaterialTheme.colorScheme.primary else Color.White)
+                DockAction(ReaderIcons.Plus, if (isAr) "إنشاء أو استيراد" else "Create or import") {
+                    showCreateMenu = true
                 }
                 CreationPlusDropdownMenu(
                     expanded = showCreateMenu,
@@ -663,27 +662,23 @@ fun PdfViewerPane(
     val dockActions: @Composable () -> Unit = {
         val direction = if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            IconButton(onClick = {
+            DockAction(ReaderIcons.Search, if (isAr) "بحث في الملف" else "Search document") {
                 ui.inDocSearchInitialQuery = ""
                 ui.showInDocSearchDialog = true
-            }, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Rounded.Search, if (isAr) "بحث في الملف" else "Search document", tint = Color.White)
             }
             createAction()
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
-                IconButton(onClick = {
+                DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else "Read") {
                     gestureState.interactionMode = PdfInteractionMode.READ
                     liveDrawingState.cancelAllActive()
                     ui.lassoSelection = null
                     ui.showToolSettingsPopover = false
-                }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.PanTool, if (isAr) "وضع القراءة" else "Read", tint = Color.White)
                 }
             }
             if (sharedMenu == null) {
                 Box {
-                    IconButton(onClick = { ui.showToolsOverflowMenu = true }, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات المستند" else "Document options", tint = Color.White)
+                    DockAction(ReaderIcons.Ellipsis, if (isAr) "خيارات المستند" else "Document options") {
+                        ui.showToolsOverflowMenu = true
                     }
                     KnowraMenu(ui.showToolsOverflowMenu, { ui.showToolsOverflowMenu = false }) {
                         ReaderSections(isAr) { menuItems { ui.showToolsOverflowMenu = false } }
@@ -734,29 +729,7 @@ fun PdfViewerPane(
                     .weight(1f)
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .clipToBounds()
-                    .then(
-                        if (!isOfficeVisualFormat) {
-                            Modifier.pdfViewportZoomPanRouter(
-                                gestureState = gestureState,
-                                palmRejectionStylusOnly = handwritingSettings.palmRejectionStylusOnly,
-                                itemSpacingPx = pageSpacingPx,
-                                getVisiblePages = {
-                                    listState.layoutInfo.visibleItemsInfo.map { item ->
-                                        VisiblePageSnapshot(item.index, item.offset, item.size)
-                                    }
-                                },
-                                onApplyAnchoredScroll = { targetIdx, targetOffsetPx ->
-                                    listState.requestScrollToItem(
-                                        index = targetIdx.coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0)),
-                                        scrollOffset = targetOffsetPx.coerceAtLeast(0)
-                                    )
-                                }
-                            )
-                        } else {
-                            Modifier
-                        }
-                    ),
+                    .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
                 val viewportWidthDp = maxWidth
@@ -819,6 +792,30 @@ fun PdfViewerPane(
                     )
                 }
 
+                // Keep viewport gestures on the content sibling, outside the floating control hit path.
+                Box(Modifier.fillMaxSize().readerEntrance(selectedFile?.id)
+                    .then(
+                        if (!isOfficeVisualFormat) {
+                            Modifier.pdfViewportZoomPanRouter(
+                                gestureState = gestureState,
+                                palmRejectionStylusOnly = handwritingSettings.palmRejectionStylusOnly,
+                                itemSpacingPx = pageSpacingPx,
+                                getVisiblePages = {
+                                    listState.layoutInfo.visibleItemsInfo.map { item ->
+                                        VisiblePageSnapshot(item.index, item.offset, item.size)
+                                    }
+                                },
+                                onApplyAnchoredScroll = { targetIdx, targetOffsetPx ->
+                                    listState.requestScrollToItem(
+                                        index = targetIdx.coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0)),
+                                        scrollOffset = targetOffsetPx.coerceAtLeast(0)
+                                    )
+                                }
+                            )
+                        } else {
+                            Modifier
+                        }
+                    ), contentAlignment = Alignment.Center) {
                 when {
                     selectedFile == null -> {
                         PdfEmptyStateView(isAr = isAr)
@@ -901,6 +898,7 @@ fun PdfViewerPane(
                     else -> {
                         readingSurface(selectedFile, null)
                     }
+                }
                 }
 
                 PdfViewerFloatingOverlays(
@@ -2180,6 +2178,8 @@ private fun PdfViewerFloatingOverlays(
     val isAnnotationToolbarVisible = selectedFile != null &&
         ui.showPenStripExpanded
 
+    // Use the grip position, independent of the height of the settings popover.
+    var dockBelowCenter by remember { mutableStateOf(false) }
     with(scope) {
         if (isAnnotationToolbarVisible) {
             val parentDirection = LocalLayoutDirection.current
@@ -2245,7 +2245,13 @@ private fun PdfViewerFloatingOverlays(
                 ).x
             }
             val clampedY = clampedInitial.y
-            val preferExpandUpward = clampedY > viewportHeightPx * 0.45f
+            LaunchedEffect(viewportHeightPx, ui.floatingToolbarOffsetY, actualH) {
+                if (viewportHeightPx > 0 && actualH > 1f) {
+                    dockBelowCenter = if (prefs.contains("y")) prefs.getFloat("y", 0f) >= .5f
+                        else clampedY + actualH / 2f >= viewportHeightPx / 2f
+                }
+            }
+            val preferExpandUpward = dockBelowCenter
             val maxPopoverHeightDp = with(density) {
                 val spaceAbove = clampedY - edgeMarginPx - 8.dp.toPx()
                 val spaceBelow = viewportHeightPx - (clampedY + actualH) - edgeMarginPx - 8.dp.toPx()
@@ -2320,6 +2326,7 @@ private fun PdfViewerFloatingOverlays(
                                     if (dyRoom > 1f) edit.putFloat("y", ((ui.floatingToolbarOffsetY - latestEdgeMarginPx) / dyRoom).coerceIn(0f, 1f))
                                     if (resizing) edit.putFloat("width", ui.penDockWidthFraction).putFloat("scale", ui.penDockScale)
                                     edit.apply()
+                                    dockBelowCenter = prefs.getFloat("y", 0f) >= .5f
                                 }
                                 break
                             }
@@ -2362,6 +2369,7 @@ private fun PdfViewerFloatingOverlays(
                                 )
                                 ui.floatingToolbarOffsetX = clamped.x
                                 ui.floatingToolbarOffsetY = clamped.y
+                                dockBelowCenter = clamped.y + curSize.height * .5f >= latestViewportH * .5f
                             }
                         }
                     }
@@ -2387,6 +2395,7 @@ private fun PdfViewerFloatingOverlays(
                             .offset {
                                 IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
                             }
+                            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                             .tourAnchor(StudyTour.PEN, isAr)
                             .onSizeChanged { toolbarSize = it }
                     ) {
@@ -2523,7 +2532,7 @@ private fun PdfViewerFloatingOverlays(
                 Surface(
                     onClick = { ui.showPenStripExpanded = true },
                     shape = RoundedCornerShape(ScholarRadius.pill),
-                    color = Color(0xFF17191F).copy(alpha = 0.96f),
+                    color = readerSurface,
                     border = BorderStroke(1.2.dp, Color(0xFF60A5FA).copy(alpha = 0.72f)),
                     shadowElevation = 10.dp,
                     modifier = dragMod
@@ -2538,7 +2547,7 @@ private fun PdfViewerFloatingOverlays(
                         Icon(
                             Icons.Rounded.DragIndicator,
                             contentDescription = if (isAr) "اسحب لنقل شريط القلم" else "Drag pen pill",
-                            tint = Color.White.copy(alpha = 0.65f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                         Box(
@@ -2550,14 +2559,14 @@ private fun PdfViewerFloatingOverlays(
                         Icon(
                             Icons.Rounded.Draw,
                             contentDescription = if (isAr) "إظهار شريط الكتابة" else "Show writing toolbar",
-                            tint = Color(0xFF93C5FD),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = if (isAr) ui.activeTool.titleAr else ui.activeTool.titleEn,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -2636,7 +2645,7 @@ private fun PdfViewerFloatingOverlays(
                     // The pen dock uses zIndex 30. Keep the exit target on the opposite edge.
                     .zIndex(31f)
                     .align(
-                        if (isAnnotationToolbarVisible && ui.floatingToolbarOffsetY < viewportHeightPx / 2f)
+                        if (isAnnotationToolbarVisible && !dockBelowCenter)
                             Alignment.BottomEnd
                         else Alignment.TopEnd
                     )
@@ -2644,7 +2653,7 @@ private fun PdfViewerFloatingOverlays(
             )
         }
 
-        val barAtTop = isAnnotationToolbarVisible && ui.floatingToolbarOffsetY >= viewportHeightPx / 2f
+        val barAtTop = isAnnotationToolbarVisible && dockBelowCenter
         val showReadingCapsule = selectedFile != null &&
             !isFullscreen &&
             !ui.showTextOverlay &&

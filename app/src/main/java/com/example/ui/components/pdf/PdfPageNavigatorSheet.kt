@@ -268,7 +268,7 @@ fun PdfPageNavigatorSheet(
                     }
 
                     if (safeTotal > 1) {
-                        Slider(
+                        com.example.ui.components.KnowraSlider(
                             value = sliderPage,
                             onValueChange = {
                                 sliderPage = it

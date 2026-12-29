@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -32,21 +34,31 @@ fun AiMemorySheetDialog(
     }
     val editor: @Composable () -> Unit = {
             Column(if (embedded) Modifier.fillMaxWidth() else Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (ar) "استخدام التعليمات" else "Use instructions", Modifier.weight(1f))
-                    Switch(enabled, { enabled = it })
+                Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .42f),
+                    shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().readerEntrance(Unit)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(ReaderIcons.BrainCircuit, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text(if (ar) "تخصيص المعلّم" else "Personalize tutor", fontWeight = FontWeight.Bold)
+                            Text(if (ar) "تطبيق تعليماتي على كل المواد" else "Use my instructions across subjects",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(enabled, { enabled = it })
+                    }
                 }
                 OutlinedTextField(
                     value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(),
-                    minLines = 3, maxLines = 7,
+                    minLines = 3, maxLines = 7, shape = RoundedCornerShape(18.dp),
                     label = { Text(if (ar) "تعليماتي للمعلّم" else "My instructions") }
                 )
                 val suggestions = if (ar) listOf("اشرح خطوة بخطوة", "أعطني مثالًا عمليًا", "اختبرني بعد الشرح", "اكتب المصطلحات بالإنجليزية", "لخّص بنقاط")
                     else listOf("Explain step by step", "Give a practical example", "Quiz me afterwards", "Use English terms", "Summarize in bullets")
+                Text(if (ar) "اقتراحات سريعة" else "Quick suggestions", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     suggestions.forEach { hint ->
                         val chosen = hint in draft.lines()
-                        FilterChip(selected = chosen, onClick = {
+                        FilterChip(shape = RoundedCornerShape(18.dp), selected = chosen, onClick = {
                             draft = if (chosen) draft.lines().filterNot { it == hint }.joinToString("\n")
                                 else listOf(draft.trimEnd(), hint).filter { it.isNotEmpty() }.joinToString("\n")
                             if (!chosen) enabled = true
@@ -62,13 +74,14 @@ fun AiMemorySheetDialog(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (ar) "ذاكرة الذكاء الاصطناعي" else "AI memory", style = MaterialTheme.typography.titleLarge)
             editor()
-            Button(onClick = save) { Text(if (ar) "حفظ" else "Save") }
+            Button(onClick = save, modifier = Modifier.fillMaxWidth()) { Text(if (ar) "حفظ" else "Save") }
         }
     } else AlertDialog(
+        containerColor = readerSurface, tonalElevation = 0.dp, shape = RoundedCornerShape(26.dp),
         onDismissRequest = onDismiss,
         title = { Text(if (ar) "الذاكرة العامة" else "Global memory") },
         text = editor,
-        confirmButton = { Button(onClick = save) { Text(if (ar) "حفظ" else "Save") } },
+        confirmButton = { Button(onClick = save, modifier = Modifier.fillMaxWidth()) { Text(if (ar) "حفظ" else "Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (ar) "إلغاء" else "Cancel") } }
     )
 }

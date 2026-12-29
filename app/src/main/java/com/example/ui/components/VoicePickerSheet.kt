@@ -181,7 +181,7 @@ fun VoicePickerSheet(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Slider(
+                        com.example.ui.components.KnowraSlider(
                             value = speechRate.coerceIn(0.7f, 1.5f),
                             onValueChange = onSpeechRateChange,
                             valueRange = 0.7f..1.5f,
@@ -206,7 +206,7 @@ fun VoicePickerSheet(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Slider(
+                        com.example.ui.components.KnowraSlider(
                             value = speechPitch.coerceIn(0.8f, 1.2f),
                             onValueChange = onSpeechPitchChange,
                             valueRange = 0.8f..1.2f,

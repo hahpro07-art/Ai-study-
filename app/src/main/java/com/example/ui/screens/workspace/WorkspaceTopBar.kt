@@ -265,7 +265,7 @@ fun WorkspaceActionMenu(
             if ((section == null || section == ReaderSection.FILE) && showFilesActionInMenu && onToggleFilesDrawer != null) {
                 DropdownMenuItem(
                     text = {
-                        Text(if (isArabic) "الملفات والفصول" else "Files & Chapters")
+                        Text(if (isArabic) "ملفات المادة" else "Subject files")
                     },
                     leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = {

@@ -376,7 +376,7 @@ private fun WorkspaceFilesListContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${strings.filesAndChapters} (${orderedFiles.size})",
+                        text = if (isAr) "ملفات المادة" else "Subject files",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -444,65 +444,6 @@ private fun WorkspaceFilesListContent(
             }
         }
 
-        if (knowledgeBase != null && knowledgeBase.units.isNotEmpty()) {
-            item {
-                HorizontalDivider(
-                    color = MaterialTheme.scholarColors.hairlineBorder,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
-                Text(
-                    text = strings.unitsAndChapters,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            itemsIndexed(
-                items = knowledgeBase.units,
-                key = { idx, unit -> "${unit.fileName}:${unit.pageNumber}:${unit.unitTitle}:$idx" }
-            ) { idx, unit ->
-                Surface(
-                    shape = RoundedCornerShape(ScholarRadius.sm),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable {
-                            if (unit.fileName.isNotBlank()) {
-                                onJumpToUnit(unit.fileName, unit.pageNumber)
-                            }
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${idx + 1}. ${unit.unitTitle}",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (unit.fileName.isNotBlank()) {
-                                Text(
-                                    text = if (isAr) "ص ${unit.pageNumber}" else "p.${unit.pageNumber}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
     }
 }
@@ -552,7 +493,7 @@ private fun WorkspaceFileRowItem(
                     scaleX = if (isDragging) 1.02f else 1f
                     scaleY = if (isDragging) 1.02f else 1f
                 }
-                .clickable(enabled = !isDragging, onClick = onClick)
+                .clickable(enabled = !isDragging) { menuOpen = true }
                 .testTag("workspace_file_row_${file.id}")
         ) {
             Row(
@@ -597,16 +538,11 @@ private fun WorkspaceFileRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = strings.pagesCount(file.pageCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(
-                        Icons.Rounded.MoreVert,
+                        com.example.ui.components.ReaderIcons.Ellipsis,
                         contentDescription = if (isArabic) "خيارات الملف" else "File options",
                         modifier = Modifier.size(18.dp)
                     )
@@ -615,6 +551,11 @@ private fun WorkspaceFileRowItem(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false }
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(if (isArabic) "فتح الملف" else "Open file") },
+                        leadingIcon = { Icon(com.example.ui.components.ReaderIcons.BookOpen, null) },
+                        onClick = { menuOpen = false; onClick() }
+                    )
                     DropdownMenuItem(
                         text = { Text(strings.rename) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },

@@ -126,20 +126,13 @@ fun CreationPlusDropdownMenu(
     ) {
         DropdownMenuItem(
             text = {
-                Column {
-                    Text(
+                Text(
                         text = if (isAr) "ملاحظة سريعة" else "Quick Note",
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = if (isAr) "تدوين فوري بصفحة جاهزة" else "Instant 1-page note",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             },
             leadingIcon = {
-                Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(com.example.ui.components.ReaderIcons.FilePenLine, contentDescription = null)
             },
             onClick = {
                 onDismiss()
@@ -149,20 +142,13 @@ fun CreationPlusDropdownMenu(
         )
         DropdownMenuItem(
             text = {
-                Column {
-                    Text(
+                Text(
                         text = if (isAr) "سبورة جديدة" else "Whiteboard",
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = if (isAr) "لوحة شرح ورسم حر" else "Freehand diagramming board",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             },
             leadingIcon = {
-                Icon(Icons.Rounded.Draw, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Icon(com.example.ui.components.ReaderIcons.Presentation, contentDescription = null)
             },
             onClick = {
                 onDismiss()
@@ -172,20 +158,13 @@ fun CreationPlusDropdownMenu(
         )
         DropdownMenuItem(
             text = {
-                Column {
-                    Text(
+                Text(
                         text = if (isAr) "دفتر ملاحظات جديد" else "New Notebook",
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = if (isAr) "دفتر منظم متعدد الصفحات" else "Multi-page lined or grid notebook",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             },
             leadingIcon = {
-                Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                Icon(com.example.ui.components.ReaderIcons.NotebookPen, contentDescription = null)
             },
             onClick = {
                 onDismiss()
@@ -194,6 +173,7 @@ fun CreationPlusDropdownMenu(
             modifier = Modifier.testTag("create_menu_notebook")
         )
         if (onCreateFolder != null) {
+            HorizontalDivider(Modifier.padding(horizontal = 15.dp, vertical = 4.dp))
             DropdownMenuItem(
                 text = {
                     Text(
@@ -201,7 +181,7 @@ fun CreationPlusDropdownMenu(
                         fontWeight = FontWeight.Medium
                     )
                 },
-                leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                leadingIcon = { Icon(com.example.ui.components.ReaderIcons.FolderPlus, contentDescription = null) },
                 onClick = {
                     onDismiss()
                     onCreateFolder()
@@ -209,7 +189,7 @@ fun CreationPlusDropdownMenu(
                 modifier = Modifier.testTag("create_menu_folder")
             )
         }
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 15.dp, vertical = 4.dp))
         DropdownMenuItem(
             text = {
                 Text(
@@ -217,7 +197,7 @@ fun CreationPlusDropdownMenu(
                     fontWeight = FontWeight.Medium
                 )
             },
-            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+            leadingIcon = { Icon(com.example.ui.components.ReaderIcons.Image, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onImportImages()
@@ -232,7 +212,7 @@ fun CreationPlusDropdownMenu(
                 )
             },
             leadingIcon = {
-                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Icon(com.example.ui.components.ReaderIcons.FileDown, contentDescription = null)
             },
             onClick = {
                 onDismiss()
@@ -242,20 +222,13 @@ fun CreationPlusDropdownMenu(
         )
         DropdownMenuItem(
             text = {
-                Column {
-                    Text(
+                Text(
                         text = if (isAr) "استيراد مستند أو كتاب" else "Import Office or EPUB",
                         fontWeight = FontWeight.Medium
                     )
-                    Text(
-                        text = "DOCX • PPTX • EPUB • TXT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             },
             leadingIcon = {
-                Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(com.example.ui.components.ReaderIcons.FileInput, contentDescription = null)
             },
             onClick = {
                 onDismiss()

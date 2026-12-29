@@ -46,16 +46,16 @@ fun PdfPenSettingsPopover(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF82C6FF), surface = Color(0xFF17191F))) {
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
+    Surface(color = readerSurface, shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
                 .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (isAr) activeTool.titleAr else activeTool.titleEn, Modifier.weight(1f), color = Color.White)
+                    Text(if (isAr) activeTool.titleAr else activeTool.titleEn, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     IconButton(onClick = onOpenStylusSettings) {
-                        Icon(Icons.Default.Settings, if (isAr) "إعدادات الكتابة" else "Writing settings")
+                        Icon(ReaderIcons.Settings2, if (isAr) "إعدادات الكتابة" else "Writing settings")
                     }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, if (isAr) "إغلاق" else "Close") }
+                    IconButton(onClick = onDismiss) { Icon(ReaderIcons.X, if (isAr) "إغلاق" else "Close") }
                 }
                 if (activeTool == PdfAnnotationTool.ERASER) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -142,7 +142,7 @@ fun PdfPenSettingsPopover(
 private fun PenSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, tag: String, update: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.widthIn(max = 84.dp), fontSize = 13.sp)
-        Slider(value.coerceIn(range), update, Modifier.weight(1f).testTag(tag), valueRange = range)
+        com.example.ui.components.KnowraSlider(value.coerceIn(range), update, Modifier.weight(1f).testTag(tag), valueRange = range)
         Text("%.2f".format(value), fontSize = 12.sp)
     }
 }
@@ -156,12 +156,12 @@ private fun InkColors(selected: Long, ar: Boolean, pick: (Long) -> Unit) {
         colors.forEach { color ->
             IconButton(onClick = { pick(color); open = false }) {
                 Box(Modifier.size(26.dp).background(Color(color), CircleShape)
-                    .border(if (selected == color) 3.dp else 1.dp, Color.White, CircleShape))
+                    .border(if (selected == color) 3.dp else 1.dp, MaterialTheme.colorScheme.onSurface, CircleShape))
             }
         }
         IconButton(onClick = { open = !open }) {
             Icon(Icons.Default.Palette, if (ar) "لون مخصص" else "Custom color",
-                tint = if (selected in colors) Color.White else Color(selected))
+                tint = if (selected in colors) MaterialTheme.colorScheme.onSurface else Color(selected))
         }
     }
     if (open) {
