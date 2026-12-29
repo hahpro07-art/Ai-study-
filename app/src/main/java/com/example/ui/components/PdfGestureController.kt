@@ -101,7 +101,7 @@ class PdfGestureState(
     initialZoom: Float = 1f
 ) {
     var interactionMode by mutableStateOf(initialMode)
-    var zoomScale by mutableFloatStateOf(initialZoom.coerceIn(MIN_ZOOM, MAX_ZOOM))
+    var zoomScale by mutableFloatStateOf(initialZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, MAX_ZOOM) ?: MIN_ZOOM)
     var panOffsetX by mutableFloatStateOf(0f)
     var panOffsetY by mutableFloatStateOf(0f)
     var viewportWidthPx by mutableFloatStateOf(0f)
@@ -119,6 +119,7 @@ class PdfGestureState(
             viewportWidthPx = widthPx
             viewportHeightPx = heightPx
             basePageWidthPx = pageBaseWidthPx.coerceAtLeast(1f)
+            zoomScale = zoomScale.coerceIn(MIN_ZOOM, maxZoomForPage(basePageWidthPx))
             clampPanOffsets()
         }
     }
@@ -146,7 +147,8 @@ class PdfGestureState(
         focalViewportX: Float
     ): Float {
         val oldZoom = zoomScale
-        val newZoom = (oldZoom * zoomMultiplier).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (!zoomMultiplier.isFinite() || !panDeltaX.isFinite() || !focalViewportX.isFinite()) return 1f
+        val newZoom = (oldZoom * zoomMultiplier).coerceIn(MIN_ZOOM, maxZoomForPage(basePageWidthPx))
         val actualRatio = if (oldZoom > 0f) newZoom / oldZoom else 1f
         zoomScale = newZoom
 
@@ -189,7 +191,7 @@ class PdfGestureState(
     }
 
     fun setViewportTransform(targetZoom: Float, targetPanX: Float, targetPanY: Float = 0f) {
-        zoomScale = targetZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        zoomScale = targetZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, maxZoomForPage(basePageWidthPx)) ?: MIN_ZOOM
         panOffsetX = targetPanX
         panOffsetY = 0f
         clampPanOffsets()
@@ -215,6 +217,13 @@ class PdfGestureState(
     companion object {
         const val MIN_ZOOM = 1.0f
         const val MAX_ZOOM = 15.0f
+
+        // Compose packs width and height into one Constraints value. The tallest
+        // supported page has width/height = .45, so 14400 px implies at most 32000 px.
+        fun maxZoomForPage(baseWidthPx: Float): Float =
+            if (baseWidthPx.isFinite() && baseWidthPx > 0f)
+                (14400f / baseWidthPx).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            else MAX_ZOOM
 
         val Saver = listSaver<PdfGestureState, Any>(
             save = { state ->

@@ -220,27 +220,49 @@ class PdfPageRenderer(
                                     region: android.graphics.Rect): Bitmap? = withContext(Dispatchers.IO) {
         if (region.width() !in 1..3072 || region.height() !in 1..3072 ||
             pageWidth <= 0 || pageHeight <= 0) return@withContext null
-        val session = acquireSession(file) ?: return@withContext null
-        session.pageMutex.withLock {
-            if (session.isClosed.get() || pageNumber !in 1..session.renderer.pageCount) return@withLock null
-            currentCoroutineContext().ensureActive()
-            session.renderer.openPage(pageNumber - 1).use { page ->
-                val bitmap = Bitmap.createBitmap(region.width(), region.height(), Bitmap.Config.ARGB_8888)
-                try {
-                    bitmap.eraseColor(Color.WHITE)
-                    val matrix = android.graphics.Matrix().apply {
-                        setScale(pageWidth.toFloat() / page.width, pageHeight.toFloat() / page.height)
-                        postTranslate(-region.left.toFloat(), -region.top.toFloat())
+        try {
+            val session = acquireSession(file) ?: return@withContext null
+            session.pageMutex.withLock {
+                if (session.isClosed.get() || pageNumber !in 1..session.renderer.pageCount) return@withLock null
+                currentCoroutineContext().ensureActive()
+                session.renderer.openPage(pageNumber - 1).use { page ->
+                    // Keep the entire visible rectangle, downsampling it on memory-limited devices.
+                    val scale = rasterScale(region.width(), region.height(), 3_000_000, 64)
+                    val w = (region.width() * scale).toInt().coerceAtLeast(1)
+                    val h = (region.height() * scale).toInt().coerceAtLeast(1)
+                    val sx = w.toFloat() / region.width()
+                    val sy = h.toFloat() / region.height()
+                    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    var delivered = false
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        val matrix = android.graphics.Matrix().apply {
+                            setScale(pageWidth * sx / page.width, pageHeight * sy / page.height)
+                            postTranslate(-region.left * sx, -region.top * sy)
+                        }
+                        page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        currentCoroutineContext().ensureActive()
+                        delivered = true
+                        bitmap
+                    } finally {
+                        if (!delivered) bitmap.recycle()
                     }
-                    page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmap
-                } catch (failure: Exception) {
-                    bitmap.recycle()
-                    if (failure is kotlinx.coroutines.CancellationException) throw failure
-                    null
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: OutOfMemoryError) {
+            renderCache.trimToFraction(0.25f)
+            null
+        } catch (_: Exception) {
+            // The base layer remains visible if an optional detail tile fails.
+            null
         }
+    }
+
+    private fun rasterScale(width: Int, height: Int, limit: Int, heapDivisor: Int): Float {
+        val pixels = (Runtime.getRuntime().maxMemory() / heapDivisor).coerceIn(512_000L, limit.toLong())
+        return kotlin.math.sqrt(pixels.toDouble() / (width.toDouble() * height)).coerceAtMost(1.0).toFloat()
     }
 
     suspend fun closeSession(file: File) {
@@ -508,6 +530,10 @@ class PdfPageRenderer(
                             width = (width * clampScale).toInt().coerceAtLeast(320)
                         }
 
+                        // A frame may hold both the mutable scratch surface and an immutable copy.
+                        val scale = rasterScale(width, height, 6_000_000, 48)
+                        width = (width * scale).toInt().coerceAtLeast(1)
+                        height = (height * scale).toInt().coerceAtLeast(1)
                         val rawBitmap = try {
                             session.obtainScratchBitmap(width, height)
                         } catch (_: OutOfMemoryError) {
@@ -532,6 +558,9 @@ class PdfPageRenderer(
                             }.getOrNull()
                         }
                     }
+                } catch (_: OutOfMemoryError) {
+                    renderCache.trimToFraction(0.25f)
+                    null
                 } catch (_: Exception) {
                     null
                 }

@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +112,7 @@ fun PdfAnnotationToolbar(
     dockScale: Float = 1f,
     preferExpandUpward: Boolean = false,
     maxPopoverHeightDp: Dp = 320.dp,
+    onTrayMeasured: (Int) -> Unit = {},
     dockActions: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -348,11 +350,11 @@ fun PdfAnnotationToolbar(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(rememberScrollState())
+                                .onSizeChanged { onTrayMeasured(it.width) },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            dockActions()
                             PdfAnnotationTool.DOCK_TOOLS.forEach { slot ->
                                 val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
                                 val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && !rulerActive
@@ -386,6 +388,7 @@ fun PdfAnnotationToolbar(
                                 modifier = Modifier.size(44.dp).testTag("pdf_insert_image_button")) {
                                 Icon(Icons.Default.Image, if (isAr) "إضافة صورة" else "Insert image", tint = Color.White)
                             }
+                            dockActions()
                         }
                         IconButton(
                             onClick = {

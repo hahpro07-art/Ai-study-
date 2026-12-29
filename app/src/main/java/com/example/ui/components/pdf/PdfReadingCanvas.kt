@@ -205,8 +205,7 @@ internal fun PdfContinuousPageSurface(
                 gestureState.zoomScale < 1.25f -> 1.0f
                 gestureState.zoomScale < 1.75f -> 1.45f
                 gestureState.zoomScale < 2.40f -> 2.0f
-                gestureState.zoomScale < 3.15f -> 2.75f
-                else -> 3.4f
+                else -> 2.5f
             }
         }
     }
@@ -281,18 +280,22 @@ internal fun PdfContinuousPageSurface(
         onAspectRatioMeasured(pageNumber, aspectRatio)
     }
 
-    val zoomedPageWidthDp = basePageWidthDp * gestureState.zoomScale
+    // The first frame after a split change can precede the viewport effect.
+    val physicalWidth = with(androidx.compose.ui.platform.LocalDensity.current) { basePageWidthDp.toPx() }
+    val layoutZoom = minOf(gestureState.zoomScale, PdfGestureState.maxZoomForPage(physicalWidth))
+    val zoomedPageWidthDp = basePageWidthDp * layoutZoom
     val zoomedPageHeightDp = zoomedPageWidthDp / aspectRatio
     var tileRegion by remember(pdfFileId, pageNumber) { mutableStateOf<android.graphics.Rect?>(null) }
     var tilePageSize by remember(pdfFileId, pageNumber) { mutableStateOf(IntSize.Zero) }
-    val tileEnabled = gestureState.zoomScale >= 3.0f
+    val tileEnabled = layoutZoom >= 3.0f && !gestureState.isMultiTouchActive
     val tile by produceState<Triple<android.graphics.Rect, Bitmap, IntSize>?>(null, tileEnabled, tileRegion,
         tilePageSize, pdfFileId, pageNumber, fileModified) {
         val region = tileRegion
         if (!tileEnabled || region == null || pdfLocalFile == null || pdfPageRenderer == null) {
             value = null
         } else {
-            delay(85)
+            if (value?.third != tilePageSize) value = null
+            delay(125)
             val bitmap = pdfPageRenderer.renderVisibleRegion(pdfLocalFile, pageNumber,
                 tilePageSize.width, tilePageSize.height, region)
             if (bitmap != null) value = Triple(android.graphics.Rect(region), bitmap, tilePageSize)

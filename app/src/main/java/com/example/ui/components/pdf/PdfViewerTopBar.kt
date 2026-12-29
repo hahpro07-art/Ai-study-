@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import com.example.ui.components.LocalReaderSection
+import com.example.ui.components.ReaderSection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -92,13 +94,24 @@ fun PdfViewerTopBar(
     var showFileSwitcherMenu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f, fill = false)) {
-            Text(
-                subjectTitle?.takeIf { it.isNotBlank() } ?: documentTitle ?: if (isAr) "الملفات" else "Files",
-                style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("workspace_document_switcher_button")
-                    .clickable { showFileSwitcherMenu = true }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            Row(
+                Modifier.testTag("workspace_document_switcher_button")
+                    .clickable { showFileSwitcherMenu = true }.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val subject = subjectTitle?.takeIf { it.isNotBlank() }
+                val document = documentTitle?.takeIf { it.isNotBlank() }
+                Text(subject ?: document ?: if (isAr) "الملفات" else "Files",
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subject != null && document != null) {
+                    Text("  /  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    Text(document, modifier = Modifier.weight(1.6f, fill = false),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
                 DropdownMenu(
                     expanded = showFileSwitcherMenu,
                     onDismissRequest = { showFileSwitcherMenu = false }
@@ -247,7 +260,7 @@ internal fun ReaderMenuItems(
     onRequestClearPageAnnotations: () -> Unit,
     showWorkspaceSplitControls: Boolean = false,
     splitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
-    splitRatio: Float = 0.56f,
+    splitRatio: Float = 0.64f,
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)? = null,
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
@@ -257,7 +270,8 @@ internal fun ReaderMenuItems(
     officeOptions: (() -> Unit)? = null,
     hasNativeViewer: Boolean = false
 ) {
-                    PdfDocumentActionsMenu(
+    val section = LocalReaderSection.current
+    PdfDocumentActionsMenu(
                     hasNativeViewer = hasNativeViewer,
                     pageActions = {
                         @Composable
@@ -276,7 +290,7 @@ internal fun ReaderMenuItems(
                                 onClick = { dismiss(); run() }
                             )
                         }
-                        if (canAddPagesToKnowledgeBase) {
+                        if (section == ReaderSection.PAGE && canAddPagesToKnowledgeBase) {
                             val label = when {
                                 isAddingPagesToKnowledgeBase -> if (isAr) "جارٍ الفهرسة…" else "Indexing…"
                                 missingKnowledgeBasePagesCount > 0 -> if (isAr) "فهرسة الصفحات المتبقية ($missingKnowledgeBasePagesCount)" else "Index remaining pages ($missingKnowledgeBasePagesCount)"
@@ -284,6 +298,7 @@ internal fun ReaderMenuItems(
                             }
                             action(label, "pdf_add_to_knowledge_base_menu_item", !isAddingPagesToKnowledgeBase, onOpenAddToKnowledgeBase)
                         }
+                        if (section == ReaderSection.VIEW) {
                         action(
                             if (showTextOverlay) (if (isAr) "عرض الملف" else "Show document")
                             else (if (isAr) "النص المستخرج" else "Extracted text"),
@@ -295,7 +310,8 @@ internal fun ReaderMenuItems(
                         if (officeOptions != null) action(
                             if (isAr) "خيارات العرض" else "View options", "office_view_options", run = officeOptions
                         )
-                        if (!hasNativeViewer) {
+                        }
+                        if (section == ReaderSection.PAGE && !hasNativeViewer) {
                             action(if (isAr) "استخراج نص الصفحة (OCR)" else "Scan page (OCR)", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
                             action(if (isAr) "إضافة ملاحظة" else "Add note", "pdf_menu_sticky_note", run = onPinStickyNote)
                         }
@@ -336,9 +352,22 @@ private fun PdfDocumentActionsMenu(
     onExtractImages: (() -> Unit)? = null,
     onExportAnnotatedPdf: (() -> Unit)? = null
 ) {
+        val section = LocalReaderSection.current
         pageActions()
-        if (onShareDocument != null || onPrintDocument != null) {
-            MenuSectionLabel(if (isAr) "المستند" else "Document")
+        if (section == ReaderSection.PAGE) {
+            if (onSharePageImage != null) {
+                DropdownMenuItem(
+                    text = { Text(if (isAr) "مشاركة الصفحة كصورة" else "Share page as image") },
+                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onSharePageImage() },
+                    modifier = Modifier.testTag("reader_share_page_image")
+                )
+            }
+            if (hasNativeViewer && onSharePageImage == null) {
+                MenuSectionLabel(if (isAr) "لا توجد خيارات لهذه الصفحة" else "No page actions available")
+            }
+        }
+        if (section == ReaderSection.FILE) {
             if (onShareDocument != null) {
                 DropdownMenuItem(
                     text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
@@ -365,14 +394,6 @@ private fun PdfDocumentActionsMenu(
                     modifier = Modifier.testTag("pdf_menu_export_annotated")
                 )
             }
-            if (onSharePageImage != null) {
-                DropdownMenuItem(
-                    text = { Text(if (isAr) "مشاركة الصفحة كصورة" else "Share page as image") },
-                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = { onDismiss(); onSharePageImage() },
-                    modifier = Modifier.testTag("reader_share_page_image")
-                )
-            }
             if (onExtractImages != null) {
                 DropdownMenuItem(
                     text = { Text(if (isAr) "استخراج الصور المضمّنة" else "Extract embedded images") },
@@ -397,7 +418,7 @@ private fun PdfDocumentActionsMenu(
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         }
 
-        if (showWorkspaceSplitControls && onSelectSplitMode != null) {
+        if (section == ReaderSection.VIEW && showWorkspaceSplitControls && onSelectSplitMode != null) {
             val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
             DropdownMenuItem(
                 text = {
@@ -412,13 +433,13 @@ private fun PdfDocumentActionsMenu(
                 leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 onClick = {
                     onDismiss()
-                    onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
+                    onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.64f)
                 }
             )
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         }
 
-        if (!hasNativeViewer) {
+        if (section == ReaderSection.PAGE && !hasNativeViewer) {
             DropdownMenuItem(
                 text = {
                     Text(

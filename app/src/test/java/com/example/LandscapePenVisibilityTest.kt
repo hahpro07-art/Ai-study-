@@ -618,7 +618,9 @@ class LandscapePenVisibilityTest {
     @Test
     @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun penToolbarDragHandleMovesWithFingerAndClampsInLandscapeRtl() {
+        var readerOpen by mutableStateOf(true)
         composeTestRule.setContent {
+            if (!readerOpen) return@setContent
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 StudyCompanionTheme(darkTheme = false) {
                     var mode by remember { mutableStateOf(WorkspaceSplitDisplayMode.SPLIT) }
@@ -683,6 +685,15 @@ class LandscapePenVisibilityTest {
         )
         assertTrue(afterDrag.left >= paneBounds.left - 1.dp && afterDrag.right <= paneBounds.right + 1.dp)
         assertTrue(afterDrag.top >= paneBounds.top - 1.dp && afterDrag.bottom <= paneBounds.bottom + 1.dp)
+
+        // Dispose the reader completely to ensure placement survives beyond rememberSaveable.
+        composeTestRule.runOnIdle { readerOpen = false }
+        composeTestRule.onNodeWithTag("pdf_annotation_toolbar").assertDoesNotExist()
+        composeTestRule.runOnIdle { readerOpen = true }
+        composeTestRule.waitForIdle()
+        val reopened = composeTestRule.onNodeWithTag("pdf_annotation_toolbar").getUnclippedBoundsInRoot()
+        assertTrue("Dock should reopen at the dragged height", kotlin.math.abs(reopened.top.value - afterDrag.top.value) < 2f)
+        assertTrue("Dock should reopen at the dragged horizontal position", kotlin.math.abs(reopened.left.value - afterDrag.left.value) < 2f)
     }
 
     @Test
