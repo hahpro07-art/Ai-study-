@@ -111,9 +111,9 @@ fun PdfAnnotationToolbar(
     dockScale: Float = 1f,
     preferExpandUpward: Boolean = false,
     maxPopoverHeightDp: Dp = 320.dp,
+    dockActions: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    if (interactionMode == PdfInteractionMode.READ) return
     val isAr = language == AppLanguage.AR
 
     var quickActions by remember { mutableStateOf(false) }
@@ -352,9 +352,10 @@ fun PdfAnnotationToolbar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
+                            dockActions()
                             PdfAnnotationTool.DOCK_TOOLS.forEach { slot ->
                                 val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
-                                val selected = activeTool == tool && !rulerActive
+                                val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && !rulerActive
                                 fun select(double: Boolean) {
                                     quickActions = false
                                     if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)

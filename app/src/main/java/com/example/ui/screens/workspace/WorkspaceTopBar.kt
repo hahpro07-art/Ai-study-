@@ -21,8 +21,8 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.example.ui.components.KnowraMenu as DropdownMenu
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -202,6 +202,11 @@ fun WorkspaceActionMenu(
         expanded = expanded,
         onDismissRequest = onDismiss
     ) {
+        val readerItems = com.example.ui.components.LocalReaderMenu.current?.items?.value
+        if (readerItems != null) {
+            readerItems(onDismiss)
+            HorizontalDivider()
+        }
         if (isWideWorkspace) {
             val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
             DropdownMenuItem(

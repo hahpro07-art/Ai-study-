@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PanTool
+import com.example.ui.components.pdf.ReaderMenuItems
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -568,6 +573,125 @@ fun PdfViewerPane(
     val officeOptions = remember(selectedFile?.id, selectedFile?.docFormat) { mutableStateOf(false) }
     val supportsOfficeInk = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
     val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
+    val sharedMenu = LocalReaderMenu.current
+    val menuItems: ReaderItems = { dismiss ->
+        ReaderMenuItems(
+            dismiss = dismiss, safePage = currentPageNumber, isAr = isAr,
+            supportsOfficeInk = supportsOfficeInk,
+            officeOptions = if (supportsOfficeInk || selectedFile?.docFormat?.uppercase() in setOf("IMAGE", "IMG")) ({ officeOptions.value = true }) else null,
+            hasNativeViewer = isOfficeVisualFormat,
+            showTextOverlay = ui.showTextOverlay,
+            isOcrRunning = isOcrRunning,
+            isAddingPagesToKnowledgeBase = isAddingPagesToKnowledgeBase,
+            missingKnowledgeBasePagesCount = missingKnowledgeBasePages.size,
+            canAddPagesToKnowledgeBase = onAddPagesToKnowledgeBase != null,
+            handwritingSettings = handwritingSettings,
+            onOpenAddToKnowledgeBase = { ui.showAddToKbDialog = true },
+            onPinStickyNote = {
+                ui.pendingStickyNoteAnchor = Triple(currentPageNumber, NormalizedStrokePoint(0.78f, 0.18f), "")
+            },
+            onToggleTextOverlay = { ui.showTextOverlay = !ui.showTextOverlay },
+            onRunPageOcr = onAnalyzePageOcr,
+            onToggleFullscreen = onToggleFullscreen?.let { toggle ->
+                {
+                    ui.showToolSettingsPopover = false
+                    toggle()
+                }
+            },
+            onExportAnnotatedPdf = { if (supportsOfficeInk) outputOffice(false) else onExportAnnotatedPdf() },
+            onRequestClearPageAnnotations = { ui.showClearPageConfirmDialog = true },
+            showWorkspaceSplitControls = sharedMenu == null && showWorkspaceSplitControls && splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF,
+            splitDisplayMode = splitDisplayMode,
+            splitRatio = splitRatio,
+            onSelectSplitMode = onSelectSplitMode,
+            onShareDocument = {
+                val file = effectivePdfLocalFile
+                val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
+                if (file != null && file.exists()) {
+                    val mime = when (selectedFile?.docFormat?.uppercase()) {
+                        "DOCX" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        "PPTX" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                        "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        "TXT" -> "text/plain"
+                        "IMAGE", "IMG" -> "image/*"
+                        else -> "application/pdf"
+                    }
+                    com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(context, file, docName, mime)
+                }
+            },
+            onSharePageImage = if (selectedFile != null) ({ sharePageImage() }) else null,
+            onExtractImages = if (selectedFile?.docFormat?.uppercase() in setOf("PDF", "DOCX", "PPTX", "XLSX")) ({ extractImages() }) else null,
+            onPrintDocument = {
+                val file = effectivePdfLocalFile
+                val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
+                if (supportsOfficeInk) outputOffice(true)
+                else if (file == null || !file.exists() || !selectedFile?.docFormat.equals("PDF", true) ||
+                    !PdfPrintAndShareHelper.printPdfFile(context, file, docName)) {
+                    message("الطباعة غير متاحة", "Printing unavailable")
+                }
+            }
+        )
+    }
+    val latestItems = androidx.compose.runtime.rememberUpdatedState(menuItems)
+    androidx.compose.runtime.DisposableEffect(sharedMenu, selectedFile?.id) {
+        if (sharedMenu != null && selectedFile != null) sharedMenu.items = latestItems
+        onDispose { if (sharedMenu != null && sharedMenu.items === latestItems) sharedMenu.items = null }
+    }
+    val createAction: @Composable () -> Unit = {
+        if (onCreateQuickNote != null || onImportPdfOnly != null || onImportImages != null) {
+            var showCreateMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { showCreateMenu = true }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Add, if (isAr) "إنشاء أو استيراد" else "Create or import",
+                        tint = if (selectedFile == null) MaterialTheme.colorScheme.primary else Color.White)
+                }
+                CreationPlusDropdownMenu(
+                    expanded = showCreateMenu,
+                    language = language,
+                    onDismiss = { showCreateMenu = false },
+                    onCreateQuickNote = onCreateQuickNote ?: {},
+                    onCreateWhiteboard = onOpenWhiteboardCreator ?: {},
+                    onCreateNotebook = onOpenNotebookCreator ?: {},
+                    onCreateFolder = null,
+                    onImportImages = onImportImages ?: {},
+                    onImportPdf = onImportPdfOnly ?: {},
+                    onImportOfficeOrEpub = onImportOfficeOrEpub ?: {}
+                )
+            }
+        }
+    }
+    val dockActions: @Composable () -> Unit = {
+        val direction = if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            createAction()
+            IconButton(onClick = {
+                ui.inDocSearchInitialQuery = ""
+                ui.showInDocSearchDialog = true
+            }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Rounded.Search, if (isAr) "بحث في الملف" else "Search document", tint = Color.White)
+            }
+            if (gestureState.interactionMode != PdfInteractionMode.READ) {
+                IconButton(onClick = {
+                    gestureState.interactionMode = PdfInteractionMode.READ
+                    liveDrawingState.cancelAllActive()
+                    ui.lassoSelection = null
+                    ui.showToolSettingsPopover = false
+                }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.PanTool, if (isAr) "وضع القراءة" else "Read", tint = Color.White)
+                }
+            }
+            if (sharedMenu == null) {
+                Box {
+                    IconButton(onClick = { ui.showToolsOverflowMenu = true }, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات المستند" else "Document options", tint = Color.White)
+                    }
+                    KnowraMenu(ui.showToolsOverflowMenu, { ui.showToolsOverflowMenu = false }) {
+                        menuItems { ui.showToolsOverflowMenu = false }
+                    }
+                }
+            }
+        }
+    }
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -579,98 +703,19 @@ fun PdfViewerPane(
         Column(modifier = Modifier.fillMaxSize()) {
             if (!isFullscreen) {
                 PdfViewerTopBar(
-                    supportsOfficeInk = supportsOfficeInk,
-                    officeOptions = if (supportsOfficeInk || selectedFile?.docFormat?.uppercase() in setOf("IMAGE", "IMG")) ({ officeOptions.value = true }) else null,
-                    hasNativeViewer = isOfficeVisualFormat,
                     documentTitle = selectedFile?.displayName,
                     hasDocument = selectedFile != null,
                     currentPageNumber = currentPageNumber,
                     totalPages = safeTotalPages,
                     isAr = isAr,
-                    interactionMode = gestureState.interactionMode,
-                    showTextOverlay = ui.showTextOverlay,
-                    isFullscreen = isFullscreen,
-                    isOcrRunning = isOcrRunning,
-                    isExportingAnnotatedPdf = isExportingAnnotatedPdf,
-                    isAddingPagesToKnowledgeBase = isAddingPagesToKnowledgeBase,
-                    missingKnowledgeBasePagesCount = missingKnowledgeBasePages.size,
-                    canAddPagesToKnowledgeBase = onAddPagesToKnowledgeBase != null,
-                    handwritingSettings = handwritingSettings,
-                    showToolsMenu = ui.showToolsOverflowMenu,
-                    onSetShowToolsMenu = { ui.showToolsOverflowMenu = it },
+                    emptyActions = createAction,
                     onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
-                    onTogglePenMode = {
-                        handlePenModeButtonToggle(
-                            isAr = isAr,
-                            gestureState = gestureState,
-                            liveDrawingState = liveDrawingState,
-                            ui = ui
-                        )
-                    },
-                    onOpenSearch = {
-                        ui.inDocSearchInitialQuery = ""
-                        ui.showInDocSearchDialog = true
-                    },
-                    onExplainCurrentPage = onExplainThisPage,
-                    onOpenAddToKnowledgeBase = { ui.showAddToKbDialog = true },
-                    onPinStickyNote = {
-                        ui.pendingStickyNoteAnchor = Triple(currentPageNumber, NormalizedStrokePoint(0.78f, 0.18f), "")
-                    },
-                    onToggleTextOverlay = { ui.showTextOverlay = !ui.showTextOverlay },
-                    onRunPageOcr = onAnalyzePageOcr,
-                    onToggleFullscreen = onToggleFullscreen?.let { toggle ->
-                        {
-                            ui.showToolSettingsPopover = false
-                            toggle()
-                        }
-                    },
-                    onExportAnnotatedPdf = { if (supportsOfficeInk) outputOffice(false) else onExportAnnotatedPdf() },
-                    onRequestClearPageAnnotations = { ui.showClearPageConfirmDialog = true },
                     subjectTitle = subjectTitle,
                     workspaceFiles = workspaceFiles,
                     selectedFileId = selectedFile?.id,
                     onBack = onBack,
                     onSelectWorkspaceFile = onSelectWorkspaceFile,
                     onToggleFilesDrawer = onToggleFilesDrawer,
-                    onCreateQuickNote = onCreateQuickNote,
-                    onOpenWhiteboardCreator = onOpenWhiteboardCreator,
-                    onOpenNotebookCreator = onOpenNotebookCreator,
-                    onImportImages = onImportImages,
-                    onImportPdfOnly = onImportPdfOnly,
-                    onImportOfficeOrEpub = onImportOfficeOrEpub,
-                    showWorkspaceSplitControls = showWorkspaceSplitControls,
-                    splitDisplayMode = splitDisplayMode,
-                    splitRatio = splitRatio,
-                    onSelectSplitMode = onSelectSplitMode,
-                    keepScreenOn = keepScreenOn,
-                    onToggleKeepScreenOn = onToggleKeepScreenOn,
-                    onOpenBatchedExam = onOpenBatchedExam,
-                    onShareDocument = {
-                        val file = effectivePdfLocalFile
-                        val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
-                        if (file != null && file.exists()) {
-                            val mime = when (selectedFile?.docFormat?.uppercase()) {
-                                "DOCX" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                                "PPTX" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                                "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                                "TXT" -> "text/plain"
-                                "IMAGE", "IMG" -> "image/*"
-                                else -> "application/pdf"
-                            }
-                            com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(context, file, docName, mime)
-                        }
-                    },
-                    onSharePageImage = if (selectedFile != null) ({ sharePageImage() }) else null,
-                    onExtractImages = if (selectedFile?.docFormat?.uppercase() in setOf("PDF", "DOCX", "PPTX", "XLSX")) ({ extractImages() }) else null,
-                    onPrintDocument = {
-                        val file = effectivePdfLocalFile
-                        val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
-                        if (supportsOfficeInk) outputOffice(true)
-                        else if (file == null || !file.exists() || !selectedFile?.docFormat.equals("PDF", true) ||
-                            !PdfPrintAndShareHelper.printPdfFile(context, file, docName)) {
-                            message("الطباعة غير متاحة", "Printing unavailable")
-                        }
-                    }
                 )
             }
 
@@ -859,6 +904,7 @@ fun PdfViewerPane(
                 }
 
                 PdfViewerFloatingOverlays(
+                    dockActions = dockActions,
                     scope = this,
                     selectedFile = selectedFile,
                     currentPageNumber = currentPageNumber,
@@ -2071,6 +2117,7 @@ private fun PdfViewerContinuousReadingList(
 
 @Composable
 private fun PdfViewerFloatingOverlays(
+    dockActions: @Composable () -> Unit,
     scope: androidx.compose.foundation.layout.BoxScope,
     selectedFile: PdfFileEntity?,
     currentPageNumber: Int,
@@ -2131,7 +2178,6 @@ private fun PdfViewerFloatingOverlays(
 ) {
     val density = LocalDensity.current
     val isAnnotationToolbarVisible = selectedFile != null &&
-        gestureState.interactionMode != PdfInteractionMode.READ &&
         ui.showPenStripExpanded
 
     with(scope) {
@@ -2350,6 +2396,7 @@ private fun PdfViewerFloatingOverlays(
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
+                    dockActions = dockActions,
                     interactionMode = gestureState.interactionMode,
                     activeTool = ui.activeTool,
                     activeToolSettings = activeToolSettings,
@@ -2436,6 +2483,10 @@ private fun PdfViewerFloatingOverlays(
                     onAddTextNote = { ui.showAddTextNoteDialog = true },
                     onInsertImage = onInsertImage,
                     onMinimizeToolbar = {
+                        val bottom = if (ui.floatingToolbarOffsetX + toolbarSize.width / 2f < viewportWidthPx / 2f)
+                            PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT
+                        ui.localPenCorner = bottom
+                        onPenFloatingCornerChanged(bottom)
                         ui.showPenStripExpanded = false
                     },
                     dockScale = (ui.penDockScale * (targetWidthDp.value / 650f).coerceIn(0.85f, 1.12f)).coerceIn(0.84f, 1.25f),
@@ -2454,7 +2505,6 @@ private fun PdfViewerFloatingOverlays(
         val floatingEdgeMarginPx = with(density) { 10.dp.toPx() }
         val floatingStackSpacingPx = with(density) { 54.dp.toPx() }
         val showCollapsedPenPill = selectedFile != null &&
-            gestureState.interactionMode != PdfInteractionMode.READ &&
             !ui.showPenStripExpanded
 
         val showFloatingUndoRedoPill = selectedFile != null &&
@@ -2585,15 +2635,6 @@ private fun PdfViewerFloatingOverlays(
                 isAr = isAr,
                 onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
                 onExitFullscreen = onToggleFullscreen,
-                isPenActive = gestureState.interactionMode != PdfInteractionMode.READ,
-                onTogglePenMode = {
-                    handlePenModeButtonToggle(
-                        isAr = isAr,
-                        gestureState = gestureState,
-                        liveDrawingState = liveDrawingState,
-                        ui = ui
-                    )
-                },
                 modifier = Modifier
                     // The pen dock uses zIndex 30. Keep the exit target on the opposite edge.
                     .zIndex(31f)

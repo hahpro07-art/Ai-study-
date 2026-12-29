@@ -41,8 +41,8 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.example.ui.components.KnowraMenu as DropdownMenu
+import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,7 +191,6 @@ fun LibraryDocumentGridCard(
     onRestore: () -> Unit,
     onDeletePermanently: () -> Unit,
     thumbnailContent: @Composable (Modifier) -> Unit,
-    healthBadgeContent: @Composable () -> Unit,
     isBeingDragged: Boolean = false,
     onDragStart: ((PdfFileEntity, Offset) -> Unit)? = null,
     onDragMove: ((Offset) -> Unit)? = null,
@@ -300,13 +299,6 @@ fun LibraryDocumentGridCard(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                ) {
-                    healthBadgeContent()
-                }
 
                 if (progressLabel != null) {
                     Surface(
@@ -503,7 +495,6 @@ fun LibraryDocumentListRow(
     onRestore: () -> Unit,
     onDeletePermanently: () -> Unit,
     thumbnailContent: @Composable (Modifier) -> Unit,
-    healthBadgeContent: @Composable () -> Unit,
     isBeingDragged: Boolean = false,
     onDragStart: ((PdfFileEntity, Offset) -> Unit)? = null,
     onDragMove: ((Offset) -> Unit)? = null,
@@ -640,7 +631,6 @@ fun LibraryDocumentListRow(
                     )
                 }
 
-                healthBadgeContent()
             }
 
             if (isTrashMode) {
@@ -781,9 +771,9 @@ fun MaterialsEmptyState(
             icon = Icons.Rounded.SearchOff
             title = if (isAr) "لا توجد نتائج مطابقة" else "No matching materials"
             subtitle = if (isAr) {
-                "جرّب تعديل كلمات البحث أو إزالة فلاتر النوع والحالة."
+                "جرّب كلمات بحث مختلفة."
             } else {
-                "Try adjusting your search query or clearing active type and health filters."
+                "Try a different search term."
             }
         }
         LibraryEmptyReason.EMPTY_FOLDER -> {

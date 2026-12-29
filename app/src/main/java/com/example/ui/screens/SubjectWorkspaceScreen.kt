@@ -594,6 +594,11 @@ fun SubjectWorkspaceScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
+                        val readerMenu = remember(data.subject.id) { com.example.ui.components.ReaderMenu() }
+                        val mergeMenus = !isPdfFullscreen && splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            com.example.ui.components.LocalReaderMenu provides if (mergeMenus) readerMenu else null
+                        ) {
                         PdfSplitWorkspace(
                             fullscreen = isPdfFullscreen,
                             splitDisplayMode = splitDisplayMode,
@@ -641,6 +646,7 @@ fun SubjectWorkspaceScreen(
                             },
                             modifier = Modifier.fillMaxSize()
                         )
+                        }
 
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showFilesDrawer,

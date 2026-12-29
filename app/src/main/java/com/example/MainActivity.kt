@@ -1676,11 +1676,10 @@ private fun StudyAppShell(
                                                 modifier = Modifier.size(34.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                                                        contentDescription = if (currentUser != null) strings.signOut else strings.signInWithGoogle,
-                                                        tint = if (currentUser != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(19.dp)
+                                                    com.example.ui.components.AccountAvatar(
+                                                        currentUser?.displayName?.takeIf { it.isNotBlank() } ?: currentUser?.email,
+                                                        currentUser?.photoUrl?.toString(),
+                                                        currentUser?.displayName ?: currentUser?.email ?: strings.signInWithGoogle
                                                     )
                                                 }
                                             }
@@ -1863,6 +1862,8 @@ private fun StudyAppShell(
                                     onOpenSolver = { activeNavTab = AppNavTab.SOLVER },
                                     onOpenSettings = { activeNavTab = AppNavTab.SETTINGS },
                                     isSignedIn = currentUser != null,
+                                    accountName = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: currentUser?.email,
+                                    accountPhoto = currentUser?.photoUrl?.toString(),
                                     onOpenAccount = { onSetShowAccountDialog(true) },
                                     globalSearchResults = globalSearchResults,
                                     isGlobalSearching = isGlobalSearching,
