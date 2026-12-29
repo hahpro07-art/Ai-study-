@@ -83,7 +83,7 @@ private fun ToolsBatchedExamHost(
     val scopedFiles = workspace.selectedPdfFileId?.let { emptyList<com.example.data.local.PdfFileEntity>() }.orEmpty()
     com.example.ui.components.BatchedInteractiveExamDialog(
         isArabic = language.isRtl,
-        questionLanguageTitle = com.example.core.stringsFor(language).questionLanguage,
+        uiLanguage = language,
         subjectTitle = examSubject.title,
         activeSession = scopedActive,
         savedSessions = scopedSaved,

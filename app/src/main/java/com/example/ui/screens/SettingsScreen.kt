@@ -268,7 +268,7 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            title = if (isAr) "المظهر واللغات" else "Appearance & languages",
+                            title = if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance & languages" else strings.settingsAppearanceSection,
                             valueSummary = "$themeSummaryLabel • ${language.nativeName}",
                             selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
                             onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
@@ -376,7 +376,7 @@ fun SettingsScreen(
                 SettingsCategory.PEN_SETTINGS -> if (isAr) "إعدادات القلم" else "Pen Settings"
                 SettingsCategory.DATA_AND_BACKUP -> if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup"
                 SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
-                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else "Appearance"
+                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance" else strings.settingsAppearanceSection
             }
 
             Column(modifier = Modifier.fillMaxSize().readerEntrance(currentPage)) {
@@ -476,7 +476,7 @@ fun SettingsScreen(
                 )
                 SettingsCategoryRailRow(
                     icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                    title = if (isAr) "المظهر واللغات" else "Appearance & languages",
+                    title = if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance & languages" else strings.settingsAppearanceSection,
                     valueSummary = "$themeSummaryLabel • ${language.nativeName}",
                     selected = false,
                     onClick = { activePhoneSubpage = SettingsCategory.APPEARANCE },

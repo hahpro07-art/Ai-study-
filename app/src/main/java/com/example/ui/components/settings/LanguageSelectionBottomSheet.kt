@@ -177,7 +177,8 @@ fun LanguageSelectionBottomSheet(
                     val previewText = if (isAr) {
                         "المعاينة: الواجهة $uiLabel • الشرح ${pendingAcademic.learningLanguage.shortLabel(true)} • الأسئلة ${pendingAcademic.examLanguage.shortLabel(true)} • التفسير ${pendingAcademic.effectiveExplanationLanguage.shortLabel(true)}"
                     } else {
-                        "Preview: UI $uiLabel • Study ${pendingAcademic.learningLanguage.shortLabel(false)} • Questions ${pendingAcademic.examLanguage.shortLabel(false)} • Rationale ${pendingAcademic.effectiveExplanationLanguage.shortLabel(false)}"
+                        if (other) "$uiLabel • ${labels.aiTutor} · ${pendingAcademic.learningLanguage.shortLabel(false)} • ${labels.questionLanguage} · ${pendingAcademic.examLanguage.shortLabel(false)}"
+                        else "Preview: UI $uiLabel • Study ${pendingAcademic.learningLanguage.shortLabel(false)} • Questions ${pendingAcademic.examLanguage.shortLabel(false)} • Rationale ${pendingAcademic.effectiveExplanationLanguage.shortLabel(false)}"
                     }
                     Text(
                         text = previewText,
@@ -268,7 +269,7 @@ private fun <T : Enum<T>> UnifiedLanguageChipGroup(
             }
         }
         AdditionalLanguages(
-            options.filterNot { it.first.name in primary }, selected, "🌐  +28", tagPrefix, onSelect
+            options.filterNot { it.first.name in primary }, selected, "🌐  +${options.count { it.first.name !in primary }}", tagPrefix, onSelect
         )
     }
 }

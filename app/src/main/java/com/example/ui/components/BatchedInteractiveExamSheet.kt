@@ -79,12 +79,13 @@ import androidx.compose.material3.DropdownMenuItem
 internal fun ExamLanguageButton(
     isArabic: Boolean,
     selected: ExamLanguage?,
-    title: String,
+    labels: com.example.core.StudyStrings,
     enabled: Boolean = true,
     onSelect: (ExamLanguage?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val defaultLabel = if (isArabic) "حسب الإعدادات" else "Use settings"
+    val title = labels.questionLanguage
+    val defaultLabel = if (isArabic) "حسب الإعدادات" else labels.navSettings
 
     Box {
         androidx.compose.material3.OutlinedButton(
@@ -149,9 +150,11 @@ fun BatchedInteractiveExamDialog(
     onConfigureAndStartExam: ((ExamCreationRequest) -> Unit)? = null,
     onDeleteSavedExam: ((examId: String) -> Unit)? = null,
     onRegenerateSavedExam: ((examId: String) -> Unit)? = null,
-    questionLanguageTitle: String = if (isArabic) "لغة الأسئلة" else "Question language",
+    uiLanguage: com.example.core.AppLanguage = if (isArabic) com.example.core.AppLanguage.AR else com.example.core.AppLanguage.EN,
     canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null
 ) {
+    val labels = com.example.core.stringsFor(uiLanguage)
+    val translated = !isArabic && uiLanguage != com.example.core.AppLanguage.EN
     var examLanguage by rememberSaveable(subjectTitle) { mutableStateOf<ExamLanguage?>(null) }
     var selectedQuestionCount by remember { mutableIntStateOf(20) }
     var useAllFilesExplicitly by remember(defaultSelectedFileId, subjectFiles) {
@@ -194,7 +197,7 @@ fun BatchedInteractiveExamDialog(
                 TopAppBar(
                     title = {
                         Text(
-                            text = if (isArabic) "الامتحانات • $subjectTitle" else "Exams • $subjectTitle",
+                            text = if (isArabic) "الامتحانات • $subjectTitle" else if (translated) "${labels.modeQuiz} • $subjectTitle" else "Exams • $subjectTitle",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -248,7 +251,7 @@ fun BatchedInteractiveExamDialog(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = if (isArabic) "إعداد امتحان جديد" else "Create New Exam",
+                                        text = if (isArabic) "إعداد امتحان جديد" else if (translated) labels.modeQuiz else "Create New Exam",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -305,11 +308,11 @@ fun BatchedInteractiveExamDialog(
                                     }
                                 }
 
-                                ExamLanguageButton(isArabic, examLanguage, questionLanguageTitle) { examLanguage = it }
+                                ExamLanguageButton(isArabic, examLanguage, labels) { examLanguage = it }
 
                                 // Question count
                                 Text(
-                                    text = if (isArabic) "عدد الأسئلة" else "Question Count",
+                                    text = if (isArabic) "عدد الأسئلة" else if (translated) labels.quizQuestionCount else "Question Count",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -349,7 +352,7 @@ fun BatchedInteractiveExamDialog(
                                         onClick = {
                                             if (!includeMcq || includeTrueFalse) includeMcq = !includeMcq
                                         },
-                                        label = { Text(if (isArabic) "اختيار من متعدد" else "Multiple Choice") },
+                                        label = { Text(if (isArabic) "اختيار من متعدد" else if (translated) labels.multipleChoice else "Multiple Choice") },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("exam_type_mcq")
                                     )
                                     FilterChip(
@@ -357,14 +360,14 @@ fun BatchedInteractiveExamDialog(
                                         onClick = {
                                             if (!includeTrueFalse || includeMcq) includeTrueFalse = !includeTrueFalse
                                         },
-                                        label = { Text(if (isArabic) "صح / خطأ" else "True / False") },
+                                        label = { Text(if (isArabic) "صح / خطأ" else if (translated) "${uiLanguage.yes} / ${uiLanguage.no}" else "True / False") },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("exam_type_tf")
                                     )
                                 }
 
                                 // Difficulty preset
                                 Text(
-                                    text = if (isArabic) "مستوى الصعوبة" else "Difficulty",
+                                    text = if (isArabic) "مستوى الصعوبة" else if (translated) labels.examDifficultyLabel else "Difficulty",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -376,7 +379,12 @@ fun BatchedInteractiveExamDialog(
                                         FilterChip(
                                             selected = selectedDifficulty == preset,
                                             onClick = { selectedDifficulty = preset },
-                                            label = { Text(if (isArabic) preset.arLabel else preset.enLabel) },
+                                            label = { Text(if (isArabic) preset.arLabel else when (preset) {
+                                                ExamDifficultyPreset.EASY -> labels.sm2Easy
+                                                ExamDifficultyPreset.MEDIUM -> labels.mediumLevel
+                                                ExamDifficultyPreset.HARD -> labels.sm2Hard
+                                                ExamDifficultyPreset.MIXED -> labels.mixedLevel
+                                            }) },
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
                                                 .testTag("exam_difficulty_${preset.storageKey.lowercase()}")
@@ -398,7 +406,7 @@ fun BatchedInteractiveExamDialog(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = if (isArabic) "ملخص قبل التوليد" else "Summary before generation",
+                                            text = if (isArabic) "ملخص قبل التوليد" else if (translated) labels.modeSummary else "Summary before generation",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
@@ -471,7 +479,7 @@ fun BatchedInteractiveExamDialog(
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         if (isArabic) "ابدأ امتحان ($selectedQuestionCount سؤال)"
-                                        else "Start $selectedQuestionCount-Question Exam"
+                                        else if (translated) "${labels.examStartTimed} ($selectedQuestionCount)" else "Start $selectedQuestionCount-Question Exam"
                                     )
                                 }
                             }
@@ -490,7 +498,7 @@ fun BatchedInteractiveExamDialog(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = if (isArabic) "سجل امتحانات هذه المادة" else "Exam History",
+                                        text = if (isArabic) "سجل امتحانات هذه المادة" else if (translated) labels.quizHistory else "Exam History",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -586,7 +594,7 @@ fun BatchedInteractiveExamDialog(
                                                             )
                                                             Spacer(Modifier.width(4.dp))
                                                             Text(
-                                                                if (isArabic) "حذف" else "Delete",
+                                                                if (isArabic) "حذف" else if (translated) labels.delete else "Delete",
                                                                 color = MaterialTheme.colorScheme.error
                                                             )
                                                         }
@@ -752,7 +760,7 @@ fun BatchedInteractiveExamDialog(
                     },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("exam_delete_confirm_button")
                 ) {
-                    Text(if (isArabic) "حذف" else "Delete")
+                    Text(if (isArabic) "حذف" else if (translated) labels.delete else "Delete")
                 }
             },
             dismissButton = {
@@ -760,7 +768,7 @@ fun BatchedInteractiveExamDialog(
                     onClick = { pendingDeleteExamId = null },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(if (isArabic) "إلغاء" else "Cancel")
+                    Text(if (isArabic) "إلغاء" else if (translated) labels.cancel else "Cancel")
                 }
             }
         )

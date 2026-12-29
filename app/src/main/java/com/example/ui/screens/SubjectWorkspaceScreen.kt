@@ -857,7 +857,7 @@ fun SubjectWorkspaceScreen(
             savedSessions = subjectScopedSaved,
             isGeneratingBatch = workspace.isGeneratingExamBatch,
             batchError = workspace.examBatchError,
-            questionLanguageTitle = strings.questionLanguage,
+            uiLanguage = language,
             onStartExam = { count, _ -> chromeActions.onStartBatchedExam(count) },
             onGenerateNextBatch = chromeActions.onGenerateNextExamBatch,
             onSelectAnswer = chromeActions.onSelectBatchedExamAnswer,

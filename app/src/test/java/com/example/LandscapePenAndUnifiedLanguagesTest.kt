@@ -170,6 +170,37 @@ class LandscapePenAndUnifiedLanguagesTest {
     }
 
     @Test
+    fun additionalLocalesCanBeSelectedIndependentlyInLtr() {
+        var ui: AppLanguage? = null
+        var config: AcademicLanguageConfig? = null
+        composeTestRule.setContent {
+            StudyCompanionTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    LanguageSelectionBottomSheet(
+                        currentLanguage = AppLanguage.EN,
+                        onSaveLanguage = { ui = it },
+                        onSaveAcademicConfig = { config = it },
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        fun pick(prefix: String, code: String) {
+            composeTestRule.onNodeWithTag("${prefix}_more").performScrollTo().performClick()
+            composeTestRule.onNodeWithTag("${prefix}_$code").performScrollTo().performClick()
+        }
+        pick("language_option", "zh_hans")
+        pick("learning_lang", "tr")
+        pick("exam_lang", "es")
+        pick("exam_explain_lang", "zh_hant")
+        composeTestRule.onNodeWithTag("language_sheet_save_button").performClick()
+        assertEquals(AppLanguage.ZH_HANS, ui)
+        assertEquals(LearningLanguage.TR, config?.learningLanguage)
+        assertEquals(ExamLanguage.ES, config?.examLanguage)
+        assertEquals(ExamExplanationLanguage.ZH_HANT, config?.examExplanationLanguage)
+    }
+
+    @Test
     fun unifiedLanguagesSheetStagesAllFourLanguagesUntilExplicitSave() {
         var savedAppLang: AppLanguage? = null
         var savedAcademic: AcademicLanguageConfig? = null

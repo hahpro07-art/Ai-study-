@@ -358,7 +358,7 @@ private fun TimedExamLabPane(
                             }
                         }
 
-                        com.example.ui.components.ExamLanguageButton(language == AppLanguage.AR, examLanguage, strings.questionLanguage, !examState.isGenerating) { examLanguage = it }
+                        com.example.ui.components.ExamLanguageButton(language == AppLanguage.AR, examLanguage, strings, !examState.isGenerating) { examLanguage = it }
 
                         // 2. Primary Action Row Right at Top (Immediate 1-Tap Access without scrolling!)
                         Row(
@@ -433,7 +433,11 @@ private fun TimedExamLabPane(
                                     onClick = { difficulty = diff },
                                     colors = chipColors,
                                     shape = RoundedCornerShape(ScholarRadius.sm),
-                                    label = { Text(if (language == AppLanguage.AR) diff.arLabel else diff.enLabel) }
+                                    label = { Text(when (diff) {
+                                        ExamDifficulty.EASY -> strings.sm2Easy
+                                        ExamDifficulty.MEDIUM -> if (language == AppLanguage.AR) diff.arLabel else strings.mediumLevel
+                                        ExamDifficulty.HARD -> strings.sm2Hard
+                                    }) }
                                 )
                             }
                         }
