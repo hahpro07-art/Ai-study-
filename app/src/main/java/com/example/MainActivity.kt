@@ -1758,7 +1758,9 @@ private fun StudyAppShell(
                 ) { innerPadding ->
                     // Never compose two live tabs (and both sets of collectors) during navigation.
                     val tabState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                    Box(Modifier.fillMaxSize().padding(innerPadding).readerEntrance(activeNavTab)) {
+                    Box(Modifier.fillMaxSize().padding(innerPadding).then(
+                        if (activeNavTab == AppNavTab.SETTINGS) Modifier else Modifier.readerEntrance(activeNavTab)
+                    )) {
                         tabState.SaveableStateProvider(activeNavTab.name) {
                             when (activeNavTab) {
                                 AppNavTab.LIBRARY -> {
