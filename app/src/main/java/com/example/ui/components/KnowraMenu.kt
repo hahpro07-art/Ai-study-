@@ -27,6 +27,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
+internal fun DialogBadge(icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+        Icon(icon, contentDescription = null, modifier = Modifier.padding(11.dp).size(23.dp))
+    }
+}
+
+@Composable
 internal fun KnowraMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,

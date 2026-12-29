@@ -198,3 +198,9 @@ These files are large and have multiple responsibilities. Their size is a signal
 9. Remove genuinely unused files/assets only after reference and history review.
 
 Every step should be its own small PR with tests. Do not combine large moves, behavior changes, schema migrations, and deployment changes into one PR.
+
+### Reader and material dialogs
+
+The reading bar remains the page navigator when the file drawer is available. The reader observes visible page changes during a fling and persists pixel offsets on settle or disposal. The tutor retains up to 32 formatted history rows per conversation, language and document list. Folder names in import and move dialogs describe the destination subject. File ownership still uses the subject ID.
+
+On RTL and LTR tablets, verify lasso contrast on light and dark trays, close ink settings above and below the tray, fling a document and reopen it, and scroll back through tutor tables. Check duplicate subject names in different folders, import and move a file, then rename the parent. Inspect the notification silhouette and the update dialog in landscape.

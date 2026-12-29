@@ -1,5 +1,8 @@
 package com.example.ui.components.materials
 
+import com.example.domain.core.SemesterFolder
+import com.example.ui.components.ReaderIcons
+import com.example.ui.components.DialogBadge
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -88,6 +91,7 @@ fun ImportDestinationAndConflictDialog(
     reviewState: PendingImportReviewState,
     subjects: List<StudySubject>,
     language: AppLanguage,
+    folders: List<SemesterFolder> = emptyList(),
     onCreateSubjectClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (targetSubjectId: String, resolvedFiles: List<PreparedImportFile>) -> Unit
@@ -112,10 +116,10 @@ fun ImportDestinationAndConflictDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.xl),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             border = studioHairlineBorder(0.9f),
-            shadowElevation = 8.dp,
+            shadowElevation = 3.dp,
             modifier = Modifier
                 .padding(16.dp)
                 .widthIn(max = 560.dp)
@@ -133,7 +137,8 @@ fun ImportDestinationAndConflictDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    DialogBadge(ReaderIcons.FolderInput)
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         Text(
                             text = if (isAr) {
                                 if (duplicateCount > 0) "وجهة الإضافة ومعالجة التكرار" else "اختر المادة لإضافة الملفات"
@@ -160,7 +165,7 @@ fun ImportDestinationAndConflictDialog(
                             .testTag("import_review_close_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = ReaderIcons.X,
                             contentDescription = if (isAr) "إلغاء" else "Close"
                         )
                     }
@@ -172,6 +177,7 @@ fun ImportDestinationAndConflictDialog(
                     selectedSubjectId = selectedSubjectId,
                     language = language,
                     onSelectSubject = { selectedSubjectId = it },
+                    folders = folders,
                     onCreateSubjectClick = onCreateSubjectClick
                 )
 
@@ -375,7 +381,7 @@ fun ImportDestinationAndConflictDialog(
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .testTag("import_review_confirm_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(ReaderIcons.FolderInput, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (isAr) "استيراد الآن ($actionableCount)" else "Import ($actionableCount)",
@@ -393,6 +399,7 @@ fun ImportImagesDestinationDialog(
     reviewState: PendingImageImportReviewState,
     subjects: List<StudySubject>,
     language: AppLanguage,
+    folders: List<SemesterFolder> = emptyList(),
     onCreateSubjectClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (targetSubjectId: String, uris: List<Uri>) -> Unit
@@ -411,10 +418,10 @@ fun ImportImagesDestinationDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.xl),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             border = studioHairlineBorder(0.9f),
-            shadowElevation = 8.dp,
+            shadowElevation = 3.dp,
             modifier = Modifier
                 .padding(16.dp)
                 .widthIn(max = 500.dp)
@@ -431,11 +438,7 @@ fun ImportImagesDestinationDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Image,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    DialogBadge(ReaderIcons.Image)
                     Text(
                         text = if (isAr) {
                             "تصدير ${reviewState.uris.size} صورة كملف PDF"
@@ -452,6 +455,7 @@ fun ImportImagesDestinationDialog(
                     selectedSubjectId = selectedSubjectId,
                     language = language,
                     onSelectSubject = { selectedSubjectId = it },
+                    folders = folders,
                     onCreateSubjectClick = onCreateSubjectClick
                 )
 
@@ -488,6 +492,7 @@ fun SubjectDestinationChipSelector(
     selectedSubjectId: String,
     language: AppLanguage,
     onSelectSubject: (String) -> Unit,
+    folders: List<SemesterFolder> = emptyList(),
     onCreateSubjectClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -511,11 +516,12 @@ fun SubjectDestinationChipSelector(
         ) {
             val isUnfiled = selectedSubjectId == UNFILED_SUBJECT_ID
             FilterChip(
+                shape = RoundedCornerShape(16.dp),
                 selected = isUnfiled,
                 onClick = { onSelectSubject(UNFILED_SUBJECT_ID) },
                 leadingIcon = {
                     Icon(
-                        imageVector = if (isUnfiled) Icons.Rounded.Check else Icons.Rounded.BookmarkBorder,
+                        imageVector = if (isUnfiled) ReaderIcons.Check else Icons.Rounded.BookmarkBorder,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -529,12 +535,13 @@ fun SubjectDestinationChipSelector(
                 val isSel = selectedSubjectId == subject.id
                 val dotColor = subjectFolderColor(subject.colorIndex)
                 FilterChip(
+                    shape = RoundedCornerShape(16.dp),
                     selected = isSel,
                     onClick = { onSelectSubject(subject.id) },
                     leadingIcon = {
                         if (isSel) {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = ReaderIcons.Check,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -549,7 +556,8 @@ fun SubjectDestinationChipSelector(
                     },
                     label = {
                         Text(
-                            text = subject.title,
+                            modifier = Modifier.widthIn(max = 250.dp),
+                            text = folders.firstOrNull { subject.id in it.subjectIds }?.let { "${it.name}  /  ${subject.title}" } ?: subject.title,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -568,7 +576,7 @@ fun SubjectDestinationChipSelector(
                         .heightIn(min = ScholarSizes.minTouchTarget)
                         .testTag("import_create_new_subject_button")
                 ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(ReaderIcons.FolderPlus, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (isAr) "مادة جديدة" else "New Subject", maxLines = 1)
                 }

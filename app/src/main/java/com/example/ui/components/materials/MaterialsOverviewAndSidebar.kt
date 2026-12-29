@@ -1,5 +1,7 @@
 package com.example.ui.components.materials
 
+import com.example.ui.components.ReaderIcons
+import com.example.ui.components.DialogBadge
 import androidx.compose.foundation.gestures.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.verticalScroll
@@ -163,13 +165,13 @@ fun LibraryOverviewStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         OverviewMetricPill(
-            icon = Icons.Rounded.FolderOpen,
+            icon = ReaderIcons.FolderOpen,
             value = "${stats.totalActiveCount}",
             label = if (isAr) "إجمالي المواد" else "Materials",
             tint = MaterialTheme.colorScheme.primary
         )
         OverviewMetricPill(
-            icon = Icons.Rounded.Folder,
+            icon = ReaderIcons.Folder,
             value = "${stats.folderCount}",
             label = if (isAr) "المجلدات الدراسية" else "Subjects",
             tint = MaterialTheme.colorScheme.secondary
@@ -182,7 +184,7 @@ fun LibraryOverviewStrip(
         )
         if (stats.notesAndBoardsCount > 0) {
             OverviewMetricPill(
-                icon = Icons.Rounded.Edit,
+                icon = ReaderIcons.PencilLine,
                 value = "${stats.notesAndBoardsCount}",
                 label = if (isAr) "دفاتر وسبورات" else "Notes & Boards",
                 tint = MaterialTheme.scholarColors.success
@@ -386,7 +388,7 @@ fun MaterialsFolderSidebar(
 
             // Trash bucket
             SidebarFilterRow(
-                icon = Icons.Rounded.DeleteOutline,
+                icon = ReaderIcons.Trash,
                 label = if (isAr) "سلة المحذوفات" else "Trash",
                 count = trashedCount,
                 selected = filterMode == LibraryFilterMode.TRASH,
@@ -425,7 +427,7 @@ fun MaterialsFolderSidebar(
                             .testTag("sidebar_create_folder")
                     ) {
                         Icon(
-                            Icons.Rounded.CreateNewFolder,
+                            ReaderIcons.FolderPlus,
                             contentDescription = if (onCreateSemesterFolder != null) {
                                 if (isAr) "إنشاء مجلد أو مادة" else "New folder or subject"
                             } else strings.addSubject,
@@ -444,7 +446,7 @@ fun MaterialsFolderSidebar(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Rounded.CreateNewFolder,
+                                        ReaderIcons.FolderPlus,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary
                                     )
@@ -461,7 +463,7 @@ fun MaterialsFolderSidebar(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Rounded.MenuBook,
+                                        ReaderIcons.BookOpen,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.secondary
                                     )
@@ -609,7 +611,7 @@ fun MaterialsFolderSidebar(
                                 .testTag("sidebar_settings_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Settings,
+                                imageVector = ReaderIcons.Settings2,
                                 contentDescription = strings.navSettings,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
@@ -632,7 +634,7 @@ fun MaterialsFolderSidebar(
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DocumentScanner,
+                                    imageVector = ReaderIcons.ScanText,
                                     contentDescription = strings.navSolver,
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp)
@@ -825,7 +827,7 @@ fun MaterialsPhoneScopeAndFoldersBar(
                         .heightIn(min = ScholarSizes.minTouchTarget)
                         .testTag("library_phone_create_folder_button")
                 ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(ReaderIcons.FolderPlus, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (isAr) "مجلد جديد" else "New Folder", style = MaterialTheme.typography.labelMedium)
                 }
@@ -873,7 +875,7 @@ fun ActiveFolderActionBanner(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Folder,
+                    imageVector = ReaderIcons.Folder,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(19.dp)
@@ -933,7 +935,7 @@ fun ActiveFolderActionBanner(
                     .size(ScholarSizes.minTouchTarget)
                     .testTag("library_active_folder_edit")
             ) {
-                Icon(Icons.Rounded.Edit, contentDescription = strings.editSubjectTitle, modifier = Modifier.size(19.dp))
+                Icon(ReaderIcons.PencilLine, contentDescription = strings.editSubjectTitle, modifier = Modifier.size(19.dp))
             }
             IconButton(
                 onClick = onRequestDeleteFolder,
@@ -942,7 +944,7 @@ fun ActiveFolderActionBanner(
                     .testTag("library_active_folder_delete")
             ) {
                 Icon(
-                    Icons.Rounded.DeleteOutline,
+                    ReaderIcons.Trash,
                     contentDescription = strings.delete,
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(19.dp)
@@ -1009,13 +1011,13 @@ internal fun SemesterFolderBar(folders: List<SemesterFolder>, selectedId: String
         FilterChip(selectedId == null, { onSelect(null) }, { Text(if (isAr) "كل المواد" else "All subjects") })
         folders.forEach { folder ->
             FilterChip(selectedId == folder.id, { onSelect(folder.id) }, { Text(folder.name) },
-                leadingIcon = { Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)) })
+                leadingIcon = { Icon(ReaderIcons.Folder, null, Modifier.size(18.dp)) })
             if (selectedId == folder.id) IconButton(onClick = { onEdit(folder) }) {
-                Icon(Icons.Rounded.Edit, if (isAr) "إدارة المجلد" else "Manage folder")
+                Icon(ReaderIcons.PencilLine, if (isAr) "إدارة المجلد" else "Manage folder")
             }
         }
         IconButton(onClick = onCreate, modifier = Modifier.testTag("semester_create_button")) {
-            Icon(Icons.Rounded.CreateNewFolder, if (isAr) "مجلد فصل دراسي" else "New semester folder")
+            Icon(ReaderIcons.FolderPlus, if (isAr) "مجلد فصل دراسي" else "New semester folder")
         }
     }
 }
@@ -1025,12 +1027,24 @@ internal fun SemesterFolderEditor(folder: SemesterFolder, subjects: List<StudySu
     onDismiss: () -> Unit, onSave: (SemesterFolder) -> Unit, onDelete: (() -> Unit)?) {
     var name by remember(folder.id) { mutableStateOf(folder.name) }
     var members by remember(folder.id) { mutableStateOf(folder.subjectIds) }
-    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
-        title = { Text(if (isAr) "مجلد المواد" else "Subject folder") },
+    androidx.compose.material3.AlertDialog(
+        icon = { DialogBadge(if (onDelete == null) ReaderIcons.FolderPlus else ReaderIcons.PencilLine) },
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        onDismissRequest = onDismiss,
+        title = { Text(if (onDelete == null) {
+            if (isAr) "مجلد رئيسي جديد" else "New folder"
+        } else if (isAr) "تعديل المجلد" else "Edit folder") },
         text = {
             Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
                 androidx.compose.material3.OutlinedTextField(name, { name = it.take(80) }, singleLine = true,
-                    label = { Text(if (isAr) "اسم الفصل" else "Semester name") })
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    label = { Text(if (isAr) "اسم المجلد" else "Folder name") })
+                if (subjects.isNotEmpty()) Text(
+                    if (isAr) "المواد داخل المجلد (${members.size})" else "Subjects in folder (${members.size})",
+                    modifier = Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.labelLarge
+                )
                 subjects.forEach { subject ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Checkbox(subject.id in members, {

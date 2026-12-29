@@ -623,20 +623,7 @@ fun SettingsUpdatesAndAboutContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(ScholarRadius.sm))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                com.example.ui.components.ScholarAtelierMonogram(size = 46.dp)
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -710,20 +697,20 @@ fun SettingsUpdatesAndAboutContent(
                 OutlinedButton(
                     onClick = onCheckForUpdatesClick,
                     enabled = updateUiState.stage != UpdateProcessStage.CHECKING,
-                    shape = RoundedCornerShape(ScholarRadius.md),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = ScholarSizes.minTouchTarget)
                         .testTag("settings_check_updates_button")
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(com.example.ui.components.ReaderIcons.Update, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (isAr) "فحص الآن" else "Check Now", maxLines = 1)
                 }
 
                 OutlinedButton(
                     onClick = onOpenConfigureEndpoint,
-                    shape = RoundedCornerShape(ScholarRadius.md),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .heightIn(min = ScholarSizes.minTouchTarget)
                         .testTag("settings_configure_update_endpoint_button")
@@ -739,7 +726,7 @@ fun SettingsUpdatesAndAboutContent(
                 Box(modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp)) {
                     Button(
                         onClick = onOpenUpdateDialogClick,
-                        shape = RoundedCornerShape(ScholarRadius.md),
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = ScholarSizes.minTouchTarget)

@@ -1,5 +1,7 @@
 package com.example.ui.components.materials
 
+import com.example.ui.components.ReaderIcons
+import com.example.ui.components.DialogBadge
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -139,7 +141,7 @@ internal fun SidebarParentFolderRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = if (isExpanded || isSubjectDropHovered) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                imageVector = if (isExpanded || isSubjectDropHovered) ReaderIcons.FolderOpen else ReaderIcons.Folder,
                 contentDescription = if (isAr) "مجلد رئيسي" else "Parent folder",
                 tint = if (isSubjectDropHovered) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,7 +187,7 @@ internal fun SidebarParentFolderRow(
                     if (onCreateSubjectInside != null) {
                         DropdownMenuItem(
                             text = { Text(if (isAr) "إضافة مادة داخل المجلد" else "New subject in folder") },
-                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            leadingIcon = { Icon(ReaderIcons.Plus, contentDescription = null) },
                             onClick = {
                                 showMenu = false
                                 onCreateSubjectInside()
@@ -195,7 +197,7 @@ internal fun SidebarParentFolderRow(
                     if (onEditFolder != null) {
                         DropdownMenuItem(
                             text = { Text(if (isAr) "إدارة المجلد والمواد" else "Manage folder") },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            leadingIcon = { Icon(ReaderIcons.PencilLine, contentDescription = null) },
                             onClick = {
                                 showMenu = false
                                 onEditFolder()
@@ -212,7 +214,7 @@ internal fun SidebarParentFolderRow(
                             },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Rounded.Delete,
+                                    ReaderIcons.Trash,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error
                                 )
@@ -373,7 +375,7 @@ internal fun SidebarSubjectItemRow(
                         if (canMoveToFolder && onMoveToFolder != null) {
                             DropdownMenuItem(
                                 text = { Text(if (isAr) "نقل إلى مجلد" else "Move to folder") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+                                leadingIcon = { Icon(ReaderIcons.FolderInput, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
                                     onMoveToFolder()
@@ -392,7 +394,7 @@ internal fun SidebarSubjectItemRow(
                         }
                         DropdownMenuItem(
                             text = { Text(strings.editSubjectTitle) },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            leadingIcon = { Icon(ReaderIcons.PencilLine, contentDescription = null) },
                             onClick = {
                                 showMenu = false
                                 onEditSubject()
@@ -407,7 +409,7 @@ internal fun SidebarSubjectItemRow(
                             },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Rounded.Delete,
+                                    ReaderIcons.Trash,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error
                                 )
@@ -531,6 +533,10 @@ internal fun MoveSubjectToFolderDialog(
     onSelectFolder: (String?) -> Unit
 ) {
     AlertDialog(
+        icon = { DialogBadge(ReaderIcons.FolderInput) },
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -591,7 +597,7 @@ internal fun MoveSubjectToFolderDialog(
                                 )
                                 if (isCurrent) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = ReaderIcons.Check,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
@@ -625,7 +631,7 @@ internal fun MoveSubjectToFolderDialog(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Folder,
+                                    imageVector = ReaderIcons.Folder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
@@ -640,7 +646,7 @@ internal fun MoveSubjectToFolderDialog(
                                 )
                                 if (isCurrent) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = ReaderIcons.Check,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)

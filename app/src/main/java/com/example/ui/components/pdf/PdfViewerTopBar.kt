@@ -136,7 +136,7 @@ fun PdfViewerTopBar(
                             },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Rounded.GridView,
+                                    ReaderIcons.Grid2x2,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(18.dp)
@@ -213,11 +213,6 @@ fun PdfViewerTopBar(
 
 
                 }
-        }
-        if (hasDocument && onToggleFilesDrawer != null) {
-            IconButton(onClick = onOpenPageNavigator, modifier = Modifier.size(36.dp).testTag("pdf_header_title_block")) {
-                Icon(ReaderIcons.Grid2x2, if (isAr) "تصفّح الصفحات" else "Browse pages", Modifier.size(18.dp))
-            }
         }
         if (!hasDocument) emptyActions()
     }

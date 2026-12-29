@@ -1572,6 +1572,8 @@ private fun PdfViewerScrollAndPositionEffects(
 
     LaunchedEffect(selectedFile?.id, listState, safeTotalPages) {
         snapshotFlow {
+            // Resume with the exact settled position. Disposal still flushes mid-fling.
+            if (listState.isScrollInProgress) return@snapshotFlow null
             val firstIdx = listState.firstVisibleItemIndex
             val firstOffset = listState.firstVisibleItemScrollOffset
             val itemSize = listState.layoutInfo.visibleItemsInfo
@@ -1580,7 +1582,8 @@ private fun PdfViewerScrollAndPositionEffects(
             Triple((firstIdx + 1) to firstOffset, fraction, gestureState.zoomScale to gestureState.panOffsetX.roundToInt())
         }
             .distinctUntilChanged()
-            .collect { (visiblePair, fraction, zoomPair) ->
+            .collect { viewport ->
+                val (visiblePair, fraction, zoomPair) = viewport ?: return@collect
                 val file = latestSelectedFileForPersist ?: return@collect
                 val suppressed = doc.isRestoringReadingPosition ||
                     ui.programmaticScrollTarget != -1 ||

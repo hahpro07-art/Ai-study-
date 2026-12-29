@@ -162,7 +162,7 @@ class ProfessorMediaPlaybackService : Service() {
             Notification.Builder(this)
         }
         val notification = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(stepText)
             .setContentIntent(returnPending)

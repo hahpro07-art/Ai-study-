@@ -199,7 +199,7 @@ fun WorkspaceAssistantTabs(
                 modifier = Modifier.testTag("workspace_document_switcher_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
+                    imageVector = com.example.ui.components.ReaderIcons.FolderOpen,
                     contentDescription = if (isAr) "ملفات المادة" else "Subject files",
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(20.dp)
@@ -262,7 +262,7 @@ fun WorkspaceAssistantTabs(
                     modifier = Modifier.testTag("workspace_plus_create_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = com.example.ui.components.ReaderIcons.Plus,
                         contentDescription = if (isAr) "إنشاء أو استيراد" else "Create or import",
                         modifier = Modifier.size(20.dp)
                     )

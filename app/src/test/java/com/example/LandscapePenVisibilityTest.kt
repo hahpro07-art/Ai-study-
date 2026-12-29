@@ -86,6 +86,8 @@ class LandscapePenVisibilityTest {
         val paneBounds = composeTestRule.onNodeWithTag("pdf_viewer_pane").getUnclippedBoundsInRoot()
         composeTestRule.onNodeWithTag("pdf_mode_pen").assertDoesNotExist()
         composeTestRule.onNodeWithTag("pdf_annotation_toolbar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_header_title_block").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_tool_lasso").performScrollTo().assertIsDisplayed()
         val penBtn = composeTestRule.onNodeWithTag("pdf_tool_fountain_pen").performScrollTo()
         val penBtnBounds = penBtn.getUnclippedBoundsInRoot()
         println("[$scenario] pane=$paneBounds penBtn=$penBtnBounds")

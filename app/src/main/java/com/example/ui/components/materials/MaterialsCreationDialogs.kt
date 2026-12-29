@@ -1,5 +1,8 @@
 package com.example.ui.components.materials
 
+import androidx.compose.foundation.layout.widthIn
+import com.example.ui.components.ReaderIcons
+import com.example.ui.components.DialogBadge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -273,12 +276,12 @@ fun NewNotebookCreatorDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(ScholarRadius.xl),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
-                .fillMaxWidth(0.92f)
+                .widthIn(max = 560.dp).fillMaxWidth(0.94f)
                 .padding(ScholarSpacing.sm)
         ) {
             Column(
@@ -292,11 +295,13 @@ fun NewNotebookCreatorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    DialogBadge(if (isWhiteboard) ReaderIcons.Presentation else ReaderIcons.NotebookPen)
                     Text(
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                         text = if (isWhiteboard) {
-                            if (isAr) "إعداد سبورة جديدة" else "New Whiteboard"
+                            if (isAr) "سبورة جديدة" else "New Whiteboard"
                         } else {
-                            if (isAr) "تصميم دفتر ملاحظات جديد" else "Create Custom Notebook"
+                            if (isAr) "دفتر جديد" else "New notebook"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
@@ -306,7 +311,7 @@ fun NewNotebookCreatorDialog(
                         modifier = Modifier.size(ScholarSizes.minTouchTarget)
                     ) {
                         Icon(
-                            Icons.Rounded.Close,
+                            ReaderIcons.X,
                             contentDescription = if (isAr) "إغلاق" else "Close"
                         )
                     }
@@ -315,7 +320,7 @@ fun NewNotebookCreatorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text(if (isAr) "اسم الدفتر أو السبورة" else "Document Title") },
+                    label = { Text(if (isAr) "اسم المستند" else "Document Title") },
                     singleLine = true,
                     shape = RoundedCornerShape(ScholarRadius.md),
                     modifier = Modifier
@@ -324,7 +329,7 @@ fun NewNotebookCreatorDialog(
                 )
 
                 Text(
-                    text = if (isAr) "نمط الصفحة (Template)" else "Page Template",
+                    text = if (isAr) "نمط الصفحة" else "Page Template",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -343,7 +348,7 @@ fun NewNotebookCreatorDialog(
                                 Text(if (isAr) template.titleAr else template.titleEn)
                             },
                             leadingIcon = if (isSel) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                { Icon(ReaderIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                             } else null,
                             modifier = Modifier
                                 .heightIn(min = ScholarSizes.minTouchTarget)
@@ -433,7 +438,7 @@ fun NewNotebookCreatorDialog(
                                 contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier.size(ScholarSizes.minTouchTarget)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(ReaderIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -476,7 +481,7 @@ fun NewNotebookCreatorDialog(
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .testTag("notebook_confirm_create_button")
                     ) {
-                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(if (isWhiteboard) ReaderIcons.Presentation else ReaderIcons.NotebookPen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (isAr) "إنشاء وفتح الآن" else "Create & Open")
                     }
@@ -501,6 +506,10 @@ fun QuickNoteSubjectDestinationDialog(
         mutableStateOf(if (valid) initialSubjectId else UNFILED_SUBJECT_ID)
     }
     AlertDialog(
+        icon = { DialogBadge(ReaderIcons.FilePenLine) },
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -550,6 +559,10 @@ fun RenameDocumentDialog(
     var titleText by rememberSaveable(initialTitle) { mutableStateOf(initialTitle) }
 
     AlertDialog(
+        icon = { DialogBadge(ReaderIcons.PencilLine) },
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
         title = {
             Text(

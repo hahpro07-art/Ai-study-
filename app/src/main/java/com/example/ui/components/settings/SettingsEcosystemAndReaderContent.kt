@@ -60,6 +60,7 @@ fun SettingsEcosystemAndReaderContent(
                     missedReviewReminderEnabled = enabled
                 ))
             },
+            leadingIcon = com.example.ui.components.ReaderIcons.Bell,
             testTag = "notifications_enabled"
         )
     }
@@ -87,7 +88,8 @@ private fun EcoToggleRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    testTag: String
+    testTag: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
 ) {
     Row(
         modifier = Modifier
@@ -97,6 +99,7 @@ private fun EcoToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        leadingIcon?.let { com.example.ui.components.DialogBadge(it) }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
