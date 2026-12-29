@@ -849,7 +849,7 @@ fun Explanation3DSceneCard(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Slider(
+                            com.example.ui.components.KnowraSlider(
                                 value = controller.crossSectionRatio,
                                 onValueChange = { controller.crossSectionRatio = it },
                                 valueRange = 0f..1f,
@@ -880,7 +880,7 @@ fun Explanation3DSceneCard(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Slider(
+                            com.example.ui.components.KnowraSlider(
                                 value = controller.explodeRatio,
                                 onValueChange = { controller.explodeRatio = it },
                                 valueRange = 0f..1f,

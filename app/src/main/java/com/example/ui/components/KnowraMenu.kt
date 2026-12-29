@@ -38,13 +38,15 @@ internal fun KnowraMenu(
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
         properties = androidx.compose.ui.window.PopupProperties(focusable = focusable),
-        modifier = modifier.widthIn(min = 248.dp, max = 336.dp),
+        modifier = modifier.widthIn(min = 216.dp, max = 312.dp),
         shape = RoundedCornerShape(24.dp),
         containerColor = if (dark) Color(0xFF141C2B) else Color.White,
         tonalElevation = 0.dp,
-        shadowElevation = 14.dp,
+        shadowElevation = 9.dp,
         border = BorderStroke(1.dp, Color(0x337391B5)),
-        content = content
+        content = {
+            Column(Modifier.fillMaxWidth().readerEntrance(expanded)) { content() }
+        }
     )
 }
 
@@ -56,20 +58,13 @@ internal fun KnowraMenuItem(
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-    colors: MenuItemColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.primary),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    colors: MenuItemColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurface),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 3.dp)
 ) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
     DropdownMenuItem(
-        modifier = modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(16.dp)).background(if (dark) Color(0xFF1E2B40) else Color(0xFFF4F7FC)).heightIn(min = 52.dp),
-        text = { ProvideTextStyle(MaterialTheme.typography.labelLarge) { text() } },
-        leadingIcon = leadingIcon?.let { icon ->
-            @Composable {
-                Box(Modifier.size(34.dp).background(if (dark) Color(0xFF304866) else Color(0xFFE0EDFF), RoundedCornerShape(11.dp)),
-                    contentAlignment = Alignment.Center) { icon() }
-            }
-        },
+        modifier = modifier.padding(horizontal = 5.dp).clip(RoundedCornerShape(12.dp)).heightIn(min = 48.dp),
+        text = { ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() } },
+        leadingIcon = leadingIcon,
         trailingIcon = trailingIcon, enabled = enabled, colors = colors,
         contentPadding = contentPadding, onClick = onClick
     )
@@ -141,5 +136,7 @@ internal fun ReaderSections(isAr: Boolean, content: @Composable (ReaderSection) 
             }
         }
     }
-    CompositionLocalProvider(LocalReaderSection provides current) { content(current) }
+    CompositionLocalProvider(LocalReaderSection provides current) {
+        Column(Modifier.fillMaxWidth().readerEntrance(current)) { content(current) }
+    }
 }

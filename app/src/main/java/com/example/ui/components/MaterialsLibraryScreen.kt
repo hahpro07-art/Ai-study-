@@ -299,6 +299,7 @@ fun MaterialsLibraryScreen(
     var docToMove by remember { mutableStateOf<PdfFileEntity?>(null) }
     var docToConfirmDelete by remember { mutableStateOf<PdfFileEntity?>(null) }
     var folderToConfirmDelete by remember { mutableStateOf<StudySubject?>(null) }
+    var phoneActions by remember { mutableStateOf<StudySubject?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     val dragDropState = remember { MaterialsDragDropState() }
     val expandedFolderIdsState = rememberSaveable(
@@ -665,6 +666,8 @@ fun MaterialsLibraryScreen(
                             }
                             Text(
                                 text = headerTitle,
+                                modifier = if (isWideTablet || activeSubjectFolder == null) Modifier
+                                    else Modifier.clickable { phoneActions = activeSubjectFolder },
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -672,13 +675,10 @@ fun MaterialsLibraryScreen(
                             )
                         }
 
-                        if (!isWideTablet && activeSubjectFolder != null) {
-                            val subject = activeSubjectFolder
-                            var open by remember(subject.id) { mutableStateOf(false) }
+                        phoneActions?.let { subject ->
+                            var open by remember(subject.id) { mutableStateOf(true) }
+                            LaunchedEffect(open) { if (!open) phoneActions = null }
                             Box {
-                                IconButton(onClick = { open = true }) {
-                                    Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات المادة" else "Subject options")
-                                }
                                 KnowraMenu(open, { open = false }) {
                                     KnowraMenuItem(
                                         text = { Text(if (isAr) "استكمال الدراسة" else "Resume study") },
@@ -815,6 +815,7 @@ fun MaterialsLibraryScreen(
                     // Phone-only clean Scope & Subjects bar
                     if (!isWideTablet) {
                         MaterialsPhoneScopeAndFoldersBar(
+                            onSubjectOptions = { phoneActions = it },
                             strings = strings,
                             language = language,
                             subjects = semesterSubjects,

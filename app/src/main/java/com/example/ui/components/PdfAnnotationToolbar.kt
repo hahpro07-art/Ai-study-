@@ -132,14 +132,11 @@ fun PdfAnnotationToolbar(
     val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
     val anyPopoverOpen = quickActions || isSettingsExpanded
 
-    val obsidianSurface = Color(0xFF17191F).copy(alpha = 0.96f)
-    val obsidianRim = if (anyPopoverOpen) {
-        Color(0xFF60A5FA).copy(alpha = 0.72f)
-    } else {
-        Color.White.copy(alpha = 0.14f)
-    }
-    val iconMutedOnDark = Color(0xFFD1D5DB)
-    val iconActiveBlue = Color(0xFF3B82F6)
+    val obsidianSurface = readerSurface
+    val obsidianRim = if (anyPopoverOpen) MaterialTheme.colorScheme.primary.copy(alpha = .48f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)
+    val iconMutedOnDark = MaterialTheme.colorScheme.onSurfaceVariant
+    val iconActiveBlue = MaterialTheme.colorScheme.primary
 
     val contextualPanels: @Composable () -> Unit = {
         AnimatedVisibility(visible = quickActions) {
@@ -153,18 +150,18 @@ fun PdfAnnotationToolbar(
                     quickActions = false
                     onOpenStylusSettings()
                 }, modifier = Modifier.testTag("pdf_open_stylus_settings_button")) {
-                    Icon(Icons.Default.Gesture, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = Color.White)
+                    Icon(Icons.Default.Gesture, if (isAr) "إعدادات الكتابة" else "Handwriting settings", tint = MaterialTheme.colorScheme.onSurface)
                 }
                 if (onToggleFullscreen != null) IconButton(onClick = { quickActions = false; onToggleFullscreen() }) {
-                    Icon(Icons.Default.Fullscreen, if (isAr) "ملء الشاشة" else "Fullscreen", tint = Color.White)
+                    Icon(Icons.Default.Fullscreen, if (isAr) "ملء الشاشة" else "Fullscreen", tint = MaterialTheme.colorScheme.onSurface)
                 }
                 if (onToggleKeepScreenOn != null) IconButton(onClick = onToggleKeepScreenOn) {
                     Icon(Icons.Default.LightMode, if (isAr) "إبقاء الشاشة مضاءة" else "Keep awake",
-                        tint = if (keepScreenOn) Color.Cyan else Color.White)
+                        tint = if (keepScreenOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
                 if (onNight != null) IconButton(onClick = onNight) {
                     Icon(Icons.Default.DarkMode, if (isAr) "قراءة ليلية" else "Night mode",
-                        tint = if (night) Color.Cyan else Color.White)
+                        tint = if (night) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
@@ -291,8 +288,8 @@ fun PdfAnnotationToolbar(
                 width = if (anyPopoverOpen) 1.5.dp else 1.dp,
                 color = obsidianRim
             ),
-            tonalElevation = 10.dp,
-            shadowElevation = 22.dp
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
@@ -317,7 +314,7 @@ fun PdfAnnotationToolbar(
                             .width(42.dp)
                             .height(3.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f))
                     )
                 }
 
@@ -334,7 +331,7 @@ fun PdfAnnotationToolbar(
                                 .height((44f * dockScale).coerceIn(40f, 48f).dp)
                                 .width(24.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                                 .testTag("pdf_toolbar_drag_handle"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -380,26 +377,16 @@ fun PdfAnnotationToolbar(
                                         if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
                                 }
                             }
-                            if (onAddTextNote != null) IconButton(onClick = onAddTextNote,
-                                modifier = Modifier.size(44.dp).testTag("pdf_add_text_note_button")) {
-                                Icon(Icons.Default.TextFields, if (isAr) "إضافة نص" else "Add text", tint = Color.White)
-                            }
-                            if (onInsertImage != null) IconButton(onClick = onInsertImage,
-                                modifier = Modifier.size(44.dp).testTag("pdf_insert_image_button")) {
-                                Icon(Icons.Default.Image, if (isAr) "إضافة صورة" else "Insert image", tint = Color.White)
-                            }
+                            if (onAddTextNote != null) DockAction(ReaderIcons.Type,
+                                if (isAr) "إضافة نص" else "Add text", Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
+                            if (onInsertImage != null) DockAction(ReaderIcons.Image,
+                                if (isAr) "إدراج صورة" else "Insert image", Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
                             dockActions()
                         }
-                        IconButton(
-                            onClick = {
-                                setSettingsExpanded(false)
-                                quickActions = !quickActions
-                            },
-                            modifier = Modifier.size(40.dp).testTag("pdf_quick_actions_toggle")
-                        ) {
-                            Icon(Icons.Rounded.Apps, if (isAr) "أدوات سريعة" else "Quick tools",
-                                tint = if (quickActions) Color(0xFF93C5FD) else iconMutedOnDark,
-                                modifier = Modifier.size(20.dp))
+                        DockAction(ReaderIcons.SlidersHorizontal, if (isAr) "أدوات سريعة" else "Quick tools",
+                            Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {
+                            setSettingsExpanded(false)
+                            quickActions = !quickActions
                         }
                         Box(
                             modifier = resizeHandleModifier.size(32.dp, 44.dp).testTag("pdf_toolbar_resize_handle"),
@@ -417,7 +404,7 @@ fun PdfAnnotationToolbar(
                                     }.testTag("pdf_toolbar_minimize_button"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Box(Modifier.size(8.dp).background(Color(0xFF9CC5FF), CircleShape))
+                                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                             }
                         }
                     }

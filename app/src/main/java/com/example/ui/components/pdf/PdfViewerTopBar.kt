@@ -1,5 +1,6 @@
 package com.example.ui.components.pdf
 
+import com.example.ui.components.ReaderIcons
 import com.example.ui.components.tourAnchor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -93,10 +94,17 @@ fun PdfViewerTopBar(
     val safePage = currentPageNumber.coerceIn(1, safeTotal)
     var showFileSwitcherMenu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f, fill = false)) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(38.dp).testTag("workspace_back_button")) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isAr) "العودة إلى المكتبة" else "Back to library",
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+            }
+        }
+        Box(Modifier.weight(1f)) {
             Row(
                 Modifier.testTag("workspace_document_switcher_button")
-                    .clickable { showFileSwitcherMenu = true }.padding(horizontal = 10.dp, vertical = 5.dp),
+                    .clickable { if (onToggleFilesDrawer != null) onToggleFilesDrawer() else showFileSwitcherMenu = true }
+                    .padding(horizontal = 5.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val subject = subjectTitle?.takeIf { it.isNotBlank() }
@@ -116,13 +124,6 @@ fun PdfViewerTopBar(
                     expanded = showFileSwitcherMenu,
                     onDismissRequest = { showFileSwitcherMenu = false }
                 ) {
-                    if (onBack != null) {
-                        DropdownMenuItem(
-                            text = { Text(if (isAr) "رجوع إلى المكتبة" else "Back to library") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null) },
-                            onClick = { showFileSwitcherMenu = false; onBack() }
-                        )
-                    }
                     if (hasDocument) {
                         DropdownMenuItem(
                             text = {
@@ -210,31 +211,13 @@ fun PdfViewerTopBar(
                         }
                     }
 
-                    if (onToggleFilesDrawer != null) {
-                        if (workspaceFiles.isNotEmpty()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isAr) "إدارة الملفات والفصول..." else "Manage Files & Chapters...",
-                                    fontWeight = FontWeight.Medium
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.FolderOpen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            onClick = {
-                                showFileSwitcherMenu = false
-                                onToggleFilesDrawer()
-                            }
-                        )
-                    }
+
                 }
+        }
+        if (hasDocument && onToggleFilesDrawer != null) {
+            IconButton(onClick = onOpenPageNavigator, modifier = Modifier.size(36.dp).testTag("pdf_header_title_block")) {
+                Icon(ReaderIcons.Grid2x2, if (isAr) "تصفّح الصفحات" else "Browse pages", Modifier.size(18.dp))
+            }
         }
         if (!hasDocument) emptyActions()
     }
@@ -279,12 +262,12 @@ internal fun ReaderMenuItems(
                             DropdownMenuItem(
                                 text = { Text(title) }, enabled = enabled,
                                 leadingIcon = { Icon(when (tag) {
-                                    "toggle_pdf_text_overlay_button" -> Icons.Rounded.Article
-                                    "reader_fullscreen" -> Icons.Rounded.Fullscreen
+                                    "toggle_pdf_text_overlay_button" -> ReaderIcons.Type
+                                    "reader_fullscreen" -> ReaderIcons.Maximize
                                     "pdf_add_to_knowledge_base_menu_item" -> Icons.Rounded.LibraryBooks
-                                    "analyze_page_ocr_button" -> Icons.Rounded.DocumentScanner
-                                    "pdf_menu_sticky_note" -> Icons.Rounded.NoteAdd
-                                    else -> Icons.Rounded.Tune
+                                    "analyze_page_ocr_button" -> ReaderIcons.ScanText
+                                    "pdf_menu_sticky_note" -> ReaderIcons.FilePenLine
+                                    else -> ReaderIcons.Settings2
                                 }, null) },
                                 modifier = Modifier.testTag(tag),
                                 onClick = { dismiss(); run() }
@@ -298,12 +281,14 @@ internal fun ReaderMenuItems(
                             }
                             action(label, "pdf_add_to_knowledge_base_menu_item", !isAddingPagesToKnowledgeBase, onOpenAddToKnowledgeBase)
                         }
-                        if (section == ReaderSection.VIEW) {
+                        if (section == ReaderSection.FILE) {
                         action(
                             if (showTextOverlay) (if (isAr) "عرض الملف" else "Show document")
                             else (if (isAr) "النص المستخرج" else "Extracted text"),
                             "toggle_pdf_text_overlay_button", run = onToggleTextOverlay
                         )
+                        }
+                        if (section == ReaderSection.VIEW) {
                         if (onToggleFullscreen != null) action(
                             if (isAr) "ملء الشاشة" else "Fullscreen", "reader_fullscreen", run = onToggleFullscreen
                         )
@@ -358,7 +343,7 @@ private fun PdfDocumentActionsMenu(
             if (onSharePageImage != null) {
                 DropdownMenuItem(
                     text = { Text(if (isAr) "مشاركة الصفحة كصورة" else "Share page as image") },
-                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    leadingIcon = { Icon(ReaderIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onSharePageImage() },
                     modifier = Modifier.testTag("reader_share_page_image")
                 )
@@ -372,7 +357,7 @@ private fun PdfDocumentActionsMenu(
                 DropdownMenuItem(
                     text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
                     leadingIcon = {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(ReaderIcons.Share2, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                     onClick = {
                         onDismiss()
@@ -406,7 +391,7 @@ private fun PdfDocumentActionsMenu(
                 DropdownMenuItem(
                     text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
                     leadingIcon = {
-                        Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(ReaderIcons.Printer, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                     onClick = {
                         onDismiss()
@@ -449,7 +434,7 @@ private fun PdfDocumentActionsMenu(
                 },
                 leadingIcon = {
                     Icon(
-                        Icons.Rounded.DeleteSweep,
+                        ReaderIcons.Trash,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp)

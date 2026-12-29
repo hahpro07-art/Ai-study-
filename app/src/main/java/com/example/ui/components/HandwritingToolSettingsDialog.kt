@@ -412,7 +412,7 @@ fun HandwritingToolSettingsContent(
                             }
                             ScholarStatusBadge(label = "$penPct%", tone = ScholarBadgeTone.PRIMARY)
                         }
-                        Slider(
+                        com.example.ui.components.KnowraSlider(
                             value = settings.penSensitivity,
                             onValueChange = { next ->
                                 onUpdateSettings(settings.copy(penSensitivity = next))
@@ -476,7 +476,7 @@ fun HandwritingToolSettingsContent(
                                 ScholarStatusBadge(label = "$eraserPct%", tone = ScholarBadgeTone.ERROR)
                             }
                         }
-                        Slider(
+                        com.example.ui.components.KnowraSlider(
                             value = settings.eraserSensitivity,
                             onValueChange = { next ->
                                 onUpdateSettings(settings.copy(eraserSensitivity = next))
@@ -558,7 +558,7 @@ fun HandwritingToolSettingsContent(
                                     tone = ScholarBadgeTone.NEUTRAL
                                 )
                             }
-                            Slider(
+                            com.example.ui.components.KnowraSlider(
                                 value = settings.clampedPressureEraserThreshold,
                                 onValueChange = { next ->
                                     onUpdateSettings(settings.copy(pressureEraserThreshold = next))

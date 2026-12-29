@@ -1,5 +1,8 @@
 package com.example.ui.components.materials
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,6 +85,7 @@ import com.example.ui.theme.studioHairlineBorder
  * aggregate document count, and highlighted drop-target border when a subject is dragged over it.
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun SidebarParentFolderRow(
     folder: SemesterFolder,
     isExpanded: Boolean,
@@ -124,6 +128,7 @@ internal fun SidebarParentFolderRow(
             }
             .clip(RoundedCornerShape(ScholarRadius.md))
             .clickable(onClick = onToggleExpanded)
+            .holdForActions(folder.id, onOpen = { showMenu = true })
             .testTag("sidebar_semester_folder_${folder.id}")
     ) {
         Row(
@@ -172,18 +177,7 @@ internal fun SidebarParentFolderRow(
                     .size(18.dp)
                     .testTag("sidebar_semester_toggle_${folder.id}")
             )
-            Box {
-                IconButton(
-                    onClick = { showMenu = true },
-                    modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = if (isAr) "خيارات المجلد" else "Folder options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            Box(Modifier.size(1.dp)) {
                 DropdownMenu(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false }
@@ -200,7 +194,7 @@ internal fun SidebarParentFolderRow(
                     }
                     if (onEditFolder != null) {
                         DropdownMenuItem(
-                            text = { Text(if (isAr) "إدارة المجلد والمواد ($subjectCount)" else "Manage folder ($subjectCount)") },
+                            text = { Text(if (isAr) "إدارة المجلد والمواد" else "Manage folder") },
                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                             onClick = {
                                 showMenu = false
@@ -269,7 +263,6 @@ internal fun SidebarSubjectItemRow(
     val accent = subjectFolderColor(subject.colorIndex)
     val haptics = LocalHapticFeedback.current
     var showMenu by remember { mutableStateOf(false) }
-    var holdingSubject by remember(subject.id) { mutableStateOf(false) }
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     DisposableEffect(subject.id, onUnregisterDocDropZone) {
@@ -320,44 +313,31 @@ internal fun SidebarSubjectItemRow(
                         onRegisterDocDropZone?.invoke("sidebar:${subject.id}", coords.boundsInRoot())
                     }
                 }
-                .pointerInput(subject.id, parentFolderId) {
-                    var origin = Offset.Zero
-                    var moving = false
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { point ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            holdingSubject = true
-                            showMenu = true
-                            origin = point
-                            moving = false
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            val coords = rowCoords?.takeIf { it.isAttached }
-                            if (!moving && latestOnDragStart != null &&
-                                (change.position - origin).getDistance() > viewConfiguration.touchSlop) {
-                                moving = true
-                                showMenu = false
-                                holdingSubject = false
-                                latestOnDragStart?.invoke(latestSubject, latestParentId, coords?.localToRoot(origin) ?: origin)
-                            }
-                            if (moving) latestOnDragMove?.invoke(coords?.localToRoot(change.position) ?: change.position)
-                        },
-                        onDragEnd = {
-                            holdingSubject = false
-                            if (moving) latestOnDragEnd?.invoke()
-                            moving = false
-                        },
-                        onDragCancel = {
-                            holdingSubject = false
-                            showMenu = false
-                            if (moving) latestOnDragCancel?.invoke()
-                            moving = false
-                        }
-                    )
-                }
                 .clip(RoundedCornerShape(ScholarRadius.md))
                 .clickable(onClick = onSelect)
+                .holdForActions(
+                    key = subject.id to parentFolderId,
+                    onOpen = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showMenu = true
+                    },
+                    onStart = { local ->
+                        val root = rowCoords?.takeIf { it.isAttached }?.localToRoot(local) ?: local
+                        val begin = latestOnDragStart
+                        if (begin != null) {
+                            showMenu = false
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            begin(latestSubject, latestParentId, root)
+                        }
+                        begin != null
+                    },
+                    onMove = { local ->
+                        latestOnDragMove?.invoke(rowCoords?.takeIf { it.isAttached }?.localToRoot(local) ?: local)
+                    },
+                    onDrop = { latestOnDragEnd?.invoke() },
+                    onCancel = { latestOnDragCancel?.invoke() }
+                )
+                .heightIn(min = 46.dp)
                 .testTag("sidebar_folder_${subject.id}")
         ) {
             Row(
@@ -377,42 +357,9 @@ internal fun SidebarSubjectItemRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (isSelected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    ) {
-                        Text(
-                            text = "$docCount",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "$docCount",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = if (isAr) "خيارات المادة" else "Subject options",
-                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                Box(Modifier.size(1.dp)) {
                     DropdownMenu(
                         expanded = showMenu,
-                        focusable = !holdingSubject,
                         onDismissRequest = { showMenu = false }
                     ) {
                         DropdownMenuItem(
@@ -715,4 +662,55 @@ internal fun MoveSubjectToFolderDialog(
             }
         }
     )
+}
+
+// Observe the initial pass before clickable handles UP. Leave short taps and ordinary
+// scrolling untouched. An uninterrupted hold owns either the menu or the drag.
+@Composable
+internal fun Modifier.holdForActions(
+    key: Any, onOpen: () -> Unit,
+    onStart: (Offset) -> Boolean = { false },
+    onMove: (Offset) -> Unit = {}, onDrop: () -> Unit = {}, onCancel: () -> Unit = {}
+): Modifier {
+    val open by rememberUpdatedState(onOpen)
+    val start by rememberUpdatedState(onStart)
+    val move by rememberUpdatedState(onMove)
+    val drop by rememberUpdatedState(onDrop)
+    val cancel by rememberUpdatedState(onCancel)
+    return pointerInput(key) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val origin = down.position
+            val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+            var dragging = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.size != 1) break
+                    val change = event.changes.single()
+                    if (change.id != down.id || change.isConsumed) break
+                    val moved = (change.position - origin).getDistance() > viewConfiguration.touchSlop
+                    if (change.uptimeMillis < deadline) {
+                        if (moved || !change.pressed) break
+                        continue
+                    }
+                    change.consume()
+                    if (!change.pressed) {
+                        if (dragging) {
+                            dragging = false
+                            drop()
+                        } else if (!moved) open()
+                        break
+                    }
+                    if (!dragging && moved) {
+                        dragging = start(origin)
+                        if (!dragging) break
+                    }
+                    if (dragging) move(change.position)
+                }
+            } finally {
+                if (dragging) cancel()
+            }
+        }
+    }
 }
