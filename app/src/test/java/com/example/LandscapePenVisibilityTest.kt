@@ -28,6 +28,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
@@ -78,11 +80,17 @@ class LandscapePenVisibilityTest {
     private fun verifyPenToolbarVisibleAndBounded(scenario: String) {
         composeTestRule.waitForIdle()
         val paneBounds = composeTestRule.onNodeWithTag("pdf_viewer_pane").getUnclippedBoundsInRoot()
-        val penBtn = composeTestRule.onNodeWithTag("pdf_mode_pen")
+        composeTestRule.onNodeWithTag("pdf_mode_pen").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_annotation_toolbar").assertIsDisplayed()
+        val penBtn = composeTestRule.onNodeWithTag("pdf_tool_fountain_pen").performScrollTo()
         val penBtnBounds = penBtn.getUnclippedBoundsInRoot()
         println("[$scenario] pane=$paneBounds penBtn=$penBtnBounds")
         penBtn.assertIsDisplayed()
         penBtn.performClick()
+        // The pen also supports double-tap to open settings. Let the single tap resolve.
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.waitForIdle()
+        penBtn.assertIsSelected()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("pdf_floating_undo_button").assertIsDisplayed()
