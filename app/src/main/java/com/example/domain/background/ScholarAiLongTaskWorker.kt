@@ -1776,7 +1776,7 @@ class ScholarAiLongTaskWorker(
                     selectedModel = selectedModel,
                     difficulty = difficulty,
                     weakTopicsFocus = weakTopics,
-                    examLanguage = academicLangConfig.examLanguage,
+                    examLanguage = session.blueprint.examLanguage ?: academicLangConfig.examLanguage,
                     examExplanationLanguage = academicLangConfig.examExplanationLanguage,
                     choiceTypes = allowedTypes,
                     previousQuestions = session.questions.map { it.questionText }

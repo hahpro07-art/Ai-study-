@@ -345,8 +345,9 @@ class StudyAppViewModel(
         weakTopicsOnly: List<String> = emptyList(),
         isExplicitAllFilesScope: Boolean = scopeFileId.isNullOrBlank(),
         allowedQuestionTypes: List<String> = BatchedInteractiveExamEngine.SUPPORTED_QUESTION_TYPES,
-        difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED
-    ) = session.startBatchedInteractiveExam(subjectId, requestedCount, scopeFileId, title, weakTopicsOnly, isExplicitAllFilesScope, allowedQuestionTypes, difficultyPreset)
+        difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED,
+        examLanguage: com.example.core.ExamLanguage? = null
+    ) = session.startBatchedInteractiveExam(subjectId, requestedCount, scopeFileId, title, weakTopicsOnly, isExplicitAllFilesScope, allowedQuestionTypes, difficultyPreset, examLanguage)
 
     fun generateNextExamBatch(weakTopicsFocus: List<String> = emptyList()) = session.generateNextExamBatch(weakTopicsFocus)
 
@@ -550,8 +551,9 @@ class StudyAppViewModel(
         difficulty: ExamDifficulty,
         timerMinutes: Int,
         feedbackMode: ExamFeedbackMode,
-        weakTopicsOnly: Boolean = false
-    ) = session.generateTimedExam(subjectId, questionCount, difficulty, timerMinutes, feedbackMode, weakTopicsOnly)
+        weakTopicsOnly: Boolean = false,
+        examLanguage: com.example.core.ExamLanguage? = null
+    ) = session.generateTimedExam(subjectId, questionCount, difficulty, timerMinutes, feedbackMode, weakTopicsOnly, examLanguage)
 
     fun setExamLabAnswer(questionId: Int, answer: String) = session.setExamLabAnswer(questionId, answer)
 

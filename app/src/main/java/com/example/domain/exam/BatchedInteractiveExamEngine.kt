@@ -86,7 +86,8 @@ data class InteractiveExamBlueprint(
     val difficultyPreset: String = ExamDifficultyPreset.MIXED.storageKey,
     val generationStatus: String = ExamGenerationStatus.IDLE.storageKey,
     val lastGenerationError: String = "",
-    val completedBatches: Int = 0
+    val completedBatches: Int = 0,
+    val examLanguage: com.example.core.ExamLanguage? = null
 ) {
     val totalBatches: Int
         get() = ((totalTargetQuestions + batchSize - 1) / batchSize.coerceAtLeast(1)).coerceAtLeast(1)
@@ -283,7 +284,8 @@ object BatchedInteractiveExamEngine {
         sourceScopeLabel: String = "",
         isExplicitAllFilesScope: Boolean = scopeFileId.isNullOrBlank(),
         allowedQuestionTypes: List<String> = SUPPORTED_QUESTION_TYPES,
-        difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED
+        difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED,
+        examLanguage: com.example.core.ExamLanguage? = null
     ): InteractiveExamBlueprint {
         val target = requestedQuestions.coerceIn(1, MAX_QUESTIONS)
         val safeBatch = batchSize.coerceIn(5, 25)
@@ -339,6 +341,7 @@ object BatchedInteractiveExamEngine {
             isExplicitAllFilesScope = isExplicitAllFilesScope,
             allowedQuestionTypes = cleanTypes,
             difficultyPreset = difficultyPreset.storageKey,
+            examLanguage = examLanguage,
             generationStatus = ExamGenerationStatus.IDLE.storageKey
         )
     }
@@ -372,7 +375,8 @@ object BatchedInteractiveExamEngine {
             sourceScopeLabel = prev.sourceScopeLabel.ifBlank { validation.sourceScopeLabel },
             isExplicitAllFilesScope = validation.isExplicitAllFiles,
             allowedQuestionTypes = prev.allowedQuestionTypes,
-            difficultyPreset = prev.parsedDifficultyPreset
+            difficultyPreset = prev.parsedDifficultyPreset,
+            examLanguage = prev.examLanguage
         )
     }
 
@@ -495,6 +499,7 @@ object BatchedInteractiveExamEngine {
                 put("isExplicitAllFilesScope", bp.isExplicitAllFilesScope)
                 put("allowedQuestionTypes", JSONArray(bp.allowedQuestionTypes))
                 put("difficultyPreset", bp.difficultyPreset)
+                bp.examLanguage?.let { put("examLanguage", it.code) }
                 put("generationStatus", bp.generationStatus)
                 put("lastGenerationError", bp.lastGenerationError)
                 put("completedBatches", bp.completedBatches)
@@ -573,6 +578,7 @@ object BatchedInteractiveExamEngine {
             sourceScopeLabel = bpObj.optString("sourceScopeLabel", ""),
             isExplicitAllFilesScope = bpObj.optBoolean("isExplicitAllFilesScope", resolvedScopeId.isNullOrBlank()),
             allowedQuestionTypes = allowedTypes,
+            examLanguage = com.example.core.ExamLanguage.entries.firstOrNull { it.code == bpObj.optString("examLanguage") },
             difficultyPreset = bpObj.optString("difficultyPreset", ExamDifficultyPreset.MIXED.storageKey),
             generationStatus = bpObj.optString("generationStatus", ExamGenerationStatus.IDLE.storageKey),
             lastGenerationError = bpObj.optString("lastGenerationError", ""),

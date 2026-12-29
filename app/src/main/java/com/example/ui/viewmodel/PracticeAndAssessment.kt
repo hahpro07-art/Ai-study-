@@ -111,7 +111,8 @@ internal fun StudySession.generateTimedExam(
     difficulty: ExamDifficulty,
     timerMinutes: Int,
     feedbackMode: ExamFeedbackMode,
-    weakTopicsOnly: Boolean = false
+    weakTopicsOnly: Boolean = false,
+    examLanguage: com.example.core.ExamLanguage? = null
 ) {
     val subject = resolveSubjectOrUnfiled(subjectId) ?: return
     if (examGenerationJob?.isActive == true && _examLabState.value.subjectId == subjectId) return
@@ -126,7 +127,8 @@ internal fun StudySession.generateTimedExam(
             isGenerating = true
         )
         try {
-            val academic = preferences.value.academicLanguageConfig
+            val defaults = preferences.value.academicLanguageConfig
+            val academic = defaults.copy(examLanguage = examLanguage ?: defaults.examLanguage)
             val lang = preferences.value.language
             val activeModel = preferences.value.selectedModel
             val allFiles = localDao.getPdfFiles(subjectId)

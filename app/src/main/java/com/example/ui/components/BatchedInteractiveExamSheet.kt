@@ -69,12 +69,55 @@ import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 
+import com.example.core.ExamLanguage
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+
+@Composable
+internal fun ExamLanguageButton(
+    isArabic: Boolean,
+    selected: ExamLanguage?,
+    enabled: Boolean = true,
+    onSelect: (ExamLanguage?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val defaultLabel = if (isArabic) "حسب الإعدادات" else "Use settings"
+    val title = if (isArabic) "لغة الأسئلة" else "Question language"
+    Box {
+        androidx.compose.material3.OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().testTag("exam_language_button")
+        ) {
+            Text("$title · ${selected?.label(isArabic) ?: defaultLabel}")
+            Spacer(Modifier.width(8.dp))
+            Text("▾")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            (listOf<ExamLanguage?>(null) + ExamLanguage.entries).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option?.label(isArabic) ?: defaultLabel) },
+                    trailingIcon = { if (option == selected) Text("✓") },
+                    modifier = Modifier.testTag("exam_language_${option?.code ?: "default"}"),
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
 data class ExamCreationRequest(
     val requestedCount: Int,
     val scopeFileId: String?,
     val isExplicitAllFiles: Boolean,
     val allowedQuestionTypes: List<String>,
-    val difficultyPreset: ExamDifficultyPreset
+    val difficultyPreset: ExamDifficultyPreset,
+    val examLanguage: ExamLanguage? = null
 )
 
 /**
@@ -90,7 +133,7 @@ fun BatchedInteractiveExamDialog(
     savedSessions: List<InteractiveExamSession>,
     isGeneratingBatch: Boolean,
     batchError: String?,
-    onStartExam: (requestedCount: Int) -> Unit,
+    onStartExam: (requestedCount: Int, language: ExamLanguage?) -> Unit,
     onGenerateNextBatch: () -> Unit,
     onSelectAnswer: (questionIndex: Int, selected: Set<Int>) -> Unit,
     onToggleFlag: (questionIndex: Int) -> Unit,
@@ -107,6 +150,7 @@ fun BatchedInteractiveExamDialog(
     onRegenerateSavedExam: ((examId: String) -> Unit)? = null,
     canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null
 ) {
+    var examLanguage by rememberSaveable(subjectTitle) { mutableStateOf<ExamLanguage?>(null) }
     var selectedQuestionCount by remember { mutableIntStateOf(20) }
     var useAllFilesExplicitly by remember(defaultSelectedFileId, subjectFiles) {
         mutableStateOf(defaultSelectedFileId == null && subjectFiles.isEmpty())
@@ -124,11 +168,13 @@ fun BatchedInteractiveExamDialog(
         subjectFiles.firstOrNull { it.id == selectedScopeFileId }
     }
     val hasValidSource = if (useAllFilesExplicitly) {
-        subjectFiles.isNotEmpty()
+        subjectFiles.isNotEmpty() || onConfigureAndStartExam == null
     } else {
         selectedFileEntity != null || subjectFiles.isEmpty()
     }
     val sourceSummaryText = when {
+        useAllFilesExplicitly && subjectFiles.isEmpty() && onConfigureAndStartExam == null ->
+            if (isArabic) "كل ملفات هذه المادة" else "All files in this subject"
         useAllFilesExplicitly && subjectFiles.isNotEmpty() ->
             if (isArabic) "كل ملفات هذه المادة (${subjectFiles.size})" else "All files in this subject (${subjectFiles.size})"
         selectedFileEntity != null -> selectedFileEntity.displayName
@@ -256,6 +302,8 @@ fun BatchedInteractiveExamDialog(
                                         )
                                     }
                                 }
+
+                                ExamLanguageButton(isArabic, examLanguage) { examLanguage = it }
 
                                 // Question count
                                 Text(
@@ -403,11 +451,12 @@ fun BatchedInteractiveExamDialog(
                                                     scopeFileId = if (useAllFilesExplicitly) null else selectedScopeFileId,
                                                     isExplicitAllFiles = useAllFilesExplicitly,
                                                     allowedQuestionTypes = chosenTypes,
-                                                    difficultyPreset = selectedDifficulty
+                                                    difficultyPreset = selectedDifficulty,
+                                                    examLanguage = examLanguage
                                                 )
                                             )
                                         } else {
-                                            onStartExam(selectedQuestionCount)
+                                            onStartExam(selectedQuestionCount, examLanguage)
                                         }
                                     },
                                     enabled = hasValidSource && (subjectFiles.isNotEmpty() || onConfigureAndStartExam == null),

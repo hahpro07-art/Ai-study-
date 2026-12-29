@@ -88,10 +88,11 @@ private fun ToolsBatchedExamHost(
         savedSessions = scopedSaved,
         isGeneratingBatch = workspace.isGeneratingExamBatch,
         batchError = workspace.examBatchError,
-        onStartExam = { count ->
+        onStartExam = { count, examLanguage ->
             viewModel.startBatchedInteractiveExam(
                 subjectId = examSubject.id,
                 requestedCount = count,
+                examLanguage = examLanguage,
                 scopeFileId = null,
                 isExplicitAllFilesScope = true
             )
@@ -487,7 +488,8 @@ internal fun ActiveSubjectWorkspaceHost(
                 scopeFileId = req.scopeFileId,
                 isExplicitAllFilesScope = req.isExplicitAllFiles,
                 allowedQuestionTypes = req.allowedQuestionTypes,
-                difficultyPreset = req.difficultyPreset
+                difficultyPreset = req.difficultyPreset,
+                examLanguage = req.examLanguage
             )
         },
         onDeleteSavedBatchedExam = { examId -> viewModel.deleteSavedBatchedExam(examId) },
