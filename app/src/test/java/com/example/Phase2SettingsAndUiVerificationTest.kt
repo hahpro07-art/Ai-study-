@@ -119,14 +119,14 @@ class Phase2SettingsAndUiVerificationTest {
             setLocale(Locale.forLanguageTag("ar"))
         }
         val arContext = context.createConfigurationContext(arConfig)
-        assertEquals("KNOWRA", arContext.getString(R.string.app_name))
+        assertEquals("Knowra", arContext.getString(R.string.app_name))
         assertEquals("المراجعة اليومية", arContext.getString(R.string.widget_revision_label))
 
         val enConfig = Configuration(context.resources.configuration).apply {
             setLocale(Locale.ENGLISH)
         }
         val enContext = context.createConfigurationContext(enConfig)
-        assertEquals("KNOWRA", enContext.getString(R.string.app_name))
+        assertEquals("Knowra", enContext.getString(R.string.app_name))
         assertEquals("Daily Revision", enContext.getString(R.string.widget_revision_label))
     }
 
