@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.MoreVert
@@ -288,7 +289,6 @@ fun PdfViewerPane(
             initialReadingMode = initialReadingMode,
             initialZoomPreset = initialZoomPreset,
             initialNightMode = initialNightMode,
-            initialPageNumber = currentPageNumber,
             initialRestoring = activeReadingPosition != null && readingPositionRestoreNonce > 0L,
             initialPdfFile = pdfLocalFile
         )
@@ -452,7 +452,7 @@ fun PdfViewerPane(
         fileAnnotations.count { it.pageNumber == currentPageNumber }
     }
     val density = LocalDensity.current
-    val pageSpacingDp = 8.dp
+    val pageSpacingDp = 4.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
@@ -740,7 +740,7 @@ fun PdfViewerPane(
             ) {
                 val viewportWidthDp = maxWidth
                 val viewportHeightDp = maxHeight
-                val horizontalMarginDp = if (viewportWidthDp >= 720.dp) 32.dp else 8.dp
+                val horizontalMarginDp = if (viewportWidthDp >= 720.dp) 5.dp else 2.dp
                 val basePageWidthDp = (viewportWidthDp - horizontalMarginDp * 2).coerceAtLeast(180.dp)
                 val viewportWidthPx = with(density) { viewportWidthDp.toPx().coerceAtLeast(1f) }
                 val viewportHeightPx = with(density) { viewportHeightDp.toPx().coerceAtLeast(1f) }
@@ -1000,7 +1000,6 @@ fun PdfViewerPane(
         language = language,
         allDocumentPages = allDocumentPages,
         fileAnnotations = fileAnnotations,
-        activeToolColorArgb = activeToolSettings.colorArgb,
         handwritingSettings = handwritingSettings,
         missingKnowledgeBasePages = missingKnowledgeBasePages,
         liveDrawingState = liveDrawingState,
@@ -1016,12 +1015,6 @@ fun PdfViewerPane(
         showAddToKbDialog = ui.showAddToKbDialog,
         onDismissAddToKbDialog = { ui.showAddToKbDialog = false },
         onAddPagesToKnowledgeBase = onAddPagesToKnowledgeBase,
-        showAddTextNoteDialog = placement.anchor != null,
-        textAnnotationPage = placement.anchor?.first ?: currentPageNumber,
-        textAnnotationAnchor = placement.anchor?.second,
-        textNoteDraft = ui.textNoteDraft,
-        onTextNoteDraftChange = { ui.textNoteDraft = it },
-        onDismissAddTextNoteDialog = { placement.anchor = null; ui.textNoteDraft = "" },
         onAddAnnotation = onAddAnnotation,
         onUpdateAnnotation = onUpdateAnnotation,
         onDeleteAnnotations = onDeleteAnnotations,
@@ -1047,7 +1040,6 @@ private class PdfViewerDocState(
     initialReadingMode: com.example.domain.ecosystem.PdfReadingMode,
     initialZoomPreset: com.example.domain.ecosystem.PdfZoomPreset,
     initialNightMode: Boolean,
-    initialPageNumber: Int,
     initialRestoring: Boolean,
     initialPdfFile: File?
 ) {
@@ -1055,7 +1047,6 @@ private class PdfViewerDocState(
     var pdfZoomPreset by mutableStateOf(initialZoomPreset)
     var pdfNightMode by mutableStateOf(initialNightMode)
     var recentlyVisitedPages by mutableStateOf<List<Int>>(emptyList())
-    var lastObservedPageForBar by mutableIntStateOf(initialPageNumber)
     val loadedPageLayouts = mutableStateMapOf<Int, PdfPageTextLayout>()
     var activeSelection by mutableStateOf<PdfTextSelectionRange?>(null)
     var selectionAnchorWordIdx by mutableIntStateOf(-1)
@@ -1194,7 +1185,6 @@ private class PdfViewerUiState(
     var showClearPageConfirmDialog by mutableStateOf(false)
     var showToolSettingsPopover by mutableStateOf(false)
     var showPenStripExpanded by mutableStateOf(true)
-    var textNoteDraft by mutableStateOf("")
     var floatingToolbarOffsetX by mutableFloatStateOf(0f)
     var floatingToolbarOffsetY by mutableFloatStateOf(0f)
     var floatingToolbarInitialized by mutableStateOf(false)
@@ -1203,8 +1193,7 @@ private class PdfViewerUiState(
     var localPenCorner by mutableStateOf(initialPenCorner)
     var localUndoRedoCorner by mutableStateOf(initialUndoRedoCorner)
     var stylusToastMessage by mutableStateOf<String?>(null)
-    var isReadingBarVisible by mutableStateOf(false)
-    var manualReadingBarOverride by mutableStateOf<Boolean?>(null)
+    var isReadingBarVisible by mutableStateOf(true)
     val penTapTimes = ArrayDeque<Long>()
     var editingAnnotation by mutableStateOf<PdfPageAnnotation?>(null)
     var pendingStickyNoteAnchor by mutableStateOf<Triple<Int, NormalizedStrokePoint, String>?>(null)
@@ -1378,13 +1367,11 @@ private fun handlePenModeButtonToggle(
         gestureState.interactionMode = PdfInteractionMode.READ
         ui.lassoSelection = null
         liveDrawingState.cancelAllActive()
-        val currentlyShown = ui.isReadingBarVisible || ui.manualReadingBarOverride == true
+        val currentlyShown = ui.isReadingBarVisible
         if (currentlyShown) {
             ui.isReadingBarVisible = false
-            ui.manualReadingBarOverride = false
             ui.stylusToastMessage = if (isAr) "تم إخفاء شريط الصفحات" else "Page bar hidden"
         } else {
-            ui.manualReadingBarOverride = true
             ui.isReadingBarVisible = true
             ui.stylusToastMessage = if (isAr) "تم إظهار شريط الصفحات" else "Page bar shown"
         }
@@ -1672,27 +1659,7 @@ private fun PdfViewerScrollAndPositionEffects(
         ui.programmaticScrollTarget = -1
     }
 
-    val penActive = gestureState.interactionMode != PdfInteractionMode.READ
-    LaunchedEffect(currentPageNumber, gestureState.zoomScale, selectedFile?.id, penActive) {
-        if (selectedFile == null || (gestureState.zoomScale > 1.05f && !penActive)) {
-            ui.isReadingBarVisible = false
-            if (ui.manualReadingBarOverride == true) {
-                ui.manualReadingBarOverride = null
-            }
-            doc.lastObservedPageForBar = currentPageNumber
-        } else if (currentPageNumber != doc.lastObservedPageForBar) {
-            doc.lastObservedPageForBar = currentPageNumber
-            ui.manualReadingBarOverride = null
-            ui.isReadingBarVisible = true
-        }
-    }
-
-    LaunchedEffect(ui.isReadingBarVisible, ui.manualReadingBarOverride, currentPageNumber) {
-        if (ui.isReadingBarVisible && ui.manualReadingBarOverride != true) {
-            delay(2800L)
-            ui.isReadingBarVisible = false
-        }
-    }
+    LaunchedEffect(selectedFile?.id) { ui.isReadingBarVisible = true }
 }
 
 @Composable
@@ -2012,7 +1979,7 @@ private fun PdfViewerContinuousReadingList(
         } else LazyColumn(
             state = listState,
             userScrollEnabled = allowListSingleFingerScroll,
-            contentPadding = PaddingValues(top = 8.dp, bottom = 76.dp),
+            contentPadding = PaddingValues(top = 2.dp, bottom = 68.dp),
             verticalArrangement = Arrangement.spacedBy(pageSpacingDp),
             modifier = Modifier
                 .fillMaxSize()
@@ -2151,7 +2118,16 @@ private fun PdfViewerContinuousReadingList(
             }
         }
     }
-        PlacementOverlay(placement, isAr, visibleRects, onText = { ui.textNoteDraft = "" },
+        PlacementOverlay(placement, isAr, visibleRects, ink = Color(activeToolSettings.colorArgb),
+            onCommitText = { text ->
+                placement.anchor?.let { (page, point) ->
+                    val annotation = PdfPageAnnotation(subjectId = selectedFile.subjectId, pdfFileId = selectedFile.id,
+                        pageNumber = page, colorArgb = activeToolSettings.colorArgb, points = listOf(point),
+                        strokeWidthNormalized = .004f, pressureSensitive = false, textOverlay = text)
+                    liveDrawingState.commitStrokeOptimistically(annotation)
+                    onAddAnnotation(annotation)
+                }
+            },
             save = { changed ->
                 if (placement.original == null) {
                     liveDrawingState.commitStrokeOptimistically(changed)
@@ -2580,43 +2556,19 @@ private fun PdfViewerFloatingOverlays(
             ) { dragMod ->
                 Surface(
                     onClick = { ui.showPenStripExpanded = true },
-                    shape = RoundedCornerShape(ScholarRadius.pill),
-                    color = readerSurface,
-                    border = BorderStroke(1.2.dp, Color(0xFF60A5FA).copy(alpha = 0.72f)),
-                    shadowElevation = 10.dp,
-                    modifier = dragMod
-                        .minimumInteractiveComponentSize()
-                        .testTag("pdf_toolbar_restore_fab")
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 3.dp,
+                    modifier = dragMod.size(50.dp).readerEntrance(Unit).testTag("pdf_toolbar_restore_fab")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.DragIndicator,
-                            contentDescription = if (isAr) "اسحب لنقل شريط القلم" else "Drag pen pill",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color(activeToolSettings.colorArgb))
-                        )
-                        Icon(
-                            Icons.Rounded.Draw,
-                            contentDescription = if (isAr) "إظهار شريط الكتابة" else "Show writing toolbar",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isAr) ui.activeTool.titleAr else ui.activeTool.titleEn,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(ReaderIcons.InkOptions,
+                            if (isAr) "إظهار شريط الكتابة، اسحب للتحريك" else "Show pen tools, drag to move",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(25.dp))
+                        Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(13.dp)
+                            .background(Color(activeToolSettings.colorArgb), CircleShape)
+                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape))
                     }
                 }
             }
@@ -2637,10 +2589,10 @@ private fun PdfViewerFloatingOverlays(
             ) { dragMod ->
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.pill),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    color = readerSurface,
                     border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder),
                     shadowElevation = 3.dp,
-                    modifier = dragMod.testTag("pdf_floating_undo_redo_pill")
+                    modifier = dragMod.readerEntrance(Unit).testTag("pdf_floating_undo_redo_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2658,7 +2610,7 @@ private fun PdfViewerFloatingOverlays(
                             modifier = Modifier.testTag("pdf_floating_undo_button")
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.Undo,
+                                if (isAr) ReaderIcons.Redo else ReaderIcons.Undo,
                                 contentDescription = if (isAr) "تراجع" else "Undo",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2673,7 +2625,7 @@ private fun PdfViewerFloatingOverlays(
                             modifier = Modifier.testTag("pdf_floating_redo_button")
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.Redo,
+                                if (isAr) ReaderIcons.Undo else ReaderIcons.Redo,
                                 contentDescription = if (isAr) "إعادة" else "Redo",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2702,14 +2654,13 @@ private fun PdfViewerFloatingOverlays(
             )
         }
 
-        val barAtTop = isAnnotationToolbarVisible && dockBelowCenter
+        val barAtTop = if (isAnnotationToolbarVisible) dockBelowCenter else !ui.localPenCorner.isTop
         val showReadingCapsule = selectedFile != null &&
             !isFullscreen &&
             !ui.showTextOverlay &&
             !isOfficeVisualFormat &&
-            (isAnnotationToolbarVisible || showCollapsedPenPill || gestureState.zoomScale <= 1.05f) &&
             doc.activeSelection == null &&
-            (isAnnotationToolbarVisible || ui.isReadingBarVisible || ui.manualReadingBarOverride == true)
+            ui.isReadingBarVisible
 
         AnimatedVisibility(
             visible = showReadingCapsule,
@@ -2720,9 +2671,8 @@ private fun PdfViewerFloatingOverlays(
                 .align(if (barAtTop) Alignment.TopCenter else Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(top = if (!barAtTop) 0.dp else if (showFloatingUndoRedoPill && ui.localUndoRedoCorner.isTop) 68.dp else 10.dp)
-                .padding(bottom = if (barAtTop) 0.dp else if (showCollapsedPenPill || showFloatingUndoRedoPill) {
-                    val stacked = showCollapsedPenPill && ui.localPenCorner == ui.localUndoRedoCorner
-                    if (stacked && !ui.localPenCorner.isTop) 122.dp else 68.dp
+                .padding(bottom = if (barAtTop) 0.dp else if (showFloatingUndoRedoPill && !ui.localUndoRedoCorner.isTop) {
+                    68.dp
                 } else 10.dp)
         ) {
             PdfReadingControlsBar(

@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
@@ -29,8 +36,9 @@ internal class ObjectPlacement {
     var anchor by mutableStateOf<Pair<Int, NormalizedStrokePoint>?>(null)
     var original by mutableStateOf<PdfPageAnnotation?>(null)
     var draft by mutableStateOf<PdfPageAnnotation?>(null)
-    val active get() = text || pending != null || original != null
+    val active get() = anchor != null || text || pending != null || original != null
     fun reset() {
+        anchor = null
         pending = null
         text = false
         original = null
@@ -55,27 +63,42 @@ internal fun placeImage(page: PageViewportRect, at: NormalizedStrokePoint, aspec
     return imageFrame(at.x - w / 2, at.y - h / 2, w, h)
 }
 
-internal fun transformImage(image: PdfPageAnnotation, dx: Float, dy: Float, resize: Boolean): PdfPageAnnotation {
+internal fun transformImage(image: PdfPageAnnotation, dx: Float, dy: Float, resize: Boolean, left: Boolean = false, top: Boolean = false): PdfPageAnnotation {
     val b = image.boundingBox
     if (b.width <= 0 || b.height <= 0) return image
     val points = if (resize) {
-        val limit = minOf((1f - b.x) / b.width, (1f - b.y) / b.height)
-        val scale = (1f + (if (kotlin.math.abs(dx / b.width) > kotlin.math.abs(dy / b.height))
-            dx / b.width else dy / b.height)).coerceIn(minOf(limit, .045f / b.width, 1f), limit)
-        imageFrame(b.x, b.y, (b.width * scale).coerceAtMost(1f), (b.height * scale).coerceAtMost(1f))
+        val fixedX = if (left) b.right else b.x
+        val fixedY = if (top) b.bottom else b.y
+        val limit = minOf((if (left) fixedX else 1f - fixedX) / b.width,
+            (if (top) fixedY else 1f - fixedY) / b.height)
+        val sx = (if (left) -dx else dx) / b.width
+        val sy = (if (top) -dy else dy) / b.height
+        val scale = (1f + if (kotlin.math.abs(sx) > kotlin.math.abs(sy)) sx else sy)
+            .coerceIn(minOf(limit, .045f / b.width, 1f), limit)
+        val width = (b.width * scale).coerceAtMost(1f)
+        val height = (b.height * scale).coerceAtMost(1f)
+        imageFrame(if (left) fixedX - width else fixedX, if (top) fixedY - height else fixedY, width, height)
     } else imageFrame(b.x + dx, b.y + dy, b.width, b.height)
     return image.copy(points = points)
 }
 
 @Composable
 internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -> List<PageViewportRect>,
-                              onText: () -> Unit, save: (PdfPageAnnotation) -> Unit, delete: (PdfPageAnnotation) -> Unit) {
+                              onCommitText: (String) -> Unit, ink: Color = Color.Black, save: (PdfPageAnnotation) -> Unit, delete: (PdfPageAnnotation) -> Unit) {
     if (!state.active) return
     BackHandler { state.reset() }
     val latestPages by rememberUpdatedState(pages)
     val image = state.draft
     val accent = MaterialTheme.colorScheme.primary
-    Box(Modifier.fillMaxSize()) {
+    val anchor = state.anchor
+    if (anchor != null) {
+        InlinePageEditor(anchor, pages, ink, isAr, { state.reset() }) { value ->
+            onCommitText(value)
+            state.reset()
+        }
+        return
+    }
+    Box(Modifier.fillMaxSize().clipToBounds()) {
         if (image == null) {
             Box(Modifier.fillMaxSize().pointerInput(state) {
                 detectTapGestures { tap ->
@@ -83,9 +106,8 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                         it.containsPoint(tap.x, tap.y) } ?: return@detectTapGestures
                     val point = page.toNormalizedPoint(tap.x, tap.y)
                     if (state.text) {
-                        state.anchor = page.pageNumber to point
                         state.reset()
-                        onText()
+                        state.anchor = page.pageNumber to point
                     } else state.draft = state.pending?.copy(pageNumber = page.pageNumber,
                         points = placeImage(page, point, state.aspect))
                 }
@@ -104,6 +126,8 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                 var delta = Offset.Zero
                 var frame: PageViewportRect? = null
                 var resize = false
+                var left = false
+                var top = false
                 detectDragGestures(onDragStart = { pos ->
                     start = state.draft ?: image
                     delta = Offset.Zero
@@ -115,14 +139,17 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                         val w = b.width * it.widthPx
                         val h = b.height * it.heightPx
                         val r = 24.dp.toPx()
-                        resize = (Offset(x - w, y - h)).getDistance() <= r
+                        left = x < w / 2
+                        top = y < h / 2
+                        val distance = Offset(if (left) x else x - w, if (top) y else y - h).getDistance()
+                        resize = distance <= r && (distance < minOf(w, h) * .40f || x !in 0f..w || y !in 0f..h)
                         resize || (x in 0f..w && y in 0f..h)
                     }
                 }, onDragCancel = { state.draft = start }) { change, movement ->
                     change.consume()
                     frame?.let {
                         delta += movement
-                        state.draft = transformImage(start, delta.x / it.widthPx, delta.y / it.heightPx, resize)
+                        state.draft = transformImage(start, delta.x / it.widthPx, delta.y / it.heightPx, resize, left, top)
                     }
                 }
             }) {
@@ -140,9 +167,11 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                 }
                 drawRect(Color.White, origin, extent, style = Stroke(4.dp.toPx()))
                 drawRect(accent, origin, extent, style = Stroke(2.dp.toPx()))
-                val handle = origin + Offset(extent.width, extent.height)
-                drawCircle(Color.White, 11.dp.toPx(), handle)
-                drawCircle(accent, 8.dp.toPx(), handle)
+                for (x in 0..1) for (y in 0..1) {
+                    val handle = origin + Offset(extent.width * x, extent.height * y)
+                    drawCircle(Color.White, 9.dp.toPx(), handle)
+                    drawCircle(accent, 6.dp.toPx(), handle)
+                }
             }
         }
         Surface(Modifier.align(if (image != null && image.boundingBox.y < .45f) Alignment.BottomCenter
@@ -151,7 +180,7 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { state.reset() }) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else "Cancel") }
                 if (image != null) {
-                    Text(if (isAr) "اسحب الصورة أو زاويتها" else "Drag image or corner",
+                    Text(if (isAr) "اسحب الصورة أو أي زاوية" else "Drag image or any corner",
                         Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium)
                     state.original?.let { old ->
                         IconButton(onClick = { delete(old); state.reset() }) {
@@ -164,5 +193,57 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: () -> List<PageViewportRect>,
+                             ink: Color, isAr: Boolean, cancel: () -> Unit, save: (String) -> Unit) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var value by remember(anchor) { mutableStateOf("") }
+    fun finish() {
+        if (value.isBlank()) cancel() else save(value.trim())
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding().clipToBounds()) {
+        val frame = pages().firstOrNull { it.pageNumber == anchor.first }
+        val width = constraints.maxWidth.toFloat()
+        val height = constraints.maxHeight.toFloat()
+        val fieldWidth = minOf(width, ((frame?.widthPx ?: width) * .44f).coerceIn(120f, 380f))
+        val x = frame?.let { it.leftPx + anchor.second.x * it.widthPx } ?: 0f
+        val y = frame?.let { it.topPx + anchor.second.y * it.heightPx } ?: 0f
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val sizePx = frame?.let { (minOf(it.widthPx, it.heightPx) * .021f).coerceIn(13f, 28f) } ?: 24f
+        val style = MaterialTheme.typography.bodyMedium.copy(color = ink,
+            fontSize = with(density) { sizePx.toSp() }, lineHeight = with(density) { (sizePx * 1.2f).toSp() })
+        val accent = MaterialTheme.colorScheme.primary
+        Box(Modifier.fillMaxSize().pointerInput(value) { detectTapGestures { finish() } })
+        androidx.compose.foundation.text.BasicTextField(
+            value = value, onValueChange = { value = it }, textStyle = style,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(accent),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { finish() }),
+            maxLines = 5,
+            modifier = Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopLeft).layout { measurable, bounds ->
+                val child = measurable.measure(bounds)
+                layout(bounds.maxWidth, bounds.maxHeight) {
+                    child.place(x.roundToInt().coerceIn(0, (width.toInt() - child.width).coerceAtLeast(0)),
+                        y.roundToInt().coerceIn(0, (height.toInt() - child.height).coerceAtLeast(0)))
+                }
+            }.widthIn(max = with(density) { fieldWidth.toDp() }).focusRequester(focus).testTag("page_inline_text")
+        )
+        Row(Modifier.align(if (y < height / 2) Alignment.BottomEnd else Alignment.TopEnd)
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp))) {
+            IconButton(onClick = cancel) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else "Cancel") }
+            IconButton(onClick = { finish() }, enabled = value.isNotBlank(),
+                modifier = Modifier.testTag("confirm_add_text_note_button")) {
+                Icon(ReaderIcons.Check, if (isAr) "حفظ النص" else "Save text")
+            }
+        }
+    }
+    LaunchedEffect(focus) {
+        focus.requestFocus()
+        keyboard?.show()
     }
 }

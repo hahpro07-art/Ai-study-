@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.offset
@@ -163,18 +167,21 @@ fun PdfSplitWorkspace(
         val totalHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
         val isWideTabletOrLandscape = maxWidth >= 680.dp || maxWidth > maxHeight
 
-        // Reposition the same two panels once. Only placement changes during the short settle.
-        val travel = remember { Animatable(0f) }
-        var previousSide by remember { mutableStateOf(swapped) }
-        LaunchedEffect(swapped) {
-            if (previousSide != swapped) {
-                previousSide = swapped
-                travel.snapTo(1f)
-                travel.animateTo(0f, tween(175))
+        // Keep each pane in its original composition slot, including its PDF renderer and scroll state.
+        val travel = androidx.compose.animation.core.animateFloatAsState(
+            if (swapped) 1f else 0f, tween(220), label = "swap_panes")
+        var pdfSpan by remember(isWideTabletOrLandscape) { mutableStateOf(0) }
+        var aiSpan by remember(isWideTabletOrLandscape) { mutableStateOf(0) }
+        fun Modifier.arrive(side: Int) = onSizeChanged {
+            val span = if (isWideTabletOrLandscape) it.width else it.height
+            if (side > 0) pdfSpan = span else if (side < 0) aiSpan = span
+        }.offset {
+            val distance = when (side) {
+                1 -> aiSpan + 24.dp.roundToPx()
+                -1 -> -pdfSpan - 24.dp.roundToPx()
+                else -> aiSpan - pdfSpan
             }
-        }
-        fun Modifier.arrive(side: Int) = offset {
-            val shift = (12.dp.toPx() * travel.value * side).toInt()
+            val shift = (distance * travel.value).roundToInt()
             if (isWideTabletOrLandscape) IntOffset(shift, 0) else IntOffset(0, shift)
         }
 
@@ -310,7 +317,7 @@ fun PdfSplitWorkspace(
 
                 WorkspaceSplitDisplayMode.SPLIT -> {
                     if (isWideTabletOrLandscape) {
-                        val clampedRatio = (if (swapped) 1f - splitRatio else splitRatio).coerceIn(0.25f, 0.75f)
+                        val clampedRatio = splitRatio.coerceIn(0.25f, 0.75f)
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -323,9 +330,9 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight(clampedRatio)
                                     .fillMaxHeight()
-                                    .arrive(1)
+                                    .arrive(1).clipToBounds()
                             ) {
-                                if (swapped) movableAiPanel(Modifier.fillMaxSize()) else movablePdfPanel(Modifier.fillMaxSize())
+                                movablePdfPanel(Modifier.fillMaxSize())
                             }
 
                             // SLEEK 18dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Stationary Root Coords — zero jitter!)
@@ -334,15 +341,10 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .width(24.dp)
                                     .fillMaxHeight()
+                                    .arrive(0).zIndex(1f)
                                     .onGloballyPositioned { coords -> hDividerCoords = coords }
                                     .pointerInput(Unit) {
-                                        detectTapGestures(
-                                            onTap = { open = true },
-                                            onDoubleTap = {
-                                                currentOnSplitRatioChange(0.50f)
-                                                currentOnSplitRatioCommit?.invoke(0.50f)
-                                            }
-                                        )
+                                        detectTapGestures(onTap = { open = true })
                                     }
                                     .pointerInput(totalWidthPx) {
                                         var dragStartRatio = 0.5f
@@ -420,14 +422,14 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight((1f - clampedRatio).coerceIn(0.25f, 0.75f))
                                     .fillMaxHeight()
-                                    .arrive(-1)
+                                    .arrive(-1).clipToBounds()
                             ) {
-                                if (swapped) movablePdfPanel(Modifier.fillMaxSize()) else movableAiPanel(Modifier.fillMaxSize())
+                                movableAiPanel(Modifier.fillMaxSize())
                             }
                         }
                     } else {
                         // Portrait / Narrow Adaptive Vertical Split-Screen with Draggable Horizontal Divider
-                        val clampedRatio = (if (swapped) 1f - splitRatio else splitRatio).coerceIn(0.28f, 0.72f)
+                        val clampedRatio = splitRatio.coerceIn(0.28f, 0.72f)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -438,9 +440,9 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight(clampedRatio)
                                     .fillMaxWidth()
-                                    .arrive(1)
+                                    .arrive(1).clipToBounds()
                             ) {
-                                if (swapped) movableAiPanel(Modifier.fillMaxSize()) else movablePdfPanel(Modifier.fillMaxSize())
+                                movablePdfPanel(Modifier.fillMaxSize())
                             }
 
                             // Draggable horizontal divider for portrait split-screen (Stationary Root Coords)
@@ -449,15 +451,10 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(24.dp)
+                                    .arrive(0).zIndex(1f)
                                     .onGloballyPositioned { coords -> vDividerCoords = coords }
                                     .pointerInput(Unit) {
-                                        detectTapGestures(
-                                            onTap = { open = true },
-                                            onDoubleTap = {
-                                                currentOnSplitRatioChange(0.50f)
-                                                currentOnSplitRatioCommit?.invoke(0.50f)
-                                            }
-                                        )
+                                        detectTapGestures(onTap = { open = true })
                                     }
                                     .pointerInput(totalHeightPx) {
                                         var dragStartRatio = 0.5f
@@ -522,9 +519,9 @@ fun PdfSplitWorkspace(
                                 modifier = Modifier
                                     .weight((1f - clampedRatio).coerceIn(0.28f, 0.72f))
                                     .fillMaxWidth()
-                                    .arrive(-1)
+                                    .arrive(-1).clipToBounds()
                             ) {
-                                if (swapped) movablePdfPanel(Modifier.fillMaxSize()) else movableAiPanel(Modifier.fillMaxSize())
+                                movableAiPanel(Modifier.fillMaxSize())
                             }
                         }
                     }

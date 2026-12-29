@@ -628,7 +628,7 @@ fun SettingsUpdatesAndAboutContent(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "تحديثات KNOWRA" else "KNOWRA App Updates",
+                        text = if (isAr) "تحديثات Knowra" else "Knowra App Updates",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )

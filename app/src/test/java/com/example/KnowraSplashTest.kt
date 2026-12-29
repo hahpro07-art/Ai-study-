@@ -29,7 +29,7 @@ class KnowraSplashTest {
                 KnowraSplashOverlay(visible.value)
             }
         }
-        val mark = compose.onNodeWithContentDescription("KNOWRA")
+        val mark = compose.onNodeWithContentDescription("Knowra")
         mark.assertIsDisplayed()
         compose.runOnIdle { visible.value = false }
         mark.assertDoesNotExist()

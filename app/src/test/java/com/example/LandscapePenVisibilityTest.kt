@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.ui.test.performTextInput
 import android.os.SystemClock
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onNodeWithText
@@ -598,6 +599,8 @@ class LandscapePenVisibilityTest {
         val paneBounds = composeTestRule.onNodeWithTag("pdf_viewer_pane").getUnclippedBoundsInRoot()
         val pill = composeTestRule.onNodeWithTag("pdf_toolbar_restore_fab")
         pill.assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(3500)
+        composeTestRule.onNodeWithTag("pdf_reading_controls_bar").assertIsDisplayed()
         val pillBounds = pill.getUnclippedBoundsInRoot()
         assertTrue(pillBounds.left >= paneBounds.left - 1.dp && pillBounds.right <= paneBounds.right + 1.dp)
         assertTrue(pillBounds.top >= paneBounds.top - 1.dp && pillBounds.bottom <= paneBounds.bottom + 1.dp)
@@ -835,6 +838,8 @@ class LandscapePenVisibilityTest {
     }
 
     private fun verifyPhysicalPlacement(direction: LayoutDirection) {
+        var saved = ""
+        val sample = if (direction == LayoutDirection.Rtl) "اختبار" else "Knowra"
         val placement = com.example.ui.components.ObjectPlacement().apply { text = true }
         composeTestRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
@@ -842,7 +847,7 @@ class LandscapePenVisibilityTest {
                     Box(Modifier.fillMaxSize().testTag("placement_test")) {
                         com.example.ui.components.PlacementOverlay(placement, direction == LayoutDirection.Rtl,
                             pages = { listOf(com.example.domain.pdf.PageViewportRect(4, 50f, 60f, 800f, 600f)) },
-                            onText = {}, save = {}, delete = {})
+                            onCommitText = { saved = it }, save = {}, delete = {})
                     }
                 }
             }
@@ -853,9 +858,12 @@ class LandscapePenVisibilityTest {
         pane.performTouchInput { click(Offset(250f, 360f)) }
         composeTestRule.runOnIdle {
             val (page, point) = requireNotNull(placement.anchor)
-            assertTrue(page == 4 && !placement.active)
+            assertTrue(page == 4 && placement.active)
             assertTrue(kotlin.math.abs(point.x - .25f) < .001f && kotlin.math.abs(point.y - .5f) < .001f)
         }
+        composeTestRule.onNodeWithTag("page_inline_text").performTextInput(sample)
+        composeTestRule.onNodeWithTag("confirm_add_text_note_button").performClick()
+        composeTestRule.runOnIdle { assertTrue(saved == sample && !placement.active) }
     }
 
     @Test

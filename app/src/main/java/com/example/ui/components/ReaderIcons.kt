@@ -200,6 +200,8 @@ internal object ReaderIcons {
     val X by lazy { lineIcon("x",
         "M18 6 6 18",
         "m6 6 12 12") }
+    val Undo by lazy { lineIcon("undo", "M9 4L3 10L9 16M3 10H14C19 10 21 13 21 19") }
+    val Redo by lazy { lineIcon("redo", "M15 4L21 10L15 16M21 10H10C5 10 3 13 3 19") }
     val Maximize by lazy { lineIcon("expand-view",
         "M4 10V4H10M4 4L10 10M14 14L20 20M14 20H20V14",
         "M15 4H18Q20 4 20 6V9M4 15V18Q4 20 6 20H9") }

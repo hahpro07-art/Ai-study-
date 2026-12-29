@@ -1,5 +1,7 @@
 package com.example.ui.components.materials
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.selection.toggleable
 import com.example.ui.components.readerEntrance
 import com.example.ui.components.KnowraAlert as AlertDialog
@@ -300,6 +302,8 @@ fun MaterialsFolderSidebar(
 ) {
     val isAr = language == AppLanguage.AR
     var showCreateTypeMenu by remember { mutableStateOf(false) }
+    val folderButtonScale = androidx.compose.animation.core.animateFloatAsState(
+        if (showCreateTypeMenu) .84f else 1f, androidx.compose.animation.core.tween(130), label = "folder_button")
     val latestOnToggleFolderExpanded by androidx.compose.runtime.rememberUpdatedState(onToggleFolderExpanded)
 
     val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
@@ -426,6 +430,7 @@ fun MaterialsFolderSidebar(
                         },
                         modifier = Modifier
                             .size(ScholarSizes.minTouchTarget)
+                            .graphicsLayer { scaleX = folderButtonScale.value; scaleY = scaleX }
                             .testTag("sidebar_create_folder")
                     ) {
                         Icon(
@@ -493,61 +498,67 @@ fun MaterialsFolderSidebar(
                     val isFolderDropHovered = hoveredFolderDropTargetId == folder.id
 
                     item(key = "folder_header_${folder.id}") {
-                        SidebarParentFolderRow(
-                            folder = folder,
-                            isExpanded = isExpanded,
-                            subjectCount = folderSubjects.size,
-                            isSubjectDropHovered = isFolderDropHovered,
-                            isAr = isAr,
-                            onToggleExpanded = { latestOnToggleFolderExpanded?.invoke(folder.id) },
-                            onCreateSubjectInside = onCreateSubjectInSemester?.let { cb -> { cb(folder.id) } },
-                            onEditFolder = onEditSemesterFolder?.let { cb -> { cb(folder) } },
-                            onDeleteFolder = onDeleteSemesterFolder?.let { cb -> { cb(folder) } },
-                            onRegisterFolderDropZone = onRegisterFolderDropZone,
-                            onUnregisterFolderDropZone = onUnregisterFolderDropZone
-                        )
+                        Box(Modifier.animateItem()) {
+                            SidebarParentFolderRow(
+                                folder = folder,
+                                isExpanded = isExpanded,
+                                subjectCount = folderSubjects.size,
+                                isSubjectDropHovered = isFolderDropHovered,
+                                isAr = isAr,
+                                onToggleExpanded = { latestOnToggleFolderExpanded?.invoke(folder.id) },
+                                onCreateSubjectInside = onCreateSubjectInSemester?.let { cb -> { cb(folder.id) } },
+                                onEditFolder = onEditSemesterFolder?.let { cb -> { cb(folder) } },
+                                onDeleteFolder = onDeleteSemesterFolder?.let { cb -> { cb(folder) } },
+                                onRegisterFolderDropZone = onRegisterFolderDropZone,
+                                onUnregisterFolderDropZone = onUnregisterFolderDropZone
+                            )
+                        }
                     }
 
                     if (isExpanded) {
                         if (folderSubjects.isEmpty()) {
                             item(key = "folder_empty_${folder.id}") {
-                                SidebarEmptyFolderHint(
-                                    folderId = folder.id,
-                                    isDropHovered = isFolderDropHovered,
-                                    isAr = isAr,
-                                    onRegisterFolderDropZone = onRegisterFolderDropZone,
-                                    onUnregisterFolderDropZone = onUnregisterFolderDropZone
-                                )
+                                Box(Modifier.animateItem()) {
+                                    SidebarEmptyFolderHint(
+                                        folderId = folder.id,
+                                        isDropHovered = isFolderDropHovered,
+                                        isAr = isAr,
+                                        onRegisterFolderDropZone = onRegisterFolderDropZone,
+                                        onUnregisterFolderDropZone = onUnregisterFolderDropZone
+                                    )
+                                }
                             }
                         } else {
                             items(
                                 items = folderSubjects,
                                 key = { subject -> "nested_${folder.id}_${subject.id}" }
                             ) { subject ->
-                                SidebarSubjectItemRow(
-                                    subject = subject,
-                                    parentFolderId = folder.id,
-                                    isNestedInFolder = true,
-                                    isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id,
-                                    isDocDropHovered = hoveredDropTargetId == subject.id,
-                                    isBeingDragged = draggingSubjectId == subject.id,
-                                    docCount = docsPerSubject[subject.id] ?: 0,
-                                    strings = strings,
-                                    isAr = isAr,
-                                    canMoveToFolder = semesterFolders.isNotEmpty(),
-                                    onSelect = { onSelectFolder(subject.id) },
-                                    onOpenWorkspace = { onOpenSubjectWorkspace(subject) },
-                                    onMoveToFolder = onRequestMoveSubjectToFolder?.let { cb -> { cb(subject) } },
-                                    onRemoveFromFolder = onMoveSubjectToSemester?.let { cb -> { cb(subject, null) } },
-                                    onEditSubject = { onEditFolder(subject) },
-                                    onRequestDeleteSubject = { onRequestDeleteFolder(subject) },
-                                    onRegisterDocDropZone = onRegisterDropZone,
-                                    onUnregisterDocDropZone = onUnregisterDropZone,
-                                    onDragStart = onSubjectDragStart,
-                                    onDragMove = onSubjectDragMove,
-                                    onDragEnd = onSubjectDragEnd,
-                                    onDragCancel = onSubjectDragCancel
-                                )
+                                Box(Modifier.animateItem()) {
+                                    SidebarSubjectItemRow(
+                                        subject = subject,
+                                        parentFolderId = folder.id,
+                                        isNestedInFolder = true,
+                                        isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id,
+                                        isDocDropHovered = hoveredDropTargetId == subject.id,
+                                        isBeingDragged = draggingSubjectId == subject.id,
+                                        docCount = docsPerSubject[subject.id] ?: 0,
+                                        strings = strings,
+                                        isAr = isAr,
+                                        canMoveToFolder = semesterFolders.isNotEmpty(),
+                                        onSelect = { onSelectFolder(subject.id) },
+                                        onOpenWorkspace = { onOpenSubjectWorkspace(subject) },
+                                        onMoveToFolder = onRequestMoveSubjectToFolder?.let { cb -> { cb(subject) } },
+                                        onRemoveFromFolder = onMoveSubjectToSemester?.let { cb -> { cb(subject, null) } },
+                                        onEditSubject = { onEditFolder(subject) },
+                                        onRequestDeleteSubject = { onRequestDeleteFolder(subject) },
+                                        onRegisterDocDropZone = onRegisterDropZone,
+                                        onUnregisterDocDropZone = onUnregisterDropZone,
+                                        onDragStart = onSubjectDragStart,
+                                        onDragMove = onSubjectDragMove,
+                                        onDragEnd = onSubjectDragEnd,
+                                        onDragCancel = onSubjectDragCancel
+                                    )
+                                }
                             }
                         }
                     }
@@ -566,30 +577,32 @@ fun MaterialsFolderSidebar(
                 }
 
                 items(rootSubjects, key = { "root_${it.id}" }) { subject ->
-                    SidebarSubjectItemRow(
-                        subject = subject,
-                        parentFolderId = null,
-                        isNestedInFolder = false,
-                        isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id,
-                        isDocDropHovered = hoveredDropTargetId == subject.id,
-                        isBeingDragged = draggingSubjectId == subject.id,
-                        docCount = docsPerSubject[subject.id] ?: 0,
-                        strings = strings,
-                        isAr = isAr,
-                        canMoveToFolder = semesterFolders.isNotEmpty(),
-                        onSelect = { onSelectFolder(subject.id) },
-                        onOpenWorkspace = { onOpenSubjectWorkspace(subject) },
-                        onMoveToFolder = onRequestMoveSubjectToFolder?.let { cb -> { cb(subject) } },
-                        onRemoveFromFolder = null,
-                        onEditSubject = { onEditFolder(subject) },
-                        onRequestDeleteSubject = { onRequestDeleteFolder(subject) },
-                        onRegisterDocDropZone = onRegisterDropZone,
-                        onUnregisterDocDropZone = onUnregisterDropZone,
-                        onDragStart = onSubjectDragStart,
-                        onDragMove = onSubjectDragMove,
-                        onDragEnd = onSubjectDragEnd,
-                        onDragCancel = onSubjectDragCancel
-                    )
+                    Box(Modifier.animateItem()) {
+                        SidebarSubjectItemRow(
+                            subject = subject,
+                            parentFolderId = null,
+                            isNestedInFolder = false,
+                            isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id,
+                            isDocDropHovered = hoveredDropTargetId == subject.id,
+                            isBeingDragged = draggingSubjectId == subject.id,
+                            docCount = docsPerSubject[subject.id] ?: 0,
+                            strings = strings,
+                            isAr = isAr,
+                            canMoveToFolder = semesterFolders.isNotEmpty(),
+                            onSelect = { onSelectFolder(subject.id) },
+                            onOpenWorkspace = { onOpenSubjectWorkspace(subject) },
+                            onMoveToFolder = onRequestMoveSubjectToFolder?.let { cb -> { cb(subject) } },
+                            onRemoveFromFolder = null,
+                            onEditSubject = { onEditFolder(subject) },
+                            onRequestDeleteSubject = { onRequestDeleteFolder(subject) },
+                            onRegisterDocDropZone = onRegisterDropZone,
+                            onUnregisterDocDropZone = onUnregisterDropZone,
+                            onDragStart = onSubjectDragStart,
+                            onDragMove = onSubjectDragMove,
+                            onDragEnd = onSubjectDragEnd,
+                            onDragCancel = onSubjectDragCancel
+                        )
+                    }
                 }
             }
 
@@ -1008,14 +1021,20 @@ fun ConfirmDeleteFolderDialog(
 @Composable
 internal fun SemesterFolderBar(folders: List<SemesterFolder>, selectedId: String?, isAr: Boolean,
     onSelect: (String?) -> Unit, onEdit: (SemesterFolder) -> Unit, onCreate: () -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(selectedId == null, { onSelect(null) }, { Text(if (isAr) "كل المواد" else "All subjects") })
-        folders.forEach { folder ->
-            FilterChip(selectedId == folder.id, { onSelect(folder.id) }, { Text(folder.name) },
-                leadingIcon = { Icon(ReaderIcons.Folder, null, Modifier.size(18.dp)) })
-            if (selectedId == folder.id) IconButton(onClick = { onEdit(folder) }) {
-                Icon(ReaderIcons.PencilLine, if (isAr) "إدارة المجلد" else "Manage folder")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item("all") {
+                FilterChip(selectedId == null, { onSelect(null) }, { Text(if (isAr) "كل المواد" else "All subjects") })
+            }
+            items(folders, key = { "folder_${it.id}" }) { folder ->
+                Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(selectedId == folder.id, { onSelect(folder.id) }, { Text(folder.name) },
+                        leadingIcon = { Icon(ReaderIcons.Folder, null, Modifier.size(18.dp)) })
+                    if (selectedId == folder.id) IconButton(onClick = { onEdit(folder) }) {
+                        Icon(ReaderIcons.PencilLine, if (isAr) "إدارة المجلد" else "Manage folder")
+                    }
+                }
             }
         }
         IconButton(onClick = onCreate, modifier = Modifier.testTag("semester_create_button")) {

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.rounded.Settings
 import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.foundation.verticalScroll
@@ -295,6 +296,8 @@ fun MaterialsLibraryScreen(
     var showFilterSortBar by rememberSaveable { mutableStateOf(false) }
 
     var showCreateMenu by remember { mutableStateOf(false) }
+    val addTurn = androidx.compose.animation.core.animateFloatAsState(
+        if (showCreateMenu) 45f else 0f, tween(155), label = "create_button")
     var showQuickNoteSubjectDialog by remember { mutableStateOf(false) }
     var showNewWhiteboardDialog by remember { mutableStateOf(false) }
     var showNewNotebookDialog by remember { mutableStateOf(false) }
@@ -794,7 +797,7 @@ fun MaterialsLibraryScreen(
                                     .tourAnchor(StudyTour.ADD, isAr)
                                     .testTag("library_plus_create_button")
                             ) {
-                                Icon(ReaderIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(ReaderIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = addTurn.value })
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = if (isAr) "إضافة" else "Add",
