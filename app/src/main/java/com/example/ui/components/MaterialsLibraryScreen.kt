@@ -299,6 +299,7 @@ fun MaterialsLibraryScreen(
     var docToMove by remember { mutableStateOf<PdfFileEntity?>(null) }
     var docToConfirmDelete by remember { mutableStateOf<PdfFileEntity?>(null) }
     var folderToConfirmDelete by remember { mutableStateOf<StudySubject?>(null) }
+    var phoneActions by remember { mutableStateOf<StudySubject?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     val dragDropState = remember { MaterialsDragDropState() }
     val expandedFolderIdsState = rememberSaveable(
@@ -656,7 +657,6 @@ fun MaterialsLibraryScreen(
                                 )
                             }
                         }
-                        var phoneActions by remember { mutableStateOf<StudySubject?>(null) }
                         Column(modifier = Modifier.weight(1f)) {
                             val headerTitle = when (filterMode) {
                                 LibraryFilterMode.UNFILED -> if (isAr) "غير موزع" else "Unfiled"
