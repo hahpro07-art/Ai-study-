@@ -1,6 +1,10 @@
 package com.example
 
 import android.os.SystemClock
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import android.view.MotionEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -662,6 +666,8 @@ class LandscapePenVisibilityTest {
         }
         verifyPenToolbarVisibleAndBounded("DragRTL_Setup")
         val paneBounds = composeTestRule.onNodeWithTag("pdf_viewer_pane").getUnclippedBoundsInRoot()
+        val page = composeTestRule.onNodeWithTag("pdf_page_surface_1")
+        val beforePage = page.getUnclippedBoundsInRoot()
         val beforeDrag = composeTestRule.onNodeWithTag("pdf_annotation_toolbar").getUnclippedBoundsInRoot()
 
         // Drag side grip downward by 120px and left by 60px -> toolbar must move down and left (1:1 physical direction)
@@ -673,6 +679,8 @@ class LandscapePenVisibilityTest {
             up()
         }
         composeTestRule.waitForIdle()
+        val afterPage = page.getUnclippedBoundsInRoot()
+        assertTrue("Dock drag must leave the page in place", beforePage == afterPage)
         val afterDrag = composeTestRule.onNodeWithTag("pdf_annotation_toolbar").getUnclippedBoundsInRoot()
         println("[DragRTL] before=$beforeDrag after=$afterDrag pane=$paneBounds")
         assertTrue(
@@ -754,5 +762,70 @@ class LandscapePenVisibilityTest {
         dispatchStylusStroke(hostViewHolder[0]!!, startX, drawY, endX, drawY + 40f * density)
         composeTestRule.waitForIdle()
         assertTrue("Stylus stroke must commit in tablet landscape LTR split!", addedAnnotations.isNotEmpty())
+    }
+    @Test
+    @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun dividerTapSwapsPanelsAndKeepsTheDocumentShare() {
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                StudyCompanionTheme(darkTheme = false) {
+                    PdfSplitWorkspace(
+                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT, splitRatio = .64f,
+                        onSplitDisplayModeChange = {}, onSplitRatioChange = {},
+                        pdfPanelContent = { Box(it.testTag("swap_pdf")) },
+                        aiPanelContent = { Box(it.testTag("swap_ai")) },
+                        showTopControlBar = false
+                    )
+                }
+            }
+        }
+        val pdf = composeTestRule.onNodeWithTag("swap_pdf")
+        val ai = composeTestRule.onNodeWithTag("swap_ai")
+        val before = pdf.getUnclippedBoundsInRoot()
+        assertTrue(before.left > ai.getUnclippedBoundsInRoot().left)
+        composeTestRule.onNodeWithTag("split_workspace_draggable_divider").performTouchInput { click() }
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("swap_reader_panels").performClick()
+        composeTestRule.waitForIdle()
+        val after = pdf.getUnclippedBoundsInRoot()
+        assertTrue(after.left < ai.getUnclippedBoundsInRoot().left)
+        assertTrue(kotlin.math.abs((after.right - after.left).value - (before.right - before.left).value) < 2f)
+    }
+
+    @Test
+    fun subjectLongPressKeepsActionsOnReleaseAndDraggingDoesNotOpenThem() {
+        var opened = false
+        var drops = 0
+        composeTestRule.setContent {
+            StudyCompanionTheme(darkTheme = false) {
+                com.example.ui.components.materials.SidebarSubjectItemRow(
+                    subject = com.example.data.remote.StudySubject(id = "a", title = "Anatomy"),
+                    parentFolderId = null, isNestedInFolder = false, isSelected = false,
+                    isDocDropHovered = false, isBeingDragged = false, docCount = 4,
+                    strings = com.example.core.stringsFor(AppLanguage.AR), isAr = true,
+                    canMoveToFolder = false, onSelect = {}, onOpenWorkspace = { opened = true },
+                    onMoveToFolder = null, onRemoveFromFolder = null, onEditSubject = {},
+                    onRequestDeleteSubject = {}, onRegisterDocDropZone = null,
+                    onDragStart = { _, _, _ -> }, onDragMove = {}, onDragEnd = { drops++ }, onDragCancel = {}
+                )
+            }
+        }
+        val row = composeTestRule.onNodeWithTag("sidebar_folder_a")
+        row.performTouchInput { longClick() }
+        composeTestRule.mainClock.advanceTimeBy(500)
+        val action = composeTestRule.onNodeWithText("فتح مساحة الدراسة")
+        action.assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(opened && drops == 0)
+        row.performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            moveBy(Offset(90f, 0f))
+            moveBy(Offset(20f, 0f))
+            up()
+        }
+        composeTestRule.waitForIdle()
+        action.assertDoesNotExist()
+        assertTrue(drops == 1)
     }
 }
