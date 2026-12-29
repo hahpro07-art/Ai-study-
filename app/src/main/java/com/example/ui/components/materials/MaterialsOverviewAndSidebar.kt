@@ -808,18 +808,7 @@ fun MaterialsPhoneScopeAndFoldersBar(
                         onClick = { onSelectFolder(subject.id) },
                             label = { Text(subject.title, maxLines = 1) },
                         modifier = Modifier
-                            .pointerInput(subject.id) {
-                                awaitEachGesture {
-                                    val first = awaitFirstDown(requireUnconsumed = false)
-                                    val held = awaitLongPressOrCancellation(first.id) ?: return@awaitEachGesture
-                                    held.consume()
-                                    val end = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                    if (end != null) {
-                                        end.consume()
-                                        onSubjectOptions(subject)
-                                    }
-                                }
-                            }
+                            .holdForActions(subject.id, onOpen = { onSubjectOptions(subject) })
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .onGloballyPositioned { coords ->
                                 if (coords.isAttached) {

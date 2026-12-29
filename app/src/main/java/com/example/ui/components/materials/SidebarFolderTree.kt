@@ -2,7 +2,6 @@ package com.example.ui.components.materials
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -129,21 +128,7 @@ internal fun SidebarParentFolderRow(
             }
             .clip(RoundedCornerShape(ScholarRadius.md))
             .clickable(onClick = onToggleExpanded)
-            .pointerInput(folder.id) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    held.consume()
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == held.id } ?: break
-                        change.consume()
-                        if (!change.pressed) {
-                            showMenu = true
-                            break
-                        }
-                    }
-                }
-            }
+            .holdForActions(folder.id, onOpen = { showMenu = true })
             .testTag("sidebar_semester_folder_${folder.id}")
     ) {
         Row(
@@ -330,44 +315,28 @@ internal fun SidebarSubjectItemRow(
                 }
                 .clip(RoundedCornerShape(ScholarRadius.md))
                 .clickable(onClick = onSelect)
-                .pointerInput(subject.id, parentFolderId) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                        val start = held.position
-                        val origin = rowCoords?.takeIf { it.isAttached }?.localToRoot(start) ?: start
+                .holdForActions(
+                    key = subject.id to parentFolderId,
+                    onOpen = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        held.consume()
-                        var moving = false
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                if (event.changes.count { it.pressed } > 1) break
-                                val change = event.changes.firstOrNull { it.id == held.id } ?: break
-                                change.consume()
-                                if (!change.pressed) {
-                                    if (moving) {
-                                        moving = false
-                                        latestOnDragEnd?.invoke()
-                                    } else showMenu = true
-                                    break
-                                }
-                                if (!moving && latestOnDragStart != null &&
-                                    (change.position - start).getDistance() > viewConfiguration.touchSlop) {
-                                    moving = true
-                                    showMenu = false
-                                    latestOnDragStart?.invoke(latestSubject, latestParentId, origin)
-                                }
-                                if (moving) {
-                                    val coords = rowCoords?.takeIf { it.isAttached }
-                                    latestOnDragMove?.invoke(coords?.localToRoot(change.position) ?: change.position)
-                                }
-                            }
-                        } finally {
-                            if (moving) latestOnDragCancel?.invoke()
+                        showMenu = true
+                    },
+                    onStart = { local ->
+                        val root = rowCoords?.takeIf { it.isAttached }?.localToRoot(local) ?: local
+                        val begin = latestOnDragStart
+                        if (begin != null) {
+                            showMenu = false
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            begin(latestSubject, latestParentId, root)
                         }
-                    }
-                }
+                        begin != null
+                    },
+                    onMove = { local ->
+                        latestOnDragMove?.invoke(rowCoords?.takeIf { it.isAttached }?.localToRoot(local) ?: local)
+                    },
+                    onDrop = { latestOnDragEnd?.invoke() },
+                    onCancel = { latestOnDragCancel?.invoke() }
+                )
                 .heightIn(min = 46.dp)
                 .testTag("sidebar_folder_${subject.id}")
         ) {
@@ -693,4 +662,55 @@ internal fun MoveSubjectToFolderDialog(
             }
         }
     )
+}
+
+// Observe the initial pass before clickable handles UP. Leave short taps and ordinary
+// scrolling untouched. An uninterrupted hold owns either the menu or the drag.
+@Composable
+internal fun Modifier.holdForActions(
+    key: Any, onOpen: () -> Unit,
+    onStart: (Offset) -> Boolean = { false },
+    onMove: (Offset) -> Unit = {}, onDrop: () -> Unit = {}, onCancel: () -> Unit = {}
+): Modifier {
+    val open by rememberUpdatedState(onOpen)
+    val start by rememberUpdatedState(onStart)
+    val move by rememberUpdatedState(onMove)
+    val drop by rememberUpdatedState(onDrop)
+    val cancel by rememberUpdatedState(onCancel)
+    return pointerInput(key) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val origin = down.position
+            val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+            var dragging = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.size != 1) break
+                    val change = event.changes.single()
+                    if (change.id != down.id || change.isConsumed) break
+                    val moved = (change.position - origin).getDistance() > viewConfiguration.touchSlop
+                    if (change.uptimeMillis < deadline) {
+                        if (moved || !change.pressed) break
+                        continue
+                    }
+                    change.consume()
+                    if (!change.pressed) {
+                        if (dragging) {
+                            dragging = false
+                            drop()
+                        } else if (!moved) open()
+                        break
+                    }
+                    if (!dragging && moved) {
+                        dragging = start(origin)
+                        if (!dragging) break
+                    }
+                    if (dragging) move(change.position)
+                }
+            } finally {
+                if (dragging) cancel()
+            }
+        }
+    }
 }
