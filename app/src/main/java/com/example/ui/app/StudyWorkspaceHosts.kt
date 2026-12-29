@@ -60,7 +60,7 @@ internal fun StudyAppGlobalDialogsHost(
                 viewModel = viewModel,
                 examSubject = examSubject,
                 workspace = workspace,
-                isArabic = language == com.example.core.AppLanguage.AR,
+                language = language,
                 onClearToolsExamSubject = onClearToolsExamSubject
             )
         }
@@ -72,7 +72,7 @@ private fun ToolsBatchedExamHost(
     viewModel: StudyAppViewModel,
     examSubject: StudySubject,
     workspace: com.example.ui.viewmodel.WorkspaceUiState,
-    isArabic: Boolean,
+    language: AppLanguage,
     onClearToolsExamSubject: () -> Unit
 ) {
     val scopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
@@ -82,7 +82,8 @@ private fun ToolsBatchedExamHost(
     val scopedActive = workspace.activeBatchedExam?.takeIf { it.blueprint.subjectId == examSubject.id }
     val scopedFiles = workspace.selectedPdfFileId?.let { emptyList<com.example.data.local.PdfFileEntity>() }.orEmpty()
     com.example.ui.components.BatchedInteractiveExamDialog(
-        isArabic = isArabic,
+        isArabic = language.isRtl,
+        questionLanguageTitle = com.example.core.stringsFor(language).questionLanguage,
         subjectTitle = examSubject.title,
         activeSession = scopedActive,
         savedSessions = scopedSaved,

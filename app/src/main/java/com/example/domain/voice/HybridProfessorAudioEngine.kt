@@ -318,7 +318,7 @@ object AudioBackendSelector {
         if (!diagnostics.localReady) return false
         return when (language) {
             AppLanguage.AR -> diagnostics.localArabicSupported
-            AppLanguage.EN -> diagnostics.localEnglishSupported
+            else -> diagnostics.localEnglishSupported
         }
     }
 
@@ -1980,7 +1980,7 @@ class HybridProfessorAudioEngine internal constructor(
                                     localArabicSupported = false,
                                     lastPlayerInitStatus = "Local TTS silent timeout (2.2s) -> switching to Cloud Gemini TTS"
                                 )
-                                AppLanguage.EN -> _diagnostics.value.copy(
+                                else -> _diagnostics.value.copy(
                                     localEnglishSupported = false,
                                     lastPlayerInitStatus = "Local TTS silent timeout (2.2s) -> switching to Cloud Gemini TTS"
                                 )

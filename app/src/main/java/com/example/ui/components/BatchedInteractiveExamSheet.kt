@@ -79,12 +79,13 @@ import androidx.compose.material3.DropdownMenuItem
 internal fun ExamLanguageButton(
     isArabic: Boolean,
     selected: ExamLanguage?,
+    title: String,
     enabled: Boolean = true,
     onSelect: (ExamLanguage?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val defaultLabel = if (isArabic) "حسب الإعدادات" else "Use settings"
-    val title = if (isArabic) "لغة الأسئلة" else "Question language"
+
     Box {
         androidx.compose.material3.OutlinedButton(
             onClick = { expanded = true },
@@ -148,6 +149,7 @@ fun BatchedInteractiveExamDialog(
     onConfigureAndStartExam: ((ExamCreationRequest) -> Unit)? = null,
     onDeleteSavedExam: ((examId: String) -> Unit)? = null,
     onRegenerateSavedExam: ((examId: String) -> Unit)? = null,
+    questionLanguageTitle: String = if (isArabic) "لغة الأسئلة" else "Question language",
     canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null
 ) {
     var examLanguage by rememberSaveable(subjectTitle) { mutableStateOf<ExamLanguage?>(null) }
@@ -303,7 +305,7 @@ fun BatchedInteractiveExamDialog(
                                     }
                                 }
 
-                                ExamLanguageButton(isArabic, examLanguage) { examLanguage = it }
+                                ExamLanguageButton(isArabic, examLanguage, questionLanguageTitle) { examLanguage = it }
 
                                 // Question count
                                 Text(

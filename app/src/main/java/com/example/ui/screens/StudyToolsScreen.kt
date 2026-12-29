@@ -358,7 +358,7 @@ private fun TimedExamLabPane(
                             }
                         }
 
-                        com.example.ui.components.ExamLanguageButton(language == AppLanguage.AR, examLanguage, !examState.isGenerating) { examLanguage = it }
+                        com.example.ui.components.ExamLanguageButton(language == AppLanguage.AR, examLanguage, strings.questionLanguage, !examState.isGenerating) { examLanguage = it }
 
                         // 2. Primary Action Row Right at Top (Immediate 1-Tap Access without scrolling!)
                         Row(

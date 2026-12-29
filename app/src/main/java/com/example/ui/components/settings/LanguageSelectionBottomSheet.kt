@@ -72,7 +72,9 @@ fun LanguageSelectionBottomSheet(
 ) {
     var pendingSelection by remember(currentLanguage) { mutableStateOf(currentLanguage) }
     var pendingAcademic by remember(initialAcademicConfig) { mutableStateOf(initialAcademicConfig) }
-    val isAr = pendingSelection == AppLanguage.AR
+    val isAr = pendingSelection.isRtl
+    val labels = com.example.core.stringsFor(pendingSelection)
+    val other = pendingSelection.resolved() !in listOf(AppLanguage.AR, AppLanguage.EN)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -98,14 +100,14 @@ fun LanguageSelectionBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
                 Text(
-                    text = if (isAr) "إعدادات اللغات" else "Language Settings",
+                    text = if (isAr) "إعدادات اللغات" else if (other) labels.toggleLanguage else "Language Settings",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Text(
-                    text = if (isAr) "1. لغة واجهة التطبيق" else "1. App Interface Language",
+                    text = if (isAr) "1. لغة واجهة التطبيق" else if (other) "1. ${labels.toggleLanguage}" else "1. App Interface Language",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -127,10 +129,20 @@ fun LanguageSelectionBottomSheet(
                     testTag = "language_option_en"
                 )
 
+                AdditionalLanguages(
+                    options = listOf(AppLanguage.SYSTEM to labels.followSystem) +
+                        AppLanguage.entries.filter { it !in listOf(AppLanguage.SYSTEM, AppLanguage.EN, AppLanguage.AR) }
+                            .map { it to it.nativeName },
+                    selected = pendingSelection,
+                    prompt = labels.toggleLanguage,
+                    tagPrefix = "language_option",
+                    onSelect = { pendingSelection = it }
+                )
+
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                 UnifiedLanguageChipGroup(
-                    label = if (isAr) "2. لغة الشرح والمدرس الذكي" else "2. Learning & Explanation Language",
+                    label = if (isAr) "2. لغة الشرح والمدرس الذكي" else if (other) "2. ${labels.aiTutor}" else "2. Learning & Explanation Language",
                     options = LearningLanguage.entries.map { it to it.shortLabel(isAr) },
                     selected = pendingAcademic.learningLanguage,
                     tagPrefix = "learning_lang",
@@ -138,7 +150,7 @@ fun LanguageSelectionBottomSheet(
                 )
 
                 UnifiedLanguageChipGroup(
-                    label = if (isAr) "3. لغة أسئلة الامتحان" else "3. Exam Questions Language",
+                    label = if (isAr) "3. لغة أسئلة الامتحان" else if (other) "3. ${labels.questionLanguage}" else "3. Exam Questions Language",
                     options = ExamLanguage.entries.map { it to it.shortLabel(isAr) },
                     selected = pendingAcademic.examLanguage,
                     tagPrefix = "exam_lang",
@@ -146,7 +158,7 @@ fun LanguageSelectionBottomSheet(
                 )
 
                 UnifiedLanguageChipGroup(
-                    label = if (isAr) "4. لغة شرح إجابات الامتحان" else "4. Exam Explanations Language",
+                    label = if (isAr) "4. لغة شرح إجابات الامتحان" else if (other) "4. ${labels.modeQuiz} · ${labels.modeExplain}" else "4. Exam Explanations Language",
                     options = ExamExplanationLanguage.entries.map { it to it.shortLabel(isAr) },
                     selected = pendingAcademic.examExplanationLanguage,
                     tagPrefix = "exam_explain_lang",
@@ -161,7 +173,7 @@ fun LanguageSelectionBottomSheet(
                         .fillMaxWidth()
                         .testTag("unified_languages_preview")
                 ) {
-                    val uiLabel = if (pendingSelection == AppLanguage.AR) "العربية" else "English"
+                    val uiLabel = pendingSelection.resolved().nativeName
                     val previewText = if (isAr) {
                         "المعاينة: الواجهة $uiLabel • الشرح ${pendingAcademic.learningLanguage.shortLabel(true)} • الأسئلة ${pendingAcademic.examLanguage.shortLabel(true)} • التفسير ${pendingAcademic.effectiveExplanationLanguage.shortLabel(true)}"
                     } else {
@@ -192,7 +204,7 @@ fun LanguageSelectionBottomSheet(
                     .testTag("language_sheet_save_button")
             ) {
                 Text(
-                    text = if (isAr) "حفظ" else "Save",
+                    text = labels.save,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -219,12 +231,13 @@ private fun <T : Enum<T>> UnifiedLanguageChipGroup(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
         )
+        val primary = setOf("AR", "EN", "BILINGUAL", "MATCH_EXAM")
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            options.forEach { (value, text) ->
+            options.filter { it.first.name in primary }.forEach { (value, text) ->
                 val isSelected = value == selected
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.pill),
@@ -252,6 +265,41 @@ private fun <T : Enum<T>> UnifiedLanguageChipGroup(
                         )
                     }
                 }
+            }
+        }
+        AdditionalLanguages(
+            options.filterNot { it.first.name in primary }, selected, "🌐  +28", tagPrefix, onSelect
+        )
+    }
+}
+
+@Composable
+private fun <T : Enum<T>> AdditionalLanguages(
+    options: List<Pair<T, String>>,
+    selected: T,
+    prompt: String,
+    tagPrefix: String,
+    onSelect: (T) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        androidx.compose.material3.OutlinedButton(
+            onClick = { open = true },
+            modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_more")
+        ) {
+            Text((options.firstOrNull { it.first == selected }?.second ?: prompt) + "  ▾")
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (value, label) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = { if (value == selected) Text("✓") },
+                    modifier = Modifier.testTag("${tagPrefix}_${value.name.lowercase()}"),
+                    onClick = {
+                        open = false
+                        onSelect(value)
+                    }
+                )
             }
         }
     }

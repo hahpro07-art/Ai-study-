@@ -283,6 +283,7 @@ object AcademicWritingDirectives {
                 - Language: Clear, accurate university-level English; preserve any Arabic terms cleanly.
                 - Accuracy: Exact grammar, tense, agreement, punctuation, and scientific/medical terminology; zero Markdown/JSON inside spoken scripts.
             """.trimIndent()
+            else -> "Use natural academic ${preferredLanguage.resolved().promptName} and preserve scientific notation."
         }
 
         val scientificPriorityBlock = """
