@@ -15,8 +15,9 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
-        language: [es]
+        language: ["zh","tr","es","pt","it","ja","ko","de","th","fr","vi","pl","id","ru","hi","ms","cs","nl","uk","el","da","hu","no","sv","fi","ro","tl"]
     steps:
       - uses: actions/checkout@v4
         with:
