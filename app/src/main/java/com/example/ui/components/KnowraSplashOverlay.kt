@@ -25,11 +25,11 @@ fun KnowraSplashOverlay(visible: Boolean, modifier: Modifier = Modifier) {
         },
         contentAlignment = Alignment.Center
     ) {
-        // Match the 64% inset content height of the 288dp system splash icon.
+        // Match the 72% inset content height of the 288dp system splash icon.
         Image(
             painter = painterResource(R.drawable.knowra_mark),
             contentDescription = "Knowra",
-            modifier = Modifier.size(184.dp)
+            modifier = Modifier.size(207.dp)
         )
     }
 }

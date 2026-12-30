@@ -10,7 +10,7 @@ A minimal document-and-fountain-pen mark with a white background and a restraine
 - White: #FFFFFF
 
 ## Android resources
-The approved opaque artwork is `app/src/main/res/drawable-nodpi/knowra_mark.webp`.
+The square pen and folded-page artwork is `app/src/main/res/drawable-nodpi/knowra_mark.webp`.
 Compose displays it directly. The Android splash and adaptive icons use
 `drawable/knowra_launch_mark.xml` to preserve the aspect ratio within system masks.
 API 24–25 use the supplied density-specific PNGs. The earlier SVG and vector
