@@ -295,6 +295,7 @@ data class WorkspaceTutorActions(
 data class WorkspaceKnowledgeActions(
     val onBuildKnowledgeBase: (Boolean) -> Unit,
     val onBuildOrResumeKnowledgeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit = { _, _ -> },
+    val onCreateTopics: ((String, Boolean, Boolean) -> Unit)? = null,
     val onCancelKnowledgeMapIndexing: () -> Unit = {},
     val onCancelTopicTeaching: () -> Unit = {},
     val onTeachTopicDeeply: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _, _ -> },

@@ -13,25 +13,25 @@ enum class TutorTeachingStyle(
         key = "SIMPLE",
         arLabel = "شرح مبسّط",
         enLabel = "Simple",
-        promptDirective = "Use simple, intuitive everyday language, short sentences, clear analogies, and avoid unnecessary jargon."
+        promptDirective = "Build a clear mental picture with short sentences. Use a familiar analogy only if it helps, and point out its limit. Keep essential terms."
     ),
     DETAILED_ACADEMIC(
         key = "DETAILED_ACADEMIC",
         arLabel = "أكاديمي تفصيلي",
         enLabel = "Detailed Academic",
-        promptDirective = "Give a thorough university-level academic explanation with formal definitions, theoretical grounding, and precise scientific terminology."
+        promptDirective = "Give precise definitions, then the governing principle, cause, mechanism and result. Explain conditions, exceptions, quantitative relationships and a supported application."
     ),
     STEP_BY_STEP(
         key = "STEP_BY_STEP",
         arLabel = "خطوة بخطوة",
         enLabel = "Step-by-Step",
-        promptDirective = "Break the explanation into clear numbered steps, verifying understanding with a small hint or guiding question before jumping to conclusions."
+        promptDirective = "Use numbered steps. At each transition connect the action, why it works, and the resulting change. Include a verifiable checkpoint for problems."
     ),
     EXAM_FOCUSED(
         key = "EXAM_FOCUSED",
         arLabel = "مركّز للامتحان",
         enLabel = "Exam-Focused",
-        promptDirective = "Focus on high-yield exam points, common traps/misconceptions, memory hooks, key formulas, and concise scoring keywords."
+        promptDirective = "Focus on decisive keywords, numbers, contrast pairs and one or two source-supported misconceptions. Use a memory cue only when useful. Do not predict exam questions."
     )
 }
 

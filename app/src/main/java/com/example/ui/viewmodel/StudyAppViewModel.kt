@@ -715,8 +715,9 @@ class StudyAppViewModel(
 
     fun buildOrResumeDocumentKnowledgeMap(
         pdfFileId: String? = null,
-        forceRebuild: Boolean = false
-    ) = session.buildOrResumeDocumentKnowledgeMap(pdfFileId, forceRebuild)
+        forceRebuild: Boolean = false,
+        explainAfterIndex: Boolean = false
+    ) = session.buildOrResumeDocumentKnowledgeMap(pdfFileId, forceRebuild, explainAfterIndex)
 
     fun cancelDocumentKnowledgeMapIndexing() = session.cancelDocumentKnowledgeMapIndexing()
 

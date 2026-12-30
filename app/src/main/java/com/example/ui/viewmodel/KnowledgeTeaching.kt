@@ -59,7 +59,8 @@ internal suspend fun StudySession.refreshDocumentIntelligenceStructure(
  */
 internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
     pdfFileId: String? = null,
-    forceRebuild: Boolean = false
+    forceRebuild: Boolean = false,
+    explainAfterIndex: Boolean = false
 ) {
     val subjectId = _workspace.value.activeSubjectId ?: return
     val engine = docIntelligenceEngine ?: return
@@ -95,6 +96,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                 put("languageCode", lang.code)
                 put("modelId", preferences.value.selectedModel.modelId)
                 put("forceRebuild", forceRebuild)
+                put("explainAfterIndex", explainAfterIndex)
             }
             com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
                 context = bgCtx,
@@ -104,7 +106,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                     subjectId = subjectId,
                     documentId = targetFile.id,
                     documentName = targetFile.displayName,
-                    scopeKey = if (forceRebuild) "rebuild" else "resume",
+                    scopeKey = (if (forceRebuild) "rebuild" else "resume") + if (explainAfterIndex) ":explain" else "",
                     titleAr = "بناء خريطة المعرفة: ${targetFile.displayName}",
                     titleEn = "Knowledge Map: ${targetFile.displayName}",
                     initialStageAr = "جارٍ بدء الفهرسة والقراءة البصرية في الخلفية...",
@@ -163,6 +165,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
             val selectedModel = preferences.value.selectedModel
             val subject = currentSubjectsList().firstOrNull { it.id == subjectId }
             var terminalNotice: String? = null
+            var readyToExplain: String? = null
 
             for (pdf in targetFiles) {
                 val executed = com.example.domain.intelligence.DocumentProcessingCoordinator.tryWithDocumentLock(pdf.id) {
@@ -239,6 +242,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                         userSelectedModel = selectedModel,
                         forceRebuild = forceRebuild,
                         runCrossLinkSynthesis = true,
+                        visualPage = { page -> renderSinglePageSnapshot(pdf, page) },
                         onProgress = { progress ->
                             _docIntelControl.update {
                                 it.copy(
@@ -249,6 +253,8 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                             }
                         }
                     )
+                    if (explainAfterIndex && !result.localIndexOnly && result.map.status == "COMPLETED" &&
+                        result.topics.isNotEmpty() && result.map.lastError.isBlank()) readyToExplain = pdf.id
                     if (result.map.lastError.isNotBlank()) {
                         terminalNotice = result.map.lastError
                     }
@@ -282,6 +288,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
             _docIntelControl.update {
                 it.copy(isIndexing = false, indexingProgress = null, indexingError = terminalNotice)
             }
+            if (terminalNotice == null) readyToExplain?.let { teachAllTopicsInFileDeeply(it, false) }
         } catch (e: CancellationException) {
             _docIntelControl.update {
                 it.copy(

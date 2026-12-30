@@ -416,4 +416,50 @@ class Phase7KnowledgeBaseTest {
         }
         composeTestRule.onNodeWithTag("kb_related_empty_state").assertIsDisplayed()
     }
+
+    @Test fun oneTapTopicsInArabic() = exerciseModes(com.example.core.AppLanguage.AR, LayoutDirection.Rtl)
+
+    @Test fun oneTapTopicsInFrench() = exerciseModes(com.example.core.AppLanguage.FR, LayoutDirection.Ltr)
+
+    private fun exerciseModes(language: com.example.core.AppLanguage, direction: LayoutDirection) {
+        val events = mutableListOf<Triple<String, Boolean, Boolean>>()
+        val file = makeFile("doc2", "bio", "Chapter-8.pdf")
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                StudyCompanionTheme(darkTheme = false) {
+                    com.example.ui.components.InteractiveKnowledgeMapSection(
+                        state = com.example.ui.viewmodel.DocumentIntelligenceUiState(),
+                        language = language, hasFiles = true, pdfFiles = listOf(file),
+                        selectedPdfFileId = file.id, currentPageNumber = 1,
+                        onCreateTopics = { id, force, explain -> events.add(Triple(id, force, explain)) },
+                        onBuildOrResumeMap = { _, _ -> error("Unexpected legacy action") },
+                        onCancelIndexing = {}, onTeachTopic = { _, _, _, _ -> },
+                        onExplainCurrentPage = { _, _ -> }, onOpenCachedExplanation = {},
+                        onJumpToPage = { _, _ -> }
+                    )
+                }
+            }
+        }
+        val create = composeTestRule.onNodeWithTag("build_full_knowledge_map_button")
+        create.assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("topic_generation_mode").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, events.size)
+        create.performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf(Triple("doc2", false, false), Triple("doc2", false, true)), events)
+    }
+
+    @Test fun verifyLessonLanguagesAndPracticeOptions() {
+        val locales = com.example.core.AppLanguage.entries.filterNot { it == com.example.core.AppLanguage.SYSTEM }
+        assertEquals(30, locales.size)
+        for (locale in locales) {
+            val words = com.example.core.topicLanguageLabels(locale)
+            assertTrue(words.page.isNotEmpty() && words.ideas.isNotEmpty())
+            val buttons = com.example.ui.components.topicActionLabels(locale)
+            assertTrue(buttons.sort != buttons.explain)
+            val line = "KNOWRA_CHECK|2|Test?|${locale.yes}|${locale.no}|1|Evidence"
+            assertTrue(locale.code, com.example.domain.intelligence.TopicPractice.parse(line) != null)
+        }
+    }
 }

@@ -202,7 +202,6 @@ fun AiTutorPane(
     }
     var inputText by remember { mutableStateOf("") }
     var showScopeMenu by remember { mutableStateOf(false) }
-    var showStyleMenu by remember { mutableStateOf(false) }
     var showQuickPrompts by remember { mutableStateOf(false) }
     var showFlashcardReviewDialog by remember { mutableStateOf(false) }
     var showClearChatDialog by remember { mutableStateOf(false) }
@@ -431,24 +430,6 @@ fun AiTutorPane(
                         onClick = { showAiOptionsMenu = false; showFlashcardReviewDialog = true },
                         modifier = Modifier.testTag("tutor_flashcard_review_chip")
                     )
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(if (isAr) "أسلوب الشرح" else com.example.core.uiLabel("Teaching Style"), fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (isAr) teachingStyle.arLabel else teachingStyle.enLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        },
-                        leadingIcon = { Icon(ReaderIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            showAiOptionsMenu = false
-                            showStyleMenu = true
-                        },
-                        modifier = Modifier.testTag("tutor_style_dropdown_button")
-                    )
                     if (messages.isNotEmpty() && onClearChat != null) {
                         HorizontalDivider()
                         DropdownMenuItem(
@@ -476,31 +457,6 @@ fun AiTutorPane(
                     }
                 }
 
-                // Style sub-menu anchored to AI Options button
-                DropdownMenu(
-                    expanded = showStyleMenu,
-                    onDismissRequest = { showStyleMenu = false }
-                ) {
-                    TutorTeachingStyle.entries.forEach { style ->
-                        val isSelected = teachingStyle == style
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (isAr) style.arLabel else style.enLabel,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            trailingIcon = if (isSelected) {
-                                { Icon(ReaderIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                onSelectTeachingStyle(style)
-                                showStyleMenu = false
-                            },
-                            modifier = Modifier.testTag("tutor_style_${style.name.lowercase()}")
-                        )
-                    }
-                }
             }
 
             // 1-Tap Explain Visible PDF Page Pill

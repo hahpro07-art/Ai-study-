@@ -489,6 +489,7 @@ fun SubjectWorkspaceScreen(
                 currentPageNumber = workspace.currentPageNumber,
                 isRunningOcr = data.autonomousTutorState.isRunningRemainingOcr || workspace.isRunningPageOcr,
                 onBuildOrResumeKnowledgeMap = knowledgeActions.onBuildOrResumeKnowledgeMap,
+                            onCreateTopics = knowledgeActions.onCreateTopics,
                 onCancelKnowledgeMapIndexing = knowledgeActions.onCancelKnowledgeMapIndexing,
                 onCancelTopicTeaching = knowledgeActions.onCancelTopicTeaching,
                 onTeachTopicDeeply = knowledgeActions.onTeachTopicDeeply,

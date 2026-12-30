@@ -130,6 +130,7 @@ internal fun languagePrompt(
         forStructuredJson = forStructuredJson,
         learningLanguage = learning
     )
+    if (forStructuredJson) return scholarPersona
     val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
     return """
         $scholarPersona

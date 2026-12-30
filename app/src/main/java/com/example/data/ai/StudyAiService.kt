@@ -2039,8 +2039,9 @@ class StudyAiService(
         auditContext: AiCallAuditContext = AiCallAuditContext(
             stage = "KNOWLEDGE_MAP_BATCH",
             batchIndex = batchIndex
-        )
-    ): String = documentTeachingRequests.analyzeKnowledgeMapBatch(documentName, batchIndex, totalBatches, batchContent, existingMainTopicTitles, language, userSelectedModel, denseBatch, auditContext)
+        ),
+        pageSnapshots: List<PdfPageSnapshot> = emptyList()
+    ): String = documentTeachingRequests.analyzeKnowledgeMapBatch(documentName, batchIndex, totalBatches, batchContent, existingMainTopicTitles, language, userSelectedModel, denseBatch, auditContext, pageSnapshots)
 
     suspend fun synthesizeKnowledgeMapCrossLinks(
         documentName: String,

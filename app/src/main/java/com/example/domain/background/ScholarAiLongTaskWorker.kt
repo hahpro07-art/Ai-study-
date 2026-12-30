@@ -184,16 +184,19 @@ class ScholarAiLongTaskWorker(
 
                 try {
                     when (task.taskType) {
-                        BackgroundTaskType.KNOWLEDGE_MAP_INDEX -> executeKnowledgeMapIndex(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total ->
-                                postProgress(stage, frac, done, total)
+                        BackgroundTaskType.KNOWLEDGE_MAP_INDEX -> {
+                            val explain = payload.optBoolean("explainAfterIndex", false) && task.documentId.isNotBlank()
+                            val indexed = executeKnowledgeMapIndex(runtime, task, payload, lang, selectedModel) { stage, frac, done, total ->
+                                postProgress(stage, if (explain) frac * 0.5f else frac, done, total)
                             }
-                        )
+                            if (!explain || indexed.hasWarnings) indexed else {
+                                currentCoroutineContext().ensureActive()
+                                val lessons = executeDeepTeachAllFileTopics(runtime, task, payload, lang, selectedModel) { stage, frac, done, total, force ->
+                                    postProgress(stage, 0.5f + frac * 0.5f, done, total, force = force)
+                                }
+                                lessons.copy(resultReferenceId = indexed.resultReferenceId)
+                            }
+                        }
                         BackgroundTaskType.INCREMENTAL_KB_PAGES -> executeIncrementalKbPages(
                             runtime = runtime,
                             task = task,
@@ -483,6 +486,7 @@ class ScholarAiLongTaskWorker(
         var totalExpectedPages = 0
         var totalFailedPages = 0
         var totalOcrPendingPages = 0
+        var readyForLessons = true
         var lastMapId = ""
 
         for ((fileIdx, pdf) in targetFiles.withIndex()) {
@@ -556,11 +560,13 @@ class ScholarAiLongTaskWorker(
                     userSelectedModel = selectedModel,
                     forceRebuild = forceRebuild,
                     runCrossLinkSynthesis = true,
+                    visualPage = { page -> renderSinglePageSnapshot(runtime, pdf, page) },
                     onProgress = { p ->
                         val frac = (0.50f + p.fraction * 0.48f).coerceIn(0.50f, 0.98f)
                         onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
                     }
                 )
+                readyForLessons = readyForLessons && result.map.status == "COMPLETED" && result.topics.isNotEmpty()
                 totalTopics += result.topics.size
                 totalExpectedPages += pdf.pageCount.coerceAtLeast(1)
                 totalPagesProcessed += result.coverage.extractedPages.coerceAtLeast(0)
@@ -607,7 +613,7 @@ class ScholarAiLongTaskWorker(
             }
         }
 
-        val hasWarnings = localIndexAvailable || totalFailedPages > 0 || totalOcrPendingPages > 0
+        val hasWarnings = !readyForLessons || localIndexAvailable || totalFailedPages > 0 || totalOcrPendingPages > 0
         val warningSummary = if (hasWarnings) {
             if (language == AppLanguage.AR) {
                 buildString {
@@ -1144,7 +1150,10 @@ class ScholarAiLongTaskWorker(
             completedItems = succeededCount,
             totalItems = total,
             resultReferenceId = lastExplanation?.explanationId.orEmpty(),
-            preview = lastExplanation?.fullMarkdown?.take(320).orEmpty()
+            preview = lastExplanation?.fullMarkdown?.take(320).orEmpty(),
+            hasWarnings = failedCount > 0,
+            warningMessage = if (failedCount > 0) summary else "",
+            canResumeAfterCompletion = failedCount > 0
         )
     }
 

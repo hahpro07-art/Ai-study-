@@ -56,8 +56,11 @@ internal object TopicPractice {
         val page = parts[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
         val options = parts.subList(3, parts.size - 2)
         if (options.distinctBy { it.lowercase() }.size != options.size) return null
-        if (options.size == 2 && options.map { it.lowercase() } !in
-            listOf(listOf("صح", "خطأ"), listOf("true", "false"))) return null
+        if (options.size == 2 && options != listOf("صح", "خطأ") &&
+            com.example.core.AppLanguage.entries.none {
+                it != com.example.core.AppLanguage.SYSTEM &&
+                    it.yes.equals(options[0], ignoreCase = true) && it.no.equals(options[1], ignoreCase = true)
+            }) return null
         val correct = parts[parts.lastIndex - 1].toIntOrNull()?.takeIf { it in 1..options.size } ?: return null
         return InteractivePracticeQuestion("topic_${line.hashCode()}", parts[2], options, correct - 1, parts.last(), page)
     }
