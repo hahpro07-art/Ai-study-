@@ -79,3 +79,27 @@ The document summary is available beside file selection. New lessons omit the re
 The PDF overlay keeps page controls opposite the expanded pen dock. A cached next lesson can be opened independently of the active batch job. The bilingual reader renders topic tables through AcademicResponseFormatter and keeps raw page links interactive.
 
 TopicGrouping creates one main topic in the current file map. Existing IDs and evidence remain on descendants so subtree retrieval can produce one lesson and PDF export while individual lessons remain available. Grouping edits the current index only. A full index rebuild can replace manual groups. No schema change is required.
+
+### Tutor evidence and generation policy
+
+The reader restores a selected document before committing its ID and the tutor/topic scope together. Explicit all-files mode keeps the current reader. The tutor captures the scope at send time and filters history by conversation ID. Its chat requests use local evidence, a student photo, or compact page snapshots. Whole-document tasks have a separate attachment policy.
+
+Study text and OCR use Gemini 3.1 Flash-Lite. Dense indexing, difficult OCR retries and deep teaching can use 3.5 Flash-Lite with a 3.1 fallback. Discovery cannot extend the allowed list. Old enum values remain readable for backups and telemetry. Speech and image generation have independent transports. PlanPreview is still observational.
+
+Tablet checks in RTL and LTR should switch between two same-named documents on different pages in Tutor and Topics, verify the reader restores each position, then select all files and verify the reader stays open. Check scanned page 12 while page 1 is visible.
+
+The checkout catalog offers knowra_plus and knowra_pro_ai only. The other two legacy Play IDs remain eligible for restoration. ProUsage is an account-scoped device estimate starting when PlanMeter sees an active Pro account with a Play expiration. It values successful Firebase study events using standard Gemini API rates in nano-USD, excluding direct REST keys and locally reused results. It releases 12,000 credits per elapsed day within 60,000 per week and 240,000 per monthly period. Up to 35% of unused base carries for one period when the previous cycle was observed from day one. The previous bonus is spent first. Expiry-based UTC boundaries are approximate around plan changes and grace periods. The meter does not enforce billing, reconcile multiple devices or capture events before tracking starts. A trusted generation endpoint must own reservations and settlement before using these estimates for enforcement.
+
+### Optional hosted metering and local data
+
+With KNOWRA_METERED_STUDY enabled, MeteredStudy sends project-funded generation to knowraStudy. The callable verifies Auth, App Check and server-owned planAccounts, reserves token budget in a transaction, and settles from usage metadata. studyMeters and its operation receipts are admin-only. The server releases unused daily and weekly capacity within the same monthly period. A bonus from the preceding base balance expires after one period. See docs/PLAY_SUBSCRIPTIONS.md for rollout limitations.
+
+Imports start with local extraction. The user starts topic generation explicitly. New tutor conversations and study outputs stay in Room instead of being mirrored to Firestore. Legacy reads, metadata, explicit Drive backup and AI requests are separate paths. The library credential prompt protects card actions only. It does not encrypt the file. Replacement history keeps three local PDF originals, independent of Drive snapshots. Background backup is requested five minutes after the first pending edit, subject to WorkManager and network constraints. The existing background trigger can run earlier.
+
+For manual regression testing, export a conversation longer than the visible page and check the first and last messages. Try an empty topic list, sort only, explain missing topics, reopen a cached lesson and export a single topic. Check popup settings and persisted toolbar visibility on phones and tablets. Replace a PDF four times, recover an older copy without overwriting the active document, then check card authentication, cover, delete and restore behavior.
+
+### Library and tablet interactions
+
+The library filters its current subject or semester by reading timestamps observed from Room. It never opens a document automatically. Undo appears after the moved document is observed in trash, and restores only that item. Permanent deletion has no undo. The command menu uses existing creation and navigation callbacks. Processing displays the current owner's background jobs and routes retries and cancellations to the existing coordinator.
+
+Test in both layout directions on a tablet. Filter commands, open processing, retry a failed task, switch accounts and check job isolation. Move a document to trash, undo and verify its annotations. Switch files while zoomed and check that the preview and tile match the new page. Check soft keyboard visibility during language searches and verify page selection with the dock near both edges.

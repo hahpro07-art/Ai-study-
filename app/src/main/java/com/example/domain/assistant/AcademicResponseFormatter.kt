@@ -508,6 +508,29 @@ object AcademicResponseFormatter {
 
     // Keep prose and raw source anchors in the bilingual renderer, even for cached
     // lessons where the model omitted blank lines or the outside pipes.
+    private val sourceBlockTag = Regex("""\[B:[^\]\n]+\|P\d+\|[^\]\n]+]""")
+    private val processingLine = Regex("""(?i)^\s*\[(?:WORKFLOW [AB] .+|RAG EVIDENCE SUFFICIENCY:.*|DOCUMENT EXTRACTION COVERAGE.*|OCR_PENDING|OCR_FAILED)]\s*$""")
+    private val inlineHeading = Regex("""(?<=\S)[ \t]+(?=#{2,5}[ \t]+\S|\*\*[^*\n]{2,65}[:：]\*\*)""")
+
+    internal fun studentTopic(markdown: String): String {
+        var inFence = false
+        var inMath = false
+        return markdown.lineSequence().map { line ->
+            val trimmed = line.trimStart()
+            when {
+                trimmed.startsWith("```") -> { inFence = !inFence; line }
+                inFence -> line
+                trimmed.startsWith("$$") -> {
+                    if (trimmed == "$$" || !trimmed.endsWith("$$")) inMath = !inMath
+                    line
+                }
+                inMath || line.contains('|') && !sourceBlockTag.containsMatchIn(line) -> line
+                processingLine.matches(line) -> ""
+                else -> inlineHeading.replace(sourceBlockTag.replace(line, ""), "\n\n")
+            }
+        }.joinToString("\n")
+    }
+
     internal fun topicParts(markdown: String, isArabic: Boolean): List<Pair<String, FormattedAcademicResponse?>> {
         if ('|' !in markdown || "```" in markdown || "$$" in markdown) return listOf(markdown to null)
         val lines = markdown.lines()

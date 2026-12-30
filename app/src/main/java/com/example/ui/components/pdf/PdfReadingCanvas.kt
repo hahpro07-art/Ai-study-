@@ -202,62 +202,69 @@ internal fun PdfContinuousPageSurface(
         }
     }
 
-    val pageBitmap by produceState<Bitmap?>(
-        initialValue = lastValidBitmap ?: fallbackCurrentPageBitmap,
-        pdfFileId,
-        pageNumber,
-        adaptiveBaseWidthPx,
-        zoomBucket,
-        pdfLocalFile?.absolutePath,
-        fileExists,
-        fileModified,
-        fileLength
-    ) {
-        val file = pdfLocalFile
-        val renderer = pdfPageRenderer
-        if (file != null && renderer != null && fileExists) {
-            // Fast path: exact target-resolution cache hit avoids mutex contention & re-render
-            val (exact, preview) = withContext(Dispatchers.IO) {
-                val hit = renderer.getExactCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
-                hit to if (hit == null || hit.isRecycled) {
-                    renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
-                } else null
-            }
-            if (exact != null && !exact.isRecycled) {
-                lastValidBitmap = exact
-                value = exact
-                isPageRenderInFlight = false
-                return@produceState
-            }
-            // Instant zero-flicker preview from best available bucket while exact bucket renders
-            if (preview != null && !preview.isRecycled) {
-                lastValidBitmap = preview
-                value = preview
-            }
-            isPageRenderInFlight = true
-            try {
-                if (zoomBucket > 1.0f) {
-                    delay(110L)
+    val pageBitmap by androidx.compose.runtime.key(pdfFileId, pageNumber, pdfLocalFile?.absolutePath, fileModified, fileLength) {
+        produceState<Bitmap?>(
+            initialValue = lastValidBitmap ?: fallbackCurrentPageBitmap,
+            pdfFileId,
+            pageNumber,
+            adaptiveBaseWidthPx,
+            zoomBucket,
+            pdfLocalFile?.absolutePath,
+            fileExists,
+            fileModified,
+            fileLength
+        ) {
+            val file = pdfLocalFile
+            val renderer = pdfPageRenderer
+            if (file != null && renderer != null && fileExists) {
+                // Fast path: exact target-resolution cache hit avoids mutex contention & re-render
+                val (exact, preview) = withContext(Dispatchers.IO) {
+                    val hit = renderer.getExactCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+                    hit to if (hit == null || hit.isRecycled) {
+                        renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
+                    } else null
                 }
-                val rendered = renderer.renderPageToBitmap(
-                    file = file,
-                    pageNumber = pageNumber,
-                    maxDimension = adaptiveBaseWidthPx,
-                    zoomScale = zoomBucket
-                )
-                if (rendered != null && !rendered.isRecycled) {
-                    lastValidBitmap = rendered
-                    value = rendered
+                if (exact != null && !exact.isRecycled) {
+                    lastValidBitmap = exact
+                    value = exact
+                    isPageRenderInFlight = false
+                    return@produceState
                 }
-            } finally {
+                // Instant zero-flicker preview from best available bucket while exact bucket renders
+                if (preview != null && !preview.isRecycled) {
+                    lastValidBitmap = preview
+                    value = preview
+                }
+                isPageRenderInFlight = true
+                try {
+                    if (pageNumber == 1 && value == null && adaptiveBaseWidthPx > 640) {
+                        renderer.renderThumbnailBitmap(file, 320)?.takeUnless { it.isRecycled }?.let {
+                            lastValidBitmap = it
+                            value = it
+                        }
+                    }
+                    if (zoomBucket > 1.0f) {
+                        delay(110L)
+                    }
+                    val rendered = renderer.renderPageToBitmap(
+                        file = file,
+                        pageNumber = pageNumber,
+                        maxDimension = adaptiveBaseWidthPx,
+                        zoomScale = zoomBucket
+                    )
+                    if (rendered != null && !rendered.isRecycled) {
+                        lastValidBitmap = rendered
+                        value = rendered
+                    }
+                } finally {
+                    isPageRenderInFlight = false
+                }
+            } else {
                 isPageRenderInFlight = false
+                value = fallbackCurrentPageBitmap
             }
-        } else {
-            isPageRenderInFlight = false
-            value = fallbackCurrentPageBitmap
         }
     }
-
     val displayBitmap = (pageBitmap?.takeIf { !it.isRecycled })
         ?: (lastValidBitmap?.takeIf { !it.isRecycled })
         ?: (fallbackCurrentPageBitmap?.takeIf { !it.isRecycled })
@@ -282,17 +289,19 @@ internal fun PdfContinuousPageSurface(
     var tileRegion by remember(pdfFileId, pageNumber) { mutableStateOf<android.graphics.Rect?>(null) }
     var tilePageSize by remember(pdfFileId, pageNumber) { mutableStateOf(IntSize.Zero) }
     val tileEnabled = layoutZoom >= 3.0f && !gestureState.isMultiTouchActive
-    val tile by produceState<Triple<android.graphics.Rect, Bitmap, IntSize>?>(null, tileEnabled, tileRegion,
-        tilePageSize, pdfFileId, pageNumber, fileModified) {
-        val region = tileRegion
-        if (!tileEnabled || region == null || pdfLocalFile == null || pdfPageRenderer == null) {
-            value = null
-        } else {
-            if (value?.third != tilePageSize) value = null
-            delay(125)
-            val bitmap = pdfPageRenderer.renderVisibleRegion(pdfLocalFile, pageNumber,
-                tilePageSize.width, tilePageSize.height, region)
-            if (bitmap != null) value = Triple(android.graphics.Rect(region), bitmap, tilePageSize)
+    val tile by androidx.compose.runtime.key(pdfFileId, pageNumber, pdfLocalFile?.absolutePath, fileModified, fileLength) {
+        produceState<Triple<android.graphics.Rect, Bitmap, IntSize>?>(null, tileEnabled, tileRegion,
+            tilePageSize, pdfFileId, pageNumber, fileModified) {
+            val region = tileRegion
+            if (!tileEnabled || region == null || pdfLocalFile == null || pdfPageRenderer == null) {
+                value = null
+            } else {
+                if (value?.third != tilePageSize) value = null
+                delay(125)
+                val bitmap = pdfPageRenderer.renderVisibleRegion(pdfLocalFile, pageNumber,
+                    tilePageSize.width, tilePageSize.height, region)
+                if (bitmap != null) value = Triple(android.graphics.Rect(region), bitmap, tilePageSize)
+            }
         }
     }
     val paperHairline = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.55f)

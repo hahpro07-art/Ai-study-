@@ -202,33 +202,23 @@ object GeminiThinkingConfigResolver {
         }
     }
 
-    /**
-     * Selects the optimal, quality-preserving model for each stage (adaptive routing):
-     * - Vision OCR uses Flash-Lite by default (fast, accurate transcription, zero thinking waste),
-     *   escalating to Gemini 3.8 Flash ONLY for specific pages whose OCR verification fails or scores low.
-     * - Deep Teaching respects the user's flagship model (never downgrading deep academic reasoning).
-     */
-    fun routeOcrModel(userSelected: GeminiModelOption, isEscalationPass: Boolean): GeminiModelOption {
-        return if (isEscalationPass) GeminiModelOption.GEMINI_3_8_FLASH else GeminiModelOption.GEMINI_3_5_FLASH_LITE
+    fun studyModel(profile: AiTaskProfile, taskLabel: String): GeminiModelOption {
+        val complex = profile == AiTaskProfile.OCR_ESCALATION || profile == AiTaskProfile.KM_DENSE_BATCH ||
+            taskLabel.startsWith("DeepTopicTeach_") || taskLabel == "DeepTopicGapFill" ||
+            taskLabel.startsWith("WholeStudy_") && profile == AiTaskProfile.DEEP_TEACHING
+        return if (complex) GeminiModelOption.GEMINI_3_5_FLASH_LITE else GeminiModelOption.GEMINI_3_1_FLASH_LITE
     }
 
-    /**
-     * Builds an ordered OCR candidate cascade prioritizing fast, cost-efficient Gemini multimodal models.
-     */
+    @Suppress("UNUSED_PARAMETER")
+    fun routeOcrModel(userSelected: GeminiModelOption, isEscalationPass: Boolean): GeminiModelOption =
+        studyModel(if (isEscalationPass) AiTaskProfile.OCR_ESCALATION else AiTaskProfile.VISION_OCR, "OCR")
+
+    @Suppress("UNUSED_PARAMETER")
     fun buildOcrCandidateModelIds(
         effectiveOcrModel: GeminiModelOption,
         userSelected: GeminiModelOption
-    ): List<String> {
-        val preferred = listOf(
-            effectiveOcrModel.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-            GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-            userSelected.modelId
-        )
-        val full = com.example.core.AiFallbackPolicy.buildCandidateModelIds(userSelected)
-        return com.example.core.AiFallbackPolicy.orderByQuotaAvailability((preferred + full).distinct())
-    }
+    ): List<String> = com.example.core.AiFallbackPolicy.buildCandidateModelIds(effectiveOcrModel)
+
 }
 
 /**

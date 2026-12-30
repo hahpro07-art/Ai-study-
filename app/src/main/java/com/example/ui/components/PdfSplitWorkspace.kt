@@ -410,7 +410,7 @@ fun PdfSplitWorkspace(
                                 // Vertical track line
                                 Box(
                                     modifier = Modifier
-                                        .width(if (isDraggingDivider) 3.dp else 2.dp)
+                                        .width(if (isDraggingDivider) 2.dp else 1.dp)
                                         .fillMaxHeight(0.94f)
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(
@@ -509,7 +509,7 @@ fun PdfSplitWorkspace(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(0.92f)
-                                        .height(if (isDraggingDivider) 3.dp else 2.dp)
+                                        .height(if (isDraggingDivider) 2.dp else 1.dp)
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(
                                             if (isDraggingDivider) MaterialTheme.colorScheme.primary
@@ -592,10 +592,16 @@ private fun DividerGrip(vertical: Boolean, active: Boolean, label: String) {
         if (active) scheme.primary else scheme.primaryContainer,
         animationSpec = tween(120), label = "divider_grip"
     )
-    androidx.compose.foundation.Canvas(Modifier.size(22.dp, 44.dp)
-        .rotate(if (vertical) 0f else 90f).semantics { contentDescription = label }) {
-        for (i in -1..1) drawCircle(if (active) tint else scheme.onSurfaceVariant,
-            2.4.dp.toPx(), center.copy(y = center.y + i * 9.dp.toPx()))
+    val shape = RoundedCornerShape(12.dp)
+    val grip = if (vertical) Modifier.size(22.dp, 44.dp) else Modifier.size(44.dp, 22.dp)
+    androidx.compose.foundation.Canvas(grip.clip(shape)
+        .background(if (active) scheme.primaryContainer else scheme.surfaceContainerHigh)
+        .semantics { contentDescription = label }) {
+        for (i in -1..1) {
+            val offset = i * 8.dp.toPx()
+            val point = if (vertical) center.copy(y = center.y + offset) else center.copy(x = center.x + offset)
+            drawCircle(if (active) tint else scheme.onSurfaceVariant, 2.dp.toPx(), point)
+        }
     }
 }
 

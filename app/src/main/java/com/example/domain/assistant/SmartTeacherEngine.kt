@@ -87,6 +87,10 @@ object SmartTeacherEngine {
         Regex("""Explain the content of page ([0-9]+) (?:of .+ in structured academic detail|from .+ in structured detail without inventing unindexed content)[.]""")
     )
 
+    fun needsPageSnapshot(page: PdfPageEntity?, hasEvidence: Boolean): Boolean =
+        page == null || page.hasDiagramOrImage || !hasEvidence ||
+            com.example.domain.intelligence.DocumentStructureExtractor.pageNeedsVisionOcr(page)
+
     fun pageActionLabel(content: String): String? {
         val prompt = content.substringBefore("\n\n> \"").trim()
         val number = pageActions.firstNotNullOfOrNull { it.matchEntire(prompt)?.groupValues?.get(1)?.toIntOrNull() }

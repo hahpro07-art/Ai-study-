@@ -987,6 +987,7 @@ class AutonomousTutorAiClient(
             )
         }
 
+        if (MeteredStudy.enabled) throw IOException("Image generation requires a personal API key")
         com.example.core.prepareFirebaseAppCheckForRequest()
         val imageModel = studyFirebaseAi.generativeModel(
             modelName = SCIENTIFIC_IMAGE_MODEL,
@@ -1103,6 +1104,7 @@ class AutonomousTutorAiClient(
             }
         }
 
+        if (MeteredStudy.enabled) return@withContext CloudTtsResult.Failure(reason = "Use device speech")
         for (modelId in CLOUD_TTS_MODELS) {
             try {
                 com.example.core.prepareFirebaseAppCheckForRequest()
@@ -1267,7 +1269,11 @@ class AutonomousTutorAiClient(
             } else keys
         }
         val customKey = providerKeys.geminiKey.trim()
-        val effectiveGeminiModel = selectedModel
+        val effectiveGeminiModel = GeminiModelOption.GEMINI_3_1_FLASH_LITE
+        if (MeteredStudy.enabled && customKey.isEmpty()) {
+            return extractJsonObject(MeteredStudy.generate(effectiveGeminiModel, prompt, emptyList(),
+                true, 8192, taskLabel, onUsageRecorded))
+        }
         var customKeyError: Throwable? = null
 
         if (customKey.isNotEmpty()) {

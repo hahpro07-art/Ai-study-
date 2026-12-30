@@ -120,6 +120,7 @@ internal fun StudySession.deleteSubject(subjectId: String) {
             readingPositionRepository.clearForDocument(file.id)
             pageRenderer.closeSession(File(file.localPath))
             storageManager.deleteLocalPdf(file.localPath)
+            storageManager.clearVersions(file.id)
         }
         localDao.deletePdfFilesBySubject(subjectId)
         knowledgeLifecycleManager?.let { lifecycle ->
@@ -320,6 +321,7 @@ internal fun StudySession.permanentlyDeletePdf(pdfFile: PdfFileEntity) {
                     readingPositionRepository.clearForDocument(pdfFile.id)
                     pageRenderer.closeSession(File(pdfFile.localPath))
                     storageManager.deleteLocalPdf(pdfFile.localPath)
+                    storageManager.clearVersions(pdfFile.id)
                 }
             )
             cloudRepo.deleteDocumentAiMemory(pdfFile.id)
@@ -327,6 +329,7 @@ internal fun StudySession.permanentlyDeletePdf(pdfFile: PdfFileEntity) {
             readingPositionRepository.clearForDocument(pdfFile.id)
             pageRenderer.closeSession(File(pdfFile.localPath))
             storageManager.deleteLocalPdf(pdfFile.localPath)
+            storageManager.clearVersions(pdfFile.id)
             cloudRepo.deleteChunkEmbeddingsForDocument(pdfFile.id)
             docIntelligenceDao?.deleteDocumentIntelligenceAtomically(pdfFile.id)
             localDao.deletePdfFile(pdfFile.id)
@@ -351,6 +354,7 @@ internal fun StudySession.emptyPdfTrash() {
                         readingPositionRepository.clearForDocument(file.id)
                         pageRenderer.closeSession(File(file.localPath))
                         storageManager.deleteLocalPdf(file.localPath)
+                        storageManager.clearVersions(file.id)
                     }
                 )
                 cloudRepo.deleteDocumentAiMemory(file.id)
@@ -358,6 +362,7 @@ internal fun StudySession.emptyPdfTrash() {
                 readingPositionRepository.clearForDocument(file.id)
                 pageRenderer.closeSession(File(file.localPath))
                 storageManager.deleteLocalPdf(file.localPath)
+                storageManager.clearVersions(file.id)
                 cloudRepo.deleteChunkEmbeddingsForDocument(file.id)
                 docIntelligenceDao?.deleteDocumentIntelligenceAtomically(file.id)
                 localDao.deletePdfFile(file.id)

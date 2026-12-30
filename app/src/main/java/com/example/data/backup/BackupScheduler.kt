@@ -25,7 +25,7 @@ object BackupScheduler {
     private const val WORK_PERIODIC = "scholarai_cloud_backup_periodic"
 
     const val KEY_TRIGGER_REASON = "trigger_reason"
-    private const val DEBOUNCE_DELAY_SECONDS = 45L
+    private const val DEBOUNCE_DELAY_SECONDS = 300L
 
     private fun buildConstraints(wifiOnly: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
@@ -62,11 +62,12 @@ object BackupScheduler {
 
     /**
      * Debounces rapid study edits (annotations, tutor messages, quiz answers) into a single
-     * incremental background backup 45 seconds after the latest change.
+     * incremental background backup five minutes after the first unbacked change.
      */
     fun scheduleDebouncedChangeBackup(
         context: Context,
-        wifiOnly: Boolean
+        wifiOnly: Boolean,
+        alternate: Boolean = false
     ) {
         runCatching {
             val request = OneTimeWorkRequestBuilder<ScholarAIBackupWorker>()
@@ -76,7 +77,7 @@ object BackupScheduler {
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(WORK_DEBOUNCED, ExistingWorkPolicy.REPLACE, request)
+                .enqueueUniqueWork(if (alternate) WORK_DEBOUNCED + "_next" else WORK_DEBOUNCED, ExistingWorkPolicy.KEEP, request)
             Log.d(TAG, "Scheduled debounced change backup (${DEBOUNCE_DELAY_SECONDS}s delay, wifiOnly=$wifiOnly)")
         }.onFailure { e ->
             Log.w(TAG, "Unable to schedule debounced backup: ${e.javaClass.simpleName}")
@@ -94,6 +95,7 @@ object BackupScheduler {
             if (!enabled || frequency == BackupFrequency.MANUAL_ONLY) {
                 wm.cancelUniqueWork(WORK_PERIODIC)
                 wm.cancelUniqueWork(WORK_DEBOUNCED)
+            wm.cancelUniqueWork(WORK_DEBOUNCED + "_next")
                 Log.i(TAG, "Cancelled automatic periodic backups (enabled=$enabled, frequency=${frequency.key})")
                 return
             }
@@ -130,8 +132,31 @@ object BackupScheduler {
             val wm = WorkManager.getInstance(context.applicationContext)
             wm.cancelUniqueWork(WORK_IMMEDIATE)
             wm.cancelUniqueWork(WORK_DEBOUNCED)
+            wm.cancelUniqueWork(WORK_DEBOUNCED + "_next")
             wm.cancelUniqueWork(WORK_PERIODIC)
             Log.i(TAG, "Cancelled all scheduled cloud backups.")
         }
+    }
+}
+
+// A backup only acknowledges the revision it started with. A second queue slot lets
+// edits made while the first worker is uploading schedule their own five-minute run.
+internal class BackupChanges(private val prefs: android.content.SharedPreferences) {
+    @Synchronized fun pending(uid: String) = prefs.getLong(uid, 0L) != prefs.getLong("saved:$uid", 0L)
+
+    @Synchronized fun mark(uid: String): Boolean {
+        val revision = prefs.getLong(uid, 0L) + 1
+        prefs.edit().putLong(uid, revision).apply()
+        return prefs.getBoolean("next:$uid", false)
+    }
+
+    @Synchronized fun begin(uid: String, rotate: Boolean): Long {
+        if (rotate) prefs.edit().putBoolean("next:$uid", !prefs.getBoolean("next:$uid", false)).apply()
+        return prefs.getLong(uid, 0L)
+    }
+
+    @Synchronized fun finish(uid: String, revision: Long): Boolean {
+        prefs.edit().putLong("saved:$uid", revision).apply()
+        return pending(uid)
     }
 }

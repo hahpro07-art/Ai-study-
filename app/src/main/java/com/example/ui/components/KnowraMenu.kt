@@ -42,16 +42,16 @@ internal fun KnowraMenu(
     focusable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
+    val menuSurface = MaterialTheme.colorScheme.surfaceContainerLow
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
         properties = androidx.compose.ui.window.PopupProperties(focusable = focusable),
         modifier = modifier.widthIn(min = 216.dp, max = 312.dp),
         shape = RoundedCornerShape(24.dp),
-        containerColor = if (dark) Color(0xFF141C2B) else Color.White,
+        containerColor = menuSurface,
         tonalElevation = 0.dp,
         shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, Color(0x337391B5)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         content = {
             Column(Modifier.fillMaxWidth().readerEntrance(Unit)) { content() }
         }
@@ -123,24 +123,24 @@ internal val LocalReaderSection = compositionLocalOf { ReaderSection.PAGE }
 @Composable
 internal fun ReaderSections(isAr: Boolean, content: @Composable (ReaderSection) -> Unit) {
     var current by remember { mutableStateOf(ReaderSection.PAGE) }
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .45f
+    val menuSurface = MaterialTheme.colorScheme.surfaceContainerLow
     Row(
         Modifier.padding(horizontal = 8.dp, vertical = 5.dp).fillMaxWidth()
-            .background(if (dark) Color(0xFF243248) else Color(0xFFEAF0FA), RoundedCornerShape(16.dp))
+            .background(menuSurface, RoundedCornerShape(16.dp))
             .padding(4.dp)
     ) {
         ReaderSection.entries.forEach { section ->
             val active = current == section
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .background(if (active) Color(0xFF225CC0) else Color.Transparent)
+                    .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
                     .selectable(active, role = Role.Tab) { current = section }
                     .heightIn(min = 42.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(if (isAr) section.ar else section.en, style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface)
+                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -149,8 +149,8 @@ internal fun ReaderSections(isAr: Boolean, content: @Composable (ReaderSection) 
     }
 }
 
-internal val KnowraDialogShape = RoundedCornerShape(26.dp)
-internal val KnowraSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+internal val KnowraDialogShape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.xl)
+internal val KnowraSheetShape = RoundedCornerShape(topStart = com.example.ui.theme.ScholarRadius.xl, topEnd = com.example.ui.theme.ScholarRadius.xl)
 
 @Composable
 internal fun KnowraSheetGrip() {

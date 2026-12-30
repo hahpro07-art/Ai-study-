@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +68,37 @@ import com.example.domain.pdf.ShapeToolKind
 import com.example.ui.components.pdf.StationeryPenItem
 import com.example.ui.theme.ScholarRadius
 
+internal val LocalDockSettings = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalHiddenDockTools = androidx.compose.runtime.compositionLocalOf { emptySet<String>() }
+
+@Composable
+private fun EditDock(ar: Boolean, hidden: Set<String>, save: (Set<String>) -> Unit, close: () -> Unit) {
+    var draft by remember { mutableStateOf(hidden) }
+    val choices = PdfAnnotationTool.DOCK_TOOLS.map { it.name to if (ar) it.titleAr else com.example.core.uiLabel(it.titleEn) } +
+        listOf("ruler" to if (ar) "المسطرة" else "Ruler", "text" to if (ar) "النص" else "Text",
+            "image" to if (ar) "الصورة" else "Image", "search" to if (ar) "البحث" else "Search",
+            "create" to if (ar) "الإضافة" else "Create", "fullscreen" to if (ar) "ملء الشاشة" else "Fullscreen",
+            "awake" to if (ar) "إبقاء الشاشة مضاءة" else "Keep screen awake", "night" to if (ar) "القراءة الليلية" else "Night reading")
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = close,
+        title = { Text(if (ar) "تخصيص الشريط العائم" else "Customize floating dock") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                choices.forEach { (id, label) ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        draft = if (id in draft) draft - id else draft + id
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(id !in draft, null, Modifier.size(44.dp))
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { save(draft); close() }) { Text(if (ar) "حفظ" else "Save") } },
+        dismissButton = { TextButton(onClick = { draft = emptySet() }) { Text(if (ar) "استعادة الافتراضي" else "Reset") } }
+    )
+}
+
 /** The dock keeps tools visible and opens detailed settings only on a double tap. */
 @Composable
 fun PdfAnnotationToolbar(
@@ -123,6 +155,15 @@ fun PdfAnnotationToolbar(
 ) {
     val isAr = language == AppLanguage.AR
 
+    val openSettings = LocalDockSettings.current ?: onOpenStylusSettings
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val dockPrefs = remember(context) { context.getSharedPreferences("knowra_dock", android.content.Context.MODE_PRIVATE) }
+    var hidden by remember(dockPrefs) { mutableStateOf(dockPrefs.getStringSet("hidden", null).orEmpty().toSet()) }
+    var editDock by remember { mutableStateOf(false) }
+    if (editDock) EditDock(isAr, hidden, {
+        hidden = it
+        dockPrefs.edit().putStringSet("hidden", it).apply()
+    }, { editDock = false })
     var quickActions by remember { mutableStateOf(false) }
     var internalShowSettings by remember { mutableStateOf(false) }
     val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
@@ -152,19 +193,25 @@ fun PdfAnnotationToolbar(
             ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (quickActions) {
+            AnimatedVisibility(
+                visible = quickActions,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(80))
+            ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                         .testTag("pdf_dock_quick_actions_strip"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QuickTool(ReaderIcons.InkOptions, if (isAr) "إعدادات الكتابة" else com.example.core.uiLabel("Handwriting settings"),
+                    QuickTool(ReaderIcons.InkOptions, if (isAr) "إعدادات التطبيق" else com.example.core.uiLabel("Settings"),
                         Modifier.testTag("pdf_open_stylus_settings_button")) {
                         quickActions = false
-                        onOpenStylusSettings()
+                        openSettings()
                     }
-                    if (onToggleFullscreen != null) QuickTool(
+                    QuickTool(ReaderIcons.Tune, if (isAr) "تخصيص الشريط" else "Customize dock",
+                        Modifier.testTag("pdf_edit_dock")) { editDock = true }
+                    if ("fullscreen" !in hidden && onToggleFullscreen != null) QuickTool(
                         if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,
                         if (isFullscreen) (if (isAr) "إنهاء ملء الشاشة" else com.example.core.uiLabel("Exit fullscreen"))
                         else (if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen")),
@@ -172,10 +219,10 @@ fun PdfAnnotationToolbar(
                         quickActions = false
                         onToggleFullscreen()
                     }
-                    if (onToggleKeepScreenOn != null) QuickTool(ReaderIcons.KeepAwake,
+                    if ("awake" !in hidden && onToggleKeepScreenOn != null) QuickTool(ReaderIcons.KeepAwake,
                         if (isAr) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake"),
                         active = keepScreenOn, click = onToggleKeepScreenOn)
-                    if (onNight != null) QuickTool(ReaderIcons.Night,
+                    if ("night" !in hidden && onNight != null) QuickTool(ReaderIcons.Night,
                         if (isAr) "القراءة الليلية" else com.example.core.uiLabel("Night reading"),
                         active = night, click = onNight)
                 }
@@ -253,7 +300,11 @@ fun PdfAnnotationToolbar(
             }
 
             // Expandable Auto-Closing Contextual Pen Settings Popover
-            if (isSettingsExpanded) {
+            AnimatedVisibility(
+                visible = isSettingsExpanded,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(80))
+            ) {
                 PdfPenSettingsPopover(
                     modifier = Modifier,
                     onSelectInk = { inkStyle = it; onSelectTool(it) },
@@ -370,7 +421,7 @@ fun PdfAnnotationToolbar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            PdfAnnotationTool.DOCK_TOOLS.forEach { slot ->
+                            PdfAnnotationTool.DOCK_TOOLS.filterNot { it.name in hidden }.forEach { slot ->
                                 val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
                                 val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && !rulerActive
                                 fun select(double: Boolean) {
@@ -384,7 +435,7 @@ fun PdfAnnotationToolbar(
                                 StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
                                     selected, if (isAr) tool.titleAr else com.example.core.uiLabel(tool.titleEn), dockScale,
                                     onClick = { select(false) }, onDoubleClick = { select(true) })
-                                if (tool == PdfAnnotationTool.SHAPE_TOOL) {
+                                if (tool == PdfAnnotationTool.SHAPE_TOOL && "ruler" !in hidden) {
                                     fun ruler() {
                                         quickActions = false
                                         onSelectTool(PdfAnnotationTool.SHAPE_TOOL)
@@ -397,11 +448,11 @@ fun PdfAnnotationToolbar(
                             }
                             Spacer(Modifier.padding(horizontal = 6.dp).size(1.dp, 24.dp)
                                 .background(MaterialTheme.colorScheme.outlineVariant))
-                            if (onAddTextNote != null) DockAction(ReaderIcons.Type,
+                            if ("text" !in hidden && onAddTextNote != null) DockAction(ReaderIcons.Type,
                                 if (isAr) "إضافة نص" else com.example.core.uiLabel("Add text"), Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
-                            if (onInsertImage != null) DockAction(ReaderIcons.Image,
+                            if ("image" !in hidden && onInsertImage != null) DockAction(ReaderIcons.Image,
                                 if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image"), Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
-                            dockActions()
+                            CompositionLocalProvider(LocalHiddenDockTools provides hidden) { dockActions() }
                         }
                         DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
                             Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {

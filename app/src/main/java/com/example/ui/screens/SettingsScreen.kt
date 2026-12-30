@@ -327,8 +327,8 @@ fun SettingsScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 800.dp).readerEntrance(selectedTabletCategory),
+                            .widthIn(max = 680.dp)
+                            .fillMaxWidth().readerEntrance(selectedTabletCategory),
                         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
                     ) {
                         when (selectedTabletCategory) {

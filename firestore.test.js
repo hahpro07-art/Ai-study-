@@ -599,3 +599,13 @@ test("preview usage is owner-only, increment-only and cannot confer paid access"
   await assertFails(alice.doc("planConfig/preview").set({dailyRequests: 1000}));
 });
 
+
+test('Only the backend can access study balances and receipts', async () => {
+  for (const uid of [ALICE_UID, BOB_UID]) {
+    const db = testEnv.authenticatedContext(uid).firestore();
+    for (const path of [`studyMeters/${ALICE_UID}`, `studyMeters/${ALICE_UID}/operations/test`]) {
+      await assertFails(db.doc(path).get());
+      await assertFails(db.doc(path).set({spent:0}));
+    }
+  }
+});

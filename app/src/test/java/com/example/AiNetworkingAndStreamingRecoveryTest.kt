@@ -314,7 +314,7 @@ class AiNetworkingAndStreamingRecoveryTest {
     }
 
     @Test
-    fun scenario06_http400_recoversFromThinkingRejectionAndStopsOnPermanentBadRequest() = runBlocking {
+    fun scenario06_omitsUnsupportedBudgetAndStopsOnPermanentBadRequest() = runBlocking {
         val calls = AtomicInteger(0)
         handler = { ex, body ->
             val attempt = calls.incrementAndGet()
@@ -322,19 +322,19 @@ class AiNetworkingAndStreamingRecoveryTest {
             if (genCfg?.has("thinkingConfig") == true) {
                 sendJson(ex, 400, """{"error":{"code":400,"message":"Unknown name \"thinkingConfig\""}}""")
             } else {
-                sendJson(ex, 200, geminiUnaryResponse("gemini-2.5-flash", "Recovered on attempt $attempt"))
+                sendJson(ex, 200, geminiUnaryResponse("gemini-3.1-flash-lite", "Recovered on attempt $attempt"))
             }
         }
 
         val recovered = GeminiDirectRestClient.generateContent(
             apiKey = "AIza400Recovery123456",
-            modelCandidates = listOf("gemini-2.5-flash"),
+            modelCandidates = listOf("gemini-3.1-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "Test 400 recovery",
             thinkingBudget = 512
         )
-        assertEquals(2, calls.get())
-        assertEquals("Recovered on attempt 2", recovered.text)
+        assertEquals(1, calls.get())
+        assertEquals("Recovered on attempt 1", recovered.text)
 
         val permanentCalls = AtomicInteger(0)
         handler = { ex, _ ->
@@ -346,7 +346,7 @@ class AiNetworkingAndStreamingRecoveryTest {
         try {
             GeminiDirectRestClient.generateContent(
                 apiKey = "AIza400Permanent12345",
-                modelCandidates = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"),
+                modelCandidates = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite"),
                 inlineParts = emptyList(),
                 textPrompt = "Bad payload"
             )
@@ -396,7 +396,7 @@ class AiNetworkingAndStreamingRecoveryTest {
         handler = { ex, _ ->
             val model = ex.requestURI.path.substringAfter("/models/").substringBefore(":")
             requestedModels.add(model)
-            if (model == "gemini-2.5-pro") {
+            if (model == "gemini-3.5-flash-lite") {
                 sendJson(ex, 429, """{"error":{"code":429,"message":"RESOURCE_EXHAUSTED"}}""")
             } else {
                 sendJson(ex, 200, geminiUnaryResponse(model, "Cascaded OK on $model"))
@@ -405,13 +405,13 @@ class AiNetworkingAndStreamingRecoveryTest {
 
         val res = GeminiDirectRestClient.generateContent(
             apiKey = "AIza429Cascade1234567",
-            modelCandidates = listOf("gemini-2.5-pro", "gemini-2.5-flash"),
+            modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "Quota cascade test"
         )
-        assertEquals("Cascaded OK on gemini-2.5-flash", res.text)
+        assertEquals("Cascaded OK on gemini-3.1-flash-lite", res.text)
         assertTrue(res.wasFallback)
-        assertEquals(listOf("gemini-2.5-pro", "gemini-2.5-flash"), requestedModels)
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"), requestedModels)
     }
 
     @Test
@@ -460,25 +460,25 @@ class AiNetworkingAndStreamingRecoveryTest {
         val attemptsByModel = CopyOnWriteArrayList<String>()
         handler = { ex, _ ->
             val path = ex.requestURI.path
-            if (path.contains("gemini-2.5-pro")) {
-                attemptsByModel.add("gemini-2.5-pro")
+            if (path.contains("gemini-3.5-flash-lite")) {
+                attemptsByModel.add("gemini-3.5-flash-lite")
                 sendJson(ex, 503, """{"error":{"code":503,"message":"Service temporarily overloaded"}}""")
             } else {
-                attemptsByModel.add("gemini-2.5-flash")
-                sendJson(ex, 200, geminiUnaryResponse("gemini-2.5-flash", "Backup Flash OK"))
+                attemptsByModel.add("gemini-3.1-flash-lite")
+                sendJson(ex, 200, geminiUnaryResponse("gemini-3.1-flash-lite", "Backup Flash OK"))
             }
         }
 
         val res = GeminiDirectRestClient.generateContent(
             apiKey = "AIza503TestKey123456789",
-            modelCandidates = listOf("gemini-2.5-pro", "gemini-2.5-flash"),
+            modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "503 failover test"
         )
         assertEquals("Backup Flash OK", res.text)
         assertTrue(res.wasFallback)
-        assertEquals(2, attemptsByModel.count { it == "gemini-2.5-pro" })
-        assertTrue(attemptsByModel.contains("gemini-2.5-flash"))
+        assertEquals(2, attemptsByModel.count { it == "gemini-3.5-flash-lite" })
+        assertTrue(attemptsByModel.contains("gemini-3.1-flash-lite"))
     }
 
     @Test

@@ -43,6 +43,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class Phase5SmartTeacherTest {
+    @Test
+    fun tutorUsesTextUnlessTheRequestedPageNeedsVisualEvidence() {
+        val page = PdfPageEntity(subjectId = "s", pdfFileId = "doc", fileName = "book.pdf",
+            pageNumber = 12, extractedText = "النقل السلبي عبر غشاء الخلية", ocrProcessed = true)
+        assertFalse(SmartTeacherEngine.needsPageSnapshot(page, true))
+        assertTrue(SmartTeacherEngine.needsPageSnapshot(page.copy(hasDiagramOrImage = true), true))
+        assertTrue(SmartTeacherEngine.needsPageSnapshot(page.copy(extractedText = ""), true))
+        assertTrue(SmartTeacherEngine.needsPageSnapshot(page, false))
+        assertTrue(SmartTeacherEngine.needsPageSnapshot(null, false))
+    }
+
 
     @get:Rule
     val composeTestRule = createComposeRule()

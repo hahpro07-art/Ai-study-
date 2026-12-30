@@ -83,6 +83,38 @@ class PdfStorageManager(private val context: Context) {
         )
     }
 
+    private fun historyFolder(id: String): File {
+        require(sanitizeFileId(id) == id)
+        return File(pdfDir, ".history/$id")
+    }
+
+    suspend fun versions(id: String): List<File> = withContext(Dispatchers.IO) {
+        historyFolder(id).listFiles().orEmpty().filter { it.extension == "pdf" && it.isFile }
+            .sortedByDescending { it.name }
+    }
+
+    suspend fun preserveVersion(doc: PdfFileEntity) = withContext(Dispatchers.IO) {
+        if (DocumentFormat.fromStored(doc.docFormat) != DocumentFormat.PDF) return@withContext
+        val original = resolveLocalPdfFile(context, doc) ?: return@withContext
+        if (original.canonicalFile.parentFile != pdfDir.canonicalFile) return@withContext
+        val folder = historyFolder(doc.id).apply { mkdirs() }
+        val temp = File.createTempFile("saving", ".tmp", folder)
+        try {
+            original.copyTo(temp, overwrite = true)
+            check(temp.length() == original.length())
+            check(temp.renameTo(File(folder, "${System.currentTimeMillis()}.pdf")))
+            versions(doc.id).drop(3).forEach { it.delete() }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    suspend fun clearVersions(id: String) = withContext(Dispatchers.IO) {
+        if (sanitizeFileId(id) == id) historyFolder(id).deleteRecursively()
+        val prefs = context.getSharedPreferences("library_cards", Context.MODE_PRIVATE)
+        prefs.edit().remove("cover:$id").remove("lock:$id").apply()
+    }
+
     fun allocateGeneratedPdfFile(prefix: String = "note"): Pair<String, File> {
         val safePrefix = prefix.replace(Regex("[^a-zA-Z0-9_]"), "").take(12).ifBlank { "note" }
         val fileId = "${safePrefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"

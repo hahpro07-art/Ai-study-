@@ -998,7 +998,7 @@ private fun StatusBadgePill(
 }
 
 private fun frequencyLabel(freq: BackupFrequency, isAr: Boolean): String = when (freq) {
-    BackupFrequency.ON_CHANGES -> if (isAr) "عند التغيير" else com.example.core.uiLabel("On Changes")
+    BackupFrequency.ON_CHANGES -> if (isAr) "عند التغيير (٥ دقائق)" else com.example.core.uiLabel("On Changes") + " (5 min)"
     BackupFrequency.DAILY -> if (isAr) "يومياً" else com.example.core.uiLabel("Daily")
     BackupFrequency.WEEKLY -> if (isAr) "أسبوعياً" else com.example.core.uiLabel("Weekly")
     BackupFrequency.MANUAL_ONLY -> if (isAr) "يدوي فقط" else com.example.core.uiLabel("Manual")

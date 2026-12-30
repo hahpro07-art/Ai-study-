@@ -8,6 +8,23 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// The publishing job restores both inputs before invoking Gradle. PR checks have no credentials.
+val googleConfig = layout.projectDirectory.file("google-services.json").asFile
+if (googleConfig.exists()) {
+  val projectInfo = groovy.json.JsonSlurper().parse(googleConfig) as Map<*, *>
+  require((projectInfo["project_info"] as? Map<*, *>)?.get("project_id") == "knowra-2007") {
+    "Use google-services.json from knowra-2007 for com.knowra.app"
+  }
+  val applet = layout.projectDirectory.file("src/main/res/values/firebase_applet_config.xml").asFile
+  val strings = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+    .parse(applet).getElementsByTagName("string")
+  require((0 until strings.length).any {
+    val element = strings.item(it)
+    element.attributes.getNamedItem("name")?.nodeValue == "firestore_database_id" &&
+      element.textContent.trim() == "(default)"
+  }) { "Firebase config must use the (default) Firestore database" }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -43,6 +60,7 @@ android {
       return "\"$escaped\""
     }
 
+    buildConfigField("boolean", "METERED_STUDY", providers.gradleProperty("KNOWRA_METERED_STUDY").orNull.toBoolean().toString())
     buildConfigField("String", "UPDATE_MANIFEST_URL", resolveBuildConfigString("UPDATE_MANIFEST_URL"))
     buildConfigField("String", "UPDATE_MANIFEST_DRIVE_FILE_ID", resolveBuildConfigString("UPDATE_MANIFEST_DRIVE_FILE_ID"))
     buildConfigField("String", "UPDATE_SIGNING_PUBLIC_KEY_BASE64", resolveBuildConfigString("UPDATE_SIGNING_PUBLIC_KEY_BASE64"))
@@ -96,6 +114,8 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { testTask ->
+        // Tablet Compose and full-resolution scan tests share the Robolectric worker.
+        testTask.maxHeapSize = "1536m"
         val offlineProp = providers.gradleProperty("robolectric.offline").orNull
         if (offlineProp != null) {
           testTask.systemProperty("robolectric.offline", offlineProp)

@@ -85,7 +85,7 @@ class PdfIngestionEngine(
         uris: List<Uri>,
         isOnline: Boolean,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         replaceFileId: String? = null,
         allowDuplicateCopy: Boolean = false,
         overrideDisplayNamesByUri: Map<String, String> = emptyMap(),
@@ -190,7 +190,13 @@ class PdfIngestionEngine(
                         DocumentFormat.IMAGE -> {
                             var imgText = ""
                             var hasDiag = true
-                            if (isOnline) {
+                            if (!isOnline) {
+                                val bmp = MultiFormatDocumentExtractor.decodeSampledImageBitmap(copied.localFile, 1280)
+                                if (bmp != null) try {
+                                    imgText = recognizeLatinOnDevice(bmp).orEmpty()
+                                    anyOcr = imgText.isNotBlank()
+                                } finally { bmp.recycle() }
+                            } else {
                                 onProgress(
                                     IngestionProgress(
                                         currentFileIndex = index + 1,
@@ -396,7 +402,7 @@ class PdfIngestionEngine(
                         // Only run Vision OCR on changed/new genuinely scanned pages (up to 4 per import pass)
                         val pagesNeedingOcr = drafts.filter {
                             it.needsVisionOcr && it.pageNumber in diff.changedOrNewPageNumbers
-                        }.take(if (isOnline) 4 else 0)
+                        }.take(4)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var ocrCircuitBroken = false
                         var consecutiveOcrErrors = 0
@@ -419,6 +425,24 @@ class PdfIngestionEngine(
                             val recommendedWidth = qualityReport?.recommendedOcrWidthPx ?: 1280
                             var ocrConfidence = 0
 
+                            if (draft.pageNumber in ocrSet && !isOnline) {
+                                val bitmap = pageRenderer.renderPageBitmap(copied.localFile, draft.pageNumber - 1,
+                                    targetWidthPx = recommendedWidth, useCache = false)
+                                if (bitmap != null) try {
+                                    val text = recognizeLatinOnDevice(bitmap)
+                                    if (text != null) {
+                                        val quality = PageExtractionQualityEvaluator.evaluateOcrOutput(
+                                            ocrText = text, nativeFallbackText = draft.text,
+                                            hadEquationOrTableHint = qualityReport?.hasEquationSignals == true || qualityReport?.hasTableSignals == true)
+                                        if (!quality.needsManualReview && !quality.shouldEscalateToStrongerModel) {
+                                            pageText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(draft.text, text)
+                                            ocrDone = true
+                                            ocrConfidence = quality.confidenceScore
+                                            anyOcrApplied = true
+                                        }
+                                    }
+                                } finally { bitmap.recycle() }
+                            }
                             if (draft.pageNumber in ocrSet && isOnline && !ocrCircuitBroken) {
                                 onProgress(
                                     IngestionProgress(
@@ -680,7 +704,7 @@ class PdfIngestionEngine(
         pdfFile: PdfFileEntity,
         pageNumber: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         bypassCache: Boolean = false
     ): String {
         val file = File(pdfFile.localPath)
@@ -717,8 +741,6 @@ class PdfIngestionEngine(
 
             val cachedEntry = if (!bypassCache) {
                 docIntelligenceDao?.getOcrCacheByKey(cacheKey)
-                    ?: docIntelligenceDao?.getLatestOcrCacheForPage(docFingerprint, pageNumber)
-                        ?.takeIf { it.imageFingerprint == imageFingerprint && it.extractedText.isNotBlank() }
             } else null
 
             val chosenOcrText: String
@@ -737,8 +759,18 @@ class PdfIngestionEngine(
                 wasCacheHit = true
             } else {
                 wasCacheHit = false
-                var localOcr = false
-                val primaryResult = try {
+                // The bundled recognizer handles Latin script. Keep equations, tables and
+                // ambiguous scans on the verified vision path instead of losing content.
+                val localText = if (bypassCache) null else recognizeLatinOnDevice(bitmap)
+                val accepted = localText?.takeIf { candidate ->
+                    !hadEquationOrTableHint && candidate.count(Char::isLetter) >= 80 &&
+                        !PageExtractionQualityEvaluator.evaluateOcrOutput(
+                            ocrText = candidate, nativeFallbackText = existingNativeText,
+                            hadEquationOrTableHint = false
+                        ).let { it.shouldEscalateToStrongerModel || it.needsManualReview }
+                }
+                var localOcr = accepted != null
+                val primaryResult = if (accepted != null) accepted to (existingPage?.hasDiagramOrImage ?: true) else try {
                     aiService.ocrAndAnalyzePage(
                         bitmap = bitmap,
                         fileName = pdfFile.displayName,
@@ -757,7 +789,7 @@ class PdfIngestionEngine(
                     )
                 } catch (failure: Exception) {
                     if (failure is CancellationException || !StudyErrorFormatter.isAuthOrAppCheckError(failure)) throw failure
-                    val text = recognizeLatinOnDevice(bitmap) ?: throw failure
+                    val text = localText ?: throw failure
                     localOcr = true
                     text to (existingPage?.hasDiagramOrImage ?: true)
                 }
@@ -821,9 +853,9 @@ class PdfIngestionEngine(
                 hasDiagram = bestDiagram
                 ocrConfidence = verification.confidenceScore
                 ocrModelUsed = usedModel
-                needsReview = localOcr || verification.needsManualReview
+                needsReview = (localOcr && accepted == null) || verification.needsManualReview
 
-                if (!localOcr) docIntelligenceDao?.upsertOcrCache(
+                if (!needsReview) docIntelligenceDao?.upsertOcrCache(
                     OcrResultCacheEntity(
                         cacheKey = cacheKey,
                         documentFingerprint = docFingerprint,
@@ -1071,7 +1103,7 @@ class PdfIngestionEngine(
     suspend fun runRemainingVisionOcrForSubject(
         subjectId: String,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         maxPagesPerPass: Int = 25,
         onProgress: (IngestionProgress) -> Unit
     ): Int {
@@ -1166,7 +1198,7 @@ class PdfIngestionEngine(
     suspend fun runVisionOcrForDocumentPendingPages(
         pdfFile: PdfFileEntity,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         maxPages: Int = 9,
         maxConcurrency: Int = 3,
         holdLock: Boolean = true,

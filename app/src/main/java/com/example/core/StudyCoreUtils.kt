@@ -22,14 +22,7 @@ data class ModelExecutionResolution(
     val routingNote: String
 )
 
-/**
- * Full-Catalog, Quota-Aware Gemini Model Cascade Manager.
- *
- * Includes ALL currently active supported Gemini 4 & Gemini 3 models (3.8 Flash, 3.6 Flash,
- * 3.5 Flash compatibility, 3.5 Flash-Lite, plus live models discovered from the user's API key),
- * never includes retired 1.x/2.x/3.1 models, and automatically advances to the next available
- * model whenever a model's tokens/quota are exhausted (HTTP 429) or unavailable (HTTP 404).
- */
+/** Restrict study generation to the permitted Flash-Lite routes, including after retries. */
 object AiFallbackPolicy {
 
     private data class ExhaustedEntry(
@@ -41,19 +34,8 @@ object AiFallbackPolicy {
     private const val DEFAULT_RPM_COOLDOWN_MS = 65_000L
     internal const val DAILY_OR_UNAVAILABLE_COOLDOWN_MS = 24L * 60L * 60_000L
 
-    /**
-     * Canonical full priority cascade across all free-tier active Gemini generations
-     * (paid Blaze-plan Gemini models are intentionally excluded).
-     * `gemini-3.5-flash-lite` sits at the very end as the final ultra-light fallback so
-     * higher-capability free models are always utilized before falling back to Lite.
-     */
-    val FULL_CASCADE_ORDER: List<String> = listOf(
-        GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-        GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-        GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-        GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-        GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-    )
+    // Old model IDs are still readable in backups and historical usage records.
+    val FULL_CASCADE_ORDER = GeminiModelOption.forProvider(com.example.data.ai.AiProvider.GEMINI).map { it.modelId }
 
     private const val DEFAULT_OVERLOAD_COOLDOWN_MS = 45_000L
     private val exhaustedModels = ConcurrentHashMap<String, ExhaustedEntry>()
@@ -111,34 +93,9 @@ object AiFallbackPolicy {
         exhaustedPersistenceListener?.invoke(exportExhaustedModels(nowMs))
     }
 
-    fun isSupportedActiveTextModel(modelId: String): Boolean {
-        val lower = modelId.trim().lowercase()
-        return lower.startsWith("gemini-") &&
-            !lower.contains("tts") &&
-            !lower.contains("image") &&
-            !lower.contains("banana") &&
-            !lower.contains("embedding") &&
-            !lower.contains("aqa") &&
-            !lower.contains("veo") &&
-            !lower.contains("imagen") &&
-            !lower.contains("live") &&
-            !lower.contains("transcribe") &&
-            !lower.contains("thinking") &&
-            // Exclude paid Blaze-plan Gemini models (Carbon / Argon / Neon / Pro / Ultra)
-            !lower.contains("carbon") &&
-            !lower.contains("argon") &&
-            !lower.contains("neon") &&
-            !lower.contains("-pro") &&
-            !lower.contains("ultra") &&
-            !lower.startsWith("gemini-1.") &&
-            !lower.startsWith("gemini-2.") &&
-            !lower.startsWith("gemini-3.1-")
-    }
+    fun isSupportedActiveTextModel(modelId: String): Boolean =
+        modelId.trim().removePrefix("models/").lowercase() in FULL_CASCADE_ORDER
 
-    /**
-     * Ranks discovered Gemini models from highest capability / newest generation down to
-     * `flash-lite` as the final fallback (never promoting flash-lite ahead of flagship/flash models).
-     */
     fun capabilityRank(modelId: String): Int {
         val lower = modelId.trim().lowercase()
         val staticIdx = FULL_CASCADE_ORDER.indexOfFirst { it.equals(lower, ignoreCase = true) }
@@ -326,30 +283,16 @@ object AiFallbackPolicy {
         }
     }
 
-    /**
-     * Builds the FULL ordered cascade starting from [selectedModel], then stepping through
-     * EVERY remaining supported Gemini model down to the final supported version (`gemini-3.5-flash-lite`),
-     * plus any additional live discovered models from the API key.
-     *
-     * Quota-exhausted models are automatically bypassed in favor of models that still have tokens;
-     * if every model is currently in cooldown, they are returned ordered by earliest cooldown expiry
-     * so the user can always probe again.
-     */
+    // Ordinary work cannot escalate on retry. Complex work can retry on the cheaper model.
+    @Suppress("UNUSED_PARAMETER")
     fun buildCandidateModelIds(
         selectedModel: GeminiModelOption,
         extraDiscoveredModels: List<String> = emptyList(),
         nowMs: Long = System.currentTimeMillis()
     ): List<String> {
-        val fullBaseOrder = buildFullStaticOrder(selectedModel)
-        val filteredDiscovered = extraDiscoveredModels
-            .map { it.trim() }
-            .filter { isSupportedActiveTextModel(it) }
-            .sortedBy { capabilityRank(it) }
-
-        val combined = (fullBaseOrder + filteredDiscovered)
-            .distinctBy { it.lowercase() }
-
-        return orderByQuotaAvailability(combined, nowMs)
+        val standard = GeminiModelOption.GEMINI_3_1_FLASH_LITE.modelId
+        if (selectedModel != GeminiModelOption.GEMINI_3_5_FLASH_LITE) return listOf(standard)
+        return orderByQuotaAvailability(listOf(selectedModel.modelId, standard), nowMs)
     }
 
     fun orderByQuotaAvailability(
@@ -400,48 +343,6 @@ object AiFallbackPolicy {
         val overloadedTail = overloaded.sortedBy { it.second }.map { it.first }
         val exhaustedTail = exhausted.sortedBy { it.second }.map { it.first }
         return available + overloadedTail + exhaustedTail
-    }
-
-    private fun buildFullStaticOrder(selectedModel: GeminiModelOption): List<String> {
-        // Start with the preferred Gemini version, cascade through every remaining
-        // supported Gemini version (preserving 3.5-flash-lite as final fallback).
-        return when (selectedModel) {
-            GeminiModelOption.GEMINI_4_HYDROGEN -> listOf(
-                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-            )
-            GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
-                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-            )
-            GeminiModelOption.GEMINI_3_6_FLASH -> listOf(
-                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-            )
-            GeminiModelOption.GEMINI_3_5_FLASH -> listOf(
-                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-            )
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
-                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
-                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-                GeminiModelOption.GEMINI_4_HYDROGEN.modelId
-            )
-        }
     }
 
     private fun parseRetryDelayMs(errorMessage: String): Long? {
@@ -751,18 +652,18 @@ object StudyErrorFormatter {
 
             StudyErrorCategory.QUOTA_LIMIT -> {
                 val hint = if (isArabic) {
-                    "تم تجاوز الحصة المجانية المؤقتة لهذا النموذج. بدّل النموذج إلى «Gemini 3.8 Flash» أو «3.6 Flash» أو «3.5 Flash-Lite» أو أدخل مفتاح AI Studio من «محرك Gemini»."
+                    "وصلت إلى حد الاستخدام المؤقت. حاول لاحقاً."
                 } else {
-                    "${com.example.core.uiLabel("Temporary Gemini quota limit reached on this model. Switch to Gemini 3.8 Flash / 3.6 Flash / 3.5 Flash-Lite or add an AI Studio key via AI Engine settings")}."
+                    "Usage limit reached. Try again later."
                 }
                 "$base\n$hint"
             }
 
             StudyErrorCategory.MODEL_UNAVAILABLE -> {
                 val hint = if (isArabic) {
-                    "النموذج المطلوب غير متاح حالياً على هذا المفتاح (HTTP 404). سيحوّل التطبيق تلقائياً أو يمكنك اختيار «Gemini 3.8 Flash» أو «Gemini 3.6 Flash»."
+                    "خدمة الشرح غير متاحة حالياً. تحقق من إعدادات الوصول وحاول لاحقاً."
                 } else {
-                    "${com.example.core.uiLabel("The requested model is currently unavailable on this API key (HTTP 404). The app will cascade automatically, or select Gemini 3.8 Flash / Gemini 3.6 Flash")}."
+                    "This model is currently unavailable. Check access and try again later."
                 }
                 "$base\n$hint"
             }
@@ -782,18 +683,18 @@ object StudyErrorFormatter {
                 val hint = if (diagCode in listOf(500, 502, 504)) {
                     if (isArabic) diag.userMessageAr else com.example.core.uiLabel(diag.userMessageEn)
                 } else if (isArabic) {
-                    "خوادم المزوّد تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.6 Flash» أو «Gemini 3.5 Flash-Lite»."
+                    "الخدمة مشغولة حالياً. حاول بعد قليل."
                 } else {
-                    "${com.example.core.uiLabel("AI provider servers are experiencing temporary high demand (HTTP 503). Tap")} \"${com.example.core.uiLabel("Retry")}\" ${com.example.core.uiLabel("now or switch to Gemini 3.6 Flash or Gemini 3.5 Flash-Lite")}."
+                    "The service is busy. Please try again shortly."
                 }
                 "$base\n$hint"
             }
 
             StudyErrorCategory.TIMEOUT -> {
                 val hint = if (isArabic) {
-                    "انتهت مهلة الاتصال بالخادم لطول المحتوى. حاول مجدداً أو اختر «Gemini 3.5 Flash-Lite» للسرعة."
+                    "انتهت مهلة الاتصال. حاول مجدداً أو حدّد جزءاً أصغر من المادة."
                 } else {
-                    "${com.example.core.uiLabel("The request timed out due to payload size or slow network. Retry or switch to Gemini 3.5 Flash-Lite")}."
+                    "Request timed out. Retry or select a smaller section."
                 }
                 "$base\n$hint"
             }

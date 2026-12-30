@@ -127,8 +127,13 @@ internal fun StudySession.selectConversation(conversationId: String) {
     val subjectId = _workspace.value.activeSubjectId ?: return
     if (conversationId.isBlank()) return
     val ws = _workspace.value
-    val activeFileId = ws.selectedPdfFileId?.takeIf { it.isNotBlank() } ?: ws.scopeFileId?.takeIf { it.isNotBlank() }
-    val scopeKey = conversationMapKey(subjectId, activeFileId, ws.isExplicitAllFilesScope)
+    val linkedFile = subjectConversations.value.firstOrNull { it.id == conversationId }?.linkedDocumentId
+        ?.takeIf { id -> id.isNotBlank() && subjectPdfFiles.value.any { it.id == id } }
+    if (linkedFile != null && (ws.isExplicitAllFilesScope || ws.selectedPdfFileId != linkedFile)) {
+        setScopeFileId(linkedFile)
+    }
+    val activeFileId = linkedFile ?: ws.selectedPdfFileId?.takeIf { it.isNotBlank() } ?: ws.scopeFileId
+    val scopeKey = conversationMapKey(subjectId, activeFileId, linkedFile == null && ws.isExplicitAllFilesScope)
     if (activeConversationId.value != conversationId) _olderMessagesByConversation.update { emptyMap() }
     _activeConversationIdBySubject.update { it + (scopeKey to conversationId) }
     _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
@@ -258,8 +263,16 @@ internal fun StudySession.sendSmartTeacherPrompt(
 
 internal fun StudySession.retryLastTutorQuestion() {
     val subjectId = _workspace.value.activeSubjectId ?: return
-    val remembered = lastTutorPromptBySubject[subjectId]
-    val messages = subjectChatMessages.value
+    val ws = _workspace.value
+    val fileId = ws.selectedPdfFileId ?: ws.scopeFileId
+    val key = conversationMapKey(subjectId, fileId, ws.isExplicitAllFilesScope)
+    val conversation = activeConversationId.value
+    if (conversation != null && subjectConversations.value.none {
+        it.id == conversation && it.subjectId == subjectId &&
+            (ws.isExplicitAllFilesScope || fileId == null || it.linkedDocumentId == fileId)
+    }) return
+    val remembered = lastTutorPromptBySubject["$key::${conversation.orEmpty()}"]
+    val messages = subjectChatMessages.value.filter { it.conversationId == conversation }
     val lastUserIndex = messages.indexOfLast { it.senderRole == "USER" }
     val lastTutorIndex = messages.indexOfLast { it.senderRole == "TUTOR" }
     val lastUserMsg = messages.getOrNull(lastUserIndex)
@@ -289,15 +302,16 @@ internal fun StudySession.sendTutorQuestionInternal(
     val reqKey = "chat:$subjectId"
     if (!requestCoordinator.tryAcquire(reqKey)) return
 
+    val workspace = _workspace.value
     val isUnfiled = isUnfiledSubject(subjectId)
     val subjectFileIds = subjectPdfFiles.value.map { it.id }.toSet()
     val scopeId = if (isUnfiled) {
-        _workspace.value.selectedPdfFileId ?: _workspace.value.scopeFileId
+        workspace.selectedPdfFileId ?: workspace.scopeFileId
     } else {
         com.example.domain.assistant.SmartTeacherEngine.resolveEffectiveScopeFileId(
-            scopeFileId = _workspace.value.scopeFileId,
-            selectedPdfFileId = _workspace.value.selectedPdfFileId,
-            isExplicitAllFilesScope = _workspace.value.isExplicitAllFilesScope,
+            scopeFileId = workspace.scopeFileId,
+            selectedPdfFileId = workspace.selectedPdfFileId,
+            isExplicitAllFilesScope = workspace.isExplicitAllFilesScope,
             subjectFileIds = subjectFileIds
         )
     }
@@ -307,13 +321,14 @@ internal fun StudySession.sendTutorQuestionInternal(
     val workflowIntent = WorkflowIntentClassifier.classify(cleanQuestion)
     val snippet = snippetOverride?.takeIf { it.isNotBlank() } ?: if (pageAction != null) {
         // Keep page evidence private, including when the page has not been indexed yet.
-        val workspace = _workspace.value
         workspace.currentPageEntity?.takeIf {
             workflowIntent is QueryWorkflowIntent.PageRequest && it.pageNumber == workflowIntent.pageNumber &&
                 it.pdfFileId == (scopeId ?: workspace.selectedPdfFileId)
         }?.extractedText?.take(550)?.takeIf { it.isNotBlank() }
-    } else _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
-    lastTutorPromptBySubject[subjectId] = cleanQuestion to snippet
+    } else workspace.selectedSnippet.takeIf { it.isNotBlank() }
+    val targetScopeKey = conversationMapKey(subjectId, scopeId, workspace.isExplicitAllFilesScope)
+    val originalConversation = activeConversationId.value
+    lastTutorPromptBySubject["$targetScopeKey::${originalConversation.orEmpty()}"] = cleanQuestion to snippet
 
     requestCoordinator.trackJob(
         reqKey,
@@ -340,9 +355,13 @@ internal fun StudySession.sendTutorQuestionInternal(
             )
         }
 
-        val targetScopeKey = conversationMapKey(subjectId, scopeId, _workspace.value.isExplicitAllFilesScope)
-        val resolvedConversationId = activeConversationId.value ?: run {
-            val conv = if (!_workspace.value.isExplicitAllFilesScope && !scopeId.isNullOrBlank()) {
+        val resolvedConversationId = originalConversation?.takeIf { id ->
+            subjectConversations.value.any { conversation ->
+                conversation.id == id && conversation.subjectId == subjectId &&
+                    (scopeId == null || conversation.linkedDocumentId == scopeId)
+            }
+        } ?: run {
+            val conv = if (!workspace.isExplicitAllFilesScope && !scopeId.isNullOrBlank()) {
                 cloudRepo.createConversation(
                     subjectId = subjectId,
                     title = cleanQuestion.take(60),
@@ -366,7 +385,8 @@ internal fun StudySession.sendTutorQuestionInternal(
             conv.id
         }
 
-        val priorMessagesSnapshot = subjectChatMessages.value
+        lastTutorPromptBySubject["$targetScopeKey::$resolvedConversationId"] = cleanQuestion to snippet
+        val priorMessagesSnapshot = subjectChatMessages.value.filter { it.conversationId == resolvedConversationId }
 
         if (!skipPersistingUserMessage) {
             val userMsgBody = pageAction ?: if (snippet != null) {
@@ -387,30 +407,12 @@ internal fun StudySession.sendTutorQuestionInternal(
             val allFiles = localDao.getPdfFiles(subjectId)
             val allPages = localDao.getPagesForSubject(subjectId)
             val allChunks = knowledge.chunks(subjectId)
-            // The multimodal service prioritizes full PDFs over page snapshots. A student photo
-            // must be the actual image payload; indexed course text remains available through RAG.
-            val (pdfSources, pageSnapshots) = if (attachedImage != null) {
-                emptyList<com.example.data.ai.PdfInlineSource>() to listOf(
-                    com.example.data.ai.PdfPageSnapshot(
-                        fileName = "Student image",
-                        pageNumber = 1,
-                        jpegBytes = attachedImage
-                    )
-                )
-            } else resolveSelectiveMultimodalContext(
-                subjectId = subjectId,
-                scopeFileId = scopeId,
-                files = allFiles,
-                pages = allPages,
-                chunks = allChunks,
-                maxSnapshots = 2
-            )
             val queryForRag = if (snippet != null) "$cleanQuestion $snippet" else cleanQuestion
             val analyzedQuery = QueryUnderstandingEngine.analyze(
                 rawQuery = queryForRag,
                 recentHistory = priorMessagesSnapshot
             )
-            val activeFileIdForDoc = scopeId ?: _workspace.value.selectedPdfFileId
+            val activeFileIdForDoc = scopeId ?: workspace.selectedPdfFileId ?: allFiles.singleOrNull()?.id
 
             // WORKFLOW A (Page-based) vs WORKFLOW B (Full-Document Topic Knowledge Assembly) + Hybrid RAG
             var intelligenceContextBonus = ""
@@ -490,7 +492,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                             if (assembledPkg.missingOrOcrPendingPages.isNotEmpty()) {
                                 appendLine("Coverage gap warning: OCR-pending/failed pages in document: ${assembledPkg.missingOrOcrPendingPages.joinToString(", ")}")
                             }
-                            appendLine("Teach ALL assembled blocks in extreme academic depth — never shorten to a brief summary. Clearly separate Document Facts (with clickable citations), AI Explanations, and any External Knowledge.")
+                            appendLine("Answer the question directly. Separate each concept with a short heading and explain it in short paragraphs. Cite source pages and identify outside information. Never display internal workflow labels.")
                         }
                         assembledPkg.orderedBlocks.take(32).mapIndexed { idx, block ->
                             PdfChunkEntity(
@@ -508,14 +510,14 @@ internal fun StudySession.sendTutorQuestionInternal(
                     }
                 }
             }
-            val memoryData = if (isUnfiled) null else SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+            val memoryData = if (isUnfiled || scopeId != null || workflowIntent is QueryWorkflowIntent.PageRequest) null else SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
             val contextBundle = SubjectMemoryEngine.selectContextForQuestion(
                 memory = memoryData,
                 question = cleanQuestion,
                 recentMessages = priorMessagesSnapshot
             )
             val globalAiMem = preferences.value.globalAiMemory
-            val activeFileIdForMemory = scopeId ?: _workspace.value.selectedPdfFileId
+            val activeFileIdForMemory = scopeId ?: workspace.selectedPdfFileId
             val activeFileNameForMemory = subjectPdfFiles.value.firstOrNull { it.id == activeFileIdForMemory }?.displayName
             val docAiMem = activeFileIdForMemory?.let { cloudRepo.getDocumentAiMemory(it) }
             val customMemoryBlock = AiMemoryPromptComposer.composeMemoryPromptBlock(
@@ -556,7 +558,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                 language = preferences.value.language,
                 allowGeneralKnowledge = true,
                 selectedText = snippet.orEmpty(),
-                selectedPageNumber = selectedPageOverride ?: _workspace.value.currentPageNumber
+                selectedPageNumber = selectedPageOverride ?: workspace.currentPageNumber
             )
             val pageRequest = workflowIntent as? QueryWorkflowIntent.PageRequest
             val indexCoverage = com.example.domain.assistant.SmartTeacherEngine.assessDocumentIndexCoverage(
@@ -588,6 +590,25 @@ internal fun StudySession.sendTutorQuestionInternal(
             }
             val keepChat = useSessionContext && pageRequest == null
 
+
+            // Never attach a whole book to a chat turn. Resolve media only after local retrieval.
+            val pageSnapshots = when {
+                attachedImage != null -> listOf(com.example.data.ai.PdfPageSnapshot("Student image", 1, attachedImage))
+                pageRequest != null && activeFileIdForDoc != null -> {
+                    val page = allPages.firstOrNull {
+                        it.pdfFileId == activeFileIdForDoc && it.pageNumber == pageRequest.pageNumber
+                    }
+                    if (com.example.domain.assistant.SmartTeacherEngine.needsPageSnapshot(
+                            page, tutorChunks.any { it.text.isNotBlank() }
+                        )
+                    ) renderCompactPageSnapshots(subjectId, activeFileIdForDoc, 1, exactPage = pageRequest.pageNumber)
+                    else emptyList()
+                }
+                pageRequest != null || tutorChunks.any { it.text.isNotBlank() } || !snippet.isNullOrBlank() -> emptyList()
+                scopeId != null -> renderCompactPageSnapshots(subjectId, scopeId, 2)
+                else -> emptyList()
+            }
+
             val requestedModelId = preferences.value.selectedModel.modelId
             // Stream chunks progressively to the chat UI (throttled ~45ms so rapid token bursts never freeze Compose)
             var fullReply = ""
@@ -597,9 +618,8 @@ internal fun StudySession.sendTutorQuestionInternal(
                 question = cleanQuestion,
                 selectedSnippet = snippet,
                 scopeFileName = scopeName.ifBlank { null },
-                pdfSources = if (pageRequest == null) pdfSources else pdfSources.filter { it.displayName == scopeName },
-                pageSnapshots = if (pageRequest == null || attachedImage != null) pageSnapshots else
-                    pageSnapshots.filter { it.pageNumber == pageRequest.pageNumber && it.fileName == scopeName },
+                pdfSources = emptyList(),
+                pageSnapshots = pageSnapshots,
                 retrievedChunks = tutorChunks,
                 recentHistory = if (keepChat) contextBundle.trimmedRecentHistory else emptyList(),
                 language = preferences.value.language,
@@ -640,30 +660,31 @@ internal fun StudySession.sendTutorQuestionInternal(
                 )
             }
 
-            val allFilesForAnchors = subjectPdfFiles.value.ifEmpty { allFiles }
+            val citationScope = if (pageRequest != null) activeFileIdForDoc else scopeId
+            val allFilesForAnchors = allFiles.filter { citationScope == null || it.id == citationScope }
             val parsedTextWithAnchors = PdfSourceNavigator.parseTextWithInlineSourceAnchors(
                 rawText = fullReply,
                 files = allFilesForAnchors,
                 pages = allPages,
-                chunks = relevantChunks
+                chunks = tutorChunks
             )
             val verifiedAnchors = RagRetriever.validateSourceAnchors(
                 anchors = parsedTextWithAnchors.anchors,
                 files = allFilesForAnchors,
                 pages = allPages,
-                evidenceChunks = relevantChunks,
-                scopeFileId = scopeId
+                evidenceChunks = tutorChunks,
+                scopeFileId = citationScope
             )
             val executedModelId = aiUsageStats.value.lastModelId.ifBlank { requestedModelId }
 
-            val verifiedCitations = verifiedAnchors.mapIndexed { idx, anchor ->
+            val verifiedCitations = verifiedAnchors.map { anchor ->
                 val matchedHit = unifiedSearchResult.items.firstOrNull {
-                    it.fileName.equals(anchor.documentName, ignoreCase = true) && it.pageNumber == anchor.pageNumber
-                } ?: unifiedSearchResult.items.getOrNull(idx)
+                    it.pageNumber == anchor.pageNumber && it.fileId == anchor.documentId
+                }
                 com.example.domain.assistant.CentralAssistantSourceCitation(
                     subjectId = subjectId,
                     subjectTitle = subject.title,
-                    fileId = matchedHit?.fileId ?: allFilesForAnchors.firstOrNull { it.displayName == anchor.documentName }?.id.orEmpty(),
+                    fileId = anchor.documentId.ifBlank { citationScope.orEmpty() },
                     fileName = anchor.documentName,
                     pageNumber = anchor.pageNumber,
                     sectionTitle = matchedHit?.sectionTitle.orEmpty(),
@@ -671,7 +692,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                     snippet = matchedHit?.snippet.orEmpty()
                 )
             }.ifEmpty {
-                CentralAssistantOrchestrator.buildCitations(unifiedSearchResult, maxCitations = 6)
+                if (pageRequest != null) emptyList() else CentralAssistantOrchestrator.buildCitations(unifiedSearchResult, maxCitations = 6)
             }
             val structuredResponse = CentralAssistantOrchestrator.buildStructuredResponse(
                 id = "resp_${System.currentTimeMillis()}",

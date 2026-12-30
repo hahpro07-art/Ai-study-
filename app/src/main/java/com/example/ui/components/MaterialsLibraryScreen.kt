@@ -123,6 +123,7 @@ import com.example.ui.components.materials.MaterialsPhoneScopeAndFoldersBar
 import com.example.ui.components.materials.MoveSubjectToFolderDialog
 import com.example.ui.components.materials.QuickNoteSubjectDestinationDialog
 import com.example.ui.components.materials.RenameDocumentDialog
+import com.example.ui.components.materials.PdfLibraryAction
 import com.example.ui.components.materials.rememberDocumentKindMeta
 import com.example.ui.components.materials.subjectFolderColor
 import com.example.domain.core.SemesterFolder
@@ -229,6 +230,7 @@ fun MaterialsLibraryScreen(
     onRestoreFromTrash: (PdfFileEntity) -> Unit,
     onDeletePermanently: (PdfFileEntity) -> Unit,
     onEmptyTrash: () -> Unit,
+    onCopyPdf: (PdfFileEntity, File?) -> Unit = { _, _ -> },
     onRenameDocument: (PdfFileEntity, String) -> Unit = { _, _ -> },
     onMoveDocumentToSubject: (PdfFileEntity, String) -> Unit = { _, _ -> },
     onOpenSubjectTools: ((StudySubject) -> Unit)? = null,
@@ -243,6 +245,9 @@ fun MaterialsLibraryScreen(
     accountName: String? = null,
     accountPhoto: String? = null,
     onOpenTaskCenter: (() -> Unit)? = null,
+    recentIds: List<String> = emptyList(),
+    retryTask: (String) -> Unit = {},
+    cancelTask: (String) -> Unit = {},
     onOpenAiEngine: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
     globalSearchResults: UnifiedKnowledgeSearchResult? = null,
@@ -259,6 +264,25 @@ fun MaterialsLibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    var showCommands by remember { mutableStateOf(false) }
+    var showProcessing by remember { mutableStateOf(false) }
+    val snack = remember { androidx.compose.material3.SnackbarHostState() }
+    var pendingUndo by remember(planUserId) { mutableStateOf<String?>(null) }
+    fun trashDocument(doc: PdfFileEntity) {
+        pendingUndo = doc.id
+        onMoveToTrash(doc)
+    }
+    val moved = trashedPdfFiles.firstOrNull { it.id == pendingUndo }
+    val undoLabel = if (isAr) "تراجع" else com.example.core.uiLabel("Undo")
+    LaunchedEffect(moved?.id, pendingUndo) {
+        if (moved != null) {
+            val result = snack.showSnackbar(
+                message = if (isAr) "نُقل الملف إلى السلة" else com.example.core.uiLabel("Moved to trash"),
+                actionLabel = undoLabel, duration = androidx.compose.material3.SnackbarDuration.Long)
+            pendingUndo = null
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onRestoreFromTrash(moved)
+        }
+    }
     var filterMode by rememberSaveable {
         mutableStateOf(
             initialFilterMode
@@ -302,6 +326,83 @@ fun MaterialsLibraryScreen(
     var showQuickNoteSubjectDialog by remember { mutableStateOf(false) }
     var showNewWhiteboardDialog by remember { mutableStateOf(false) }
     var showNewNotebookDialog by remember { mutableStateOf(false) }
+    val cardContext = androidx.compose.ui.platform.LocalContext.current
+    val cardPrefs = remember(cardContext) { cardContext.getSharedPreferences("library_cards", android.content.Context.MODE_PRIVATE) }
+    var cardRevision by remember { mutableStateOf(0) }
+    var pendingGate by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val credential = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val action = pendingGate
+        pendingGate = null
+        if (result.resultCode == android.app.Activity.RESULT_OK) action?.invoke()
+    }
+    fun confirmDevice(action: () -> Unit) {
+        val manager = cardContext.getSystemService(android.app.KeyguardManager::class.java)
+        val intent = manager?.createConfirmDeviceCredentialIntent("Knowra",
+            if (isAr) "تأكيد فتح الملف من المكتبة" else "Confirm library access")
+        if (intent == null) {
+            android.widget.Toast.makeText(cardContext, if (isAr) "فعّل قفل شاشة الجهاز أولاً" else "Set up a device screen lock first", android.widget.Toast.LENGTH_LONG).show()
+        } else {
+            pendingGate = action
+            credential.launch(intent)
+        }
+    }
+    var coverTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
+    var historyTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
+    fun pdfCommand(doc: PdfFileEntity, name: String) {
+        val lockKey = "lock:${doc.id}"
+        when (PdfLibraryAction.valueOf(name)) {
+            PdfLibraryAction.COPY -> onCopyPdf(doc, null)
+            PdfLibraryAction.COVER -> coverTarget = doc
+            PdfLibraryAction.EXPORT -> {
+                val ok = com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(cardContext, File(doc.localPath), doc.displayName)
+                if (!ok) android.widget.Toast.makeText(cardContext, if (isAr) "تعذّر تصدير الملف" else "Export failed", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            PdfLibraryAction.LOCK -> {
+                val locked = cardPrefs.getBoolean(lockKey, false)
+                val change = {
+                    cardPrefs.edit().putBoolean(lockKey, !locked).apply()
+                    cardRevision++
+                    Unit
+                }
+                if (locked) change() else confirmDevice(change)
+            }
+            PdfLibraryAction.HISTORY -> historyTarget = doc
+        }
+    }
+    coverTarget?.let { doc ->
+        val key = "cover:${doc.id}"
+        var value by remember(doc.id) { mutableStateOf(cardPrefs.getInt(key, 1).toString()) }
+        val page = value.toIntOrNull() ?: 0
+        androidx.compose.material3.AlertDialog(onDismissRequest = { coverTarget = null },
+            title = { Text(if (isAr) "غلاف الملف في المكتبة" else "Library cover") },
+            text = { androidx.compose.material3.OutlinedTextField(value, { value = it.filter(Char::isDigit).take(6) },
+                label = { Text(if (isAr) "رقم الصفحة من 1 إلى ${doc.pageCount}" else "Page 1–${doc.pageCount}") }) },
+            confirmButton = { TextButton(enabled = page in 1..doc.pageCount, onClick = {
+                cardPrefs.edit().putInt(key, page).apply()
+                cardRevision++
+                coverTarget = null
+            }) { Text(if (isAr) "حفظ" else "Save") } })
+    }
+    historyTarget?.let { doc ->
+        var versions by remember(doc.id) { mutableStateOf<List<File>?>(null) }
+        LaunchedEffect(doc.id) { versions = com.example.data.local.PdfStorageManager(cardContext).versions(doc.id) }
+        androidx.compose.material3.AlertDialog(onDismissRequest = { historyTarget = null },
+            title = { Text(if (isAr) "استعادة كملف مستقل" else "Restore as a separate file") },
+            text = {
+                Column {
+                    if (versions == null) androidx.compose.material3.CircularProgressIndicator()
+                    if (versions?.isEmpty() == true) Text(if (isAr) "لا توجد نسخ سابقة على هذا الجهاز." else "No previous versions on this device.")
+                    versions.orEmpty().forEach { version ->
+                        TextButton(onClick = { historyTarget = null; onCopyPdf(doc, version) }) {
+                            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(version.lastModified())))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { historyTarget = null }) { Text(if (isAr) "إغلاق" else "Close") } })
+    }
     var docToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
     var docToMove by remember { mutableStateOf<PdfFileEntity?>(null) }
     var docToConfirmDelete by remember { mutableStateOf<PdfFileEntity?>(null) }
@@ -419,20 +520,44 @@ fun MaterialsLibraryScreen(
     val visibleDocs = remember(
         scopeDocs,
         searchQuery,
-        sortOrder,
+        sortOrder, recentIds,
     ) {
         val q = searchQuery.trim()
         val filtered = scopeDocs.filter { doc ->
             q.isEmpty() || doc.displayName.contains(q, ignoreCase = true)
         }
         when (sortOrder) {
+            LibraryDocSortOrder.OPENED -> {
+                val byId = filtered.associateBy { it.id }
+                recentIds.mapNotNull { byId[it] }.take(12)
+            }
             LibraryDocSortOrder.RECENT -> filtered.sortedByDescending { it.addedAtMillis }
             LibraryDocSortOrder.NAME -> filtered.sortedBy { it.displayName.lowercase() }
             LibraryDocSortOrder.PAGES -> filtered.sortedByDescending { it.pageCount }
         }
     }
 
-    val hasActiveNarrowingFilters = searchQuery.isNotBlank()
+    val hasActiveNarrowingFilters = searchQuery.isNotBlank() || sortOrder == LibraryDocSortOrder.OPENED
+    val taskLabel = if (isAr) "مركز المعالجة" else com.example.core.uiLabel("Background Task Center")
+    val quickLabel = if (isAr) "إجراءات سريعة" else com.example.core.uiLabel("Quick Study Tools")
+    if (showCommands) {
+        val commands = mutableListOf<Pair<String, () -> Unit>>()
+        commands.add(taskLabel to { if (onOpenTaskCenter != null) onOpenTaskCenter() else showProcessing = true })
+        commands.add((if (isAr) "فُتحت مؤخراً" else com.example.core.uiLabel("Recent Materials")) to {
+            sortOrder = LibraryDocSortOrder.OPENED
+            showFilterSortBar = true
+        })
+        if (filterMode != LibraryFilterMode.TRASH) {
+            commands.add((if (isAr) "استيراد PDF" else com.example.core.uiLabel("Import PDF")) to { onImportPdf(targetSubjectIdForNew) })
+            commands.add((if (isAr) "ملاحظة سريعة" else com.example.core.uiLabel("Quick Note")) to { onCreateQuickNote(targetSubjectIdForNew) })
+            commands.add((if (isAr) "مادة جديدة" else com.example.core.uiLabel("New Subject")) to createSubjectInScope)
+        }
+        if (onOpenSettings != null) commands.add(strings.navSettings to onOpenSettings)
+        if (onOpenSolver != null) commands.add((if (isAr) "حل الواجبات" else com.example.core.uiLabel("Solver")) to onOpenSolver)
+        if (onOpenPlans != null) commands.add((if (isAr) "الاشتراكات" else com.example.core.uiLabel("Plans")) to onOpenPlans)
+        LibraryCommands(quickLabel, commands, isAr) { showCommands = false }
+    }
+    if (showProcessing) LibraryProcessingDialog(taskLabel, backgroundTasks, isAr, retryTask, cancelTask) { showProcessing = false }
 
     val emptyReason = when {
         visibleDocs.isNotEmpty() -> null
@@ -887,6 +1012,9 @@ fun MaterialsLibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        IconButton(onClick = { showCommands = true }, modifier = Modifier.testTag("library_commands")) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = quickLabel)
+                        }
                         ScholarSearchBar(
                             value = searchQuery,
                             onValueChange = { next ->
@@ -1002,6 +1130,7 @@ fun MaterialsLibraryScreen(
                             ) {
                                 LibraryDocSortOrder.entries.forEach { option ->
                                     val label = when (option) {
+                                        LibraryDocSortOrder.OPENED -> if (isAr) "فُتحت مؤخراً" else com.example.core.uiLabel("Recent Materials")
                                         LibraryDocSortOrder.RECENT -> if (isAr) "الأحدث" else com.example.core.uiLabel("Recent")
                                         LibraryDocSortOrder.NAME -> if (isAr) "الاسم" else com.example.core.uiLabel("Name")
                                         LibraryDocSortOrder.PAGES -> if (isAr) "الصفحات" else com.example.core.uiLabel("Pages")
@@ -1102,6 +1231,8 @@ fun MaterialsLibraryScreen(
                             onCreateOrImport = { showCreateMenu = true },
                             onImportPdf = { onImportPdf(targetSubjectIdForNew) },
                             onClearFilters = {
+                                sortOrder = LibraryDocSortOrder.RECENT
+                                onGlobalSearchQueryChanged("")
                                 searchQuery = ""
                             },
                             modifier = Modifier.fillMaxSize()
@@ -1125,6 +1256,10 @@ fun MaterialsLibraryScreen(
                                     MaterialTheme.colorScheme.outline
                                 }
                                 val targetSid = folder?.id ?: UNFILED_SUBJECT_ID
+                                val locked = remember(doc.id, cardRevision) { cardPrefs.getBoolean("lock:${doc.id}", false) }
+                                val cover = remember(doc.id, doc.pageCount, cardRevision) {
+                                    cardPrefs.getInt("cover:${doc.id}", 1).coerceIn(1, doc.pageCount.coerceAtLeast(1))
+                                }
 
                                 LibraryDocumentGridCard(
                                     doc = doc,
@@ -1138,15 +1273,19 @@ fun MaterialsLibraryScreen(
                                         onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
                                         onOpenDocument(targetSid, doc.id)
                                     },
+                                    locked = locked,
+                                    authorize = { action -> if (locked) confirmDevice(action) else action() },
+                                    pdfAction = if (doc.docFormat.equals("PDF", true)) ({ name -> pdfCommand(doc, name) }) else null,
                                     onRename = { docToRename = doc },
                                     onMoveToSubject = { docToMove = doc },
-                                    onMoveToTrash = { onMoveToTrash(doc) },
+                                    onMoveToTrash = { trashDocument(doc) },
                                     onRestore = { onRestoreFromTrash(doc) },
                                     onDeletePermanently = { docToConfirmDelete = doc },
                                     thumbnailContent = { thumbModifier ->
                                         DocumentThumbnailPreview(
                                             doc = doc,
                                             pdfPageRenderer = pdfPageRenderer,
+                                            cover = cover,
                                             modifier = thumbModifier
                                         )
                                     },
@@ -1185,6 +1324,10 @@ fun MaterialsLibraryScreen(
                                     MaterialTheme.colorScheme.outline
                                 }
                                 val targetSid = folder?.id ?: UNFILED_SUBJECT_ID
+                                val locked = remember(doc.id, cardRevision) { cardPrefs.getBoolean("lock:${doc.id}", false) }
+                                val cover = remember(doc.id, doc.pageCount, cardRevision) {
+                                    cardPrefs.getInt("cover:${doc.id}", 1).coerceIn(1, doc.pageCount.coerceAtLeast(1))
+                                }
 
                                 LibraryDocumentListRow(
                                     doc = doc,
@@ -1198,15 +1341,19 @@ fun MaterialsLibraryScreen(
                                         onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
                                         onOpenDocument(targetSid, doc.id)
                                     },
+                                    locked = locked,
+                                    authorize = { action -> if (locked) confirmDevice(action) else action() },
+                                    pdfAction = if (doc.docFormat.equals("PDF", true)) ({ name -> pdfCommand(doc, name) }) else null,
                                     onRename = { docToRename = doc },
                                     onMoveToSubject = { docToMove = doc },
-                                    onMoveToTrash = { onMoveToTrash(doc) },
+                                    onMoveToTrash = { trashDocument(doc) },
                                     onRestore = { onRestoreFromTrash(doc) },
                                     onDeletePermanently = { docToConfirmDelete = doc },
                                     thumbnailContent = { thumbModifier ->
                                         DocumentThumbnailPreview(
                                             doc = doc,
                                             pdfPageRenderer = pdfPageRenderer,
+                                            cover = cover,
                                             modifier = thumbModifier
                                         )
                                     },
@@ -1234,6 +1381,7 @@ fun MaterialsLibraryScreen(
         }
         }
 
+        androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(16.dp))
         DragDropFloatingSubjectDock(
             dragState = dragDropState,
             subjects = subjects,
@@ -1605,12 +1753,13 @@ private fun MoveDocumentToSubjectDialog(
 @Composable
 private fun DocumentThumbnailPreview(
     doc: PdfFileEntity,
+    cover: Int = 1,
     pdfPageRenderer: PdfPageRenderer,
     modifier: Modifier = Modifier
 ) {
     val kindMeta = rememberDocumentKindMeta(doc)
-    val cacheKey = remember(doc.id, doc.contentHash, doc.pageCount) {
-        "${doc.id}:${doc.contentHash}:${doc.pageCount}"
+    val cacheKey = remember(doc.id, doc.localPath, doc.contentHash, doc.pageCount, cover) {
+        "${doc.id}:${doc.localPath}:${doc.contentHash}:${doc.pageCount}:$cover"
     }
     var bitmap by remember(cacheKey) { mutableStateOf(DocumentThumbnailMemoryCache.get(cacheKey)) }
 
@@ -1622,13 +1771,14 @@ private fun DocumentThumbnailPreview(
                 runCatching {
                     val file = File(doc.localPath)
                     if (file.exists() && file.length() > 0L) {
-                        pdfPageRenderer.renderPageToBitmap(
+                        if (cover == 1) pdfPageRenderer.renderThumbnailBitmap(file, 320)
+                        else pdfPageRenderer.renderPageToBitmap(
                             file = file,
-                            pageNumber = 1,
+                            pageNumber = cover,
                             maxDimension = 420
                         )
                     } else null
-                }.getOrNull()
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
             }
             if (rendered != null) {
                 DocumentThumbnailMemoryCache.put(cacheKey, rendered)
@@ -1642,7 +1792,7 @@ private fun DocumentThumbnailPreview(
         Image(
             bitmap = safeBitmap.asImageBitmap(),
             contentDescription = doc.displayName,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             modifier = modifier
         )
     } else {

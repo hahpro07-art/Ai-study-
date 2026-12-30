@@ -347,6 +347,7 @@ internal fun ActiveSubjectWorkspaceHost(
         onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
         onTogglePinConversation = { id, pinned -> viewModel.togglePinConversation(id, pinned) },
         onDeleteConversation = { viewModel.deleteConversation(it) },
+        conversationForExport = viewModel::conversationForExport,
         onLoadOlderMessages = { viewModel.loadOlderMessagesForActiveConversation() },
         onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
         onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->

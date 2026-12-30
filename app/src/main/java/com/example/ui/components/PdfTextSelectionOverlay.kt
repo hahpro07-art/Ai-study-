@@ -274,7 +274,7 @@ fun PdfPageTextSelectionLayer(
         val density = LocalDensity.current
         val pageWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
         val pageHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
-        val handleVisualSize = 26.dp
+        val handleVisualSize = 30.dp
         val handleVisualPx = with(density) { handleVisualSize.toPx() }
         val dropGapPx = with(density) { 14.dp.toPx() }
         val handleHitRadiusPx = with(density) { 32.dp.toPx() }
@@ -458,7 +458,7 @@ private fun SelectionHandleVisual(
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             // Crisp white halo so handles stay visible over dark/highlighted text
-            drawCircle(color = Color.White, radius = r + 2.2f, center = Offset(cx, cy))
+            drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
             drawCircle(color = accentColor, radius = r, center = Offset(cx, cy))
             drawCircle(color = Color.White, radius = r * 0.36f, center = Offset(cx, cy))
         }
@@ -492,8 +492,8 @@ fun PdfSelectionActionToolbar(
     val isAr = language == AppLanguage.AR
     Surface(
         modifier = modifier
+            .widthIn(max = 620.dp)
             .fillMaxWidth()
-            .widthIn(max = 680.dp)
             .testTag("pdf_text_selection_toolbar"),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),

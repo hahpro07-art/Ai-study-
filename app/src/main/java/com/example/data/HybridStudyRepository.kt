@@ -62,6 +62,10 @@ class HybridStudyRepository(
     private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull(),
     private val docIntelligenceDao: DocumentIntelligenceDao? = null
 ) {
+    // Signed-in identity is still needed for ownership, Play and backup. New learning
+    // content belongs to Room. Preserve read access to legacy records during migration.
+    private val mirrorStudyContent = false
+
     private val deletedSubjectIds = ConcurrentHashMap.newKeySet<String>()
 
     fun seedDeletedSubjectIds(ids: Collection<String>) {
@@ -399,7 +403,7 @@ class HybridStudyRepository(
         }
         return try {
             val now = System.currentTimeMillis()
-            val cloudId = if (activeCloudUid() != null) {
+            val cloudId = if (mirrorStudyContent && activeCloudUid() != null) {
                 cloudRepo.saveArtifact(subjectId, mode, title, content, scopeLabel, existingArtifactId).getOrNull()
             } else null
             val targetId = cloudId
@@ -495,8 +499,8 @@ class HybridStudyRepository(
         }
         // Always persist into local Room so SM-2 Spaced Repetition deck works offline and in Study Tools
         if (entities.isNotEmpty()) {
-            runCatching { localWorkspaceDao.insertFlashcards(entities) }
-            if (activeCloudUid() != null) {
+            localWorkspaceDao.insertFlashcards(entities)
+            if (mirrorStudyContent && activeCloudUid() != null) {
                 runCatching { cloudRepo.addFlashcardsWithIds(subjectId, entities) }
             }
         }
@@ -515,7 +519,7 @@ class HybridStudyRepository(
                 reviewCount = reviewCount.coerceIn(0, 10000),
                 updatedAtMillis = System.currentTimeMillis()
             )
-            if (activeCloudUid() != null) {
+            if (mirrorStudyContent && activeCloudUid() != null) {
                 runCatching { cloudRepo.updateFlashcardMastery(cardId, mastered, reviewCount) }
             }
             Result.success(Unit)
@@ -577,7 +581,7 @@ class HybridStudyRepository(
                     createdAtMillis = System.currentTimeMillis()
                 )
             )
-            if (activeCloudUid() != null) {
+            if (mirrorStudyContent && activeCloudUid() != null) {
                 runCatching {
                     cloudRepo.recordQuizResult(
                         subjectId = subjectId,
@@ -747,12 +751,15 @@ class HybridStudyRepository(
         localWorkspaceDao.getOlderMessagesForConversation(conversationId, beforeMillis, limit)
             .map { it.toDomain() }
 
+    suspend fun conversationForExport(id: String): List<TutorChatMessage> =
+        localWorkspaceDao.messagesForExport(id).map { it.toDomain() }
+
     suspend fun countConversationMessages(conversationId: String): Int =
         localWorkspaceDao.countMessagesInConversation(conversationId)
 
     fun observeChatMessages(signedInUserId: String?, subjectId: String): Flow<List<TutorChatMessage>> {
         val uid = activeCloudUid(signedInUserId)
-        return if (uid != null) {
+        return if (mirrorStudyContent && uid != null) {
             cloudRepo.observeChatMessages(uid, subjectId)
         } else {
             localWorkspaceDao.observeChatMessages(subjectId).map { list -> list.map { it.toDomain() } }
@@ -830,7 +837,7 @@ class HybridStudyRepository(
                 )
             }
             // Backward-compatible Firestore mirror for signed-in users (strictly matches existing firestore.rules)
-            if (uid.isNotBlank()) {
+            if (mirrorStudyContent && uid.isNotBlank()) {
                 runCatching {
                     cloudRepo.addChatMessage(subjectId, role, cleanContent, citations, scopeFileName)
                 }
@@ -866,7 +873,7 @@ class HybridStudyRepository(
         return try {
             localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
             localWorkspaceDao.deleteConversationsBySubject(subjectId)
-            if (activeCloudUid() != null) {
+            if (mirrorStudyContent && activeCloudUid() != null) {
                 cloudRepo.clearChatMessages(subjectId)
             } else {
                 Result.success(Unit)
@@ -920,7 +927,7 @@ class HybridStudyRepository(
                     createdAtMillis = System.currentTimeMillis()
                 )
             )
-            if (activeCloudUid() != null) {
+            if (mirrorStudyContent && activeCloudUid() != null) {
                 runCatching { cloudRepo.recordActivity(subjectId, subjectTitle, activityType, detail) }
             }
             Result.success(Unit)
@@ -959,7 +966,7 @@ class HybridStudyRepository(
                     nextReviewAtMillis = res.nextReviewAtMillis,
                     updatedAtMillis = now
                 )
-                if (activeCloudUid() != null) {
+                if (mirrorStudyContent && activeCloudUid() != null) {
                     runCatching { cloudRepo.updateFlashcardMastery(cardId, isMastered, nextCount) }
                 }
                 Result.success(res.intervalDays)
@@ -967,7 +974,7 @@ class HybridStudyRepository(
                 // Card only existed in cloud; still update cloud mastery
                 val isMastered = quality == RecallQuality.GOOD || quality == RecallQuality.EASY
                 if (activeCloudUid() != null) {
-                    cloudRepo.updateFlashcardMastery(cardId, isMastered, 1)
+                    cloudRepo.updateFlashcardMastery(cardId, isMastered, 1).getOrThrow()
                 }
                 Result.success(if (isMastered) 1 else 0)
             }
@@ -1178,7 +1185,7 @@ class HybridStudyRepository(
         topics: List<KnowledgeTopicEntity>,
         coverage: DocumentCoverageEntity
     ): Result<Unit> {
-        if (activeCloudUid() == null || isVirtualUnfiledSubject(map.subjectId)) return Result.success(Unit)
+        if (!mirrorStudyContent || activeCloudUid() == null || isVirtualUnfiledSubject(map.subjectId)) return Result.success(Unit)
         val syncHash = TokenEstimator.shortSha256(
             "${map.mapId}|${map.materialHash}|${map.status}|${map.completedBatches}|${map.overview.hashCode()}|" +
                 "${topics.size}|${topics.sumOf { it.title.hashCode() + it.pageNumbersJson.hashCode() }}|" +
@@ -1200,7 +1207,7 @@ class HybridStudyRepository(
         val after = request.grouped(map, before)
         val updated = map.copy(totalTopics = after.size, updatedAtMillis = System.currentTimeMillis())
         val uid = activeCloudUid()
-        if (uid != null && !isVirtualUnfiledSubject(map.subjectId)) {
+        if (mirrorStudyContent && uid != null && !isVirtualUnfiledSubject(map.subjectId)) {
             val coverage = checkNotNull(dao.getCoverageForDocument(doc))
             check(coverage.subjectId == map.subjectId)
             cloudRepo.syncKnowledgeMapAndTopics(updated, after, coverage).getOrThrow()
@@ -1230,7 +1237,7 @@ class HybridStudyRepository(
     }
 
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
-        if (activeCloudUid() == null || isVirtualUnfiledSubject(explanation.subjectId)) return Result.success(Unit)
+        if (!mirrorStudyContent || activeCloudUid() == null || isVirtualUnfiledSubject(explanation.subjectId)) return Result.success(Unit)
         val syncHash = TokenEstimator.shortSha256(
             "${explanation.explanationId}|${explanation.materialHash}|${explanation.fullMarkdown.hashCode()}|${explanation.coveragePercent}"
         )

@@ -95,12 +95,12 @@ object OfficeWpsHtmlEngine {
     flex-direction: column;
     align-items: center;
     gap: 14px;
-    padding: 12px 10px 42px 10px;
+    padding: 6px 4px 42px;
     min-width: 100%;
   }
   .wps-page {
-    width: min(${pageWidthPx.roundToInt()}px, calc(100% - 16px));
-    min-width: 300px;
+    width: min(${pageWidthPx.roundToInt()}px, calc(100% - 4px));
+    min-width: min(300px, 100%);
     min-height: ${minPageHeightPx.roundToInt()}px;
     background: $pageBg;
     border: 1px solid $pageBorder;
@@ -557,8 +557,8 @@ function wpsScrollToBlock(blockIdx) {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 16px;
-    padding: 12px 10px 72px 10px;
+    gap: 24px;
+    padding: 8px 6px 72px;
   }
   .wps-slide-wrap {
     width: 100%;
@@ -568,7 +568,8 @@ function wpsScrollToBlock(blockIdx) {
     gap: 6px;
   }
   .wps-slide-hdr {
-    font-size: 12px;
+    border-inline-start: 3px solid currentColor;
+    font-size: 14px;
     font-weight: 600;
     color: $noteInk;
     padding: 0 4px;
@@ -1164,8 +1165,10 @@ function wpsScrollToSlide(slideNum) {
     vertical-align: middle;
     cursor: pointer;
   }
+  table.wps-sheet tr:has(td.wps-cell-selected) th.row-hdr { box-shadow: inset 3px 0 #2563EB; }
   table.wps-sheet td.wps-cell-selected {
     outline: 2px solid #2563EB;
+    box-shadow: inset 0 0 0 100px rgba(37,99,235,.10);
     outline-offset: -2px;
     z-index: 12;
   }

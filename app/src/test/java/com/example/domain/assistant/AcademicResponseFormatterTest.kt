@@ -6,6 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcademicResponseFormatterTest {
+    @org.junit.Test
+    fun studentTopicSeparatesSectionsAndProtectsExamples() {
+        val text = "[OCR_PENDING]\nنقل سلبي [B:chunk|P3|id] ## المواد\n```\n[OCR_FAILED]\n```"
+        val clean = AcademicResponseFormatter.studentTopic(text)
+        org.junit.Assert.assertFalse(clean.contains("OCR_PENDING"))
+        org.junit.Assert.assertFalse(clean.contains("chunk"))
+        org.junit.Assert.assertTrue(clean.contains("\n\n## المواد"))
+        org.junit.Assert.assertTrue(clean.contains("[OCR_FAILED]"))
+    }
+
 
     @Test
     fun stripsThinkBlocksInternalTagsAndTechnicalIds() {

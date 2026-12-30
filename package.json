@@ -3,7 +3,8 @@
   "private": true,
   "engines": { "node": ">=22.13" },
   "scripts": {
-    "test": "npm run test:gateway && npm run test:firestore",
+    "test": "node --test quota/*.test.js && npm run test:gateway && npm run test:firestore",
+    "test:meter": "firebase emulators:exec --project demo-no-project --only firestore \"node --test quota/study.emulator.js\"",
     "test:gateway": "node --test gateway/cloudflare-worker/worker.test.mjs",
     "test:firestore": "firebase emulators:exec --project demo-no-project --only firestore \"node --test firestore.test.js\""
   },

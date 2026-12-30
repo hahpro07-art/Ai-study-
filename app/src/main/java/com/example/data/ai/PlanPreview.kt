@@ -70,13 +70,88 @@ internal object PlanPreview {
 
     fun <T> stream(source: Flow<T>): Flow<T> = flow {
         val owner = account()
-        var counted = false
+        var receivedChunk = false
         source.collect { chunk ->
-            if (!counted) {
-                counted = true
-                record(owner)
-            }
             emit(chunk)
+            receivedChunk = true
         }
+        if (receivedChunk) record(owner)
+    }
+}
+
+// Device estimate only. Neither the clock nor local usage can grant subscription rights.
+// Nano-USD avoids rounding every short request up to a whole internal credit.
+internal object ProUsage {
+    const val CREDIT = 10_000L
+    const val MONTH = 240_000L * CREDIT
+    const val DAY_MS = 86_400_000L
+
+    // Standard Gemini API text/image/video rates. Audio generation and images are separate products.
+    fun cost(event: AiUsageEvent): Long {
+        if (event.transport != "FIREBASE_SDK" || event.status != "SUCCESS" || !event.usageMetadataAvailable ||
+            event.usedCache || event.reusedPreviousResult || event.apiRequestCount <= 0) return 0
+        val prompt = event.promptTokens.coerceAtLeast(0).toLong()
+        val cached = event.cachedContentTokens.toLong().coerceIn(0, prompt)
+        val output = event.outputTokens.coerceAtLeast(0).toLong() + event.thoughtsTokens.coerceAtLeast(0)
+        return when (event.modelId.removePrefix("models/")) {
+            "gemini-3.1-flash-lite" -> (prompt - cached) * 250 + cached * 25 + output * 1500
+            "gemini-3.5-flash-lite" -> (prompt - cached) * 300 + cached * 30 + output * 2500
+            else -> 0
+        }
+    }
+
+    data class Window(val start: Long, val end: Long, val previousStart: Long)
+
+    // Align annual and monthly terms to Play's expiry day in UTC, including short months.
+    fun window(expiry: Long, now: Long): Window? {
+        if (expiry <= now || expiry - now > 370 * DAY_MS) return null
+        fun before(months: Int) = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = expiry
+            add(java.util.Calendar.MONTH, -months)
+        }.timeInMillis
+        var n = 1
+        while (before(n) > now) n++
+        return Window(before(n), before(n - 1), before(n + 1))
+    }
+
+    data class Meter(val unlocked: Long, val total: Long, val used: Long) {
+        fun percent(limit: Long) = (used.coerceIn(0, limit) * 100 / limit).toInt()
+    }
+
+    fun meter(elapsedDays: Int, used: Long, previousBaseRemaining: Long): Meter {
+        val day = elapsedDays.coerceIn(0, 30)
+        val carry = previousBaseRemaining.coerceIn(0, MONTH) * 35 / 100
+        val released = minOf((day + 1) * 12_000L * CREDIT, (day / 7 + 1) * 60_000L * CREDIT, MONTH)
+        return Meter(released + carry, MONTH + carry, used)
+    }
+
+    @Synchronized
+    fun read(context: Context, uid: String, expiry: Long, now: Long): Meter? {
+        val window = window(expiry, now) ?: return null
+        val prefs = PlanPreview.prefs(context)
+        val key = "pro:$uid:"
+        val oldEnd = prefs.getLong(key + "end", 0)
+        if (oldEnd != window.end) {
+            if (oldEnd > window.end) return null
+            val previous = if (oldEnd == window.start && prefs.getLong(key + "since", 0) <= window.previousStart + DAY_MS) {
+                // Spend the expiring balance first. Never carry the same bonus twice.
+                MONTH - (prefs.getLong(key + "used", 0) - prefs.getLong(key + "bonus", 0)).coerceIn(0, MONTH)
+            } else 0L
+            prefs.edit().putLong(key + "end", window.end).putLong(key + "since", now)
+                .putLong(key + "previous", previous).putLong(key + "bonus", previous * 35 / 100)
+                .putLong(key + "used", 0).apply()
+        }
+        return meter(((now - window.start) / DAY_MS).toInt(), prefs.getLong(key + "used", 0),
+            prefs.getLong(key + "previous", 0))
+    }
+
+    @Synchronized
+    fun record(context: Context, uid: String, event: AiUsageEvent) {
+        val amount = cost(event)
+        if (amount <= 0 || uid == "local_guest") return
+        val prefs = PlanPreview.prefs(context)
+        val key = "pro:$uid:"
+        if (prefs.getLong(key + "end", 0) <= System.currentTimeMillis()) return
+        prefs.edit().putLong(key + "used", prefs.getLong(key + "used", 0) + amount).apply()
     }
 }
