@@ -60,7 +60,7 @@ internal fun StudyAppGlobalDialogsHost(
                 viewModel = viewModel,
                 examSubject = examSubject,
                 workspace = workspace,
-                isArabic = language == com.example.core.AppLanguage.AR,
+                language = language,
                 onClearToolsExamSubject = onClearToolsExamSubject
             )
         }
@@ -72,7 +72,7 @@ private fun ToolsBatchedExamHost(
     viewModel: StudyAppViewModel,
     examSubject: StudySubject,
     workspace: com.example.ui.viewmodel.WorkspaceUiState,
-    isArabic: Boolean,
+    language: AppLanguage,
     onClearToolsExamSubject: () -> Unit
 ) {
     val scopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
@@ -82,16 +82,18 @@ private fun ToolsBatchedExamHost(
     val scopedActive = workspace.activeBatchedExam?.takeIf { it.blueprint.subjectId == examSubject.id }
     val scopedFiles = workspace.selectedPdfFileId?.let { emptyList<com.example.data.local.PdfFileEntity>() }.orEmpty()
     com.example.ui.components.BatchedInteractiveExamDialog(
-        isArabic = isArabic,
+        isArabic = language.isRtl,
+        uiLanguage = language,
         subjectTitle = examSubject.title,
         activeSession = scopedActive,
         savedSessions = scopedSaved,
         isGeneratingBatch = workspace.isGeneratingExamBatch,
         batchError = workspace.examBatchError,
-        onStartExam = { count ->
+        onStartExam = { count, examLanguage ->
             viewModel.startBatchedInteractiveExam(
                 subjectId = examSubject.id,
                 requestedCount = count,
+                examLanguage = examLanguage,
                 scopeFileId = null,
                 isExplicitAllFilesScope = true
             )
@@ -487,7 +489,8 @@ internal fun ActiveSubjectWorkspaceHost(
                 scopeFileId = req.scopeFileId,
                 isExplicitAllFilesScope = req.isExplicitAllFiles,
                 allowedQuestionTypes = req.allowedQuestionTypes,
-                difficultyPreset = req.difficultyPreset
+                difficultyPreset = req.difficultyPreset,
+                examLanguage = req.examLanguage
             )
         },
         onDeleteSavedBatchedExam = { examId -> viewModel.deleteSavedBatchedExam(examId) },

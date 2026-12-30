@@ -359,7 +359,7 @@ fun SettingsAppearanceAndLanguageCard(
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         SettingsGroupTitle(
-            title = if (isAr) "المظهر واللغة" else "Appearance & Language"
+            title = if (isAr) "المظهر واللغة" else com.example.core.stringsFor(language).settingsAppearanceSection
         )
 
         ScholarGroupedContainer {
@@ -400,8 +400,8 @@ fun SettingsAppearanceAndLanguageCard(
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "اللغات" else "Languages",
-                subtitle = if (isAr) "الواجهة والشرح والامتحانات" else "Interface, teaching and exams",
+                title = if (isAr) "اللغات" else if (language == AppLanguage.EN) "Languages" else com.example.core.stringsFor(language).toggleLanguage,
+                subtitle = if (isAr) "الواجهة والشرح والامتحانات" else if (language == AppLanguage.EN) "Interface, teaching and exams" else language.nativeName,
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )

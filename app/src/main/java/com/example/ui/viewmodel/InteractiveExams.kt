@@ -144,7 +144,8 @@ internal fun StudySession.regenerateBatchedExam(examId: String) {
             title = newBlueprint.title,
             isExplicitAllFilesScope = newBlueprint.isExplicitAllFilesScope,
             allowedQuestionTypes = newBlueprint.allowedQuestionTypes,
-            difficultyPreset = newBlueprint.parsedDifficultyPreset
+            difficultyPreset = newBlueprint.parsedDifficultyPreset,
+            examLanguage = newBlueprint.examLanguage
         )
     }
 }
@@ -157,7 +158,8 @@ internal fun StudySession.startBatchedInteractiveExam(
     weakTopicsOnly: List<String> = emptyList(),
     isExplicitAllFilesScope: Boolean = scopeFileId.isNullOrBlank(),
     allowedQuestionTypes: List<String> = BatchedInteractiveExamEngine.SUPPORTED_QUESTION_TYPES,
-    difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED
+    difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED,
+    examLanguage: com.example.core.ExamLanguage? = null
 ) {
     val subject = resolveSubjectOrUnfiled(subjectId) ?: return
     val unfiledPinnedScopeId = if (isUnfiledSubject(subjectId)) {
@@ -232,7 +234,8 @@ internal fun StudySession.startBatchedInteractiveExam(
             sourceScopeLabel = sourceLabel,
             isExplicitAllFilesScope = validation.isExplicitAllFiles,
             allowedQuestionTypes = allowedQuestionTypes,
-            difficultyPreset = difficultyPreset
+            difficultyPreset = difficultyPreset,
+            examLanguage = examLanguage ?: preferences.value.academicLanguageConfig.examLanguage
         )
         val initialSession = InteractiveExamSession(blueprint = blueprint)
         examSessionsDir()?.let { baseDir ->
@@ -421,7 +424,7 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
                 selectedModel = preferences.value.selectedModel,
                 difficulty = difficulty,
                 weakTopicsFocus = weakTopicsFocus,
-                examLanguage = academic.examLanguage,
+                examLanguage = session.blueprint.examLanguage ?: academic.examLanguage,
                 examExplanationLanguage = academic.examExplanationLanguage,
                 choiceTypes = allowedTypes,
                 previousQuestions = session.questions.map { it.questionText }
@@ -513,7 +516,8 @@ internal fun StudySession.retestWeakBatchedExamTopics() {
         weakTopicsOnly = weakTopics,
         isExplicitAllFilesScope = current.blueprint.isExplicitAllFilesScope || current.blueprint.scopeFileId.isNullOrBlank(),
         allowedQuestionTypes = current.blueprint.allowedQuestionTypes,
-        difficultyPreset = current.blueprint.parsedDifficultyPreset
+        difficultyPreset = current.blueprint.parsedDifficultyPreset,
+        examLanguage = current.blueprint.examLanguage
     )
 }
 

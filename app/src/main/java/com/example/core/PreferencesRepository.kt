@@ -101,7 +101,8 @@ data class AppPreferences(
     val readerPrefs: com.example.domain.ecosystem.ReaderPreferences =
         com.example.domain.ecosystem.ReaderPreferences(),
     val academicLanguageConfig: AcademicLanguageConfig = AcademicLanguageConfig(),
-    val semesterFolders: String = "[]"
+    val semesterFolders: String = "[]",
+    val followSystemLanguage: Boolean = false
 ) {
     companion object {
         val DEFAULT_FAVORITE_PEN_COLORS: List<Long> = listOf(
@@ -335,7 +336,7 @@ class PreferencesRepository(private val context: Context) {
             lastAccountPhotoUrl = prefs[Keys.LAST_ACCOUNT_PHOTO_URL].orEmpty()
         )
         RootShellPreferences(
-            language = lang,
+            language = lang.resolved(),
             theme = theme,
             keepScreenOn = keepOn,
             handwritingSettings = hwSettings,
@@ -457,7 +458,8 @@ class PreferencesRepository(private val context: Context) {
             driveAutoConnectDisabledForUid = prefs[Keys.BACKUP_AUTO_CONNECT_DISABLED_UID].orEmpty()
         )
         AppPreferences(
-            language = lang,
+            language = lang.resolved(),
+            followSystemLanguage = lang == AppLanguage.SYSTEM,
             theme = theme,
             selectedModel = model,
             keepScreenOn = keepOn,
@@ -557,6 +559,9 @@ class PreferencesRepository(private val context: Context) {
             perModelRequests = perModelRequests
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    suspend fun followsSystemLanguage(): Boolean =
+        context.studyPrefsDataStore.data.first()[Keys.LANGUAGE] == AppLanguage.SYSTEM.code
 
     suspend fun setLanguage(language: AppLanguage) {
         context.studyPrefsDataStore.edit { it[Keys.LANGUAGE] = language.code }
@@ -1081,7 +1086,7 @@ class PreferencesRepository(private val context: Context) {
         if (map.isEmpty()) return
         val current = getPreferencesNow()
         val restored = SafePreferencesBackupCodec.applySafeExportMap(current, map)
-        setLanguage(restored.language)
+        setLanguage(if (restored.followSystemLanguage) AppLanguage.SYSTEM else restored.language)
         setAcademicLanguageConfig(restored.academicLanguageConfig)
         setNotificationPreferences(restored.notificationPrefs)
         setReaderPreferences(restored.readerPrefs)
@@ -1183,7 +1188,7 @@ object SafePreferencesBackupCodec {
         "notification_summary_minute" to prefs.notificationPrefs.dailySummaryMinute.toString(),
         "notification_exam_reminders" to runCatching { com.example.domain.ecosystem.ExamReminderItem.encodeList(prefs.notificationPrefs.examReminders) }.getOrDefault("[]"),
         "semester_folders" to prefs.semesterFolders,
-        "language" to prefs.language.code,
+        "language" to if (prefs.followSystemLanguage) AppLanguage.SYSTEM.code else prefs.language.code,
         "academic_learning_language" to prefs.academicLanguageConfig.learningLanguage.code,
         "academic_exam_language" to prefs.academicLanguageConfig.examLanguage.code,
         "academic_exam_explanation_language" to prefs.academicLanguageConfig.examExplanationLanguage.code,
@@ -1227,7 +1232,7 @@ object SafePreferencesBackupCodec {
 
     fun applySafeExportMap(current: AppPreferences, rawMap: Map<String, String>): AppPreferences {
         val safeMap = rawMap.filterKeys { isSafePreferenceKey(it) }
-        val lang = AppLanguage.entries.firstOrNull { it.code == safeMap["language"] } ?: current.language
+        val lang = AppLanguage.entries.firstOrNull { it.code == safeMap["language"] } ?: if (current.followSystemLanguage) AppLanguage.SYSTEM else current.language
         val curAcademic = current.academicLanguageConfig
         val restoredAcademic = AcademicLanguageConfig(
             learningLanguage = safeMap["academic_learning_language"]
@@ -1386,7 +1391,8 @@ object SafePreferencesBackupCodec {
 
         // Preserve all local provider API keys (Gemini/OpenAI/DeepSeek/Anthropic), accountIdentity, and cloudBackup untouched!
         return current.copy(
-            language = lang,
+            language = lang.resolved(),
+            followSystemLanguage = lang == AppLanguage.SYSTEM,
             theme = theme,
             selectedModel = model,
             keepScreenOn = keepScreenOn,

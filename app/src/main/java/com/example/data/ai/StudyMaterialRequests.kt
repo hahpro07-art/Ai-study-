@@ -307,11 +307,7 @@ internal class StudyMaterialRequests(private val service: StudyAiService) {
             examLanguage = effectiveExamLang,
             examExplanationLanguage = effectiveExplainLang
         )
-        val tfOptions = if (effectiveExamLang == com.example.core.ExamLanguage.AR) {
-            "[\"صحيح\", \"خطأ\"]"
-        } else {
-            "[\"True\", \"False\"]"
-        }
+        val tfOptions = effectiveExamLang.locale.let { "[\"${it.yes}\", \"${it.no}\"]" }
         val weakTopicsDirective = if (weakTopicsFocus.isNotEmpty()) {
             "PRIORITY WEAK TOPICS TO TARGET: Focus heavily on testing and reinforcing these specific weak concepts: ${weakTopicsFocus.joinToString(", ")}."
         } else ""

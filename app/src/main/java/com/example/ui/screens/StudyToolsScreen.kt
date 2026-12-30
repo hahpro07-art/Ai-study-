@@ -95,7 +95,7 @@ fun StudyToolsScreen(
     examState: ActiveQuizUiState,
     allFlashcards: List<LocalFlashcardEntity>,
     topicMastery: List<TopicMasteryEntity>,
-    onStartTimedExam: (subjectId: String, count: Int, difficulty: ExamDifficulty, timerMinutes: Int, feedbackMode: ExamFeedbackMode, weakOnly: Boolean) -> Unit,
+    onStartTimedExam: (subjectId: String, count: Int, difficulty: ExamDifficulty, timerMinutes: Int, feedbackMode: ExamFeedbackMode, weakOnly: Boolean, examLanguage: com.example.core.ExamLanguage?) -> Unit,
     onSelectExamAnswer: (Int, String) -> Unit,
     onSubmitTimedExam: () -> Unit,
     onResetTimedExam: () -> Unit,
@@ -261,7 +261,7 @@ fun StudyToolsScreen(
                         onPracticeWeakForSubject = { subjectId ->
                             selectedSubjectId = subjectId
                             activeTab = StudyToolsTab.EXAM_LAB
-                            onStartTimedExam(subjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
+                            onStartTimedExam(subjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true, null)
                         },
                         onOpenSubject = onOpenSubject
                     )
@@ -280,7 +280,7 @@ private fun TimedExamLabPane(
     onSelectSubjectId: (String) -> Unit,
     examState: ActiveQuizUiState,
     weakCountForSubject: Int,
-    onStartTimedExam: (String, Int, ExamDifficulty, Int, ExamFeedbackMode, Boolean) -> Unit,
+    onStartTimedExam: (String, Int, ExamDifficulty, Int, ExamFeedbackMode, Boolean, com.example.core.ExamLanguage?) -> Unit,
     onSelectExamAnswer: (Int, String) -> Unit,
     onSubmitTimedExam: () -> Unit,
     onResetTimedExam: () -> Unit,
@@ -292,6 +292,7 @@ private fun TimedExamLabPane(
     val semantic = MaterialTheme.scholarColors
     var difficulty by rememberSaveable { mutableStateOf(ExamDifficulty.MEDIUM) }
     var timerMinutes by rememberSaveable { mutableIntStateOf(10) }
+    var examLanguage by rememberSaveable(selectedSubjectId) { mutableStateOf<com.example.core.ExamLanguage?>(null) }
     var questionCount by rememberSaveable { mutableIntStateOf(8) }
     var feedbackMode by rememberSaveable { mutableStateOf(ExamFeedbackMode.END_OF_EXAM) }
 
@@ -357,6 +358,8 @@ private fun TimedExamLabPane(
                             }
                         }
 
+                        com.example.ui.components.ExamLanguageButton(language == AppLanguage.AR, examLanguage, strings, !examState.isGenerating) { examLanguage = it }
+
                         // 2. Primary Action Row Right at Top (Immediate 1-Tap Access without scrolling!)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -366,7 +369,7 @@ private fun TimedExamLabPane(
                             Button(
                                 onClick = {
                                     if (selectedSubjectId.isNotBlank()) {
-                                        onStartTimedExam(selectedSubjectId, questionCount, difficulty, timerMinutes, feedbackMode, false)
+                                        onStartTimedExam(selectedSubjectId, questionCount, difficulty, timerMinutes, feedbackMode, false, examLanguage)
                                     }
                                 },
                                 enabled = selectedSubjectId.isNotBlank() && !examState.isGenerating,
@@ -394,7 +397,7 @@ private fun TimedExamLabPane(
                             if (weakCountForSubject > 0 && selectedSubjectId.isNotBlank()) {
                                 FilledTonalButton(
                                     onClick = {
-                                        onStartTimedExam(selectedSubjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
+                                        onStartTimedExam(selectedSubjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true, examLanguage)
                                     },
                                     enabled = !examState.isGenerating,
                                     shape = RoundedCornerShape(ScholarRadius.sm),
@@ -430,7 +433,11 @@ private fun TimedExamLabPane(
                                     onClick = { difficulty = diff },
                                     colors = chipColors,
                                     shape = RoundedCornerShape(ScholarRadius.sm),
-                                    label = { Text(if (language == AppLanguage.AR) diff.arLabel else diff.enLabel) }
+                                    label = { Text(when (diff) {
+                                        ExamDifficulty.EASY -> strings.sm2Easy
+                                        ExamDifficulty.MEDIUM -> if (language == AppLanguage.AR) diff.arLabel else strings.mediumLevel
+                                        ExamDifficulty.HARD -> strings.sm2Hard
+                                    }) }
                                 )
                             }
                         }
@@ -693,7 +700,7 @@ private fun TimedExamLabPane(
                                 ) {
                                     FilledTonalButton(
                                         onClick = {
-                                            onStartTimedExam(subjId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
+                                            onStartTimedExam(subjId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true, examLanguage)
                                         },
                                         shape = RoundedCornerShape(ScholarRadius.sm),
                                         modifier = Modifier

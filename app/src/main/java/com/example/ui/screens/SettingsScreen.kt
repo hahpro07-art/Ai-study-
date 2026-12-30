@@ -137,8 +137,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefsRepo = remember(context) { PreferencesRepository(context.applicationContext) }
+    var followSystem by remember { mutableStateOf(false) }
     var academicLanguageConfig by remember { mutableStateOf(AcademicLanguageConfig()) }
-    LaunchedEffect(prefsRepo) {
+    LaunchedEffect(prefsRepo, language) {
+        followSystem = prefsRepo.followsSystemLanguage()
         academicLanguageConfig = runCatching { prefsRepo.getAcademicLanguageConfigNow() }
             .getOrDefault(AcademicLanguageConfig())
     }
@@ -266,8 +268,8 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            title = if (isAr) "المظهر واللغات" else "Appearance & languages",
-                            valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
+                            title = if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance & languages" else strings.settingsAppearanceSection,
+                            valueSummary = "$themeSummaryLabel • ${language.nativeName}",
                             selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
                             onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
                             testTag = "settings_nav_appearance"
@@ -374,7 +376,7 @@ fun SettingsScreen(
                 SettingsCategory.PEN_SETTINGS -> if (isAr) "إعدادات القلم" else "Pen Settings"
                 SettingsCategory.DATA_AND_BACKUP -> if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup"
                 SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
-                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else "Appearance"
+                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance" else strings.settingsAppearanceSection
             }
 
             Column(modifier = Modifier.fillMaxSize().readerEntrance(currentPage)) {
@@ -474,8 +476,8 @@ fun SettingsScreen(
                 )
                 SettingsCategoryRailRow(
                     icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                    title = if (isAr) "المظهر واللغات" else "Appearance & languages",
-                    valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
+                    title = if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance & languages" else strings.settingsAppearanceSection,
+                    valueSummary = "$themeSummaryLabel • ${language.nativeName}",
                     selected = false,
                     onClick = { activePhoneSubpage = SettingsCategory.APPEARANCE },
                     testTag = "settings_category_appearance"
@@ -537,9 +539,9 @@ fun SettingsScreen(
 
     if (showLanguageSheet) {
         LanguageSelectionBottomSheet(
-            currentLanguage = language,
+            currentLanguage = if (followSystem) AppLanguage.SYSTEM else language,
             initialAcademicConfig = academicLanguageConfig,
-            onSaveLanguage = onSetLanguage,
+            onSaveLanguage = { followSystem = it == AppLanguage.SYSTEM; onSetLanguage(it) },
             onSaveAcademicConfig = { nextConfig ->
                 academicLanguageConfig = nextConfig
                 scope.launch {

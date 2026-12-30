@@ -2195,14 +2195,15 @@ private fun StudyAppShell(
                         allFlashcards = allLocalFlashcards.filter { it.subjectId == targetSubject.id },
                         topicMastery = allTopicMastery.filter { it.subjectId == targetSubject.id },
                         savedBatchedExamsCount = workspace.savedBatchedExams.size,
-                        onStartTimedExam = { subjectId, count, diff, timerMin, feedbackMode, weakOnly ->
+                        onStartTimedExam = { subjectId, count, diff, timerMin, feedbackMode, weakOnly, examLanguage ->
                             viewModel.generateTimedExam(
                                 subjectId = subjectId,
                                 questionCount = count,
                                 difficulty = diff,
                                 timerMinutes = timerMin,
                                 feedbackMode = feedbackMode,
-                                weakTopicsOnly = weakOnly
+                                weakTopicsOnly = weakOnly,
+                                examLanguage = examLanguage
                             )
                         },
                         onSelectExamAnswer = { qid, ans -> viewModel.setExamLabAnswer(qid, ans) },

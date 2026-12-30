@@ -1,15 +1,58 @@
 package com.example.core
 
-enum class AppLanguage(val code: String) {
-    AR("ar"),
-    EN("en");
+enum class AppLanguage(val code: String, val nativeName: String, val yes: String, val no: String) {
+    AR("ar", "العربية", "صحيح", "خطأ"),
+    EN("en", "English", "True", "False"),
+    ZH_HANS("zh-Hans", "简体中文", "正确", "错误"),
+    ZH_HANT("zh-Hant", "繁體中文", "正確", "錯誤"),
+    TR("tr", "Türkçe", "Doğru", "Yanlış"),
+    ES("es", "Español", "Verdadero", "Falso"),
+    PT_BR("pt-BR", "Português brasileiro", "Verdadeiro", "Falso"),
+    IT("it", "Italiano", "Vero", "Falso"),
+    JA("ja", "日本語", "正しい", "誤り"),
+    KO("ko", "한국어", "참", "거짓"),
+    DE("de", "Deutsch", "Richtig", "Falsch"),
+    TH("th", "ไทย", "จริง", "เท็จ"),
+    FR("fr", "Français", "Vrai", "Faux"),
+    VI("vi", "Tiếng Việt", "Đúng", "Sai"),
+    PL("pl", "Polski", "Prawda", "Fałsz"),
+    ID("id", "Bahasa Indonesia", "Benar", "Salah"),
+    RU("ru", "Русский", "Верно", "Неверно"),
+    HI("hi", "हिन्दी", "सही", "गलत"),
+    MS("ms", "Bahasa Melayu", "Betul", "Salah"),
+    CS("cs", "Čeština", "Pravda", "Nepravda"),
+    NL("nl", "Nederlands", "Waar", "Onwaar"),
+    UK("uk", "Українська", "Правда", "Неправда"),
+    EL("el", "Ελληνικά", "Σωστό", "Λάθος"),
+    DA("da", "Dansk", "Sandt", "Falsk"),
+    HU("hu", "Magyar", "Igaz", "Hamis"),
+    NB("nb", "Norsk bokmål", "Sant", "Usant"),
+    SV("sv", "Svenska", "Sant", "Falskt"),
+    FI("fi", "Suomi", "Tosi", "Epätosi"),
+    RO("ro", "Română", "Adevărat", "Fals"),
+    FIL("fil", "Filipino", "Tama", "Mali"),
+    SYSTEM("system", "Follow system language", "", "");
 
-    val isRtl: Boolean get() = this == AR
+    val isRtl: Boolean get() = resolved() == AR
+
+    fun resolved(locale: java.util.Locale = java.util.Locale.getDefault()): AppLanguage {
+        if (this != SYSTEM) return this
+        return when (val language = locale.language) {
+            "zh" -> if (locale.script == "Hant" ||
+                (locale.script.isEmpty() && locale.country in setOf("TW", "HK", "MO"))) ZH_HANT else ZH_HANS
+            "in" -> ID
+            "tl" -> FIL
+            "no" -> NB
+            else -> entries.firstOrNull { it.code.substringBefore('-') == language && it != SYSTEM } ?: EN
+        }
+    }
+
+    val promptName: String get() = "$nativeName ($code)"
 }
 
 /**
  * Independent 3-layer language configuration for KNOWRA / ScholarAI:
- * - Layer 1: [AppLanguage] controls UI chrome & layout direction (AR/EN).
+ * - Layer 1: [AppLanguage] controls UI chrome & layout direction.
  * - Layer 2: [LearningLanguage] controls Smart Teacher, summaries, and explanations.
  * - Layer 3: [ExamLanguage] + [ExamExplanationLanguage] control exam questions & answer rationales.
  *
@@ -18,18 +61,48 @@ enum class AppLanguage(val code: String) {
 enum class LearningLanguage(val code: String) {
     AR("ar"),
     EN("en"),
-    BILINGUAL("bilingual");
+    BILINGUAL("bilingual"),
+    ZH_HANS(AppLanguage.ZH_HANS.code),
+    ZH_HANT(AppLanguage.ZH_HANT.code),
+    TR(AppLanguage.TR.code),
+    ES(AppLanguage.ES.code),
+    PT_BR(AppLanguage.PT_BR.code),
+    IT(AppLanguage.IT.code),
+    JA(AppLanguage.JA.code),
+    KO(AppLanguage.KO.code),
+    DE(AppLanguage.DE.code),
+    TH(AppLanguage.TH.code),
+    FR(AppLanguage.FR.code),
+    VI(AppLanguage.VI.code),
+    PL(AppLanguage.PL.code),
+    ID(AppLanguage.ID.code),
+    RU(AppLanguage.RU.code),
+    HI(AppLanguage.HI.code),
+    MS(AppLanguage.MS.code),
+    CS(AppLanguage.CS.code),
+    NL(AppLanguage.NL.code),
+    UK(AppLanguage.UK.code),
+    EL(AppLanguage.EL.code),
+    DA(AppLanguage.DA.code),
+    HU(AppLanguage.HU.code),
+    NB(AppLanguage.NB.code),
+    SV(AppLanguage.SV.code),
+    FI(AppLanguage.FI.code),
+    RO(AppLanguage.RO.code),
+    FIL(AppLanguage.FIL.code);
 
     fun label(isUiAr: Boolean): String = when (this) {
         AR -> if (isUiAr) "العربية" else "Arabic"
         EN -> if (isUiAr) "English" else "English"
         BILINGUAL -> if (isUiAr) "ثنائي اللغة (عربي + مصطلحات EN)" else "Bilingual (Arabic + EN Terms)"
+        else -> AppLanguage.valueOf(name).nativeName
     }
 
     fun shortLabel(isUiAr: Boolean): String = when (this) {
         AR -> if (isUiAr) "عربي" else "AR"
         EN -> "EN"
         BILINGUAL -> if (isUiAr) "ثنائي" else "Bilingual"
+        else -> AppLanguage.valueOf(name).nativeName
     }
 
     companion object {
@@ -41,18 +114,50 @@ enum class LearningLanguage(val code: String) {
 enum class ExamLanguage(val code: String) {
     EN("en"),
     AR("ar"),
-    BILINGUAL("bilingual");
+    BILINGUAL("bilingual"),
+    ZH_HANS(AppLanguage.ZH_HANS.code),
+    ZH_HANT(AppLanguage.ZH_HANT.code),
+    TR(AppLanguage.TR.code),
+    ES(AppLanguage.ES.code),
+    PT_BR(AppLanguage.PT_BR.code),
+    IT(AppLanguage.IT.code),
+    JA(AppLanguage.JA.code),
+    KO(AppLanguage.KO.code),
+    DE(AppLanguage.DE.code),
+    TH(AppLanguage.TH.code),
+    FR(AppLanguage.FR.code),
+    VI(AppLanguage.VI.code),
+    PL(AppLanguage.PL.code),
+    ID(AppLanguage.ID.code),
+    RU(AppLanguage.RU.code),
+    HI(AppLanguage.HI.code),
+    MS(AppLanguage.MS.code),
+    CS(AppLanguage.CS.code),
+    NL(AppLanguage.NL.code),
+    UK(AppLanguage.UK.code),
+    EL(AppLanguage.EL.code),
+    DA(AppLanguage.DA.code),
+    HU(AppLanguage.HU.code),
+    NB(AppLanguage.NB.code),
+    SV(AppLanguage.SV.code),
+    FI(AppLanguage.FI.code),
+    RO(AppLanguage.RO.code),
+    FIL(AppLanguage.FIL.code);
+
+    val locale: AppLanguage get() = if (this == BILINGUAL) AppLanguage.AR else AppLanguage.valueOf(name)
 
     fun label(isUiAr: Boolean): String = when (this) {
         EN -> if (isUiAr) "English (أسئلة إنجليزية)" else "English"
         AR -> if (isUiAr) "العربية (أسئلة عربية)" else "Arabic"
         BILINGUAL -> if (isUiAr) "ثنائي اللغة" else "Bilingual"
+        else -> AppLanguage.valueOf(name).nativeName
     }
 
     fun shortLabel(isUiAr: Boolean): String = when (this) {
         EN -> "EN"
         AR -> if (isUiAr) "عربي" else "AR"
         BILINGUAL -> if (isUiAr) "ثنائي" else "Bilingual"
+        else -> AppLanguage.valueOf(name).nativeName
     }
 
     companion object {
@@ -65,13 +170,42 @@ enum class ExamExplanationLanguage(val code: String) {
     AR("ar"),
     EN("en"),
     BILINGUAL("bilingual"),
-    MATCH_EXAM("match_exam");
+    MATCH_EXAM("match_exam"),
+    ZH_HANS(AppLanguage.ZH_HANS.code),
+    ZH_HANT(AppLanguage.ZH_HANT.code),
+    TR(AppLanguage.TR.code),
+    ES(AppLanguage.ES.code),
+    PT_BR(AppLanguage.PT_BR.code),
+    IT(AppLanguage.IT.code),
+    JA(AppLanguage.JA.code),
+    KO(AppLanguage.KO.code),
+    DE(AppLanguage.DE.code),
+    TH(AppLanguage.TH.code),
+    FR(AppLanguage.FR.code),
+    VI(AppLanguage.VI.code),
+    PL(AppLanguage.PL.code),
+    ID(AppLanguage.ID.code),
+    RU(AppLanguage.RU.code),
+    HI(AppLanguage.HI.code),
+    MS(AppLanguage.MS.code),
+    CS(AppLanguage.CS.code),
+    NL(AppLanguage.NL.code),
+    UK(AppLanguage.UK.code),
+    EL(AppLanguage.EL.code),
+    DA(AppLanguage.DA.code),
+    HU(AppLanguage.HU.code),
+    NB(AppLanguage.NB.code),
+    SV(AppLanguage.SV.code),
+    FI(AppLanguage.FI.code),
+    RO(AppLanguage.RO.code),
+    FIL(AppLanguage.FIL.code);
 
     fun label(isUiAr: Boolean): String = when (this) {
         AR -> if (isUiAr) "العربية" else "Arabic"
         EN -> "English"
         BILINGUAL -> if (isUiAr) "ثنائي اللغة (عربي + EN)" else "Bilingual (AR + EN Terms)"
         MATCH_EXAM -> if (isUiAr) "مطابقة لغة الامتحان" else "Match Exam Language"
+        else -> AppLanguage.valueOf(name).nativeName
     }
 
     fun shortLabel(isUiAr: Boolean): String = when (this) {
@@ -79,6 +213,7 @@ enum class ExamExplanationLanguage(val code: String) {
         EN -> "EN"
         BILINGUAL -> if (isUiAr) "ثنائي" else "Bilingual"
         MATCH_EXAM -> if (isUiAr) "مطابق" else "Match"
+        else -> AppLanguage.valueOf(name).nativeName
     }
 
     fun resolveEffective(examLanguage: ExamLanguage): ExamLanguage = when (this) {
@@ -86,6 +221,7 @@ enum class ExamExplanationLanguage(val code: String) {
         EN -> ExamLanguage.EN
         BILINGUAL -> ExamLanguage.BILINGUAL
         MATCH_EXAM -> examLanguage
+        else -> ExamLanguage.valueOf(name)
     }
 
     companion object {
@@ -109,6 +245,7 @@ data class AcademicLanguageConfig(
             "LEARNING LANGUAGE RULE: Write ALL explanations, headings, definitions, tables, and examples strictly in clear academic English."
         LearningLanguage.BILINGUAL ->
             "BILINGUAL LEARNING LANGUAGE RULE (CRITICAL): Use clear, natural Arabic as the primary explanation language and integrate exact English scientific terminology smoothly inline (e.g., «تحدث عملية الفسفرة التأكسدية (Oxidative Phosphorylation) داخل الـ inner mitochondrial membrane...»). NEVER translate every sentence twice or produce mirrored Arabic/English paragraphs."
+        else -> "LEARNING LANGUAGE RULE: Write all teaching content in ${AppLanguage.valueOf(learningLanguage.name).promptName}. Keep technical notation and JSON keys unchanged."
     }
 
     fun buildExamPromptDirective(): String {
@@ -119,6 +256,7 @@ data class AcademicLanguageConfig(
                 "Write ALL question stems ('question'), answer choices ('options'), 'correctAnswer', and 'topicTag' strictly in clear university-level ARABIC."
             ExamLanguage.BILINGUAL ->
                 "Write question stems ('question') and choices ('options') naturally in Arabic integrating exact English scientific terms inline (no duplicated double-translated sentences)."
+            else -> "Write all question text, options, matching pairs, topic tags and answers in ${examLanguage.locale.promptName}. Preserve JSON keys and enum tokens."
         }
         val explainRule = when (effectiveExplanationLanguage) {
             ExamLanguage.AR ->
@@ -127,6 +265,7 @@ data class AcademicLanguageConfig(
                 "Write the 'explanation' field strictly in clear, insightful ACADEMIC ENGLISH explaining why the answer is right and why distractors fail."
             ExamLanguage.BILINGUAL ->
                 "Write the 'explanation' field in natural Arabic-led bilingual academic prose integrating exact English scientific terms inline (never duplicate full sentences in both languages)."
+            else -> "Write the explanation field in ${effectiveExplanationLanguage.locale.promptName}."
         }
         return "EXAM LANGUAGE RULES (MUST OBEY INDEPENDENTLY OF UI LANGUAGE):\n- Questions & Options: $questionRule\n- Explanations: $explainRule"
     }
@@ -155,7 +294,7 @@ object AcademicLanguageRuntime {
 }
 
 internal val LearningLanguage.proseLanguage: AppLanguage
-    get() = if (this == LearningLanguage.EN) AppLanguage.EN else AppLanguage.AR
+    get() = if (this == LearningLanguage.BILINGUAL) AppLanguage.AR else AppLanguage.valueOf(name)
 
 internal val LearningLanguage.cacheCode: String
     get() = "learning-v2-" + code

@@ -146,6 +146,7 @@ class Phase6ExamsTest {
                 topicTitles = listOf("Calculus"),
                 availableEvidenceChunkCount = 15,
                 sourceScopeLabel = "Calc.pdf",
+                examLanguage = com.example.core.ExamLanguage.AR,
                 isExplicitAllFilesScope = false
             )
             val bioBp = BatchedInteractiveExamEngine.buildBlueprint(
@@ -208,6 +209,8 @@ class Phase6ExamsTest {
             assertEquals("math", regen!!.subjectId)
             assertEquals("math_f1", regen.scopeFileId)
             assertEquals(10, regen.totalTargetQuestions)
+            assertEquals(com.example.core.ExamLanguage.AR, reloaded.blueprint.examLanguage)
+            assertEquals(com.example.core.ExamLanguage.AR, regen.examLanguage)
             assertFalse(regen.isExplicitAllFilesScope)
 
             // Safe delete
@@ -367,7 +370,7 @@ class Phase6ExamsTest {
                         savedSessions = emptyList(),
                         isGeneratingBatch = false,
                         batchError = null,
-                        onStartExam = {},
+                        onStartExam = { _, _ -> },
                         onGenerateNextBatch = {},
                         onSelectAnswer = { _, _ -> },
                         onToggleFlag = {},
@@ -386,6 +389,8 @@ class Phase6ExamsTest {
         }
 
         composeTestRule.onNodeWithTag("exam_pre_generation_summary").assertExists()
+        composeTestRule.onNodeWithTag("exam_language_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("exam_language_ar").performClick()
         // Explicitly select All Files & 40 questions
         composeTestRule.onNodeWithTag("exam_source_all_files").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("batched_exam_count_40").performScrollTo().performClick()
@@ -395,5 +400,6 @@ class Phase6ExamsTest {
         assertTrue(req.isExplicitAllFiles)
         assertNull(req.scopeFileId)
         assertEquals(40, req.requestedCount)
+        assertEquals(com.example.core.ExamLanguage.AR, req.examLanguage)
     }
 }

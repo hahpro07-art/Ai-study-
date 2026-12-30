@@ -5,6 +5,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcademicLanguagePreferencesTest {
+    @org.junit.Test
+    fun completeCatalogRoundTripsAndDrivesIndependentExamPrompts() {
+        val supported = AppLanguage.entries.filterNot { it == AppLanguage.SYSTEM }
+        assertEquals(30, supported.map { it.code }.distinct().size)
+        for (language in supported) {
+            val exam = ExamLanguage.fromCode(language.code)
+            assertEquals(language, exam.locale)
+            assertEquals(language.code, LearningLanguage.fromCode(language.code).code)
+            assertEquals(exam, ExamExplanationLanguage.fromCode(language.code).resolveEffective(ExamLanguage.AR))
+            val config = AcademicLanguageConfig(
+                learningLanguage = LearningLanguage.fromCode(language.code),
+                examLanguage = exam,
+                examExplanationLanguage = ExamExplanationLanguage.MATCH_EXAM
+            )
+            assertEquals(exam, config.effectiveExplanationLanguage)
+            assertTrue(stringsFor(language).questionLanguage.isNotBlank())
+            if (language != AppLanguage.AR && language != AppLanguage.EN) {
+                assertTrue(config.buildExamPromptDirective().contains(language.promptName))
+                assertTrue(config.buildLearningPromptDirective().contains(language.promptName))
+            }
+        }
+        assertEquals(AppLanguage.ZH_HANT, AppLanguage.SYSTEM.resolved(java.util.Locale.TAIWAN))
+        assertEquals(AppLanguage.ZH_HANS, AppLanguage.SYSTEM.resolved(java.util.Locale.CHINA))
+        assertEquals(AppLanguage.PT_BR, AppLanguage.SYSTEM.resolved(java.util.Locale.forLanguageTag("pt-BR")))
+        assertEquals(AppLanguage.EN, AppLanguage.SYSTEM.resolved(java.util.Locale.ROOT))
+    }
+
 
     @Test
     fun defaultsAreIndependentLayers() {
