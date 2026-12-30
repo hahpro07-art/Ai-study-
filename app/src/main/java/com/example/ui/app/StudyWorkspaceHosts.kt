@@ -368,6 +368,9 @@ internal fun ActiveSubjectWorkspaceHost(
 
     val knowledgeActions = com.example.ui.screens.workspace.WorkspaceKnowledgeActions(
         onBuildKnowledgeBase = { forceRefresh -> viewModel.buildSubjectKnowledgeBase(forceRefresh) },
+        onCreateTopics = { fileId, rebuild, explain ->
+            viewModel.buildOrResumeDocumentKnowledgeMap(fileId, rebuild, explain)
+        },
         onBuildOrResumeKnowledgeMap = { fileId, force ->
             viewModel.buildOrResumeDocumentKnowledgeMap(pdfFileId = fileId, forceRebuild = force)
         },

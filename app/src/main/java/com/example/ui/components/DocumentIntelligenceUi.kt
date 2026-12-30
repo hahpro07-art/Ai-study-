@@ -4,6 +4,7 @@ import com.example.ui.components.KnowraMenuItem as DropdownMenuItem
 import com.example.ui.components.KnowraMenu as DropdownMenu
 import com.example.ui.components.KnowraAlert as AlertDialog
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -136,6 +137,7 @@ fun InteractiveKnowledgeMapSection(
     selectedPdfFileId: String?,
     currentPageNumber: Int,
     onBuildOrResumeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit,
+    onCreateTopics: ((String, Boolean, Boolean) -> Unit)? = null,
     onCancelIndexing: () -> Unit,
     onCancelTeaching: () -> Unit = {},
     onTeachTopic: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit,
@@ -366,8 +368,24 @@ fun InteractiveKnowledgeMapSection(
             }
         )
     }
-    var toolsOpen by rememberSaveable(activeDocId) { mutableStateOf(false) }
-    val showTools = toolsOpen || state.isIndexing || allFileBatchTopics.isEmpty()
+    var explainAfterSort by rememberSaveable(subjectId, activeDocId) { mutableStateOf(false) }
+    val labels = remember(language) { topicActionLabels(language) }
+    val count = allFileBatchTopics.size
+    val done = (count - unexplainedBatchTopicCount).coerceAtLeast(0)
+    val complete = count > 0 && activeMap?.status == "COMPLETED" &&
+        (activeCoverage?.ocrPendingPages ?: 0) == 0 && (activeCoverage?.failedPages ?: 0) == 0
+    val busy = state.isIndexing || state.isTeachingTopic
+    val fillMissing = explainAfterSort && complete && done < count
+    val runTopics: () -> Unit = {
+        if (activeFile != null && !busy) {
+            searchQuery = ""
+            when {
+                fillMissing -> onTeachAllFileTopics(activeFile.id, false)
+                onCreateTopics != null -> onCreateTopics(activeFile.id, complete, explainAfterSort)
+                else -> onBuildOrResumeMap(activeFile.id, complete)
+            }
+        }
+    }
     LazyColumn(
         state = mapListState,
         contentPadding = PaddingValues(10.dp),
@@ -503,6 +521,88 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
+        if (activeFile != null && hasFiles) item(key = "topic_generation") {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().animateContentSize()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = runTopics, enabled = !busy,
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1.5f).heightIn(min = 48.dp).testTag("build_full_knowledge_map_button")
+                        ) {
+                            Icon(if (complete && !fillMissing) Icons.Rounded.Refresh else Icons.Rounded.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(when {
+                                fillMissing -> labels.finish
+                                complete -> labels.rebuild
+                                else -> labels.create
+                            }, style = MaterialTheme.typography.labelLarge)
+                        }
+                        FilterChip(
+                            selected = explainAfterSort,
+                            onClick = { explainAfterSort = !explainAfterSort },
+                            enabled = !busy && onCreateTopics != null,
+                            label = { Text(if (explainAfterSort) labels.explain else labels.sort) },
+                            leadingIcon = {
+                                Icon(if (explainAfterSort) Icons.Rounded.Check else Icons.Rounded.AccountTree, null, Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("topic_generation_mode")
+                        )
+                    }
+                    if (count > 0 && !busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(if (isAr) "الشروحات" else com.example.core.uiLabel("Saved Explanations", language),
+                                style = MaterialTheme.typography.labelMedium)
+                            LinearProgressIndicator(progress = { done.toFloat() / count.coerceAtLeast(1) }, modifier = Modifier.weight(1f))
+                            Text("$done / $count", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (state.isIndexing) {
+                        val prog = state.indexingProgress
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = prog?.phaseLabel ?: if (isAr) "جارٍ تحليل دفعات المستند..." else "${com.example.core.uiLabel("Analyzing document batches")}...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (prog != null && prog.totalBatches > 0) {
+                                    Text(
+                                        text = "${prog.currentBatch}/${prog.totalBatches}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { prog?.fraction?.coerceIn(0.05f, 1f) ?: 0.15f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                onClick = onCancelIndexing,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.testTag("cancel_knowledge_map_indexing_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isAr) "إيقاف مؤقت (حفظ التقدم)" else "${com.example.core.uiLabel("Pause (Save Progress")})")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 4.5 Compact Independent Whole-Document Summary ("ملخص الملف")
         if (activeFile != null) {
             item(key = "independent_document_summary_card_${activeFile.id}") {
@@ -631,15 +731,7 @@ fun InteractiveKnowledgeMapSection(
 
         item(key = "topic_search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (allFileBatchTopics.size >= 2) {
-                    TextButton(enabled = canGroup, onClick = { grouping = true },
-                        modifier = Modifier.testTag("group_file_topics")) {
-                        Icon(Icons.Rounded.AccountTree, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "دمج مواضيع تحت عنوان واحد" else com.example.core.uiLabel("Group topics under one title"))
-                    }
-                }
-                if (hasFiles) {
+                if (hasFiles && (count > 0 || searchQuery.isNotBlank())) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -678,9 +770,11 @@ fun InteractiveKnowledgeMapSection(
                         } else if (isAr) "العناوين الرئيسية (${rootTopics.size})" else "${com.example.core.uiLabel("Main topics")} (${rootTopics.size})",
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall
                     )
-                    TextButton(onClick = { toolsOpen = !toolsOpen }, modifier = Modifier.testTag("topic_tools")) {
-                        Text(if (isAr) "أدوات الملف" else com.example.core.uiLabel("File tools"))
-                        Icon(if (toolsOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                    if (count >= 2) {
+                        IconButton(enabled = canGroup, onClick = { grouping = true },
+                            modifier = Modifier.testTag("group_file_topics")) {
+                            Icon(Icons.Rounded.AccountTree, if (isAr) "دمج مواضيع تحت عنوان واحد" else com.example.core.uiLabel("Group topics under one title"))
+                        }
                     }
                 }
                 if (hasFiles && searchQuery.trim().length >= 2) {
@@ -704,84 +798,6 @@ fun InteractiveKnowledgeMapSection(
                 }
             }
         }
-        if (showTools) item(key = "topic_index") {
-            KnowledgeMapHeaderCard(
-                activeFile = activeFile,
-                activeMap = activeMap,
-                activeCoverage = activeCoverage,
-                state = state,
-                isAr = isAr,
-                hasFiles = hasFiles,
-                onBuildOrResumeMap = onBuildOrResumeMap,
-                onCancelIndexing = onCancelIndexing,
-                actions = {
-                    if (hasFiles && toolsOpen) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (activeFile != null && allFileBatchTopics.isNotEmpty()) {
-                                val totalTopicsCount = allFileBatchTopics.size
-                                val alreadyExplainedCount = (totalTopicsCount - unexplainedBatchTopicCount).coerceAtLeast(0)
-                                if (unexplainedBatchTopicCount > 0) {
-                                    FilledTonalButton(
-                                        onClick = { onTeachAllFileTopics(activeFile.id, false) },
-                                        enabled = !state.isTeachingTopic && !state.isIndexing,
-                                        shape = RoundedCornerShape(16.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.testTag("teach_all_file_topics_button")
-                                    ) {
-                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = if (isAr) {
-                                                if (alreadyExplainedCount == 0) "شرح كل المواضيع ($totalTopicsCount)"
-                                                else "إكمال الشرح ($unexplainedBatchTopicCount/$totalTopicsCount)"
-                                            } else {
-                                                if (alreadyExplainedCount == 0) "Explain All ($totalTopicsCount)"
-                                                else "Explain Rest ($unexplainedBatchTopicCount/$totalTopicsCount)"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { onTeachAllFileTopics(activeFile.id, true) },
-                                        enabled = !state.isTeachingTopic && !state.isIndexing,
-                                        shape = RoundedCornerShape(16.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.testTag("reexplain_all_file_topics_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = if (isAr) "إعادة الشرح ($totalTopicsCount)" else "${com.example.core.uiLabel("Re-explain")} ($totalTopicsCount)",
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
-                            }
-                            if (activeFile != null) {
-                                FilledTonalButton(
-                                    onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
-                                    enabled = !state.isTeachingTopic,
-                                    shape = RoundedCornerShape(16.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("explain_current_page_workflow_a_button")
-                                ) {
-                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = if (isAr) "شرح ص $currentPageNumber" else "${com.example.core.uiLabel("Explain p")}.$currentPageNumber",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            )
-        }
 
         // Indexing or Teaching Error (including persisted map.lastError so errors are NEVER hidden!)
         val errMsg = state.indexingError
@@ -793,9 +809,7 @@ fun InteractiveKnowledgeMapSection(
                     message = errMsg,
                     language = language,
                     onOpenAiEngineClick = onOpenAiEngineClick,
-                    onRetry = if (hasFiles && !state.isIndexing) {
-                        { onBuildOrResumeMap(activeFile?.id, false) }
-                    } else null
+                    onRetry = if (hasFiles && !busy) runTopics else null
                 )
             }
         }
@@ -862,7 +876,7 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        if (lastOpenedExplanation != null && toolsOpen) {
+        if (lastOpenedExplanation != null) {
             item(key = "kb_resume_last_topic_banner") {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -917,7 +931,7 @@ fun InteractiveKnowledgeMapSection(
                 state.learningProgressByExplanationId[exp.explanationId]?.let { prog -> exp to prog }
             }
             .maxByOrNull { it.second.updatedAtMillis }
-        if (toolsOpen && lastOpenedExplanation == null && latestResumablePair != null) {
+        if (lastOpenedExplanation == null && latestResumablePair != null) {
             item(key = "knowledge_map_latest_resume") {
                 DeepTopicResumeBanner(
                     progress = latestResumablePair.second,
@@ -928,9 +942,9 @@ fun InteractiveKnowledgeMapSection(
         }
 
         // 4. Collapsible Cached Deep Explanations for THIS FILE ONLY
-        if (toolsOpen && activeDocExplanations.isNotEmpty()) {
+        if (activeDocExplanations.isNotEmpty()) {
             item {
-                val isExpandedNow = savedExplanationsExpanded || activeDocExplanations.size <= 3
+                val isExpandedNow = savedExplanationsExpanded
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -939,7 +953,7 @@ fun InteractiveKnowledgeMapSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .clickable(enabled = activeDocExplanations.size > 3) {
+                            .clickable {
                                 savedExplanationsExpanded = !savedExplanationsExpanded
                             }
                     ) {
@@ -963,7 +977,7 @@ fun InteractiveKnowledgeMapSection(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (activeDocExplanations.size > 3) {
+                            if (activeDocExplanations.isNotEmpty()) {
                                 Icon(
                                     imageVector = if (isExpandedNow) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                     contentDescription = if (isAr) "إظهار أو إخفاء الشروحات" else com.example.core.uiLabel("Toggle saved explanations"),
@@ -1092,195 +1106,40 @@ fun InteractiveKnowledgeMapSection(
     }
 }
 
-@Composable
-private fun KnowledgeMapHeaderCard(
-    activeFile: PdfFileEntity?,
-    activeMap: KnowledgeMapEntity?,
-    activeCoverage: DocumentCoverageEntity?,
-    state: DocumentIntelligenceUiState,
-    isAr: Boolean,
-    hasFiles: Boolean,
-    onBuildOrResumeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit,
-    onCancelIndexing: () -> Unit,
-    actions: @Composable () -> Unit = {}
-) {
-    val status = activeMap?.status ?: "PENDING"
-    val pendingOcr = (activeCoverage?.ocrPendingPages ?: 0) + (activeCoverage?.failedPages ?: 0)
-    val extractedPages = activeCoverage?.extractedPages ?: 0
-    val totalPages = activeCoverage?.totalPages?.takeIf { it > 0 } ?: (activeFile?.pageCount ?: 0)
-    val canResume = status == "PARTIAL" || status == "FAILED" || pendingOcr > 0 ||
-        (activeMap != null && activeMap.completedBatches < activeMap.totalBatches && activeMap.totalBatches > 0)
+internal data class TopicActionLabels(val sort: String, val explain: String, val create: String, val rebuild: String, val finish: String)
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        border = studioHairlineBorder(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (isAr) "فهرسة الملف" else com.example.core.uiLabel("File indexing"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if ((activeMap != null || pendingOcr > 0) && (status != "COMPLETED" || pendingOcr > 0 || state.isIndexing)) {
-                    val statusColor = when {
-                        status == "COMPLETED" && pendingOcr == 0 -> MaterialTheme.colorScheme.primary
-                        status == "IN_PROGRESS" || state.isIndexing -> MaterialTheme.colorScheme.secondary
-                        status == "PARTIAL" || pendingOcr > 0 -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.error
-                    }
-                    val badgeLabel = when {
-                        state.isIndexing || status == "IN_PROGRESS" ->
-                            if (isAr) "جارٍ الفهرسة..." else "${com.example.core.uiLabel("Indexing")}..."
-                        status == "COMPLETED" && pendingOcr == 0 ->
-                            if (isAr) "مفهرس (${activeMap?.totalTopics ?: 0})" else "${com.example.core.uiLabel("Indexed")} (${activeMap?.totalTopics ?: 0})"
-                        pendingOcr > 0 && totalPages > 0 ->
-                            if (isAr) "مقروء $extractedPages/$totalPages • OCR ($pendingOcr)"
-                            else "${com.example.core.uiLabel("Read")} $extractedPages/$totalPages • $pendingOcr OCR"
-                        status == "PARTIAL" && (activeMap?.totalBatches ?: 0) > 0 ->
-                            if (isAr) "جزئي ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
-                            else "${com.example.core.uiLabel("Partial")} ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
-                        status == "PARTIAL" ->
-                            if (isAr) "بانتظار OCR" else com.example.core.uiLabel("Awaiting OCR")
-                        status == "FAILED" ->
-                            if (isAr) "متوقف (قابل للاستئناف)" else "${com.example.core.uiLabel("Paused (Resumable")})"
-                        else ->
-                            if (isAr) "بانتظار الفهرسة" else com.example.core.uiLabel("Pending")
-                    }
-                    Surface(
-                        color = statusColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = statusColor,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            if (!state.isIndexing && pendingOcr > 0 && totalPages > 0) {
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isAr)
-                            "تمت قراءة $extractedPages من $totalPages صفحة — يتبقى $pendingOcr صفحة مصوّرة. اضغط «استئناف OCR والفهرسة» لقراءتها وفهرستها تلقائياً على دفعات."
-                        else
-                            "$extractedPages ${com.example.core.uiLabel("of")} $totalPages ${com.example.core.uiLabel("pages extracted")} — $pendingOcr ${com.example.core.uiLabel("scanned pages remain. Tap 'Resume OCR & Indexing' to read and index them in resumable waves")}.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
-            if (state.isIndexing) {
-                val prog = state.indexingProgress
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = prog?.phaseLabel ?: if (isAr) "جارٍ تحليل دفعات المستند..." else "${com.example.core.uiLabel("Analyzing document batches")}...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (prog != null && prog.totalBatches > 0) {
-                            Text(
-                                text = "${prog.currentBatch}/${prog.totalBatches}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    LinearProgressIndicator(
-                        progress = { prog?.fraction?.coerceIn(0.05f, 1f) ?: 0.15f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = onCancelIndexing,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.testTag("cancel_knowledge_map_indexing_button")
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إيقاف مؤقت (حفظ التقدم)" else "${com.example.core.uiLabel("Pause (Save Progress")})")
-                    }
-                }
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { onBuildOrResumeMap(activeFile?.id, false) },
-                        enabled = hasFiles,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.testTag("build_full_knowledge_map_button")
-                    ) {
-                        Icon(
-                            if (pendingOcr > 0) Icons.Rounded.DocumentScanner
-                            else if (canResume) Icons.Rounded.PlayArrow
-                            else Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            when {
-                                pendingOcr > 0 -> if (isAr) "استئناف OCR والفهرسة" else com.example.core.uiLabel("Resume OCR & Indexing")
-                                canResume -> if (isAr) "استئناف الفهرسة" else com.example.core.uiLabel("Resume Indexing")
-                                activeMap == null -> if (isAr) "بناء خريطة المعرفة الكاملة" else com.example.core.uiLabel("Build Full Knowledge Map")
-                                else -> if (isAr) "تحديث الخريطة" else com.example.core.uiLabel("Verify / Update Map")
-                            }
-                        )
-                    }
-                    if (activeMap != null) {
-                        OutlinedButton(
-                            onClick = { onBuildOrResumeMap(activeFile?.id, true) },
-                            enabled = hasFiles,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.testTag("rebuild_full_knowledge_map_button")
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "إعادة بناء" else com.example.core.uiLabel("Rebuild"))
-                        }
-                    }
-                }
-            }
-            actions()
-            var showSourceLegend by remember { mutableStateOf(false) }
-            TextButton(modifier = Modifier.tourAnchor(StudyTour.SOURCE, isAr), onClick = { showSourceLegend = !showSourceLegend }) {
-                Text(if (isAr) "معنى رموز المصادر (A–C)" else "${com.example.core.uiLabel("Source labels (A–C")})")
-            }
-            if (showSourceLegend) Text(
-                if (isAr) "A: حقائق من المستند • B: شرح المعلّم • C: إثراء من خارج الملف. لا يوجد تصنيف D معتمد."
-                else "${com.example.core.uiLabel("A: document facts • B: AI explanation • C: external context. D is not a defined category")}.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
+internal fun topicActionLabels(language: AppLanguage): TopicActionLabels = when (language.resolved()) {
+    AppLanguage.AR -> TopicActionLabels("فرز فقط", "فرز وشرح", "إنشاء المواضيع", "إعادة الفرز", "إكمال الشرح")
+    AppLanguage.EN -> TopicActionLabels("Sort only", "Sort & explain", "Create topics", "Rebuild topics", "Finish explanations")
+    AppLanguage.ZH_HANS -> TopicActionLabels("仅整理", "整理并讲解", "创建主题", "重新整理", "完成讲解")
+    AppLanguage.ZH_HANT -> TopicActionLabels("僅整理", "整理並講解", "建立主題", "重新整理", "完成講解")
+    AppLanguage.TR -> TopicActionLabels("Yalnızca sırala", "Sırala ve açıkla", "Konu oluştur", "Yeniden sırala", "Açıklamaları tamamla")
+    AppLanguage.ES -> TopicActionLabels("Solo organizar", "Organizar y explicar", "Crear temas", "Reorganizar", "Completar explicaciones")
+    AppLanguage.PT_BR -> TopicActionLabels("Só organizar", "Organizar e explicar", "Criar tópicos", "Reorganizar", "Concluir explicações")
+    AppLanguage.IT -> TopicActionLabels("Solo organizza", "Organizza e spiega", "Crea argomenti", "Riorganizza", "Completa spiegazioni")
+    AppLanguage.JA -> TopicActionLabels("整理のみ", "整理と解説", "トピックを作成", "再整理", "解説を完了")
+    AppLanguage.KO -> TopicActionLabels("정리만", "정리 및 설명", "주제 만들기", "다시 정리", "설명 완료")
+    AppLanguage.DE -> TopicActionLabels("Nur ordnen", "Mit Erklärung", "Themen erstellen", "Neu ordnen", "Erklärungen ergänzen")
+    AppLanguage.TH -> TopicActionLabels("จัดกลุ่มเท่านั้น", "จัดกลุ่มและอธิบาย", "สร้างหัวข้อ", "จัดกลุ่มใหม่", "อธิบายให้ครบ")
+    AppLanguage.FR -> TopicActionLabels("Classer", "Classer et expliquer", "Créer les sujets", "Reclasser", "Compléter les explications")
+    AppLanguage.VI -> TopicActionLabels("Chỉ phân loại", "Kèm giải thích", "Tạo chủ đề", "Phân loại lại", "Hoàn tất giải thích")
+    AppLanguage.PL -> TopicActionLabels("Tylko grupuj", "Z objaśnieniami", "Utwórz tematy", "Grupuj ponownie", "Uzupełnij objaśnienia")
+    AppLanguage.ID -> TopicActionLabels("Kelompokkan", "Dengan penjelasan", "Buat topik", "Susun ulang", "Lengkapi penjelasan")
+    AppLanguage.RU -> TopicActionLabels("Только темы", "С пояснениями", "Создать темы", "Перегруппировать", "Дополнить пояснения")
+    AppLanguage.HI -> TopicActionLabels("केवल छाँटें", "व्याख्या सहित", "विषय बनाएँ", "फिर छाँटें", "व्याख्या पूरी करें")
+    AppLanguage.MS -> TopicActionLabels("Susun sahaja", "Dengan penjelasan", "Cipta topik", "Susun semula", "Lengkapkan penjelasan")
+    AppLanguage.CS -> TopicActionLabels("Jen třídit", "S vysvětlením", "Vytvořit témata", "Znovu třídit", "Doplnit vysvětlení")
+    AppLanguage.NL -> TopicActionLabels("Alleen ordenen", "Met uitleg", "Onderwerpen maken", "Opnieuw ordenen", "Uitleg aanvullen")
+    AppLanguage.UK -> TopicActionLabels("Лише теми", "З поясненнями", "Створити теми", "Перегрупувати", "Доповнити пояснення")
+    AppLanguage.EL -> TopicActionLabels("Μόνο ταξινόμηση", "Με εξηγήσεις", "Δημιουργία θεμάτων", "Αναταξινόμηση", "Συμπλήρωση εξηγήσεων")
+    AppLanguage.DA -> TopicActionLabels("Kun sortering", "Med forklaring", "Opret emner", "Omorganiser", "Fuldfør forklaringer")
+    AppLanguage.HU -> TopicActionLabels("Csak rendezés", "Magyarázattal", "Témák létrehozása", "Újrarendezés", "Magyarázatok befejezése")
+    AppLanguage.NB -> TopicActionLabels("Bare sorter", "Med forklaring", "Opprett emner", "Sorter på nytt", "Fullfør forklaringer")
+    AppLanguage.SV -> TopicActionLabels("Sortera bara", "Med förklaring", "Skapa ämnen", "Sortera om", "Slutför förklaringar")
+    AppLanguage.FI -> TopicActionLabels("Vain lajittelu", "Selityksineen", "Luo aiheet", "Järjestä uudelleen", "Täydennä selitykset")
+    AppLanguage.RO -> TopicActionLabels("Doar grupare", "Cu explicații", "Creează teme", "Regrupează", "Completează explicațiile")
+    AppLanguage.FIL -> TopicActionLabels("Ayusin lang", "May paliwanag", "Gumawa ng mga paksa", "Ayusin muli", "Kumpletuhin ang paliwanag")
+    AppLanguage.SYSTEM -> error("System locale must be resolved first")
 }
 
 @Composable
@@ -1348,9 +1207,9 @@ private fun KnowledgeTopicNodeCard(
     Card(
         shape = RoundedCornerShape(16.dp),
         border = studioHairlineBorder(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier
-            .fillMaxWidth()
+        colors = CardDefaults.cardColors(containerColor = if (isExpanded)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().animateContentSize()
             .testTag("knowledge_topic_card_${topic.topicId}")
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

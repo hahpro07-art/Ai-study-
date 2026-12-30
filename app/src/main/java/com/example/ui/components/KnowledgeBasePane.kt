@@ -233,6 +233,7 @@ fun KnowledgeBasePane(
     currentPageNumber: Int = 1,
     isRunningOcr: Boolean = false,
     onBuildOrResumeKnowledgeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit = { _, _ -> },
+    onCreateTopics: ((String, Boolean, Boolean) -> Unit)? = null,
     onCancelKnowledgeMapIndexing: () -> Unit = {},
     onCancelTopicTeaching: () -> Unit = {},
     onTeachTopicDeeply: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _, _ -> },
@@ -541,93 +542,14 @@ fun KnowledgeBasePane(
     val subjectScopedFiles = remember(subjectId, pdfFiles) {
         if (subjectId.isBlank()) pdfFiles else pdfFiles.filter { it.subjectId == subjectId }
     }
-    val scopedFiles = remember(subjectId, pdfFiles, effectiveScopeFileId, effectiveIsAllFiles) {
-        KnowledgeBaseViewModels.filterScopedFiles(
-            subjectId = subjectId,
-            pdfFiles = pdfFiles,
-            scopeFileId = effectiveScopeFileId,
-            isExplicitAllFiles = effectiveIsAllFiles
-        )
-    }
-    val scopedFileIds = remember(scopedFiles) { scopedFiles.map { it.id }.toSet() }
-    val summaryConceptTree = remember(
-        subjectId,
-        knowledgeBase,
-        documentIntelligenceState.knowledgeTopics,
-        pdfFiles,
-        effectiveScopeFileId,
-        effectiveIsAllFiles
-    ) {
-        KnowledgeBaseViewModels.buildSummaryConceptTree(
-            subjectId = subjectId,
-            knowledgeBase = knowledgeBase,
-            topics = documentIntelligenceState.knowledgeTopics,
-            pdfFiles = pdfFiles,
-            scopeFileId = effectiveScopeFileId,
-            isExplicitAllFiles = effectiveIsAllFiles
-        )
-    }
-    val totalTopicsCount = remember(summaryConceptTree, documentIntelligenceState.knowledgeTopics, subjectId, scopedFileIds) {
-        val scopedTopics = documentIntelligenceState.knowledgeTopics.count {
-            (subjectId.isBlank() || it.subjectId == subjectId) &&
-                (scopedFileIds.isEmpty() || it.documentId in scopedFileIds)
-        }
-        if (scopedTopics > 0) scopedTopics else summaryConceptTree.sumOf { 1 + it.children.size }
-    }
-    Column(modifier = modifier.fillMaxSize()) {
-        // Unified Knowledge Base | قاعدة المعرفة
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("knowledge_base_unified_header")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Hub,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isAr) "المواضيع" else com.example.core.uiLabel("Topics"),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (isAr) {
-                            "${scopedFiles.size} ملف · $totalTopicsCount موضوع"
-                        } else {
-                            "${scopedFiles.size} ${com.example.core.uiLabel("files")} · $totalTopicsCount ${com.example.core.uiLabel("topics")}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    Column(modifier = modifier.fillMaxSize().testTag("knowledge_base_unified_header")) {
 
         KnowledgeBaseScopeBar(
             isArabic = isAr,
             subjectFiles = subjectScopedFiles,
             selectedScopeFileId = effectiveScopeFileId,
             isExplicitAllFiles = effectiveIsAllFiles,
-            onSelectScopeFile = handleSelectScopeFile,
-            onOpenSmartTeacher = onOpenSmartTeacher,
-            onOpenExams = onOpenExams
+            onSelectScopeFile = handleSelectScopeFile
         )
         InteractiveKnowledgeMapSection(
             state = documentIntelligenceState,
@@ -637,6 +559,7 @@ fun KnowledgeBasePane(
             selectedPdfFileId = effectiveScopeFileId ?: selectedPdfFileId,
             currentPageNumber = currentPageNumber,
             onBuildOrResumeMap = onBuildOrResumeKnowledgeMap,
+            onCreateTopics = onCreateTopics,
             onCancelIndexing = onCancelKnowledgeMapIndexing,
             onCancelTeaching = onCancelTopicTeaching,
             onTeachTopic = onTeachTopicDeeply,

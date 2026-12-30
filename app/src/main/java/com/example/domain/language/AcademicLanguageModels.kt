@@ -269,18 +269,20 @@ object AcademicWritingDirectives {
         preferredLanguage: AppLanguage,
         sourceExcerptSample: String = ""
     ): String {
-        val glossaryHint = ScientificGlossary.buildPromptGlossaryHint(sourceExcerptSample)
+        val glossaryHint = if (preferredLanguage == AppLanguage.AR &&
+            com.example.core.AcademicLanguageRuntime.currentLearningLanguage == com.example.core.LearningLanguage.BILINGUAL
+        ) ScientificGlossary.buildPromptGlossaryHint(sourceExcerptSample) else ""
         val langBlock = when (preferredLanguage) {
             AppLanguage.AR -> """
                 ACADEMIC RULES (AR/BILINGUAL):
-                - Language: Use pristine Modern Standard Arabic (الفصحى السليمة). Keep mixed English scientific/medical terms accurate alongside Arabic equivalents (e.g., الجهاز العصبي المركزي (Central Nervous System)); never mistranslate or awkwardly transliterate.
+                - Use natural formal academic Arabic. Avoid literal calques.
                 - Accuracy: Enforce correct Arabic grammar (النحو والصرف والإملاء), hamzas, gender/number agreement, punctuation (، ؛ ؟ .). Avoid literal translation calques.
                 - Delivery: Clean readable displayed text (minimal diacritics); zero Markdown symbols inside spoken audio scripts.
             """.trimIndent()
 
             AppLanguage.EN -> """
                 ACADEMIC RULES (EN/BILINGUAL):
-                - Language: Clear, accurate university-level English; preserve any Arabic terms cleanly.
+                - Use clear university-level English.
                 - Accuracy: Exact grammar, tense, agreement, punctuation, and scientific/medical terminology; zero Markdown/JSON inside spoken scripts.
             """.trimIndent()
             else -> "Use natural academic ${preferredLanguage.resolved().promptName} and preserve scientific notation."

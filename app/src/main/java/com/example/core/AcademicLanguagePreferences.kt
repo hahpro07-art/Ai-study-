@@ -246,7 +246,7 @@ data class AcademicLanguageConfig(
         LearningLanguage.BILINGUAL ->
             "BILINGUAL LEARNING LANGUAGE RULE (CRITICAL): Use clear, natural Arabic as the primary explanation language and integrate exact English scientific terminology smoothly inline (e.g., «تحدث عملية الفسفرة التأكسدية (Oxidative Phosphorylation) داخل الـ inner mitochondrial membrane...»). NEVER translate every sentence twice or produce mirrored Arabic/English paragraphs."
         else -> "LEARNING LANGUAGE RULE: Write all teaching content in ${AppLanguage.valueOf(learningLanguage.name).promptName}. Keep technical notation and JSON keys unchanged."
-    }
+    } + " Apply the chosen language to every title, caption, definition, table, example, summary, warning and self-check. Preserve source names, exact quotations and required machine tokens. Never switch languages because of interface text or example labels."
 
     fun buildExamPromptDirective(): String {
         val questionRule = when (examLanguage) {
@@ -255,7 +255,7 @@ data class AcademicLanguageConfig(
             ExamLanguage.AR ->
                 "Write ALL question stems ('question'), answer choices ('options'), 'correctAnswer', and 'topicTag' strictly in clear university-level ARABIC."
             ExamLanguage.BILINGUAL ->
-                "Write question stems ('question') and choices ('options') naturally in Arabic integrating exact English scientific terms inline (no duplicated double-translated sentences)."
+                "Write question stems ('question'), options, correct answers, matching pairs and topic tags naturally in Arabic integrating exact English scientific terms inline (no duplicated double-translated sentences)."
             else -> "Write all question text, options, matching pairs, topic tags and answers in ${examLanguage.locale.promptName}. Preserve JSON keys and enum tokens."
         }
         val explainRule = when (effectiveExplanationLanguage) {
@@ -265,7 +265,7 @@ data class AcademicLanguageConfig(
                 "Write the 'explanation' field strictly in clear, insightful ACADEMIC ENGLISH explaining why the answer is right and why distractors fail."
             ExamLanguage.BILINGUAL ->
                 "Write the 'explanation' field in natural Arabic-led bilingual academic prose integrating exact English scientific terms inline (never duplicate full sentences in both languages)."
-            else -> "Write the explanation field in ${effectiveExplanationLanguage.locale.promptName}."
+            else -> "Write the explanation field in ${effectiveExplanationLanguage.locale.promptName}. Explain the correct reasoning and refute the most plausible distractor when one exists."
         }
         return "EXAM LANGUAGE RULES (MUST OBEY INDEPENDENTLY OF UI LANGUAGE):\n- Questions & Options: $questionRule\n- Explanations: $explainRule"
     }

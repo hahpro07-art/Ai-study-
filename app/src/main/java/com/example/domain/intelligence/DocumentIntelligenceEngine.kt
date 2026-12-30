@@ -255,6 +255,7 @@ class DocumentIntelligenceEngine(
         userSelectedModel: GeminiModelOption,
         forceRebuild: Boolean = false,
         runCrossLinkSynthesis: Boolean = true,
+        visualPage: (suspend (Int) -> com.example.data.ai.PdfPageSnapshot?)? = null,
         onProgress: (KnowledgeMapBuildProgress) -> Unit = {}
     ): KnowledgeMapBuildResult {
         val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
@@ -509,6 +510,8 @@ class DocumentIntelligenceEngine(
                     batchIndex = batchIndex,
                     totalBatches = totalBatches,
                     sliceChunks = batchChunks,
+                    visualPage = visualPage,
+                    diagramPages = docPages.filter { it.hasDiagramOrImage }.map { it.pageNumber }.toSet(),
                     existingMainTitles = existingMainTitles,
                     language = language,
                     userSelectedModel = userSelectedModel,
@@ -1195,7 +1198,9 @@ class DocumentIntelligenceEngine(
         language: AppLanguage,
         userSelectedModel: GeminiModelOption,
         validBlockIds: Set<String>,
-        compactToFullBlockId: Map<String, String>
+        compactToFullBlockId: Map<String, String>,
+        visualPage: (suspend (Int) -> com.example.data.ai.PdfPageSnapshot?)? = null,
+        diagramPages: Set<Int> = emptySet()
     ): Pair<List<String>, List<BatchTopicDraft>> {
         val slicePages = sliceChunks.flatMap { it.pageNumbers() }.distinct().sorted()
         val sliceBlockIds = sliceChunks.flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) }.distinct()
@@ -1205,6 +1210,30 @@ class DocumentIntelligenceEngine(
         }
         val denseBatch = sliceChunks.any { it.hasTable || it.hasEquation }
 
+        // Render only the current slice, once across retries. Split larger visual batches.
+        val visualNumbers = slicePages.filter { it in diagramPages }
+        if (visualPage != null && visualNumbers.size > 3 && sliceChunks.size > 1) {
+            val mid = sliceChunks.size / 2
+            val left = analyzeBatchSliceWithAutoSplit(pdfFile, docFingerprint, batchIndex, totalBatches,
+                sliceChunks.take(mid), existingMainTitles, language, userSelectedModel,
+                validBlockIds, compactToFullBlockId, visualPage, diagramPages)
+            val prior = (existingMainTitles + left.second.filter { it.level == 0 }.map { it.title }).distinct()
+            val right = analyzeBatchSliceWithAutoSplit(pdfFile, docFingerprint, batchIndex, totalBatches,
+                sliceChunks.drop(mid), prior, language, userSelectedModel,
+                validBlockIds, compactToFullBlockId, visualPage, diagramPages)
+            return (left.first + right.first) to (left.second + right.second)
+        }
+        val images = visualNumbers.take(3).mapNotNull { number ->
+            currentCoroutineContext().ensureActive()
+            try {
+                visualPage?.invoke(number)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                Log.w(DOC_INTEL_TAG, "Could not render indexing preview on page $number", failure)
+                null
+            }
+        }
         var rawBatchJson: String? = null
         var lastError: Exception? = null
 
@@ -1226,6 +1255,7 @@ class DocumentIntelligenceEngine(
                     language = language,
                     userSelectedModel = userSelectedModel,
                     denseBatch = denseBatch,
+                    pageSnapshots = images,
                     auditContext = AiCallAuditContext(
                         documentId = pdfFile.id,
                         documentFingerprint = docFingerprint,
@@ -1245,13 +1275,13 @@ class DocumentIntelligenceEngine(
                     val left = analyzeBatchSliceWithAutoSplit(
                         pdfFile, docFingerprint, batchIndex, totalBatches,
                         sliceChunks.subList(0, mid), existingMainTitles, language, userSelectedModel,
-                        validBlockIds, compactToFullBlockId
+                        validBlockIds, compactToFullBlockId, visualPage, diagramPages
                     )
                     val updatedTitles = (existingMainTitles + left.second.filter { it.level == 0 }.map { it.title }).distinct()
                     val right = analyzeBatchSliceWithAutoSplit(
                         pdfFile, docFingerprint, batchIndex, totalBatches,
                         sliceChunks.subList(mid, sliceChunks.size), updatedTitles, language, userSelectedModel,
-                        validBlockIds, compactToFullBlockId
+                        validBlockIds, compactToFullBlockId, visualPage, diagramPages
                     )
                     return (left.first + right.first) to (left.second + right.second)
                 }
