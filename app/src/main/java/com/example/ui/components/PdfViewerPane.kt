@@ -667,11 +667,12 @@ fun PdfViewerPane(
     val dockActions: @Composable () -> Unit = {
         val direction = if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            DockAction(ReaderIcons.Search, if (isAr) "بحث في الملف" else com.example.core.uiLabel("Search document")) {
+            val hidden = LocalHiddenDockTools.current
+            if ("search" !in hidden) DockAction(ReaderIcons.Search, if (isAr) "بحث في الملف" else com.example.core.uiLabel("Search document")) {
                 ui.inDocSearchInitialQuery = ""
                 ui.showInDocSearchDialog = true
             }
-            createAction()
+            if ("create" !in hidden) createAction()
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
                 DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else com.example.core.uiLabel("Read")) {
                     gestureState.interactionMode = PdfInteractionMode.READ
@@ -2285,7 +2286,7 @@ private fun PdfViewerFloatingOverlays(
                     .coerceAtLeast(96.dp.toPx())
                     .coerceAtMost((viewportHeightPx - edgeMarginPx * 2f).coerceAtLeast(96.dp.toPx()))
                     .toDp()
-            }.coerceAtMost(340.dp)
+            }.coerceAtMost(280.dp)
 
             // Live references on the stationary viewport container (zero layout feedback oscillation!)
             val latestViewportW by rememberUpdatedState(viewportWidthPx)
@@ -2814,7 +2815,7 @@ private fun PdfViewerFloatingOverlays(
                     },
                     onDismiss = { doc.activeSelection = null },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(if (barAtTop) Alignment.TopCenter else Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(horizontal = 8.dp, vertical = 12.dp)
                 )

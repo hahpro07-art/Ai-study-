@@ -2,7 +2,7 @@
   "functions": [{"source":"quota","codebase":"knowra-quota"}],
   "firestore": [
     {
-      "database": "ai-studio-android-aistudy-a3321980-094a-4876-9933-4571184c008b",
+      "database": "(default)",
       "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
     }

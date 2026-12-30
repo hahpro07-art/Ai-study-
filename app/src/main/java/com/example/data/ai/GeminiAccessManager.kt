@@ -75,7 +75,7 @@ class GeminiAccessManager(
     },
     private val aiClientVerifier: () -> Boolean = {
         runCatching {
-            studyFirebaseAi.generativeModel(modelName = GeminiModelOption.GEMINI_3_8_FLASH.modelId)
+            studyFirebaseAi.generativeModel(modelName = GeminiModelOption.GEMINI_3_1_FLASH_LITE.modelId)
             true
         }.getOrDefault(false)
     }

@@ -66,7 +66,7 @@ class ScholarAiBackgroundRuntime private constructor(
         isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
         onUsageRecorded = { event ->
             telemetryScope.launch {
-                runCatching { prefsRepo.recordAiUsage(event) }
+                runCatching { prefsRepo.recordAiUsage(event, owner) }
                 runCatching {
                     hybridRepo.recordAiUsageLog(event.toAiUsageLogEntity(fallbackIdPrefix = "bglog"))
                 }

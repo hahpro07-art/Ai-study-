@@ -606,7 +606,7 @@ fun DeepTopicExplanationReaderView(
                                 }
                                 com.example.domain.pdf.StudyTextPdf(
                                     chosen.title.ifBlank { if (isAr) "شرح الموضوع" else com.example.core.uiLabel("Topic explanation") },
-                                    body, isAr, listOf(reference)
+                                    com.example.domain.assistant.AcademicResponseFormatter.studentTopic(body), isAr, listOf(reference)
                                 )
                             }
                         }

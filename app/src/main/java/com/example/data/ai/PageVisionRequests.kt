@@ -33,7 +33,7 @@ internal class PageVisionRequests(private val service: StudyAiService) {
         fileName: String,
         pageNumber: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         timeoutMs: Long = 30_000L,
         adaptiveWidthPx: Int = 1280,
         isEscalationPass: Boolean = false,
@@ -311,6 +311,11 @@ internal class PageVisionRequests(private val service: StudyAiService) {
             throw customKeyPrimaryError
         }
 
+        if (MeteredStudy.enabled) {
+            val text = MeteredStudy.generate(effectiveOcrModel, prompt, listOf(primaryInlinePart),
+                false, 4096, ocrTaskLabel, service.onUsageRecorded)
+            return@withContext parseOcrOutcome(text, effectiveOcrModel.modelId)
+        }
         try {
             com.example.core.prepareFirebaseAppCheckForRequest()
         } catch (e: IllegalStateException) {

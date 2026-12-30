@@ -379,14 +379,24 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
 ) {
     val lang = preferences.value.language
     val selectedModel = preferences.value.selectedModel
-    val online = networkMonitor.isCurrentlyOnline()
     val previousFileBeforeReplace = replaceFileId
         ?.takeIf { it.isNotBlank() }
         ?.let { localDao.getPdfFileById(it) }
+    if (previousFileBeforeReplace != null) {
+        try {
+            storageManager.preserveVersion(previousFileBeforeReplace)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            _workspace.update { it.copy(statusBannerMessage = if (lang == AppLanguage.AR)
+                "تعذّر حفظ النسخة السابقة. لم يتم استبدال الملف." else "Could not preserve the previous version. Replacement canceled.") }
+            return
+        }
+    }
     val summary: IngestionSummary = ingestionEngine.ingestPdfs(
         subjectId = subjectId,
         uris = uris,
-        isOnline = online,
+        isOnline = false,
         language = lang,
         selectedModel = selectedModel,
         replaceFileId = replaceFileId,
@@ -453,7 +463,7 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
         )
         if (summary.succeededCount > 0 && currentSubject != null) {
             val detail = if (lang == AppLanguage.AR) {
-                "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
+                "تم استيراد ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
             } else {
                 "${com.example.core.uiLabel("Uploaded & indexed", lang)} ${summary.succeededCount} ${com.example.core.uiLabel("study file(s", lang)}) (${summary.totalPagesAdded} ${com.example.core.uiLabel("pages", lang)})"
             }
@@ -464,7 +474,6 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
         onLocalDataMutated()
     }
 
-    var uploadedTargetId: String? = null
     if (_workspace.value.activeSubjectId == subjectId) {
         val targetFile = if (replaceFileId != null) {
             allFiles.firstOrNull { it.id == replaceFileId }
@@ -472,7 +481,6 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
             allFiles.lastOrNull()
         }
         if (targetFile != null) {
-            uploadedTargetId = targetFile.id
             selectPdfFile(targetFile.id, 1)
         }
     }
@@ -503,7 +511,7 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
 
     refreshExtractionReport(subjectId)
     if (summary.succeededCount > 0) {
-        refreshDocumentIntelligenceStructure(subjectId, forceRebuild = true)
+        refreshDocumentIntelligenceStructure(subjectId, forceRebuild = false)
     }
     _workspace.update {
         it.copy(
@@ -511,67 +519,5 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
             statusBannerMessage = combinedNotice
         )
     }
-    if (summary.succeededCount > 0) {
-        val autoTargetFile = if (replaceFileId != null) {
-            allFiles.firstOrNull { it.id == replaceFileId }
-        } else {
-            allFiles.lastOrNull()
-        }
-        if (autoTargetFile != null) {
-            val bgCtx = appContext
-            if (!online) {
-                docIntelligenceDao?.upsertProcessingJob(
-                    com.example.data.local.DocumentProcessingJobEntity(
-                        documentId = autoTargetFile.id,
-                        subjectId = subjectId,
-                        documentName = autoTargetFile.displayName,
-                        documentFingerprint = autoTargetFile.contentHash,
-                        currentStage = com.example.data.local.PageProcessingStage.REGISTERED,
-                        status = "PENDING",
-                        totalPages = autoTargetFile.pageCount.coerceAtLeast(1),
-                        completedPages = 0
-                    )
-                )
-            }
-            if (bgCtx != null) {
-                val payload = org.json.JSONObject().apply {
-                    put("languageCode", lang.code)
-                    put("modelId", selectedModel.modelId)
-                    put("forceRebuild", replaceFileId != null)
-                }
-                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
-                    context = bgCtx,
-                    request = com.example.domain.background.BackgroundTaskRequest(
-                        ownerUserId = backgroundOwnerUserId,
-                        taskType = com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX,
-                        subjectId = subjectId,
-                        documentId = autoTargetFile.id,
-                        documentName = autoTargetFile.displayName,
-                        scopeKey = if (replaceFileId != null) "rebuild" else "resume",
-                        titleAr = "تحليل وفهرسة: ${autoTargetFile.displayName}",
-                        titleEn = "Analyze & index: ${autoTargetFile.displayName}",
-                        initialStageAr = if (online) {
-                            "جارٍ بدء التحليل والفهرسة تلقائياً في الخلفية..."
-                        } else {
-                            "قيد الانتظار — سيبدأ التحليل تلقائياً عند توفر الاتصال..."
-                        },
-                        initialStageEn = if (online) {
-                            "Starting automatic analysis & indexing in background..."
-                        } else {
-                            "Waiting — analysis will start automatically when online..."
-                        },
-                        payloadJson = payload.toString(),
-                        totalItems = autoTargetFile.pageCount.coerceAtLeast(1),
-                        requiresNetwork = true
-                    ),
-                    language = lang
-                )
-            } else if (online && _workspace.value.activeSubjectId == subjectId) {
-                buildOrResumeDocumentKnowledgeMap(
-                    pdfFileId = uploadedTargetId ?: autoTargetFile.id,
-                    forceRebuild = replaceFileId != null
-                )
-            }
-        }
-    }
+    // Topic generation (including remote OCR for scanned pages) starts from the student's action.
 }

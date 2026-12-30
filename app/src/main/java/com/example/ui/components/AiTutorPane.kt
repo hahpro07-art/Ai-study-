@@ -167,6 +167,7 @@ fun AiTutorPane(
     onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onTogglePinConversation: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteConversation: (String) -> Unit = {},
+    conversationForExport: suspend (String) -> List<TutorChatMessage> = { emptyList() },
     onLoadOlderMessages: () -> Unit = {},
     structuredResponsesByMsgKey: Map<String, CentralAssistantResponse> = emptyMap(),
     onSaveQaAsFlashcard: (StructuredQaItem) -> Unit = {},
@@ -210,11 +211,11 @@ fun AiTutorPane(
     var visibleMessageWindow by remember(activeConversationId) { mutableIntStateOf(DEFAULT_VISIBLE_CHAT_WINDOW) }
     val listState = rememberLazyListState()
     val activeConversation = remember(conversations, activeConversationId) {
-        conversations.firstOrNull { it.id == activeConversationId } ?: conversations.firstOrNull()
+        conversations.firstOrNull { it.id == activeConversationId }
     }
 
     val isAr = language == AppLanguage.AR
-    val replyExport = rememberStudyExport("Teacher", isAr)
+    val chatExport = rememberStudyExport("Teacher", isAr, activeConversation?.title.orEmpty())
     val subjectIdForScope = remember(pdfFiles, activePdfFile) {
         activePdfFile?.subjectId ?: pdfFiles.firstOrNull()?.subjectId.orEmpty()
     }
@@ -335,7 +336,7 @@ fun AiTutorPane(
                     .weight(1f, fill = false)
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { showConversationsDialog = true }
+                    .clickable(enabled = !isResponding) { showConversationsDialog = true }
                     .testTag("tutor_conversations_button")
             ) {
                 Row(
@@ -350,8 +351,7 @@ fun AiTutorPane(
                         modifier = Modifier.size(19.dp)
                     )
                     Text(
-                        text = activeConversation?.title?.takeIf { it.isNotBlank() }
-                            ?: if (isAr) "محادثة جديدة" else com.example.core.uiLabel("New Chat"),
+                        text = if (isAr) "المحادثات" else com.example.core.uiLabel("Conversations"),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -425,11 +425,44 @@ fun AiTutorPane(
                     onDismissRequest = { showAiOptionsMenu = false }
                 ) {
                     DropdownMenuItem(
+                        text = { Text(selectedScopeName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(ReaderIcons.FolderOpen, null) },
+                        enabled = !isResponding,
+                        modifier = Modifier.testTag("tutor_scope_chip"),
+                        onClick = { showAiOptionsMenu = false; showScopeMenu = true }
+                    )
+                    DropdownMenuItem(
                         text = { Text(if (isAr) "مراجعة البطاقات ($unmasteredCardsCount)" else "${com.example.core.uiLabel("Review cards")} ($unmasteredCardsCount)") },
                         leadingIcon = { Icon(ReaderIcons.Copy, contentDescription = null) },
                         onClick = { showAiOptionsMenu = false; showFlashcardReviewDialog = true },
                         modifier = Modifier.testTag("tutor_flashcard_review_chip")
                     )
+                    if (activeConversation != null && messages.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text(if (isAr) "حفظ المحادثة PDF" else "Save conversation as PDF") },
+                            leadingIcon = { Icon(ReaderIcons.FileDown, null) },
+                            enabled = chatExport.enabled && !isResponding,
+                            modifier = Modifier.testTag("tutor_export_conversation_pdf"),
+                            onClick = {
+                                showAiOptionsMenu = false
+                                val id = activeConversation.id
+                                val title = activeConversation.title
+                                chatExport.launch {
+                                    val history = conversationForExport(id)
+                                    check(history.isNotEmpty() && history.all { it.conversationId == id })
+                                    val body = history.joinToString("\n\n") { entry ->
+                                        val label = if (entry.senderRole == "USER") {
+                                            if (isAr) "الطالب" else "Student"
+                                        } else if (isAr) "المعلّم" else "Teacher"
+                                        "## $label\n\n${entry.content.trim()}"
+                                    }
+                                    val references = history.flatMap { it.citations }.mapNotNull { PdfSourceAnchor.fromStorageString(it) }
+                                        .filter { it.pageNumber > 0 }.map { it.documentName + (if (isAr) " · ص " else " · p. ") + it.pageNumber }.distinct()
+                                    com.example.domain.pdf.StudyTextPdf(title, body, isAr, references)
+                                }
+                            }
+                        )
+                    }
                     if (messages.isNotEmpty() && onClearChat != null) {
                         HorizontalDivider()
                         DropdownMenuItem(
@@ -453,99 +486,6 @@ fun AiTutorPane(
                                 showClearChatDialog = true
                             },
                             modifier = Modifier.testTag("tutor_clear_chat_button")
-                        )
-                    }
-                }
-
-            }
-
-            // 1-Tap Explain Visible PDF Page Pill
-            if (activePdfFile != null) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(enabled = !isResponding) { onAskAboutVisiblePdfPage() }
-                        .testTag("tutor_ask_visible_pdf_page_chip")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = ReaderIcons.ScanText,
-                            contentDescription = if (isAr) "محتوى الصفحة الظاهرة" else com.example.core.uiLabel("Visible PDF Page Context"),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (isAr) "اشرح ص $currentPdfPageNumber" else "${com.example.core.uiLabel("Explain p")}.$currentPdfPageNumber",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        ScholarHairlineDivider()
-
-        // Explicit File Scope + Flashcards Review bar (single glanceable context strip)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-                Surface(
-                    shape = RoundedCornerShape(ScholarRadius.sm),
-                    color = if (isExplicitAllFilesScope) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    border = studioHairlineBorder(0.6f),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(ScholarRadius.sm))
-                        .clickable { showScopeMenu = true }
-                        .testTag("tutor_scope_chip")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = ReaderIcons.FolderOpen,
-                            contentDescription = if (isAr) "نطاق الملفات" else com.example.core.uiLabel("File Scope"),
-                            tint = if (isExplicitAllFilesScope) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = selectedScopeName,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isExplicitAllFilesScope) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -611,40 +551,42 @@ fun AiTutorPane(
                 }
             }
 
-        }
-
-        // Honest Extraction/Indexing Coverage Notice (shown only when partial or empty)
-        if (indexCoverage != null && (indexCoverage.isEmpty || indexCoverage.isPartial)) {
-            Surface(
-                shape = RoundedCornerShape(ScholarRadius.sm),
-                color = MaterialTheme.scholarColors.warningContainer,
-                border = BorderStroke(0.6.dp, MaterialTheme.scholarColors.warning.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 2.dp)
-                    .testTag("tutor_coverage_warning_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 1-Tap Explain Visible PDF Page Pill
+            if (activePdfFile != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(enabled = !isResponding) { onAskAboutVisiblePdfPage() }
+                        .testTag("tutor_ask_visible_pdf_page_chip")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.scholarColors.warning,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = indexCoverage.notice(isAr),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.scholarColors.warning,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = ReaderIcons.ScanText,
+                            contentDescription = if (isAr) "محتوى الصفحة الظاهرة" else com.example.core.uiLabel("Visible PDF Page Context"),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isAr) "اشرح ص $currentPdfPageNumber" else "${com.example.core.uiLabel("Explain p")}.$currentPdfPageNumber",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
+
+        ScholarHairlineDivider()
 
         // Unobstructed Chat Reading Stream (windowed so long page-by-page chats stay ultra-fast!)
         LazyColumn(
@@ -757,22 +699,6 @@ fun AiTutorPane(
                 ) {
                     Text(strings.aiTutor, style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                    TextButton(
-                        enabled = replyExport.enabled,
-                        modifier = Modifier.testTag("tutor_export_pdf_${msg.id}"),
-                        onClick = {
-                            val answer = msg.content
-                            val citations = msg.citations
-                            replyExport.launch {
-                                val references = citations.mapNotNull { PdfSourceAnchor.fromStorageString(it) }
-                                    .filter { it.pageNumber > 0 }
-                                    .map { it.documentName + (if (isAr) " · ص " else " · p. ") + it.pageNumber }
-                                com.example.domain.pdf.StudyTextPdf(
-                                    if (isAr) "رد المعلّم" else com.example.core.uiLabel("Teacher reply"), answer, isAr, references
-                                )
-                            }
-                        }
-                    ) { Text(if (isAr) "حفظ PDF" else com.example.core.uiLabel("Save PDF")) }
                     if (msg.content.length > 450 || msg.content.count { it == '\n' } >= 6) {
                         IconButton(onClick = { collapsed = !collapsed },
                             modifier = Modifier.size(48.dp).testTag("tutor_fold_${msg.id}")) {
@@ -1051,7 +977,7 @@ fun AiTutorPane(
                 value = inputText,
                 onValueChange = { inputText = it },
                 placeholder = { Text(strings.tutorInputHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                maxLines = 3,
+                minLines = 2, maxLines = 6,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -1505,7 +1431,7 @@ private fun TutorMessageBubble(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-                    modifier = Modifier.widthIn(max = minOf(maxWidth * 0.86f, 540.dp))
+                    modifier = Modifier.widthIn(max = minOf(maxWidth * 0.82f, 540.dp))
                 ) {
                     TutorQuestion(message.content, language == AppLanguage.AR)
                 }
@@ -1517,7 +1443,16 @@ private fun TutorMessageBubble(
                 border = studioHairlineBorder(0.65f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (language == AppLanguage.AR) "المعلّم" else com.example.core.uiLabel("AI Tutor"),
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        androidx.compose.material3.TextButton(onClick = {
+                            context.getSystemService(android.content.ClipboardManager::class.java)
+                                ?.setPrimaryClip(android.content.ClipData.newPlainText("Knowra", message.content))
+                        }) { Text(if (language == AppLanguage.AR) "نسخ" else com.example.core.uiLabel("Copy")) }
+                    }
                     BilingualEducationalText(
                         rawText = message.content,
                         language = language,

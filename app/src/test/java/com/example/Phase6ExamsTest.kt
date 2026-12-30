@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
@@ -390,6 +391,8 @@ class Phase6ExamsTest {
 
         composeTestRule.onNodeWithTag("exam_pre_generation_summary").assertExists()
         composeTestRule.onNodeWithTag("exam_language_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("exam_language_search").performTextInput("العربية")
+        composeTestRule.onNodeWithTag("exam_language_en").assertDoesNotExist()
         composeTestRule.onNodeWithTag("exam_language_ar").performClick()
         // Explicitly select All Files & 40 questions
         composeTestRule.onNodeWithTag("exam_source_all_files").performScrollTo().performClick()
@@ -401,5 +404,32 @@ class Phase6ExamsTest {
         assertNull(req.scopeFileId)
         assertEquals(40, req.requestedCount)
         assertEquals(com.example.core.ExamLanguage.AR, req.examLanguage)
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land")
+    fun arabicActionsFilterAndDispatchOnce() = checkActions(LayoutDirection.Rtl, "إعدادات", "إعد")
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land")
+    fun englishActionsFilterAndDispatchOnce() = checkActions(LayoutDirection.Ltr, "Settings", "SET")
+
+    private fun checkActions(direction: LayoutDirection, title: String, term: String) {
+        var calls = 0
+        var closed = false
+        composeTestRule.setContent {
+            StudyCompanionTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    com.example.ui.components.LibraryCommands("Knowra",
+                        listOf<Pair<String, () -> Unit>>(title to { calls += 1 }, "PDF" to { error("wrong action") }),
+                        direction == LayoutDirection.Rtl) { closed = true }
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag("library_command_search").performTextInput(term)
+        composeTestRule.onNodeWithText("PDF").assertDoesNotExist()
+        composeTestRule.onNodeWithText(title).assertIsDisplayed().performClick()
+        composeTestRule.runOnIdle {
+            assertTrue(closed)
+            assertEquals(1, calls)
+        }
     }
 }

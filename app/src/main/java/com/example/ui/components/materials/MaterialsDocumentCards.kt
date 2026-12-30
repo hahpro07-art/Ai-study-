@@ -176,6 +176,25 @@ fun formatShortDocDate(millis: Long): String {
     }.getOrDefault("")
 }
 
+internal enum class PdfLibraryAction(val ar: String, val en: String) {
+    COPY("إنشاء نسخة", "Duplicate"),
+    COVER("اختيار صفحة الغلاف", "Choose cover page"),
+    EXPORT("تصدير الملف الأصلي", "Export original"),
+    LOCK("قفل الفتح من المكتبة", "Lock library access"),
+    HISTORY("استعادة نسخة سابقة", "Restore previous version")
+}
+
+@Composable
+private fun PdfLibraryItems(ar: Boolean, locked: Boolean, select: (PdfLibraryAction) -> Unit) {
+    PdfLibraryAction.entries.forEach { action ->
+        DropdownMenuItem(text = {
+            Text(if (locked && action == PdfLibraryAction.LOCK) {
+                if (ar) "إزالة قفل المكتبة" else "Remove library lock"
+            } else if (ar) action.ar else action.en)
+        }, onClick = { select(action) }, modifier = Modifier.testTag("library_pdf_${action.name}"))
+    }
+}
+
 @Composable
 fun LibraryDocumentGridCard(
     doc: PdfFileEntity,
@@ -186,6 +205,9 @@ fun LibraryDocumentGridCard(
     strings: StudyStrings,
     onOpen: () -> Unit,
     onRename: () -> Unit,
+    locked: Boolean = false,
+    authorize: (() -> Unit) -> Unit = { it() },
+    pdfAction: ((String) -> Unit)? = null,
     onMoveToSubject: (() -> Unit)? = null,
     onMoveToTrash: () -> Unit,
     onRestore: () -> Unit,
@@ -260,7 +282,7 @@ fun LibraryDocumentGridCard(
                     }
                 } else Modifier
             )
-            .clickable(enabled = !isTrashMode, onClick = onOpen)
+            .clickable(enabled = !isTrashMode, onClick = { authorize(onOpen) })
             .testTag("library_doc_card_${doc.id}")
     ) {
         Column {
@@ -270,7 +292,8 @@ fun LibraryDocumentGridCard(
                     .aspectRatio(0.84f)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                thumbnailContent(Modifier.fillMaxSize())
+                if (locked) Text(if (isAr) "مقفل" else "Locked")
+                else thumbnailContent(Modifier.fillMaxSize())
 
                 Surface(
                     color = kindMeta.accent,
@@ -321,7 +344,7 @@ fun LibraryDocumentGridCard(
                 if (!isTrashMode) {
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
                         IconButton(
-                            onClick = { showOverflow = true },
+                            onClick = { authorize { showOverflow = true } },
                             modifier = Modifier
                                 .size(ScholarSizes.minTouchTarget)
                                 .testTag("library_doc_more_${doc.id}")
@@ -354,6 +377,10 @@ fun LibraryDocumentGridCard(
                                     onOpen()
                                 }
                             )
+                            if (pdfAction != null) PdfLibraryItems(isAr, locked) {
+                                showOverflow = false
+                                pdfAction(it.name)
+                            }
                             DropdownMenuItem(
                                 text = { Text(strings.rename) },
                                 leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
@@ -490,6 +517,9 @@ fun LibraryDocumentListRow(
     strings: StudyStrings,
     onOpen: () -> Unit,
     onRename: () -> Unit,
+    locked: Boolean = false,
+    authorize: (() -> Unit) -> Unit = { it() },
+    pdfAction: ((String) -> Unit)? = null,
     onMoveToSubject: (() -> Unit)? = null,
     onMoveToTrash: () -> Unit,
     onRestore: () -> Unit,
@@ -557,7 +587,7 @@ fun LibraryDocumentListRow(
                     }
                 } else Modifier
             )
-            .clickable(enabled = !isTrashMode, onClick = onOpen)
+            .clickable(enabled = !isTrashMode, onClick = { authorize(onOpen) })
             .testTag("library_doc_card_${doc.id}")
     ) {
         Row(
@@ -570,11 +600,12 @@ fun LibraryDocumentListRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 48.dp, height = 62.dp)
+                    .size(width = 56.dp, height = 72.dp)
                     .clip(RoundedCornerShape(ScholarRadius.xs))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                thumbnailContent(Modifier.fillMaxSize())
+                if (locked) Text(if (isAr) "مقفل" else "Locked")
+                else thumbnailContent(Modifier.fillMaxSize())
             }
 
             Column(
@@ -599,9 +630,9 @@ fun LibraryDocumentListRow(
                     }
                     Text(
                         text = doc.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
@@ -659,7 +690,7 @@ fun LibraryDocumentListRow(
             } else {
                 Box {
                     IconButton(
-                        onClick = { showOverflow = true },
+                        onClick = { authorize { showOverflow = true } },
                         modifier = Modifier
                             .size(ScholarSizes.minTouchTarget)
                             .testTag("library_doc_more_${doc.id}")
@@ -681,6 +712,10 @@ fun LibraryDocumentListRow(
                                 onOpen()
                             }
                         )
+                        if (pdfAction != null) PdfLibraryItems(isAr, locked) {
+                            showOverflow = false
+                            pdfAction(it.name)
+                        }
                         DropdownMenuItem(
                             text = { Text(strings.rename) },
                             leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },

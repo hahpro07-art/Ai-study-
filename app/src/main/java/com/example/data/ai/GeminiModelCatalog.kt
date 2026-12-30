@@ -108,15 +108,25 @@ enum class GeminiModelOption(
         provider = AiProvider.GEMINI,
         supportsVision = true
     ),
+    GEMINI_3_1_FLASH_LITE(
+        modelId = "gemini-3.1-flash-lite",
+        displayName = "Gemini 3.1 Flash-Lite",
+        shortLabel = "3.1 Lite",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "للدراسة اليومية",
+        taglineEn = "Everyday study",
+        descriptionAr = "للأسئلة والملخصات واستخراج النصوص.",
+        descriptionEn = "Questions, summaries and text extraction."
+    ),
     GEMINI_3_5_FLASH_LITE(
         modelId = "gemini-3.5-flash-lite",
         displayName = "Gemini 3.5 Flash-Lite",
         shortLabel = "3.5 Lite",
         billingTier = GeminiBillingTier.FREE_TIER,
-        taglineAr = "مجاني • احتياطي فائق السرعة",
-        taglineEn = "Free • Ultra Fast Fallback",
-        descriptionAr = "استجابة فورية واستهلاك خفيف جداً — يعمل كاحتياطي مجاني أخير عند ضغط النسخ الأعلى.",
-        descriptionEn = "Ultra-low latency lightweight free workhorse — serves as the final free fallback when higher-tier quotas exhaust.",
+        taglineAr = "للمهام المعقدة",
+        taglineEn = "Complex tasks",
+        descriptionAr = "للشرح المتعمق ومعالجة الصفحات الصعبة.",
+        descriptionEn = "Detailed explanations and difficult pages.",
         provider = AiProvider.GEMINI,
         supportsVision = true
     );
@@ -124,7 +134,7 @@ enum class GeminiModelOption(
     companion object {
         fun fromModelId(id: String?): GeminiModelOption {
             val clean = id?.removePrefix("models/")?.trim().orEmpty()
-            return entries.firstOrNull { it.modelId.equals(clean, ignoreCase = true) } ?: GEMINI_3_8_FLASH
+            return entries.firstOrNull { it.modelId.equals(clean, ignoreCase = true) } ?: GEMINI_3_1_FLASH_LITE
         }
 
         fun findExactOrNull(id: String?): GeminiModelOption? {
@@ -134,11 +144,11 @@ enum class GeminiModelOption(
         }
 
         fun forProvider(provider: AiProvider): List<GeminiModelOption> =
-            entries.filter { it.provider == provider }
+            listOf(GEMINI_3_1_FLASH_LITE, GEMINI_3_5_FLASH_LITE).filter { it.provider == provider }
 
-        fun defaultForProvider(provider: AiProvider): GeminiModelOption = GEMINI_3_8_FLASH
+        fun defaultForProvider(provider: AiProvider): GeminiModelOption = GEMINI_3_1_FLASH_LITE
 
-        fun fastForProvider(provider: AiProvider): GeminiModelOption = GEMINI_3_5_FLASH_LITE
+        fun fastForProvider(provider: AiProvider): GeminiModelOption = GEMINI_3_1_FLASH_LITE
     }
 }
 

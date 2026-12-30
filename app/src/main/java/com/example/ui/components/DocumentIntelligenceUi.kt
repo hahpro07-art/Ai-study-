@@ -555,6 +555,12 @@ fun InteractiveKnowledgeMapSection(
                         )
                     }
                     if (count > 0 && !busy) {
+                        if (done < count) OutlinedButton(
+                            onClick = { onTeachAllFileTopics(activeFile.id, false) },
+                            modifier = Modifier.fillMaxWidth().testTag("teach_all_file_topics")
+                        ) {
+                            Text(if (done > 0) labels.finish else if (isAr) "شرح كل المواضيع" else com.example.core.uiLabel("Explain all topics", language))
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(if (isAr) "الشروحات" else com.example.core.uiLabel("Saved Explanations", language),
                                 style = MaterialTheme.typography.labelMedium)
@@ -1194,7 +1200,7 @@ private fun KnowledgeTopicNodeCard(
     onJumpToPage: (Int) -> Unit
 ) {
     val savedExplanation = resolveSavedExplanation(topic)
-    val pages = remember(topic.pageNumbersJson) { decodeJsonInts(topic.pageNumbersJson) }
+    val pages = remember(topic.pageNumbersJson) { decodeJsonInts(topic.pageNumbersJson).filter { it > 0 }.distinct() }
     val definitions = remember(topic.definitionsJson) { decodeJsonStrings(topic.definitionsJson) }
     val terminology = remember(topic.terminologyJson) { decodeJsonStrings(topic.terminologyJson) }
     val mechanisms = remember(topic.mechanismsJson) { decodeJsonStrings(topic.mechanismsJson) }
@@ -1233,7 +1239,11 @@ private fun KnowledgeTopicNodeCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    if (isExpanded && topic.summary.isNotBlank()) {
+                    if (pages.isNotEmpty()) Text(
+                        if (isAr) "عدد الصفحات · ${pages.size}" else "${com.example.core.uiLabel("Pages")} · ${pages.size}",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (topic.summary.isNotBlank()) {
                         BilingualInlineText(
                             rawText = topic.summary,
                             language = lang,

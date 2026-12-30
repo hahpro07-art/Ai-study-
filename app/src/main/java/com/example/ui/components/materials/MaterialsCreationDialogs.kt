@@ -106,6 +106,7 @@ enum class LibraryDocHealthFilter {
 
 enum class LibraryDocSortOrder {
     RECENT,
+    OPENED,
     NAME,
     PAGES
 }
@@ -232,10 +233,12 @@ fun CreationPlusDropdownMenu(
         )
         DropdownMenuItem(
             text = {
-                Text(
-                        text = if (isAr) "استيراد مستند أو كتاب" else com.example.core.uiLabel("Import Office or EPUB"),
-                        fontWeight = FontWeight.Medium
-                    )
+                Column {
+                    Text(if (isAr) "استيراد مستند أو كتاب" else com.example.core.uiLabel("Import Office or EPUB"),
+                        fontWeight = FontWeight.Medium)
+                    Text("DOCX · PPTX · XLSX · EPUB · TXT", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             },
             leadingIcon = {
                 Icon(com.example.ui.components.ReaderIcons.FileInput, contentDescription = null)
@@ -344,7 +347,7 @@ fun NewNotebookCreatorDialog(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     PaperSample(selectedTemplate, selectedPaperColor, isWhiteboard,
-                        Modifier.fillMaxWidth(if (isWhiteboard) .3f else .2f)
+                        Modifier.fillMaxWidth(if (isWhiteboard) .34f else .26f)
                             .readerEntrance(selectedTemplate to selectedPaperColor).testTag("notebook_live_preview"))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = title, onValueChange = { title = it },
@@ -360,7 +363,7 @@ fun NewNotebookCreatorDialog(
                 androidx.compose.material3.HorizontalDivider()
                 Text(if (isAr) "نمط الصفحة" else com.example.core.uiLabel("Page template"), style = MaterialTheme.typography.titleSmall)
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val cell = ((maxWidth - 48.dp) / 5).coerceIn(92.dp, 138.dp)
+                    val cell = ((maxWidth - 36.dp) / 4).coerceIn(112.dp, 156.dp)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         NotebookPaperTemplate.entries.forEach { template ->

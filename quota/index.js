@@ -5,7 +5,7 @@ const {getFirestore, FieldValue} = require('firebase-admin/firestore');
 const {dailyLimit, activeCounts, pacificDay} = require('./budget');
 const credential = applicationDefault();
 const app = initializeApp({credential});
-const db = getFirestore(app, 'ai-studio-android-aistudy-a3321980-094a-4876-9933-4571184c008b');
+const db = getFirestore(app);
 
 async function googleDailyLimit(config) {
   const project = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
@@ -101,6 +101,12 @@ async function reconcile(uid, token) {
     if (current.get('playId') && current.get('playId') !== id && current.get('expires') > Date.now() &&
         (!data.linkedPurchaseToken || digest(data.linkedPurchaseToken) !== current.get('playId')))
       throw new Error('Conflicting subscription');
+    if (grant.product === 'knowra_pro_ai') {
+      const meter = db.collection('studyMeters').doc(uid);
+      const before = (await tx.get(meter)).data();
+      const ledger = study.current({...grant, playId:id}, before, Date.now());
+      if (ledger !== before) tx.set(meter, ledger);
+    }
     tx.set(record, {uid, token});
     tx.set(account, {...grant, playId:id}, {merge:true});
   });
@@ -137,4 +143,80 @@ exports.knowraPlayUpdates = onMessagePublished({topic:'knowra-play', retry:true}
   if (!token || notice.packageName !== packageName) return;
   const receipt = await db.collection('playReceipts').doc(digest(token)).get();
   if (receipt.exists) await reconcile(receipt.get('uid'), token);
+});
+
+// Only the trusted endpoint sees provider credentials and settles provider usage.
+// No document, request text, generated text or media is written to Firestore.
+const study = require('./study');
+const {defineSecret} = require('firebase-functions/params');
+const studyKey = defineSecret('KNOWRA_STUDY_GEMINI_KEY');
+exports.knowraStudy = onCall({enforceAppCheck:true, secrets:[studyKey], timeoutSeconds:120,
+  maxInstances:12, concurrency:8}, async request => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in');
+  const account = db.collection('planAccounts').doc(uid);
+  const meter = db.collection('studyMeters').doc(uid);
+  const data = request.data;
+  try {
+    const plan = (await account.get()).data();
+    study.access(plan, Date.now());
+    if (data?.usageOnly === true) {
+      return await db.runTransaction(async tx => {
+        const state = (await tx.get(meter)).data();
+        const now = Date.now();
+        const ledger = study.current(plan, state, now);
+        if (ledger !== state) tx.set(meter, ledger);
+        return study.limits(ledger, now).view;
+      });
+    }
+    const body = study.requestBody(data);
+    const {id, model} = data;
+    const receipt = meter.collection('operations').doc(id);
+    const signal = AbortSignal.timeout(95000);
+    async function invoke(method, payload) {
+      const result = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':' + method, {
+        method:'POST', headers:{'x-goog-api-key':studyKey.value(),'content-type':'application/json'},
+        body:JSON.stringify(payload), signal
+      });
+      if (!result.ok) throw new HttpsError(result.status === 429 ? 'resource-exhausted' : 'unavailable', 'Study service unavailable');
+      return result.json();
+    }
+    const {totalTokens} = await invoke('countTokens', {contents:body.contents});
+    body.generationConfig.maxOutputTokens = await db.runTransaction(async tx => {
+      const [active, state, old] = await tx.getAll(account, meter, receipt);
+      if (old.exists) throw new HttpsError('already-exists','Request already received');
+      const now = Date.now();
+      const ledger = study.current(active.data(), state.data(), now);
+      const hold = study.reserve(ledger, now, id, model, totalTokens, body.generationConfig);
+      tx.set(meter,hold.updated);
+      tx.create(receipt,{status:'pending', expireAt:new Date(now + 35 * 86400000)});
+      return hold.maxOutput;
+    });
+    async function finish(amount) {
+      return db.runTransaction(async tx => {
+        const [state, operation] = await tx.getAll(meter, receipt);
+        if (operation.get('status') !== 'pending') throw new HttpsError('already-exists', 'Request already settled');
+        const updated = study.settle(state.data(),id,amount);
+        tx.set(meter, updated);
+        tx.update(receipt,{status:amount ? 'completed' : 'failed', amount});
+        return study.limits(updated, Date.now()).view;
+      });
+    }
+    try {
+      const response = await invoke('generateContent',body);
+      const answer = response.candidates?.[0];
+      const text = answer?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('').trim();
+      if (!text || answer.finishReason !== 'STOP') throw new HttpsError('aborted','Incomplete answer');
+      if (data.json === true) JSON.parse(text);
+      const usage = response.usageMetadata;
+      const view = await finish(study.cost(model,usage));
+      return {text, usage, view};
+    } catch (error) {
+      await finish(0).catch(() => {}); // Unsettled holds expire even after a worker crash.
+      throw error;
+    }
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError(error.studyCode || 'unavailable','Study request unavailable');
+  }
 });

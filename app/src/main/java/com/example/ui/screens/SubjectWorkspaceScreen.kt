@@ -358,21 +358,7 @@ fun SubjectWorkspaceScreen(
             )
 
             WorkspaceDestination.TUTOR -> Column(modifier = contentModifier.fillMaxSize()) {
-                val activeSnapshot = selectedPdf?.id?.let { id ->
-                    data.pipelineSnapshots.firstOrNull { it.documentId == id }
-                }
-                DocumentPipelineStatusStrip(
-                    snapshot = activeSnapshot,
-                    isArabic = isArabic
-                )
-                val tutorScopeConversations = remember(data.conversations, selectedPdf?.id, workspace.isExplicitAllFilesScope) {
-                    val fileId = selectedPdf?.id
-                    if (!workspace.isExplicitAllFilesScope && !fileId.isNullOrBlank()) {
-                        data.conversations.filter { it.linkedDocumentId == fileId }
-                    } else {
-                        data.conversations
-                    }
-                }
+                val tutorScopeConversations = data.conversations
                 androidx.compose.runtime.key(selectedPdf?.id ?: data.subject.id, selectedPdf?.docFormat.orEmpty()) {
                     AiTutorPane(
                         strings = strings,
@@ -412,6 +398,7 @@ fun SubjectWorkspaceScreen(
                     onRenameConversation = tutorActions.onRenameConversation,
                     onTogglePinConversation = tutorActions.onTogglePinConversation,
                     onDeleteConversation = tutorActions.onDeleteConversation,
+                    conversationForExport = tutorActions.conversationForExport,
                     onLoadOlderMessages = tutorActions.onLoadOlderMessages,
                     structuredResponsesByMsgKey = workspace.centralAssistantResponsesByMsgKey,
                     onSaveQaAsFlashcard = tutorActions.onSaveQaAsFlashcard,

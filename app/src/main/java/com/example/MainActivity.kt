@@ -1411,6 +1411,114 @@ private fun StudyAppShell(
         }
         pendingReplaceTarget = null
     }
+    var dockSettings by rememberSaveable(activeSubject?.id) { mutableStateOf(false) }
+    val appSettingsContent: @Composable () -> Unit = {
+        val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
+        val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
+        val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
+        val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
+        val dueFlashcardsCount = remember(allLocalFlashcards) {
+            allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
+        }
+        val totalLocalStorageBytes = remember(allActivePdfFiles, trashedPdfFiles) {
+            allActivePdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } +
+                trashedPdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+        }
+        SettingsScreen(
+            strings = strings,
+            language = prefs.language,
+            isDarkTheme = isDarkTheme,
+            keepScreenOn = prefs.keepScreenOn,
+            handwritingSettings = prefs.handwritingSettings,
+            isSignedIn = currentUser != null,
+            userEmail = currentUser?.email ?: currentUser?.displayName,
+            globalAiMemory = prefs.globalAiMemory,
+            onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
+            subjectCount = subjects.size,
+            dueFlashcardsCount = dueFlashcardsCount,
+            solvedHomeworkCount = homeworkHistory.size,
+            totalActiveDocsCount = allActivePdfFiles.size,
+            trashedDocsCount = trashedPdfFiles.size,
+            totalStorageBytes = totalLocalStorageBytes,
+            onOpenAccountClick = { onSetShowAccountDialog(true) },
+            onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
+            onToggleLanguage = { viewModel.toggleLanguage() },
+            onSelectTheme = { viewModel.setTheme(it) },
+            onSetLanguage = { viewModel.setLanguage(it) },
+            onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
+            onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
+            backupUiState = backupUiState,
+            onConnectGoogleDrive = {
+                scope.launch {
+                    when (val outcome = backupManager.beginGoogleDriveConnect(context)) {
+                        is DriveAuthOutcome.NeedsUserConsent -> {
+                            driveConsentLauncher.launch(
+                                IntentSenderRequest.Builder(outcome.intentSender).build()
+                            )
+                        }
+                        is DriveAuthOutcome.Authorized,
+                        is DriveAuthOutcome.Failed -> Unit
+                    }
+                }
+            },
+            onDisconnectGoogleDrive = { backupManager.disconnectGoogleDrive() },
+            onBackupNow = { backupManager.runManualBackupNow() },
+            onRefreshBackupHistory = { backupManager.refreshBackupHistory() },
+            onEditSnapshot = backupManager::editSnapshot,
+            onRestoreSnapshot = { snap, strategy ->
+                backupManager.restoreSnapshot(snap, strategy)
+            },
+            onSetAutoBackupEnabled = { backupManager.setAutoBackupEnabled(it) },
+            onSetWifiOnly = { backupManager.setWifiOnly(it) },
+            onSetBackupFrequency = { backupManager.setBackupFrequency(it) },
+            onClaimLocalForNewAccount = {
+                backupManager.acknowledgeAccountSwitchAndClaimLocal { uid ->
+                    viewModel.claimLocalOwnershipAndSync(uid)
+                }
+            },
+            onDismissAccountSwitchNotice = { backupManager.dismissAccountSwitchNotice() },
+            onDisconnectOneDrive = { backupManager.disconnectOneDrive() },
+            updateUiState = updateUiState,
+            onCheckForUpdatesClick = {
+                scope.launch {
+                    appUpdateManager.checkForUpdates(isManual = true)
+                }
+            },
+            onOpenUpdateDialogClick = {
+                appUpdateManager.showUpdateDialog()
+            },
+            onSaveCustomUpdateEndpoint = { endpoint ->
+                appUpdateManager.setCustomManifestEndpoint(endpoint)
+            },
+            notificationPrefs = prefs.notificationPrefs,
+            readerPrefs = prefs.readerPrefs,
+            onUpdateNotificationPrefs = { viewModel.updateNotificationPreferences(it) },
+            onUpdateReaderPrefs = { viewModel.updateReaderPreferences(it) },
+            onRequestNotificationPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        )
+    }
+    if (dockSettings && activeSubject != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { dockSettings = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(Modifier.fillMaxSize(.92f), shape = MaterialTheme.shapes.extraLarge) {
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.navSettings, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.TextButton(onClick = { dockSettings = false }) {
+                            Text(if (prefs.language == AppLanguage.AR) "إغلاق" else com.example.core.uiLabel("Close"))
+                        }
+                    }
+                    Box(Modifier.weight(1f)) { appSettingsContent() }
+                }
+            }
+        }
+    }
     AnimatedContent(
         targetState = activeSubject != null,
         transitionSpec = {
@@ -1536,6 +1644,7 @@ private fun StudyAppShell(
                 onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
             )
         }
+        CompositionLocalProvider(com.example.ui.components.LocalDockSettings provides { dockSettings = true }) {
         ActiveSubjectWorkspaceHost(
             viewModel = viewModel,
             activeSubject = currentActiveSubject,
@@ -1604,6 +1713,7 @@ private fun StudyAppShell(
                 }
             }
         )
+        }
         } else {
             BackHandler(enabled = activeNavTab != AppNavTab.LIBRARY) {
                 activeNavTab = AppNavTab.LIBRARY
@@ -1618,6 +1728,7 @@ private fun StudyAppShell(
 
             val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
             val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
+            val openedIds by viewModel.recentlyOpenedIds.collectAsStateWithLifecycle(initialValue = emptyList())
             val allPipelineSnapshots by remember {
                 viewModel.observeAllDocumentPipelineSnapshots()
             }.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -1784,6 +1895,10 @@ private fun StudyAppShell(
                                         allActivePdfFiles = allActivePdfFiles,
                                         trashedPdfFiles = trashedPdfFiles,
                                         pipelineSnapshotsByDocId = allPipelineSnapshots,
+                                        recentIds = openedIds,
+                                        backgroundTasks = backgroundTasks,
+                                        retryTask = { viewModel.retryOrResumeBackgroundTask(it) },
+                                        cancelTask = { viewModel.cancelBackgroundTask(it) },
                                         pdfPageRenderer = viewModel.pageRenderer,
                                         ingestionProgress = workspace.ingestionProgress,
                                         statusBanner = workspace.statusBannerMessage,
@@ -1849,6 +1964,15 @@ private fun StudyAppShell(
                                             viewModel.permanentlyDeletePdf(doc)
                                         },
                                         onEmptyTrash = { viewModel.emptyPdfTrash() },
+                                        onCopyPdf = { doc, version ->
+                                            val file = version ?: java.io.File(doc.localPath)
+                                            val name = com.example.domain.pdf.DuplicateFileDetector.buildNumberedCopyName(
+                                                doc.displayName, allActivePdfFiles.map { it.displayName })
+                                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                                context, "${context.packageName}.fileprovider", file, name)
+                                            viewModel.ingestPdfsForSubject(doc.subjectId, listOf(uri),
+                                                allowDuplicateCopy = true, overrideDisplayNamesByUri = mapOf(uri.toString() to name))
+                                        },
                                         onRenameDocument = { doc, newName ->
                                             viewModel.renamePdfFile(doc.id, newName)
                                         },
@@ -1900,93 +2024,7 @@ private fun StudyAppShell(
                                     )
                                 }
 
-                                AppNavTab.SETTINGS -> {
-                                    val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
-                                    val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
-                                    val dueFlashcardsCount = remember(allLocalFlashcards) {
-                                        allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
-                                    }
-                                    val totalLocalStorageBytes = remember(allActivePdfFiles, trashedPdfFiles) {
-                                        allActivePdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } +
-                                            trashedPdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
-                                    }
-                                    SettingsScreen(
-                                        strings = strings,
-                                        language = prefs.language,
-                                        isDarkTheme = isDarkTheme,
-                                        keepScreenOn = prefs.keepScreenOn,
-                                        handwritingSettings = prefs.handwritingSettings,
-                                        isSignedIn = currentUser != null,
-                                        userEmail = currentUser?.email ?: currentUser?.displayName,
-                                        globalAiMemory = prefs.globalAiMemory,
-                                        onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
-                                        subjectCount = subjects.size,
-                                        dueFlashcardsCount = dueFlashcardsCount,
-                                        solvedHomeworkCount = homeworkHistory.size,
-                                        totalActiveDocsCount = allActivePdfFiles.size,
-                                        trashedDocsCount = trashedPdfFiles.size,
-                                        totalStorageBytes = totalLocalStorageBytes,
-                                        onOpenAccountClick = { onSetShowAccountDialog(true) },
-                                        onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
-                                        onToggleLanguage = { viewModel.toggleLanguage() },
-                                        onSelectTheme = { viewModel.setTheme(it) },
-                                        onSetLanguage = { viewModel.setLanguage(it) },
-                                        onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
-                                        onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
-                                        backupUiState = backupUiState,
-                                        onConnectGoogleDrive = {
-                                            scope.launch {
-                                                when (val outcome = backupManager.beginGoogleDriveConnect(context)) {
-                                                    is DriveAuthOutcome.NeedsUserConsent -> {
-                                                        driveConsentLauncher.launch(
-                                                            IntentSenderRequest.Builder(outcome.intentSender).build()
-                                                        )
-                                                    }
-                                                    is DriveAuthOutcome.Authorized,
-                                                    is DriveAuthOutcome.Failed -> Unit
-                                                }
-                                            }
-                                        },
-                                        onDisconnectGoogleDrive = { backupManager.disconnectGoogleDrive() },
-                                        onBackupNow = { backupManager.runManualBackupNow() },
-                                        onRefreshBackupHistory = { backupManager.refreshBackupHistory() },
-                                        onEditSnapshot = backupManager::editSnapshot,
-                                        onRestoreSnapshot = { snap, strategy ->
-                                            backupManager.restoreSnapshot(snap, strategy)
-                                        },
-                                        onSetAutoBackupEnabled = { backupManager.setAutoBackupEnabled(it) },
-                                        onSetWifiOnly = { backupManager.setWifiOnly(it) },
-                                        onSetBackupFrequency = { backupManager.setBackupFrequency(it) },
-                                        onClaimLocalForNewAccount = {
-                                            backupManager.acknowledgeAccountSwitchAndClaimLocal { uid ->
-                                                viewModel.claimLocalOwnershipAndSync(uid)
-                                            }
-                                        },
-                                        onDismissAccountSwitchNotice = { backupManager.dismissAccountSwitchNotice() },
-                                        onDisconnectOneDrive = { backupManager.disconnectOneDrive() },
-                                        updateUiState = updateUiState,
-                                        onCheckForUpdatesClick = {
-                                            scope.launch {
-                                                appUpdateManager.checkForUpdates(isManual = true)
-                                            }
-                                        },
-                                        onOpenUpdateDialogClick = {
-                                            appUpdateManager.showUpdateDialog()
-                                        },
-                                        onSaveCustomUpdateEndpoint = { endpoint ->
-                                            appUpdateManager.setCustomManifestEndpoint(endpoint)
-                                        },
-                                        notificationPrefs = prefs.notificationPrefs,
-                                        readerPrefs = prefs.readerPrefs,
-                                        onUpdateNotificationPrefs = { viewModel.updateNotificationPreferences(it) },
-                                        onUpdateReaderPrefs = { viewModel.updateReaderPreferences(it) },
-                                        onRequestNotificationPermission = {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                                            }
-                                        }
-                                    )
-                                }
+                                AppNavTab.SETTINGS -> appSettingsContent()
                             }
                         }
                     }

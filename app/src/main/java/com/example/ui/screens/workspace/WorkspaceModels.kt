@@ -283,6 +283,7 @@ data class WorkspaceTutorActions(
     val onRenameConversation: (String, String) -> Unit = { _, _ -> },
     val onTogglePinConversation: (String, Boolean) -> Unit = { _, _ -> },
     val onDeleteConversation: (String) -> Unit = {},
+    val conversationForExport: suspend (String) -> List<TutorChatMessage> = { emptyList() },
     val onLoadOlderMessages: () -> Unit = {},
     val onSetSelectedSnippet: (String) -> Unit,
     val onCompareSelectedSnippet: (selectedText: String, fileName: String, pageNumber: Int) -> Unit = { _, _, _ -> },

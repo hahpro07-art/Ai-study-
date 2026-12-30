@@ -238,30 +238,16 @@ class AppCheckConfigUnitTest {
     }
 
     @Test
-    fun directRestAcceptsLiveDiscoveredPublicModelsAndVertexExpressFallbacks() {
-        assertTrue(GeminiDirectRestClient.isDirectRestUsableTextModel("gemini-2.5-flash"))
-        assertTrue(GeminiDirectRestClient.isDirectRestUsableTextModel("gemini-2.5-flash-lite"))
-        assertTrue(GeminiDirectRestClient.isDirectRestUsableTextModel("gemini-3.8-flash"))
-        assertFalse(GeminiDirectRestClient.isDirectRestUsableTextModel("gemini-1.5-flash"))
-        assertFalse(GeminiDirectRestClient.isDirectRestUsableTextModel("gemini-embedding-001"))
-
-        val aqCandidates = GeminiDirectRestClient.resolveTextModelCandidates(
-            cleanKey = "AQ.fixture",
-            primaryCandidates = listOf("gemini-3.5-flash-lite"),
-            liveModelsOverride = emptyList()
-        )
-        assertTrue("AQ. Vertex Express key must include gemini-2.5-flash fallback", aqCandidates.contains("gemini-2.5-flash"))
-        assertTrue("AQ. Vertex Express key must include gemini-2.5-flash-lite fallback", aqCandidates.contains("gemini-2.5-flash-lite"))
-
-        val studioCandidates = GeminiDirectRestClient.resolveTextModelCandidates(
-            cleanKey = "test-studio",
-            primaryCandidates = listOf("gemini-3.8-flash"),
-            liveModelsOverride = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
-        )
-        assertEquals(
-            "Confirmed live discovered models on user's AI Studio key must come before unconfirmed IDs",
-            "gemini-2.5-flash",
-            studioCandidates.first()
-        )
+    fun directRestRestrictsDiscoveryOnBothEndpointTypes() {
+        val standard = "gemini-3.1-flash-lite"
+        val complex = "gemini-3.5-flash-lite"
+        for (key in listOf("AQ.fixture", "test-studio")) {
+            val discovered = listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-embedding-001", complex)
+            for (primary in listOf(standard, "gemini-3.8-flash")) {
+                assertEquals(listOf(standard), GeminiDirectRestClient.resolveTextModelCandidates(
+                    cleanKey = key, primaryCandidates = listOf(primary), liveModelsOverride = discovered
+                ))
+            }
+        }
     }
 }

@@ -31,7 +31,8 @@ import kotlinx.coroutines.withContext
 internal fun StudySession.selectPdfFile(
     pdfFileId: String,
     pageNumber: Int? = null,
-    isExplicitNavigation: Boolean = pageNumber != null
+    isExplicitNavigation: Boolean = pageNumber != null,
+    selectAsScope: Boolean = false
 ) {
     selectPdfPageJob?.cancel()
     scrollPageSettleJob?.cancel()
@@ -42,6 +43,7 @@ internal fun StudySession.selectPdfFile(
         }
 
         val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
+        if (selectAsScope && file.subjectId != _workspace.value.activeSubjectId) return@launch
         val totalPages = file.pageCount.coerceAtLeast(1)
         val isSameFile = _workspace.value.selectedPdfFileId == pdfFileId
 
@@ -94,11 +96,17 @@ internal fun StudySession.selectPdfFile(
 
         _workspace.update {
             val isUnfiledFile = isUnfiledSubject(file.subjectId)
-            val followOpenFileScope = isUnfiledFile || (!isSameFile && !it.isExplicitAllFilesScope)
+            val followOpenFileScope = selectAsScope || isUnfiledFile || (!isSameFile && !it.isExplicitAllFilesScope)
             it.copy(
                 selectedPdfFileId = pdfFileId,
                 scopeFileId = if (followOpenFileScope || (it.scopeFileId.isNullOrBlank() && !it.isExplicitAllFilesScope)) pdfFileId else it.scopeFileId,
-                isExplicitAllFilesScope = if (isUnfiledFile) false else it.isExplicitAllFilesScope,
+                isExplicitAllFilesScope = if (selectAsScope || isUnfiledFile) false else it.isExplicitAllFilesScope,
+                selectedStudyTopicIds = if (selectAsScope || !isSameFile) emptySet() else it.selectedStudyTopicIds,
+                wholeStudyPartialResumeAvailable = isSameFile && !selectAsScope && it.wholeStudyPartialResumeAvailable,
+                selectedSnippet = if (isSameFile) it.selectedSnippet else "",
+                currentPageEntity = it.currentPageEntity?.takeIf { page ->
+                    page.pdfFileId == pdfFileId && page.pageNumber == navSnapshot.authoritativePage
+                },
                 currentPageNumber = navSnapshot.authoritativePage,
                 explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) navSnapshot.sequenceToken else it.explicitPageNavNonce,
                 activeReadingPosition = savedPosition,
@@ -828,6 +836,12 @@ internal fun StudySession.exportCurrentAnnotatedPdf(onExportedFileReady: (File) 
 }
 
 internal fun StudySession.setScopeFileId(fileId: String?) {
+    if (fileId != null) {
+        if (subjectPdfFiles.value.none { it.id == fileId }) return
+        // Commit the scope and reader together after restoring this document's position.
+        selectPdfFile(fileId, selectAsScope = true)
+        return
+    }
     _workspace.update { state ->
         val isUnfiled = isUnfiledSubject(state.activeSubjectId.orEmpty())
         val effectiveFileId = if (isUnfiled) (fileId ?: state.selectedPdfFileId) else fileId

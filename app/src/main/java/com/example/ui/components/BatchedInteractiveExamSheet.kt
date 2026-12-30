@@ -72,6 +72,7 @@ import com.example.ui.theme.studioHairlineBorder
 import com.example.core.ExamLanguage
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 
@@ -84,6 +85,7 @@ internal fun ExamLanguageButton(
     onSelect: (ExamLanguage?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var query by remember(expanded) { mutableStateOf("") }
     val title = labels.questionLanguage
     val defaultLabel = if (isArabic) "حسب الإعدادات" else labels.navSettings
 
@@ -97,8 +99,22 @@ internal fun ExamLanguageButton(
             Spacer(Modifier.width(8.dp))
             Text("▾")
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            (listOf<ExamLanguage?>(null) + ExamLanguage.entries).forEach { option ->
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.width(296.dp).heightIn(max = 392.dp)) {
+            androidx.compose.material3.OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                placeholder = { Text(if (isArabic) "ابحث عن لغة" else com.example.core.uiLabel("Search")) },
+                modifier = Modifier.fillMaxWidth().padding(8.dp).testTag("exam_language_search")
+            )
+            val matches = (listOf<ExamLanguage?>(null) + ExamLanguage.entries).filter { option ->
+                val term = query.trim()
+                if (option == null) defaultLabel.contains(term, true)
+                else listOf(option.code, option.label(true), option.label(false),
+                    java.util.Locale.forLanguageTag(option.code).getDisplayLanguage(java.util.Locale.ENGLISH)
+                ).any { it.contains(term, true) }
+            }
+            if (matches.isEmpty()) Text(if (isArabic) "لا توجد نتائج" else com.example.core.uiLabel("No results"), Modifier.padding(16.dp))
+            matches.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(option?.label(isArabic) ?: defaultLabel) },
                     trailingIcon = { if (option == selected) Text("✓") },
@@ -193,6 +209,8 @@ fun BatchedInteractiveExamDialog(
     ) {
         BackHandler { onClose() }
         Scaffold(
+            modifier = if (activeSession == null) Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                .heightIn(max = 760.dp) else Modifier.fillMaxSize(),
             topBar = {
                 TopAppBar(
                     title = {
@@ -229,7 +247,7 @@ fun BatchedInteractiveExamDialog(
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(ScholarSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(ScholarRadius.lg),

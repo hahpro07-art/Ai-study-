@@ -70,7 +70,7 @@ class StudyAiService(
         ProviderApiKeys(geminiKey = customApiKeyProvider())
     },
     internal val isOnlineProvider: () -> Boolean = { true },
-    private val onUsageRecorded: (AiUsageEvent) -> Unit = {}
+    internal val onUsageRecorded: (AiUsageEvent) -> Unit = {}
 ) {
 
     private val modelCache = ConcurrentHashMap<String, GenerativeModel>()
@@ -429,8 +429,13 @@ class StudyAiService(
             pdfSources.size * 1_200
         val providerKeys = resolveProviderApiKeys()
         val customApiKey = providerKeys.geminiKey.trim()
-        val effectiveGeminiModel = selectedModel
+        val effectiveGeminiModel = GeminiThinkingConfigResolver.studyModel(taskProfile, taskLabel)
         val primaryThinking = GeminiThinkingConfigResolver.resolve(effectiveGeminiModel.modelId, taskProfile)
+        if (customApiKey.isEmpty() && MeteredStudy.enabled) {
+            return@withContext extractJsonObject(MeteredStudy.generate(effectiveGeminiModel,
+                GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, schemaKey),
+                buildPrimaryRestParts(pdfSources, pageSnapshots), true, maxOutputTokensLimit, taskLabel, onUsageRecorded))
+        }
         var customKeyError: Throwable? = null
 
         if (customApiKey.isNotEmpty()) {
@@ -938,7 +943,7 @@ class StudyAiService(
         }
         val startedMs = System.currentTimeMillis()
         val providerKeys = resolveProviderApiKeys()
-        val effectiveGeminiModel = selectedModel
+        val effectiveGeminiModel = GeminiThinkingConfigResolver.studyModel(taskProfile, taskLabel)
         val ctx = StreamSessionContext(
             selectedModel = selectedModel,
             effectiveGeminiModel = effectiveGeminiModel,
@@ -965,6 +970,11 @@ class StudyAiService(
             return@flow
         }
 
+        if (MeteredStudy.enabled) {
+            emit(MeteredStudy.generate(effectiveGeminiModel, textPrompt, buildPrimaryRestParts(pdfSources, pageSnapshots),
+                false, DEFAULT_MAX_OUTPUT_TOKENS, taskLabel, onUsageRecorded))
+            return@flow
+        }
         streamFirebaseSdkWithRecovery(ctx)
     }.flowOn(Dispatchers.IO)
 
@@ -1855,7 +1865,7 @@ class StudyAiService(
     suspend fun runIndependentLanguageQualityControl(
         rawText: String,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         sourceContextHint: String = "",
         hasEnglishTtsAvailable: Boolean = true
     ): AcademicQualityResult = autonomousTutorClient.runIndependentLanguageQualityControl(
@@ -1875,7 +1885,7 @@ class StudyAiService(
         fileName: String,
         pageNumber: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         timeoutMs: Long = 30_000L,
         adaptiveWidthPx: Int = 1280,
         isEscalationPass: Boolean = false,
@@ -1891,7 +1901,7 @@ class StudyAiService(
         pageSnapshots: List<PdfPageSnapshot>,
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): KnowledgeBaseData = studyMaterialRequests.buildKnowledgeBase(subjectTitle, pdfSources, pageSnapshots, chunks, language, selectedModel)
 
     suspend fun generate3DExplanationJson(
@@ -1901,7 +1911,7 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         focusTopic: String,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): String = studyMaterialRequests.generate3DExplanationJson(subjectTitle, pdfSources, pageSnapshots, chunks, focusTopic, language, selectedModel)
 
     fun streamProseStudyMode(
@@ -1912,7 +1922,7 @@ class StudyAiService(
         pageSnapshots: List<PdfPageSnapshot>,
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null,
         customMemoryPromptBlock: String = ""
     ): Flow<String> = studyMaterialRequests.streamProseStudyMode(mode, subjectTitle, scopeLabel, pdfSources, pageSnapshots, chunks, language, selectedModel, lazyPageSnapshots, customMemoryPromptBlock)
@@ -1923,7 +1933,7 @@ class StudyAiService(
         pageSnapshots: List<PdfPageSnapshot>,
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): String = studyMaterialRequests.generateQaBankJson(subjectTitle, pdfSources, pageSnapshots, chunks, language, selectedModel)
 
     suspend fun generateQuiz(
@@ -1933,7 +1943,7 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         questionCount: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
         weakTopicsFocus: List<String> = emptyList(),
         examLanguage: com.example.core.ExamLanguage? = null,
@@ -1949,7 +1959,7 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         count: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): List<Triple<String, String, String>> = studyMaterialRequests.generateFlashcards(subjectTitle, pdfSources, pageSnapshots, chunks, count, language, selectedModel)
 
     suspend fun generateComparisonJson(
@@ -1959,7 +1969,7 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         focusTopic: String,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): String = studyMaterialRequests.generateComparisonJson(subjectTitle, pdfSources, pageSnapshots, chunks, focusTopic, language, selectedModel)
 
     suspend fun generateWhiteboardLessonJson(
@@ -1970,7 +1980,7 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         focusTopic: String,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): String = studyMaterialRequests.generateWhiteboardLessonJson(subjectTitle, scopeLabel, pdfSources, pageSnapshots, chunks, focusTopic, language, selectedModel)
 
     suspend fun evaluateWhiteboardStudentTurn(
@@ -1983,7 +1993,7 @@ class StudyAiService(
         pageSnapshots: List<PdfPageSnapshot>,
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): ProfessorFeedbackResponse = studyMaterialRequests.evaluateWhiteboardStudentTurn(subjectTitle, slide, studentInput, isStudentQuestion, recentTurns, pdfSources, pageSnapshots, chunks, language, selectedModel)
 
     suspend fun solveHomeworkProblem(
@@ -1991,7 +2001,7 @@ class StudyAiService(
         imageBitmap: Bitmap?,
         subjectTag: HomeworkSubjectTag,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): HomeworkSolutionData = studyMaterialRequests.solveHomeworkProblem(problemText, imageBitmap, subjectTag, language, selectedModel)
 
     fun streamHomeworkFollowUp(
@@ -1999,7 +2009,7 @@ class StudyAiService(
         followUpQuestion: String,
         history: List<HomeworkFollowUpTurn>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): Flow<String> = studyMaterialRequests.streamHomeworkFollowUp(solution, followUpQuestion, history, language, selectedModel)
 
     fun streamWeakTopicsRevisionPlan(
@@ -2007,7 +2017,7 @@ class StudyAiService(
         weakTopicsSummary: String,
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE
     ): Flow<String> = studyMaterialRequests.streamWeakTopicsRevisionPlan(subjectTitle, weakTopicsSummary, chunks, language, selectedModel)
 
     fun streamTutorReply(
@@ -2020,7 +2030,7 @@ class StudyAiService(
         retrievedChunks: List<PdfChunkEntity>,
         recentHistory: List<TutorChatMessage>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
         teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE,
         subjectMemoryContext: String = "",
         earlierConversationSummary: String = "",

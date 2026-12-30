@@ -203,6 +203,9 @@ interface StudyLocalDao {
     @Query("SELECT * FROM pdf_reading_positions ORDER BY lastOpenedAtMillis DESC LIMIT :limit")
     suspend fun getRecentReadingPositions(limit: Int = 10): List<PdfReadingPositionEntity>
 
+    @Query("SELECT documentId FROM pdf_reading_positions WHERE lastOpenedAtMillis > 0 ORDER BY lastOpenedAtMillis DESC, documentId")
+    fun observeRecentlyOpenedIds(): kotlinx.coroutines.flow.Flow<List<String>>
+
     @Upsert
     suspend fun upsertPdfReadingPosition(position: PdfReadingPositionEntity)
 

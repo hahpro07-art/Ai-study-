@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 
 // Retain only the chosen item across picker rotation, never a screen, Activity or full conversation.
 internal class StudyExportModel : ViewModel() {
-    var pending: (() -> StudyTextPdf)? by mutableStateOf(null)
+    var pending: (suspend () -> StudyTextPdf)? by mutableStateOf(null)
     var writing by mutableStateOf(false)
         private set
 
@@ -57,7 +57,7 @@ private fun exportError(context: Context, ar: Boolean) {
     Toast.makeText(context, if (ar) "تعذر حفظ الملف. حاول مجددًا." else "${com.example.core.uiLabel("Could not save PDF. Try again")}.", Toast.LENGTH_LONG).show()
 }
 
-internal class StudyExportAction(val enabled: Boolean, val launch: (() -> StudyTextPdf) -> Unit)
+internal class StudyExportAction(val enabled: Boolean, val launch: (suspend () -> StudyTextPdf) -> Unit)
 
 @Composable
 internal fun rememberStudyExport(kind: String, ar: Boolean, title: String = ""): StudyExportAction {

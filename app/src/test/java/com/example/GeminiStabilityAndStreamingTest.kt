@@ -179,45 +179,44 @@ class GeminiStabilityAndStreamingTest {
     @Test
     fun rest01_primaryModelSucceedsOnFirstAttempt_singleHttpCall() = runBlocking {
         geminiHandler = { ex, _ ->
-            sendJson(ex, 200, geminiUnaryResponse("gemini-2.5-flash", "Primary Gemini reply"))
+            sendJson(ex, 200, geminiUnaryResponse("gemini-3.1-flash-lite", "Primary Gemini reply"))
         }
 
         val result = GeminiDirectRestClient.generateContent(
             apiKey = "AIzaRest01Key1234567890",
-            modelCandidates = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"),
+            modelCandidates = listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "Explain cellular respiration."
         )
 
         assertEquals("Primary Gemini reply", result.text)
-        assertEquals("gemini-2.5-flash", result.modelUsed)
+        assertEquals("gemini-3.1-flash-lite", result.modelUsed)
         assertFalse(result.wasFallback)
         assertEquals(1, geminiCalls.size)
     }
 
     @Test
-    fun rest02_http400ThinkingConfigRejection_stripsThinkingConfigAndSucceedsOnSecondAttempt() = runBlocking {
+    fun rest02_unsupportedThinkingBudgetOmittedBeforeFirstRequest() = runBlocking {
         geminiHandler = { ex, body ->
             val genCfg = JSONObject(body).optJSONObject("generationConfig")
             if (genCfg?.has("thinkingConfig") == true) {
                 sendJson(ex, 400, """{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \"thinkingConfig\" at 'generation_config'"}}""")
             } else {
-                sendJson(ex, 200, geminiUnaryResponse("gemini-2.5-flash", "Succeeded without thinkingConfig"))
+                sendJson(ex, 200, geminiUnaryResponse("gemini-3.1-flash-lite", "Succeeded without thinkingConfig"))
             }
         }
 
         val result = GeminiDirectRestClient.generateContent(
             apiKey = "AIzaRest02Key1234567890",
-            modelCandidates = listOf("gemini-2.5-flash"),
+            modelCandidates = listOf("gemini-3.1-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "Explain mitosis.",
             thinkingBudget = 1024
         )
 
         assertEquals("Succeeded without thinkingConfig", result.text)
-        assertEquals("Must take exact 2 attempts (1 rejected + 1 stripped retry)", 2, geminiCalls.size)
-        assertTrue(JSONObject(geminiCalls[0].body).getJSONObject("generationConfig").has("thinkingConfig"))
-        assertFalse(JSONObject(geminiCalls[1].body).getJSONObject("generationConfig").has("thinkingConfig"))
+        assertEquals(1, geminiCalls.size)
+        assertFalse(JSONObject(geminiCalls[0].body).getJSONObject("generationConfig").has("thinkingConfig"))
     }
 
     @Test
@@ -313,7 +312,7 @@ class GeminiStabilityAndStreamingTest {
         // 6a) Multi-candidate 429 -> marks exhausted and cascades immediately
         geminiHandler = { ex, _ ->
             val model = extractRequestedModelFromPath(ex.requestURI.path)
-            if (model == "gemini-2.5-pro") {
+            if (model == "gemini-3.5-flash-lite") {
                 sendJson(ex, 429, """{"error":{"code":429,"message":"RESOURCE_EXHAUSTED: quota exceeded"}}""")
             } else {
                 sendJson(ex, 200, geminiUnaryResponse(model, "Cascaded from 429 onto $model"))
@@ -321,11 +320,11 @@ class GeminiStabilityAndStreamingTest {
         }
         val cascaded = GeminiDirectRestClient.generateContent(
             apiKey = "AIzaRest06CascadeKey123",
-            modelCandidates = listOf("gemini-2.5-pro", "gemini-2.5-flash"),
+            modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "Cascade 429 test"
         )
-        assertEquals("Cascaded from 429 onto gemini-2.5-flash", cascaded.text)
+        assertEquals("Cascaded from 429 onto gemini-3.1-flash-lite", cascaded.text)
         assertTrue(cascaded.wasFallback)
         assertEquals(2, geminiCalls.size)
 
@@ -384,7 +383,7 @@ class GeminiStabilityAndStreamingTest {
     fun rest08_persistentHttp503_cascadesToFallbackModelAndSucceeds() = runBlocking {
         geminiHandler = { ex, _ ->
             val model = extractRequestedModelFromPath(ex.requestURI.path)
-            if (model == "gemini-2.5-pro") {
+            if (model == "gemini-3.5-flash-lite") {
                 sendJson(ex, 503, """{"error":{"code":503,"message":"Service unavailable"}}""")
             } else {
                 sendJson(ex, 200, geminiUnaryResponse(model, "Fallback after persistent 503"))
@@ -393,52 +392,43 @@ class GeminiStabilityAndStreamingTest {
 
         val result = GeminiDirectRestClient.generateContent(
             apiKey = "AIzaRest08Key1234567890",
-            modelCandidates = listOf("gemini-2.5-pro", "gemini-2.5-flash"),
+            modelCandidates = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
             inlineParts = emptyList(),
             textPrompt = "Explain thermodynamics."
         )
 
         assertEquals("Fallback after persistent 503", result.text)
         assertTrue(result.wasFallback)
-        assertEquals("gemini-2.5-flash", result.modelUsed)
+        assertEquals("gemini-3.1-flash-lite", result.modelUsed)
         // Primary attempted twice (initial + 1 retry) + 1 fallback call = 3 total
         assertEquals(3, geminiCalls.size)
     }
 
     @Test
     fun rest09_http504AndSocketTimeout_cascadeCleanlyWithinLimit() = runBlocking {
-        val modelAttempts = CopyOnWriteArrayList<String>()
-        geminiHandler = { ex, _ ->
-            val model = extractRequestedModelFromPath(ex.requestURI.path)
-            modelAttempts.add(model)
-            when (model) {
-                "gemini-2.5-pro" -> {
-                    // Simulate SocketTimeoutException on first model
-                    Thread.sleep(600)
-                    sendJson(ex, 200, geminiUnaryResponse(model, "Too slow"))
-                }
-                "gemini-2.5-flash" -> {
+        for (timeout in listOf(true, false)) {
+            AiFallbackPolicy.clearExhaustedModels()
+            val modelAttempts = CopyOnWriteArrayList<String>()
+            geminiHandler = { ex, _ ->
+                val model = extractRequestedModelFromPath(ex.requestURI.path)
+                modelAttempts.add(model)
+                if (model == "gemini-3.5-flash-lite") {
+                    if (timeout) Thread.sleep(600)
                     sendJson(ex, 504, """{"error":{"code":504,"message":"Gateway timeout"}}""")
-                }
-                else -> {
-                    sendJson(ex, 200, geminiUnaryResponse(model, "Third model rescued 504+timeout"))
+                } else {
+                    sendJson(ex, 200, geminiUnaryResponse(model, "Recovered"))
                 }
             }
+            val candidates = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+            val result = GeminiDirectRestClient.generateContent(
+                apiKey = "AIzaRest09Key1234567890", modelCandidates = candidates, inlineParts = emptyList(),
+                textPrompt = "Explain quantum tunneling.", readTimeoutMs = 250, maxTransientRetries = 0,
+                totalBudgetMs = 8_000L
+            )
+            assertEquals("Recovered", result.text)
+            assertEquals(candidates.last(), result.modelUsed)
+            assertEquals(candidates, modelAttempts)
         }
-
-        val result = GeminiDirectRestClient.generateContent(
-            apiKey = "AIzaRest09Key1234567890",
-            modelCandidates = listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"),
-            inlineParts = emptyList(),
-            textPrompt = "Explain quantum tunneling.",
-            readTimeoutMs = 250,
-            maxTransientRetries = 0,
-            totalBudgetMs = 8_000L
-        )
-
-        assertEquals("Third model rescued 504+timeout", result.text)
-        assertEquals("gemini-2.5-flash-lite", result.modelUsed)
-        assertEquals(listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"), modelAttempts)
     }
 
     @Test

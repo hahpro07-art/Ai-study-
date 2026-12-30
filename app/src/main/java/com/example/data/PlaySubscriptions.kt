@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 internal fun planId(tier: String, ai: Boolean) = "knowra_" + tier + if (ai) "_ai" else ""
-internal val products = listOf("plus", "pro").flatMap { listOf(planId(it, false), planId(it, true)) }
+internal val salePlans = mapOf("plus" to planId("plus", false), "pro" to planId("pro", true))
+// Keep restoring previously purchased variants, without offering them to new customers.
+internal val restorableProducts = salePlans.values.toSet() + setOf(planId("plus", true), planId("pro", false))
 internal data class PlayOffer(val product: ProductDetails, val token: String, val price: String)
 internal enum class PlayStatus { LOADING, READY, UNAVAILABLE, PENDING, VERIFYING, ACTIVE, FAILED, CHECKOUT }
 internal data class PlayState(
@@ -58,7 +60,7 @@ internal class PlaySubscriptions(context: Context) {
 
     private fun query() {
         status(PlayStatus.LOADING)
-        val params = QueryProductDetailsParams.newBuilder().setProductList(products.map {
+        val params = QueryProductDetailsParams.newBuilder().setProductList(salePlans.values.map {
             QueryProductDetailsParams.Product.newBuilder().setProductType(BillingClient.ProductType.SUBS)
                 .setProductId(it).build()
         }).build()
@@ -94,7 +96,7 @@ internal class PlaySubscriptions(context: Context) {
     private fun verify(purchases: List<Purchase>) {
         if (closed) return
         val request = ++verification
-        val owned = purchases.filter { p -> p.products.any { it in products } }
+        val owned = purchases.filter { p -> p.products.any { it in restorableProducts } }
         val purchase = owned.firstOrNull { it.purchaseState == Purchase.PurchaseState.PURCHASED }
         if (owned.isNotEmpty() && purchase == null) return status(PlayStatus.PENDING)
         status(if (purchase == null) PlayStatus.LOADING else PlayStatus.VERIFYING)
@@ -106,7 +108,7 @@ internal class PlaySubscriptions(context: Context) {
                 account = data?.get("account") as? String
                 val active = data?.get("product") as? String
                 val next = when {
-                    active != null && active in products -> PlayStatus.ACTIVE
+                    active != null && active in restorableProducts -> PlayStatus.ACTIVE
                     purchase != null -> PlayStatus.FAILED
                     account != null -> PlayStatus.READY
                     else -> PlayStatus.UNAVAILABLE
@@ -119,6 +121,7 @@ internal class PlaySubscriptions(context: Context) {
     }
 
     fun buy(activity: Activity, offer: PlayOffer) {
+        if (offer.product.productId !in salePlans.values) return
         val owner = account ?: return
         if (closed || state.value.status != PlayStatus.READY || offer !in state.value.offers.values) return
         status(PlayStatus.CHECKOUT)

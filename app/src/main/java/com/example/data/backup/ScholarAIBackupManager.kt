@@ -65,7 +65,8 @@ class ScholarAIBackupManager private constructor(
     private val liveLoadingHistory = MutableStateFlow(false)
     private val liveNeedsDriveReauth = MutableStateFlow(false)
     private val liveAccountSwitchNotice = MutableStateFlow<AccountSwitchNotice?>(null)
-    private val livePendingLocalChanges = MutableStateFlow(false)
+    private val changes = BackupChanges(appContext.getSharedPreferences("backup_changes", Context.MODE_PRIVATE))
+    private val livePendingLocalChanges = MutableStateFlow(liveAuthUser.value?.uid?.let(changes::pending) == true)
 
     private data class LiveOverlayState(
         val user: FirebaseUser?,
@@ -140,6 +141,7 @@ class ScholarAIBackupManager private constructor(
         claimLocalOwnershipAndSync: suspend (String) -> Unit
     ): DriveAuthOutcome.NeedsUserConsent? {
         liveAuthUser.value = user
+        livePendingLocalChanges.value = user?.uid?.let(changes::pending) == true
         if (user == null) {
             GoogleDriveAuthManager.clearCachedToken()
             liveAccountSwitchNotice.value = null
@@ -476,9 +478,10 @@ class ScholarAIBackupManager private constructor(
     }
 
     fun notifyImportantDataChanged() {
-        livePendingLocalChanges.value = true
         val user = liveAuthUser.value ?: runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
         if (liveAccountSwitchNotice.value != null) return
+        val alternate = changes.mark(user.uid)
+        livePendingLocalChanges.value = true
         scope.launch {
             val prefs = prefsRepo.getPreferencesNow()
             val owner = prefs.accountIdentity.localDataOwnerUid
@@ -486,7 +489,7 @@ class ScholarAIBackupManager private constructor(
             val cb = prefs.cloudBackup
             if (!cb.googleDriveConnected || !cb.autoBackupEnabled || cb.initialRestoreDoneForUid != user.uid) return@launch
             if (BackupFrequency.fromKey(cb.frequencyKey) == BackupFrequency.ON_CHANGES) {
-                BackupScheduler.scheduleDebouncedChangeBackup(appContext, wifiOnly = cb.wifiOnly)
+                BackupScheduler.scheduleDebouncedChangeBackup(appContext, wifiOnly = cb.wifiOnly, alternate = alternate)
             }
         }
     }
@@ -587,7 +590,7 @@ class ScholarAIBackupManager private constructor(
             !prefs.cloudBackup.autoBackupEnabled) {
             return BackgroundBackupOutcome.SKIPPED_NOT_APPLICABLE
         }
-        val result = executeBackupInternal(isBackground = true)
+        val result = executeBackupInternal(isBackground = true, reason = reason, expectedUid = user.uid)
         return when {
             result.success -> BackgroundBackupOutcome.SUCCESS
             liveNeedsDriveReauth.value -> BackgroundBackupOutcome.AUTH_OR_PERMANENT_FAILURE
@@ -595,7 +598,7 @@ class ScholarAIBackupManager private constructor(
         }
     }
 
-    private suspend fun executeBackupInternal(isBackground: Boolean): BackupRunResult = operationMutex.withLock {
+    private suspend fun executeBackupInternal(isBackground: Boolean, reason: String = "manual", expectedUid: String? = null): BackupRunResult = operationMutex.withLock {
         val user = runCatching { Firebase.auth.currentUser }.getOrNull()
         if (user == null) {
             return@withLock BackupRunResult(
@@ -631,6 +634,15 @@ class ScholarAIBackupManager private constructor(
                 errorMessageEn = "Complete account restoration before creating a backup.")
         }
 
+        if (isBackground) {
+            val frequency = BackupFrequency.fromKey(cb.frequencyKey)
+            if (expectedUid != user.uid || !cb.autoBackupEnabled || frequency == BackupFrequency.MANUAL_ONLY ||
+                (reason == "change_debounced" && frequency != BackupFrequency.ON_CHANGES) ||
+                (reason in setOf("app_exit", "change_debounced") && !changes.pending(user.uid))) {
+                return@withLock BackupRunResult(success = true)
+            }
+        }
+        val revision = changes.begin(user.uid, rotate = reason == "change_debounced")
         try {
             liveProgress.value = BackupProgress(
                 state = BackupState.COLLECTING,
@@ -655,8 +667,9 @@ class ScholarAIBackupManager private constructor(
             )
 
             if (runResult.success && runResult.snapshot != null) {
+                if (Firebase.auth.currentUser?.uid != user.uid) return@withLock BackupRunResult(false)
                 liveNeedsDriveReauth.value = false
-                livePendingLocalChanges.value = false
+                livePendingLocalChanges.value = changes.finish(user.uid, revision)
                 prefsRepo.recordBackupRunStatus(
                     status = "SUCCESS",
                     timestampMillis = runResult.snapshot.createdAtMillis,

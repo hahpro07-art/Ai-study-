@@ -113,13 +113,23 @@ class ScholarAiProductionUpgradeUnitTest {
     }
 
     @Test
+    fun studyRoutingUsesTaskComplexity() {
+        val resolver = GeminiThinkingConfigResolver
+        val daily = GeminiModelOption.GEMINI_3_1_FLASH_LITE
+        val complex = GeminiModelOption.GEMINI_3_5_FLASH_LITE
+        assertEquals(daily, resolver.studyModel(AiTaskProfile.TUTOR_CHAT, "AiTutor"))
+        assertEquals(daily, resolver.studyModel(AiTaskProfile.KNOWLEDGE_MAP_BATCH, "KnowledgeMapBatch_1_of_2"))
+        assertEquals(complex, resolver.studyModel(AiTaskProfile.KM_DENSE_BATCH, "KnowledgeMapBatch_1_of_2"))
+        assertEquals(complex, resolver.studyModel(AiTaskProfile.DEEP_TEACHING, "DeepTopicTeach_1_of_3"))
+        assertEquals(daily, resolver.routeOcrModel(complex, false))
+        assertEquals(complex, resolver.routeOcrModel(daily, true))
+    }
+
+    @Test
     fun fallbackCascade_prioritizesPreferredAndSeparates404From429Quota() {
         val now = 1_000_000L
         val chain = AiFallbackPolicy.buildCandidateModelIds(GeminiModelOption.GEMINI_3_6_FLASH, nowMs = now)
-        assertEquals("gemini-3.6-flash", chain.first())
-        assertTrue(chain.contains("gemini-3.8-flash"))
-        assertTrue(chain.contains("gemini-3.5-flash"))
-        assertTrue(chain.contains("gemini-3.5-flash-lite"))
+        assertEquals(listOf("gemini-3.1-flash-lite"), chain)
 
         // Mark 3.8 as 404 unavailable, 3.6 as 429 quota exhausted
         AiFallbackPolicy.markModelExhausted("gemini-3.8-flash", errorMessage = "HTTP 404 not found", isUnavailable404 = true, nowMs = now)
@@ -199,13 +209,7 @@ class ScholarAiProductionUpgradeUnitTest {
             primaryCandidates = ocrCandidates,
             liveModelsOverride = liveOnly3x
         )
-        assertEquals("gemini-3.5-flash-lite", resolved[0])
-        assertEquals("gemini-3.8-flash", resolved[1])
-        assertEquals("gemini-3.6-flash", resolved[2])
-        // gemini-3.5-flash is also prioritized as compatibility-routed to live gemini-3.6-flash
-        assertEquals("gemini-3.5-flash", resolved[3])
-        // Unverified Gen 4 models stay at the tail behind live-verified models
-        assertTrue(resolved.indexOf("gemini-4-hydrogen") > resolved.indexOf("gemini-3.6-flash"))
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"), resolved)
 
         // OCR thinkingConfig must never send integer thinkingBudget to Gemini 3.x / 4.x models (avoids HTTP 400)
         assertNull(GeminiThinkingConfigResolver.resolve("gemini-3.5-flash-lite", AiTaskProfile.VISION_OCR).thinkingBudget)
@@ -235,7 +239,7 @@ class ScholarAiProductionUpgradeUnitTest {
             com.example.data.ai.DocumentIntelligenceModelConfig.deepTeachingModel(GeminiModelOption.GEMINI_3_5_FLASH_LITE)
         )
         assertEquals(
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+            GeminiModelOption.GEMINI_3_1_FLASH_LITE,
             com.example.data.ai.DocumentIntelligenceModelConfig.crossTopicSynthesisModel(GeminiModelOption.GEMINI_3_5_FLASH_LITE)
         )
 
@@ -246,14 +250,11 @@ class ScholarAiProductionUpgradeUnitTest {
 
         // Transient HTTP 503 deprioritizes overloaded models behind healthy ones without marking them QUOTA_EXHAUSTED
         val now = 1_700_000_000_000L
-        AiFallbackPolicy.markModelTemporarilyOverloaded("gemini-3.8-flash", cooldownMs = 45_000L, nowMs = now)
-        AiFallbackPolicy.markModelTemporarilyOverloaded("gemini-3.6-flash", cooldownMs = 45_000L, nowMs = now)
-        val ordered = AiFallbackPolicy.buildCandidateModelIds(GeminiModelOption.GEMINI_3_8_FLASH, nowMs = now + 5_000L)
-        assertTrue(ordered.indexOf("gemini-3.5-flash-lite") < ordered.indexOf("gemini-3.8-flash"))
-        assertTrue(ordered.indexOf("gemini-3.5-flash-lite") < ordered.indexOf("gemini-3.6-flash"))
-        assertTrue(ordered.indexOf("gemini-3.5-flash-lite") < ordered.indexOf("gemini-3.5-flash"))
+        AiFallbackPolicy.markModelTemporarilyOverloaded("gemini-3.5-flash-lite", cooldownMs = 45_000L, nowMs = now)
+        val ordered = AiFallbackPolicy.buildCandidateModelIds(GeminiModelOption.GEMINI_3_5_FLASH_LITE, nowMs = now + 5_000L)
+        assertEquals(listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite"), ordered)
         val quotaMap = AiFallbackPolicy.getQuotaStatusMap(nowMs = now + 5_000L)
-        assertFalse(quotaMap["gemini-3.8-flash"]?.isExhausted == true)
+        assertFalse(quotaMap["gemini-3.5-flash-lite"]?.isExhausted == true)
     }
 
     // -------------------------------------------------------------------------

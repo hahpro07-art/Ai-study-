@@ -39,20 +39,18 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
     }
     val state = store?.updates?.collectAsState()?.value ?: PlayState()
     var yearly by rememberSaveable { mutableStateOf(false) }
-    var ai by rememberSaveable { mutableStateOf(false) }
     var tier by rememberSaveable { mutableStateOf("plus") }
     val period = if (yearly) "yearly" else "monthly"
-    val selected = state.offers[planId(tier, ai) to period]
-    val gold = Color(0xFFFFD37C)
-    val lilac = Color(0xFFC99AFF)
-    val muted = Color(0xFFD1CCE3)
-    val gradient = Brush.horizontalGradient(listOf(gold, lilac, Color(0xFF64DEEB)))
-    val shape = RoundedCornerShape(20.dp)
+    val selected = state.offers[salePlans.getValue(tier) to period]
+    val scheme = MaterialTheme.colorScheme
+    val accent = scheme.primary
+    val muted = scheme.onSurfaceVariant
+    val gradient = Brush.horizontalGradient(listOf(accent, scheme.tertiary))
+    val shape = MaterialTheme.shapes.large
     val ready = state.status == PlayStatus.READY && selected != null && context is Activity
     val cycle = if (yearly) (if (ar) "سنوياً" else com.example.core.uiLabel("yearly")) else (if (ar) "شهرياً" else com.example.core.uiLabel("monthly"))
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(Color(0xFF272043), Color(0xFF100E22), Color(0xFF17152E)))), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+    Box(Modifier.fillMaxSize().background(scheme.background), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Canvas(Modifier.size(60.dp)) {
                 val w = size.width
@@ -66,35 +64,39 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
                 }
             }
             Text(if (ar) "اختر خطتك في Knowra" else com.example.core.uiLabel("Choose your Knowra plan"),
-                color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Row(Modifier.fillMaxWidth().background(Color.White.copy(.08f), shape).padding(4.dp)) {
+                color = scheme.onSurface, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().background(scheme.surfaceContainerHigh, shape).padding(4.dp)) {
                 listOf(false, true).forEach { annual ->
                     val title = if (annual) (if (ar) "سنوي" else com.example.core.uiLabel("Yearly")) else (if (ar) "شهري" else com.example.core.uiLabel("Monthly"))
-                    Box(Modifier.weight(1f).clip(shape).background(if (annual == yearly) Color(0xFF524763) else Color.Transparent)
+                    Box(Modifier.weight(1f).clip(shape).background(if (annual == yearly) scheme.surface else Color.Transparent)
                         .selectable(annual == yearly, role = Role.RadioButton) { yearly = annual }.padding(13.dp),
-                        contentAlignment = Alignment.Center) { Text(title, color = Color.White) }
+                        contentAlignment = Alignment.Center) { Text(title, color = scheme.onSurface) }
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (ar) "تضمين الذكاء الاصطناعي" else com.example.core.uiLabel("Include AI"), Modifier.weight(1f), color = Color.White)
-                Switch(ai, { ai = it })
+            Surface(shape = shape, color = scheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Knowra Free", style = MaterialTheme.typography.titleLarge)
+                    Text(if (ar) "بدون اشتراك مدفوع" else com.example.core.uiLabel("No paid subscription"), color = muted)
+                }
             }
-            for (name in listOf("plus", "pro")) {
-                val offer = state.offers[planId(name, ai) to period]
+            for (name in salePlans.keys) {
+                val offer = state.offers[salePlans.getValue(name) to period]
                 val chosen = tier == name
                 Column(Modifier.fillMaxWidth().clip(shape)
-                    .background(if (chosen) Color(0xFF352944) else Color(0xFF252138))
-                    .then(if (chosen) Modifier.border(2.dp, gradient, shape) else Modifier.border(1.dp, Color.White.copy(.16f), shape))
+                    .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerLow)
+                    .then(if (chosen) Modifier.border(2.dp, gradient, shape) else Modifier.border(1.dp, scheme.outlineVariant, shape))
                     .selectable(chosen, role = Role.RadioButton) { tier = name }.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text((if (chosen) "✓  " else "") + "Knowra " + name.replaceFirstChar { it.uppercase() },
-                        color = if (chosen) gold else Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        color = if (chosen) scheme.onPrimaryContainer else scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Text(offer?.let { "${it.price} / $cycle" } ?: if (ar) "السعر غير متاح" else com.example.core.uiLabel("Price unavailable"),
-                        color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text(if (ai) {
-                        val factor = if (name == "plus") 3 else 6
-                        if (ar) "وزن حصّة الذكاء الاصطناعي ×$factor" else "${com.example.core.uiLabel("AI allowance weight")} ×$factor"
-                    } else if (ar) "اشتراك التطبيق فقط" else com.example.core.uiLabel("App only"), color = muted)
+                        color = scheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text(if (name == "pro") {
+                        if (ar) "كل أدوات التطبيق مع حصة ذكاء اصطناعي" else "All tools and an included AI allowance"
+                    } else {
+                        if (ar) "كل أدوات التطبيق. استخدم مفتاح Gemini الخاص بك لتفعيل الذكاء الاصطناعي."
+                        else "All tools. Use your own Gemini API key for AI features."
+                    }, color = muted)
                 }
             }
             val message = when {
@@ -109,15 +111,15 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
             }
             Text(message, color = muted)
             if (state.status != PlayStatus.ACTIVE) {
-                Box(Modifier.fillMaxWidth().clip(shape).background(if (ready) gradient else Brush.horizontalGradient(listOf(muted, muted)))
+                Box(Modifier.fillMaxWidth().clip(shape).background(if (ready) scheme.primary else scheme.surfaceVariant)
                     .clickable(enabled = ready, role = Role.Button) { store?.buy(context as Activity, selected!!) }
                     .padding(15.dp), contentAlignment = Alignment.Center) {
                     Text(if (ar) "الاشتراك عبر Google Play" else com.example.core.uiLabel("Subscribe with Google Play"),
-                        color = Color(0xFF17152E), fontWeight = FontWeight.Bold)
+                        color = if (ready) scheme.onPrimary else muted, fontWeight = FontWeight.Bold)
                 }
             }
             if (store != null) TextButton(onClick = { store.refresh() }) {
-                Text(if (ar) "استعادة المشتريات" else com.example.core.uiLabel("Restore purchases"), color = lilac)
+                Text(if (ar) "استعادة المشتريات" else com.example.core.uiLabel("Restore purchases"), color = accent)
             }
             TextButton(onClick = {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/account/subscriptions"))

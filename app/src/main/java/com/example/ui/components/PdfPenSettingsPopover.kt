@@ -47,7 +47,7 @@ fun PdfPenSettingsPopover(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    Surface(color = readerSurface, shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+    Surface(modifier = Modifier.widthIn(max = 400.dp), color = readerSurface, shape = MaterialTheme.shapes.large) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
                 .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {

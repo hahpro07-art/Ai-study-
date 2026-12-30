@@ -826,8 +826,9 @@ fun DeepTeachingContentBlockCard(
             }
 
             val parts = remember(block.markdown, renderTopicTables, isAr) {
-                if (renderTopicTables) com.example.domain.assistant.AcademicResponseFormatter.topicParts(block.markdown, isAr)
-                else listOf(block.markdown to null)
+                val readable = com.example.domain.assistant.AcademicResponseFormatter.studentTopic(block.markdown)
+                if (renderTopicTables) com.example.domain.assistant.AcademicResponseFormatter.topicParts(readable, isAr)
+                else listOf(readable to null)
             }
             parts.forEach { (text, table) ->
                 if (table != null) FormattedAcademicBody(table)

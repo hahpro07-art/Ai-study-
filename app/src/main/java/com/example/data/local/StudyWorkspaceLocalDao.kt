@@ -161,6 +161,9 @@ interface StudyWorkspaceLocalDao {
     @Query("DELETE FROM local_conversations WHERE subjectId = :subjectId")
     suspend fun deleteConversationsBySubject(subjectId: String)
 
+    @Query("SELECT * FROM local_chat_messages WHERE conversationId = :conversationId ORDER BY createdAtMillis ASC, rowid ASC")
+    suspend fun messagesForExport(conversationId: String): List<LocalChatMessageEntity>
+
     // --- CHAT MESSAGES (PER-CONVERSATION ISOLATED + PAGINATED) ---
     @Query("SELECT * FROM local_chat_messages WHERE subjectId = :subjectId ORDER BY createdAtMillis ASC")
     fun observeChatMessages(subjectId: String): Flow<List<LocalChatMessageEntity>>

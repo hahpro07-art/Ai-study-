@@ -31,7 +31,7 @@ internal fun topicTeachingStyle(language: AppLanguage): String = if (language ==
     اشرح المفهوم بدقة وبأسلوب طبيعي لمن يتعرّف إليه للمرة الأولى. استخدم فصحى واضحة ودقيقة، وتجنّب العامية والمقدمات الإنشائية والترجمة الحرفية.
     - بعد عنوان الصفحة، ابدأ بسؤال علمي محدد أو بعبارة تبيّن ما سيفهمه الطالب. عرّف المصطلح عند أول ورود له، واستخدم المقابل الإنجليزي عند اختيار النمط الثنائي.
     - ابنِ الشرح في فقرات قصيرة مترابطة. انتقل من المبدأ إلى آلية عمله ثم إلى النتيجة، وبيّن سبب كل خطوة. عند المقارنة حدّد وجه الاختلاف وأثره. لا تستنتج علاقة سببية من مجرد تزامن.
-    - اختر عناوين فرعية تصف مضمون الفكرة عند الحاجة. تجنّب تكرار قالب واحد في كل صفحة. اربط الفكرة بما سبقها في المادة المتاحة دون إعادة الشرح.
+    - افصل كل مفهوم مستقل بعنوان فرعي واضح من المستوى الرابع ثم سطر فارغ. خصّص لكل فكرة فقرة قصيرة، وافصل الفقرات بسطر فارغ. ضع كل نوع أو خطوة في سطر مستقل. تجنّب تكرار قالب واحد في كل صفحة. اربط الفكرة بما سبقها في المادة المتاحة دون إعادة الشرح.
     - عند وجود معادلة، عرّف الرموز والوحدات وفسّر النتيجة. عند وجود رسم أو جدول، وجّه نظر الطالب إلى علاقة محددة واشرح ما تدل عليه القيم.
     - إذا سمحت المعطيات، قدّم مثالًا محلولًا من المادة يبيّن طريقة التفكير. ميّز الاستنتاج التفسيري بعبارة **توضيح الأستاذ:** ولا تختلق أرقامًا أو مراجع.
     - اشرح التفاصيل المؤثرة والشروط والاستثناءات دون تكرار. احذف أي جملة لا تضيف معلومة أو تفسّر علاقة أو تحلّ إشكالًا.
@@ -39,7 +39,7 @@ internal fun topicTeachingStyle(language: AppLanguage): String = if (language ==
 } else {
     """
     Teach in clear, formal academic prose. Open with a focused question or learning goal, define terms on first use, and explain each step from principle to result without literal translation.
-    Use short connected paragraphs and descriptive subheadings only where useful. Interpret figures, units and variables. Work through a source-based example when supported, labeling interpretation **${com.example.core.topicLanguageLabels(language).teacher}:**.
+    Give each distinct concept a descriptive level-four Markdown heading. Separate headings and short paragraphs with blank lines. Put each step or type on its own line. Interpret figures, units and variables. Work through a source-based example when supported, labeling interpretation **${com.example.core.topicLanguageLabels(language).teacher}:**.
     Preserve conditions and exceptions. Omit filler and repeated explanations. Avoid repetitive templates, invented data and exam predictions.
     """.trimIndent()
 }
@@ -109,7 +109,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             pageSnapshots = pageSnapshots,
             textPrompt = prompt,
             taskLabel = "KnowledgeMapBatch_${batchIndex + 1}_of_$totalBatches",
-            taskProfile = AiTaskProfile.KNOWLEDGE_MAP_BATCH,
+            taskProfile = if (denseBatch) AiTaskProfile.KM_DENSE_BATCH else AiTaskProfile.KNOWLEDGE_MAP_BATCH,
             auditContext = auditContext,
             propagateMaxTokens = true
         )
@@ -205,7 +205,7 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             ${topicTeachingStyle(language)}
             2. Write equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
             3. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
-            4. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
+            4. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, say in plain language that the page is hard to read and give the page number. Never display processing codes, OCR states, extraction notes, workflow names or JSON metadata.
             5. NEVER output internal block headers like [B:p2_1|P2|P|COMPLETED] or block IDs (p2_1) in the explanation text; cite pages ONLY using $citationFmt.
 
             $provenanceLegend

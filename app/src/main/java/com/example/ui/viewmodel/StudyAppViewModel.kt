@@ -105,6 +105,7 @@ class StudyAppViewModel(
 
     val activitiesState = session.activitiesState
 
+    val recentlyOpenedIds = session.localDao.observeRecentlyOpenedIds()
     val allActivePdfFiles = session.allActivePdfFiles
 
     val trashedPdfFiles = session.trashedPdfFiles
@@ -587,6 +588,8 @@ class StudyAppViewModel(
     fun togglePinConversation(conversationId: String, isPinned: Boolean) = session.togglePinConversation(conversationId, isPinned)
 
     fun deleteConversation(conversationId: String) = session.deleteConversation(conversationId)
+
+    suspend fun conversationForExport(id: String) = session.cloudRepo.conversationForExport(id)
 
     fun loadOlderMessagesForActiveConversation() = session.loadOlderMessagesForActiveConversation()
 

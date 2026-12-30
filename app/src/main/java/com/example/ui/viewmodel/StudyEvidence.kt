@@ -124,7 +124,8 @@ private suspend fun StudySession.resolvePdfSources(subjectId: String, scopeFileI
 internal suspend fun StudySession.renderCompactPageSnapshots(
     subjectId: String,
     scopeFileId: String?,
-    maxPages: Int = 4
+    maxPages: Int = 4,
+    exactPage: Int? = null
 ): List<PdfPageSnapshot> = withContext(Dispatchers.IO) {
     val allFiles = localDao.getPdfFiles(subjectId)
     val activeId = _workspace.value.selectedPdfFileId
@@ -141,6 +142,7 @@ internal suspend fun StudySession.renderCompactPageSnapshots(
         if (snapshots.size >= maxPages) break
         val file = File(doc.localPath)
         if (!file.exists() || doc.pageCount <= 0) continue
+        if (exactPage != null && (doc.id != scopeFileId || exactPage !in 1..doc.pageCount)) continue
         val fmt = DocumentFormat.fromStored(doc.docFormat)
         if (fmt == DocumentFormat.IMAGE) {
             val bmp = MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, maxDimensionPx = 896) ?: continue
@@ -159,6 +161,7 @@ internal suspend fun StudySession.renderCompactPageSnapshots(
 
         val remaining = maxPages - snapshots.size
         val candidatePages = LinkedHashSet<Int>()
+        if (exactPage != null) candidatePages.add(exactPage)
         if (doc.id == activeId && activePage in 1..doc.pageCount) {
             candidatePages.add(activePage)
         }
@@ -175,7 +178,7 @@ internal suspend fun StudySession.renderCompactPageSnapshots(
             }
         }
 
-        for (pageNum in candidatePages.take(remaining)) {
+        for (pageNum in candidatePages.take(if (exactPage == null) remaining else 1)) {
             val bmp = pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = 768, useCache = false) ?: continue
             try {
                 val bytes = ByteArrayOutputStream().use { out ->

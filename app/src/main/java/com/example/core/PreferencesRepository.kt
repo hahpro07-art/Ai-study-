@@ -76,7 +76,7 @@ data class CloudBackupPreferences(
 data class AppPreferences(
     val language: AppLanguage = AppLanguage.AR,
     val theme: ThemePreference = ThemePreference.SYSTEM,
-    val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+    val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_1_FLASH_LITE,
     val customGeminiApiKey: String = "",
     val personalKeyEnabled: Boolean = false,
     val keepScreenOn: Boolean = false,
@@ -766,6 +766,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun recordAiUsage(event: AiUsageEvent, expectedOwner: String? = null) {
         if (expectedOwner != null && manualOwner() != expectedOwner) return
+        if (expectedOwner != null) com.example.data.ai.ProUsage.record(context, expectedOwner, event)
         val safePrompt = if (event.usageMetadataAvailable) event.promptTokens.coerceAtLeast(0) else 0
         val safeOutput = if (event.usageMetadataAvailable) event.outputTokens.coerceAtLeast(0) else 0
         val safeThoughts = if (event.usageMetadataAvailable) event.thoughtsTokens.coerceAtLeast(0) else 0

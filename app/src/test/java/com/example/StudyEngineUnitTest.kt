@@ -458,7 +458,8 @@ class StudyEngineUnitTest {
         )
         assertFalse(quotaFormatted.contains("https://"))
         assertFalse(quotaFormatted.contains("generativelanguage.googleapis.com"))
-        assertTrue(quotaFormatted.contains("Gemini 3.8 Flash"))
+        assertTrue(quotaFormatted.contains("حد الاستخدام"))
+        assertFalse(quotaFormatted.contains("Gemini 3.8 Flash"))
     }
 
     @Test
@@ -486,62 +487,24 @@ class StudyEngineUnitTest {
     }
 
     @Test
-    fun aiFallbackPolicyCascadesAcrossAllActiveGeminiModelsAndRoutesAroundExhaustedQuotas() {
-        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+    fun studyRoutesNeverEscalateDuringDiscoveryOrQuotaRecovery() {
+        val policy = com.example.core.AiFallbackPolicy
+        val standard = "gemini-3.1-flash-lite"
+        val complex = "gemini-3.5-flash-lite"
+        val deep = com.example.data.ai.GeminiModelOption.GEMINI_3_5_FLASH_LITE
         val now = 1_750_000_000_000L
-
-        val hydrogenCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_4_HYDROGEN,
-            nowMs = now
-        )
-        assertEquals(
-            listOf(
-                "gemini-4-hydrogen",
-                "gemini-3.8-flash",
-                "gemini-3.6-flash",
-                "gemini-3.5-flash",
-                "gemini-3.5-flash-lite"
-            ),
-            hydrogenCascade
-        )
-
-        val flashCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH,
-            nowMs = now
-        )
-        assertEquals(5, flashCascade.size)
-        assertEquals("gemini-3.8-flash", flashCascade.first())
-        assertEquals("gemini-3.5-flash-lite", flashCascade.last())
-
-        // Simulate token/quota exhaustion on Hydrogen & 3.8 Flash -> 3.6 Flash must become #1 automatically
-        com.example.core.AiFallbackPolicy.markModelExhausted(
-            modelId = "gemini-4-hydrogen",
-            errorMessage = "Quota exceeded. limit: 0",
-            nowMs = now
-        )
-        com.example.core.AiFallbackPolicy.markModelExhausted(
-            modelId = "gemini-3.8-flash",
-            errorMessage = "HTTP 429 Too Many Requests. Please retry in 45s",
-            nowMs = now
-        )
-        val afterQuotaFailover = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_4_HYDROGEN,
-            nowMs = now + 1_000L
-        )
-        assertEquals("gemini-3.6-flash", afterQuotaFailover.first())
-        assertEquals("gemini-3.5-flash", afterQuotaFailover[1])
-        assertEquals("gemini-3.5-flash-lite", afterQuotaFailover[2])
-
-        // After 50 seconds, 3.8 Flash's 45s cooldown expires and it becomes available ahead of daily-exhausted Hydrogen
-        val afterCooldownReset = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_4_HYDROGEN,
-            nowMs = now + 50_000L
-        )
-        assertEquals("gemini-3.8-flash", afterCooldownReset.first())
-
-        com.example.core.AiFallbackPolicy.clearExhaustedModels()
-        assertTrue(hydrogenCascade.none { it.contains("carbon") || it.contains("argon") || it.contains("neon") })
-        assertTrue(hydrogenCascade.none { it.startsWith("gemini-1.") || it.startsWith("gemini-2.") || it.startsWith("gemini-3.1-") })
+        policy.clearExhaustedModels()
+        try {
+            for (model in com.example.data.ai.GeminiModelOption.entries) {
+                val candidates = policy.buildCandidateModelIds(model, listOf("gemini-3.8-flash", "gemini-4-pro", complex), now)
+                assertEquals(if (model == deep) listOf(complex, standard) else listOf(standard), candidates)
+            }
+            policy.markModelTemporarilyOverloaded(complex, 45000L, now)
+            assertEquals(listOf(standard, complex), policy.buildCandidateModelIds(deep, nowMs = now + 1000))
+            assertEquals(listOf(complex, standard), policy.buildCandidateModelIds(deep, nowMs = now + 46000))
+        } finally {
+            policy.clearExhaustedModels()
+        }
     }
 
     @Test
@@ -562,9 +525,8 @@ class StudyEngineUnitTest {
             fallbackAr = "تعذّر حل المسألة عبر Gemini.",
             fallbackEn = "Could not solve problem."
         )
-        assertTrue(formattedAr.contains("503"))
-        assertTrue(formattedAr.contains("إعادة المحاولة"))
-        assertTrue(formattedAr.contains("Flash-Lite"))
+        assertTrue(formattedAr.contains("حاول بعد قليل"))
+        assertFalse(formattedAr.contains("Flash-Lite"))
     }
 
     @Test
@@ -641,15 +603,7 @@ class StudyEngineUnitTest {
             primaryCandidates = listOf("gemini-3.8-flash"),
             liveModelsOverride = liveFromApi
         )
-        // Paid Blaze Gemini 4 models (carbon/argon/neon) MUST be excluded; only free-tier text models remain, with Flash-Lite LAST
-        assertEquals(
-            listOf(
-                "gemini-3.8-flash",
-                "gemini-4-hydrogen",
-                "gemini-3.5-flash-lite"
-            ),
-            resolvedText
-        )
+        assertEquals(listOf("gemini-3.1-flash-lite"), resolvedText)
 
         val resolvedTts = com.example.data.ai.GeminiDirectRestClient.resolveTtsModelCandidates(
             cleanKey = "dummy",
