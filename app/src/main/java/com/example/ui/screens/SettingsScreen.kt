@@ -133,7 +133,8 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val isAr = language == AppLanguage.AR
+    val isAr = language.isRtl
+    val copy = com.example.core.settingsLabels(language)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefsRepo = remember(context) { PreferencesRepository(context.applicationContext) }
@@ -153,9 +154,9 @@ fun SettingsScreen(
     val hasActiveGlobalMemory = globalAiMemory.globalMemoryEnabled && globalAiMemory.globalInstructions.isNotBlank()
 
     val themeSummaryLabel = if (isDarkTheme) {
-        if (isAr) "داكن" else "Dark"
+        copy.dark
     } else {
-        if (isAr) "فاتح" else "Light"
+        copy.light
     }
 
     if (activePhoneSubpage != null) {
@@ -244,10 +245,10 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = Icons.Rounded.AccountCircle,
-                            title = if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup",
-                            valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
+                            title = copy.account,
+                            valueSummary = if (isSignedIn) userEmail.orEmpty() else copy.signIn,
                             selected = selectedTabletCategory == SettingsCategory.DATA_AND_BACKUP,
-                            badgeLabel = if (isSignedIn) (if (isAr) "متصل" else "Signed In") else null,
+                            badgeLabel = if (isSignedIn) copy.signedIn else null,
                             badgeTone = ScholarBadgeTone.SUCCESS,
                             onClick = { selectedTabletCategory = SettingsCategory.DATA_AND_BACKUP },
                             testTag = "settings_nav_account"
@@ -255,11 +256,11 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = ReaderIcons.PencilLine,
-                            title = if (isAr) "إعدادات القلم" else "Pen Settings",
+                            title = copy.pen,
                             valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
-                                if (isAr) "رفض راحة اليد مفعّل" else "Palm rejection on"
+                                copy.palm
                             } else {
-                                if (isAr) "اللمس والقلم" else "Touch & stylus"
+                                copy.touch
                             },
                             selected = selectedTabletCategory == SettingsCategory.PEN_SETTINGS,
                             onClick = { selectedTabletCategory = SettingsCategory.PEN_SETTINGS },
@@ -277,8 +278,8 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = ReaderIcons.Bell,
-                            title = if (isAr) "الإشعارات" else "Notifications",
-                            valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
+                            title = copy.notifications,
+                            valueSummary = if (notificationPrefs.examRemindersEnabled) copy.on else copy.off,
                             selected = selectedTabletCategory == SettingsCategory.NOTIFICATIONS,
                             onClick = { selectedTabletCategory = SettingsCategory.NOTIFICATIONS },
                             testTag = "settings_nav_ecosystem_reader"
@@ -286,24 +287,24 @@ fun SettingsScreen(
 
                         SettingsCategoryRailRow(
                             icon = ReaderIcons.BrainCircuit,
-                            title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory",
+                            title = copy.memory,
                             valueSummary = if (hasActiveGlobalMemory) {
-                                if (isAr) "مفعّلة" else "Active"
+                                copy.on
                             } else {
-                                if (isAr) "متوقفة" else "Off"
+                                copy.off
                             },
                             selected = selectedTabletCategory == SettingsCategory.AI_MEMORY,
                             onClick = { selectedTabletCategory = SettingsCategory.AI_MEMORY },
                             testTag = "settings_nav_ai_memory"
                         )
-                        GeminiKeySetting(prefsRepo, isAr, userEmail)
+                        GeminiKeySetting(prefsRepo, language, userEmail)
 
                         SettingsCategoryRailRow(
                             icon = ReaderIcons.Update,
-                            title = if (isAr) "التحديثات وحول" else "Updates & About",
+                            title = copy.updates,
                             valueSummary = "v${updateUiState.installedVersionName}",
                             selected = selectedTabletCategory == SettingsCategory.UPDATES_AND_ABOUT,
-                            badgeLabel = if (updateUiState.availableManifest != null) (if (isAr) "تحديث" else "Update") else null,
+                            badgeLabel = if (updateUiState.availableManifest != null) copy.update else null,
                             badgeTone = ScholarBadgeTone.PRIMARY,
                             onClick = { selectedTabletCategory = SettingsCategory.UPDATES_AND_ABOUT },
                             testTag = "settings_nav_updates"
@@ -371,11 +372,11 @@ fun SettingsScreen(
         } else if (activePhoneSubpage != null) {
             val currentPage = activePhoneSubpage!!
             val subpageTitle = when (currentPage) {
-                SettingsCategory.NOTIFICATIONS -> if (isAr) "الإشعارات" else "Notifications"
-                SettingsCategory.AI_MEMORY -> if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory"
-                SettingsCategory.PEN_SETTINGS -> if (isAr) "إعدادات القلم" else "Pen Settings"
-                SettingsCategory.DATA_AND_BACKUP -> if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup"
-                SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
+                SettingsCategory.NOTIFICATIONS -> copy.notifications
+                SettingsCategory.AI_MEMORY -> copy.memory
+                SettingsCategory.PEN_SETTINGS -> copy.pen
+                SettingsCategory.DATA_AND_BACKUP -> copy.account
+                SettingsCategory.UPDATES_AND_ABOUT -> copy.updates
                 SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغات" else if (language == AppLanguage.EN) "Appearance" else strings.settingsAppearanceSection
             }
 
@@ -400,7 +401,7 @@ fun SettingsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = if (isAr) "العودة" else "Back"
+                                contentDescription = copy.back
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -468,8 +469,8 @@ fun SettingsScreen(
 
                 SettingsCategoryRailRow(
                     icon = Icons.Rounded.AccountCircle,
-                    title = if (isAr) "الحساب والنسخ الاحتياطي" else "Account & backup",
-                    valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
+                    title = copy.account,
+                    valueSummary = if (isSignedIn) userEmail.orEmpty() else copy.signIn,
                     selected = false,
                     onClick = { activePhoneSubpage = SettingsCategory.DATA_AND_BACKUP },
                     testTag = "settings_category_data_backup"
@@ -486,8 +487,8 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsCategoryRailRow(
                         icon = ReaderIcons.Bell,
-                        title = if (isAr) "الإشعارات" else "Notifications",
-                        valueSummary = if (notificationPrefs.examRemindersEnabled) (if (isAr) "مفعلة" else "On") else (if (isAr) "متوقفة" else "Off"),
+                        title = copy.notifications,
+                        valueSummary = if (notificationPrefs.examRemindersEnabled) copy.on else copy.off,
                         selected = false,
                         onClick = { activePhoneSubpage = SettingsCategory.NOTIFICATIONS },
                         testTag = "settings_category_ecosystem_reader"
@@ -495,25 +496,25 @@ fun SettingsScreen(
 
                     SettingsCategoryRailRow(
                         icon = ReaderIcons.BrainCircuit,
-                        title = if (isAr) "ذاكرة الذكاء الاصطناعي" else "AI Memory",
+                        title = copy.memory,
                         valueSummary = if (hasActiveGlobalMemory) {
-                            if (isAr) "تعليمات مخصصة وملاحظات" else "Instructions & notes"
+                            copy.on
                         } else {
-                            if (isAr) "متوقفة" else "Paused"
+                            copy.off
                         },
                         selected = false,
                         onClick = { showAiMemoryDialog = true },
                         testTag = "settings_category_ai_memory"
                     )
-                    GeminiKeySetting(prefsRepo, isAr, userEmail)
+                    GeminiKeySetting(prefsRepo, language, userEmail)
 
                     SettingsCategoryRailRow(
                         icon = ReaderIcons.PencilLine,
-                        title = if (isAr) "إعدادات القلم" else "Pen Settings",
+                        title = copy.pen,
                         valueSummary = if (handwritingSettings.palmRejectionStylusOnly) {
-                            if (isAr) "الحساسية ورفض راحة اليد" else "Sensitivity & palm rejection"
+                            copy.palm
                         } else {
-                            if (isAr) "الحساسية والاختصارات" else "Sensitivity & shortcuts"
+                            copy.touch
                         },
                         selected = false,
                         onClick = { activePhoneSubpage = SettingsCategory.PEN_SETTINGS },
@@ -522,10 +523,10 @@ fun SettingsScreen(
 
                     SettingsCategoryRailRow(
                         icon = ReaderIcons.Update,
-                        title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
+                        title = copy.updates,
                         valueSummary = "v${updateUiState.installedVersionName}",
                         selected = false,
-                        badgeLabel = if (updateUiState.availableManifest != null) (if (isAr) "تحديث" else "Update") else null,
+                        badgeLabel = if (updateUiState.availableManifest != null) copy.update else null,
                         badgeTone = if (updateUiState.availableManifest != null) ScholarBadgeTone.PRIMARY else ScholarBadgeTone.NEUTRAL,
                         onClick = { activePhoneSubpage = SettingsCategory.UPDATES_AND_ABOUT },
                         testTag = "settings_category_updates_about"
@@ -573,15 +574,17 @@ fun SettingsScreen(
 
 
 @Composable
-private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: String?) {
+private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage, account: String?) {
+    val ar = language.isRtl
+    val copy = com.example.core.settingsLabels(language)
     val owner = remember(account, repo) { repo.manualOwner() }
     var active by remember(owner) { mutableStateOf(false) }
     var open by remember(owner) { mutableStateOf(false) }
     LaunchedEffect(owner) { active = repo.hasManualKey() }
     SettingsCategoryRailRow(
         icon = ReaderIcons.KeyRound,
-        title = if (ar) "مفتاح Gemini API" else "Gemini API key",
-        valueSummary = if (active) (if (ar) "مفتاح شخصي مفعّل" else "Personal key active") else "Firebase AI Logic",
+        title = copy.key,
+        valueSummary = if (active) copy.on else "Firebase AI Logic",
         selected = false, onClick = { open = true }, testTag = "settings_gemini_key"
     )
     if (!open) return
@@ -597,16 +600,16 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
                 if (value.isNotEmpty()) {
                     if (value.length !in 10..512 || value.any { it.isWhitespace() || it in ",;" } ||
                         com.example.core.SecureLocalKeyCipher.isEncrypted(value)) {
-                        notice = if (ar) "أدخل مفتاحًا واحدًا صالحًا" else "Enter one valid key"
+                        notice = if (ar) "أدخل مفتاحًا واحدًا صالحًا" else com.example.core.uiLabel("Enter one valid key")
                         return@launch
                     }
                     val test = com.example.data.ai.GeminiDirectRestClient.testApiKey(value)
                     if (test.isFailure) {
                         val code = (test.exceptionOrNull() as? com.example.data.ai.GeminiApiHttpException)?.statusCode
                         notice = when (code) {
-                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحيات Gemini" else "Check your key and Gemini permissions"
-                            429 -> if (ar) "بلغت حد الاستخدام. حاول لاحقًا" else "Rate limit reached. Try later"
-                            else -> if (ar) "تعذّر التحقق. افحص الاتصال وحاول مجددًا" else "Could not verify. Check your connection and retry"
+                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحيات Gemini" else com.example.core.uiLabel("Check your key and Gemini permissions")
+                            429 -> if (ar) "بلغت حد الاستخدام. حاول لاحقًا" else com.example.core.uiLabel("Rate limit reached. Try later")
+                            else -> if (ar) "تعذّر التحقق. افحص الاتصال وحاول مجددًا" else com.example.core.uiLabel("Could not verify. Check your connection and retry")
                         }
                         return@launch
                     }
@@ -618,7 +621,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = if (ar) "تعذّر حفظ التغيير بأمان" else "Could not save securely"
+                notice = if (ar) "تعذّر حفظ التغيير بأمان" else com.example.core.uiLabel("Could not save securely")
             } finally { busy = false }
         }
     }
@@ -628,43 +631,43 @@ private fun GeminiKeySetting(repo: PreferencesRepository, ar: Boolean, account: 
         containerColor = readerSurface,
         tonalElevation = 0.dp,
         icon = { androidx.compose.material3.Icon(ReaderIcons.KeyRound, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)) },
-        title = { Text(if (ar) "مفتاح Gemini API" else "Gemini API key", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(copy.key, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(Modifier.readerEntrance(owner).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 androidx.compose.material3.Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .48f),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
                 ) {
-                    Text(if (active) (if (ar) "المفتاح الشخصي مفعّل" else "Personal key active")
-                        else (if (ar) "حاليًا تستخدم Firebase AI Logic" else "Currently using Firebase AI Logic"),
+                    Text(if (active) (if (ar) "المفتاح الشخصي مفعّل" else com.example.core.uiLabel("Personal key active"))
+                        else (if (ar) "حاليًا تستخدم Firebase AI Logic" else com.example.core.uiLabel("Currently using Firebase AI Logic")),
                         modifier = Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.labelLarge)
                 }
                 androidx.compose.material3.OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                     value = draft, onValueChange = { draft = it.take(513) }, singleLine = true, enabled = !busy,
-                    label = { Text(if (ar) "ألصق مفتاحك هنا" else "Paste your key") },
+                    label = { Text(if (ar) "ألصق مفتاحك هنا" else com.example.core.uiLabel("Paste your key")) },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
                     )
                 )
                 Text(if (ar) "محفوظ على هذا الجهاز فقط. تُحسب الطلبات على مفتاحك." else
-                    "Stored on this device only. Requests use your key’s quota.", style = MaterialTheme.typography.bodySmall)
+                    "${com.example.core.uiLabel("Stored on this device only. Requests use your key’s quota")}.", style = MaterialTheme.typography.bodySmall)
                 if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
                 if (active) androidx.compose.material3.TextButton(enabled = !busy, onClick = { applyKey("") }) {
-                    Text(if (ar) "حذف المفتاح والعودة إلى Firebase" else "Remove key and use Firebase")
+                    Text(if (ar) "حذف المفتاح والعودة إلى Firebase" else com.example.core.uiLabel("Remove key and use Firebase"))
                 }
             }
         },
         confirmButton = {
             androidx.compose.material3.Button(modifier = Modifier.fillMaxWidth(), enabled = draft.isNotBlank() && !busy, onClick = { applyKey(draft.trim()) }) {
                 if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text(if (ar) "تحقق وحفظ" else "Verify & save")
+                else Text(if (ar) "تحقق وحفظ" else com.example.core.uiLabel("Verify & save"))
             }
         },
         dismissButton = { androidx.compose.material3.TextButton(enabled = !busy, onClick = { open = false }) {
-            Text(if (ar) "إلغاء" else "Cancel")
+            Text(if (ar) "إلغاء" else com.example.core.uiLabel("Cancel"))
         } }
     )
 }

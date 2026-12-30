@@ -68,7 +68,7 @@ fun QaStudyHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = if (isAr) "$count أسئلة موثقة للمراجعة" else "$count Grounded Q&A Items",
+            text = if (isAr) "$count أسئلة موثقة للمراجعة" else "$count ${com.example.core.uiLabel("Grounded Q&A Items")}",
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
@@ -79,9 +79,9 @@ fun QaStudyHeaderBar(
         ) {
             Text(
                 text = if (allExpanded) {
-                    if (isAr) "طي الكل" else "Collapse All"
+                    if (isAr) "طي الكل" else com.example.core.uiLabel("Collapse All")
                 } else {
-                    if (isAr) "عرض جميع الإجابات" else "Expand All"
+                    if (isAr) "عرض جميع الإجابات" else com.example.core.uiLabel("Expand All")
                 },
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold
@@ -300,7 +300,7 @@ fun ComparisonTableCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (language == AppLanguage.AR) "الخلاصة الأساسية" else "Key Takeaway",
+                            text = if (language == AppLanguage.AR) "الخلاصة الأساسية" else com.example.core.uiLabel("Key Takeaway", language),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer

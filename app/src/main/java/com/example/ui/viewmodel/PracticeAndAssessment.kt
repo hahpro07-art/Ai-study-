@@ -73,7 +73,7 @@ internal fun StudySession.submitActiveQuiz() {
         val pct = (correct * 100) / total
         val summary = if (preferences.value.language == AppLanguage.AR)
             "أجاب على $correct من $total بشكل صحيح"
-        else "Scored $correct/$total ($pct%)"
+        else "${com.example.core.uiLabel("Scored")} $correct/$total ($pct%)"
         cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
         cloudRepo.recordTopicMasteryBatch(subjectId, topicStats)
         recordStudyProgress(subject, "QUIZ", "${quiz.quizTitle} ($pct%)")
@@ -141,7 +141,7 @@ internal fun StudySession.generateTimedExam(
                         isGenerating = false,
                         errorMessage = if (lang == AppLanguage.AR)
                             "يرجى رفع ملف دراسي واحد على الأقل لهذه المادة أولاً."
-                        else "Please upload at least one study document to this subject first."
+                        else "${com.example.core.uiLabel("Please upload at least one study document to this subject first", lang)}."
                     )
                 }
                 return@launch
@@ -190,7 +190,7 @@ internal fun StudySession.generateTimedExam(
                         isGenerating = false,
                         errorMessage = if (lang == AppLanguage.AR)
                             "لا يوجد اتصال بالإنترنت لإنشاء الامتحان."
-                        else "No internet connection to generate the exam."
+                        else "${com.example.core.uiLabel("No internet connection to generate the exam", lang)}."
                     )
                 }
                 return@launch
@@ -226,7 +226,7 @@ internal fun StudySession.generateTimedExam(
                         isGenerating = false,
                         errorMessage = if (lang == AppLanguage.AR)
                             "يرجى رفع ملف دراسي واحد على الأقل لهذه المادة أولاً."
-                        else "Please upload at least one study document to this subject first."
+                        else "${com.example.core.uiLabel("Please upload at least one study document to this subject first", lang)}."
                     )
                 }
                 return@launch
@@ -361,7 +361,7 @@ internal fun StudySession.submitTimedExam() {
         val pct = (correct * 100) / total
         val summary = if (preferences.value.language == AppLanguage.AR)
             "امتحان موقوت: $correct من $total ($pct%)"
-        else "Timed Exam: $correct/$total ($pct%)"
+        else "${com.example.core.uiLabel("Timed Exam")}: $correct/$total ($pct%)"
         cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
         cloudRepo.recordTopicMasteryBatch(subjectId, topicStats)
         if (subject != null) {
@@ -446,7 +446,7 @@ internal fun StudySession.solveHomework(
                 isSolving = false,
                 solverError = if (preferences.value.language == AppLanguage.AR)
                     "لا يوجد اتصال بالإنترنت لحل المسألة."
-                else "No internet connection to solve the problem."
+                else "${com.example.core.uiLabel("No internet connection to solve the problem")}."
             )
             return@launch
         }

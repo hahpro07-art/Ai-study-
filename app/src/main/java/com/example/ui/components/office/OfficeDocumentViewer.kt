@@ -181,7 +181,7 @@ fun OfficeDocumentViewer(
                 else -> OfficeFormatErrorState(
                     icon = Icons.Rounded.Description,
                     tint = MaterialTheme.colorScheme.primary,
-                    message = if (isAr) "صيغة غير مدعومة للعرض المرئي." else "Unsupported visual document format.",
+                    message = if (isAr) "صيغة غير مدعومة للعرض المرئي." else "${com.example.core.uiLabel("Unsupported visual document format")}.",
                     isAr = isAr,
                     onOpenExternally = openExternallyAction
                 )
@@ -210,7 +210,7 @@ private fun DocxViewerScreen(
     val state = produceState<FormatLoadState<DocxDocument>>(initialValue = initial, fileKey) {
         if (file == null || !fileExists) {
             value = FormatLoadState.Failed(
-                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "File is not available locally on device."
+                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "${com.example.core.uiLabel("File is not available locally on device")}."
             )
             return@produceState
         }
@@ -219,7 +219,7 @@ private fun DocxViewerScreen(
             val parsed = DocxVisualParser.parse(file)
             if (parsed.blocks.isEmpty()) {
                 FormatLoadState.Failed(
-                    parsed.warningMessage ?: if (isAr) "تعذّر عرض مستند Word. افتحه بتطبيق خارجي." else "Unable to render Word document. Try opening externally."
+                    parsed.warningMessage ?: if (isAr) "تعذّر عرض مستند Word. افتحه بتطبيق خارجي." else "${com.example.core.uiLabel("Unable to render Word document. Try opening externally")}."
                 )
             } else {
                 FormatLoadState.Ready(parsed)
@@ -229,7 +229,7 @@ private fun DocxViewerScreen(
         } catch (e: Throwable) {
             AppLogger.e("OfficeDocumentViewer", "Failed rendering DOCX", e)
             FormatLoadState.Failed(
-                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "An error occurred while rendering this file. You can open it externally."
+                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "${com.example.core.uiLabel("An error occurred while rendering this file. You can open it externally")}."
             )
         }
     }.value
@@ -279,7 +279,7 @@ private fun XlsxViewerScreen(
     val state = produceState<FormatLoadState<XlsxWorkbook>>(initialValue = initial, fileKey) {
         if (file == null || !fileExists) {
             value = FormatLoadState.Failed(
-                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "File is not available locally on device."
+                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "${com.example.core.uiLabel("File is not available locally on device")}."
             )
             return@produceState
         }
@@ -288,7 +288,7 @@ private fun XlsxViewerScreen(
             val parsed = XlsxVisualParser.parse(file)
             if (parsed.sheets.isEmpty()) {
                 FormatLoadState.Failed(
-                    parsed.warningMessage ?: if (isAr) "تعذّر عرض جدول Excel. افتحه بتطبيق خارجي." else "Unable to render Excel workbook. Try opening externally."
+                    parsed.warningMessage ?: if (isAr) "تعذّر عرض جدول Excel. افتحه بتطبيق خارجي." else "${com.example.core.uiLabel("Unable to render Excel workbook. Try opening externally")}."
                 )
             } else {
                 FormatLoadState.Ready(parsed)
@@ -298,7 +298,7 @@ private fun XlsxViewerScreen(
         } catch (e: Throwable) {
             AppLogger.e("OfficeDocumentViewer", "Failed rendering XLSX", e)
             FormatLoadState.Failed(
-                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "An error occurred while rendering this file. You can open it externally."
+                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "${com.example.core.uiLabel("An error occurred while rendering this file. You can open it externally")}."
             )
         }
     }.value
@@ -340,7 +340,7 @@ private fun PptxViewerScreen(
     val state = produceState<FormatLoadState<PptxPresentation>>(initialValue = initial, fileKey) {
         if (file == null || !fileExists) {
             value = FormatLoadState.Failed(
-                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "File is not available locally on device."
+                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "${com.example.core.uiLabel("File is not available locally on device")}."
             )
             return@produceState
         }
@@ -349,7 +349,7 @@ private fun PptxViewerScreen(
             val parsed = PptxVisualParser.parse(file)
             if (parsed.slides.isEmpty()) {
                 FormatLoadState.Failed(
-                    parsed.warningMessage ?: if (isAr) "تعذّر قراءة شرائح العرض التقديمي. افتحه بتطبيق خارجي." else "Unable to read presentation slides. Try opening externally."
+                    parsed.warningMessage ?: if (isAr) "تعذّر قراءة شرائح العرض التقديمي. افتحه بتطبيق خارجي." else "${com.example.core.uiLabel("Unable to read presentation slides. Try opening externally")}."
                 )
             } else {
                 FormatLoadState.Ready(parsed)
@@ -359,7 +359,7 @@ private fun PptxViewerScreen(
         } catch (e: Throwable) {
             AppLogger.e("OfficeDocumentViewer", "Failed rendering PPTX", e)
             FormatLoadState.Failed(
-                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "An error occurred while rendering this file. You can open it externally."
+                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "${com.example.core.uiLabel("An error occurred while rendering this file. You can open it externally")}."
             )
         }
     }.value
@@ -407,7 +407,7 @@ private fun TxtViewerScreen(
     val state = produceState<FormatLoadState<String>>(initialValue = initial, fileKey) {
         if (file == null || !fileExists) {
             value = FormatLoadState.Failed(
-                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "File is not available locally on device."
+                if (isAr) "الملف غير متوفر محلياً على الجهاز." else "${com.example.core.uiLabel("File is not available locally on device")}."
             )
             return@produceState
         }
@@ -425,7 +425,7 @@ private fun TxtViewerScreen(
         } catch (e: Throwable) {
             AppLogger.e("OfficeDocumentViewer", "Failed rendering TXT", e)
             FormatLoadState.Failed(
-                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "An error occurred while rendering this file. You can open it externally."
+                if (isAr) "حدث خطأ أثناء عرض الملف. يمكنك فتحه بتطبيق خارجي." else "${com.example.core.uiLabel("An error occurred while rendering this file. You can open it externally")}."
             )
         }
     }.value
@@ -458,7 +458,7 @@ private fun ImageViewerScreen(
         OfficeFormatErrorState(
             icon = Icons.Rounded.Image,
             tint = MaterialTheme.colorScheme.tertiary,
-            message = if (isAr) "الملف غير متوفر محلياً على الجهاز." else "File is not available locally on device.",
+            message = if (isAr) "الملف غير متوفر محلياً على الجهاز." else "${com.example.core.uiLabel("File is not available locally on device")}.",
             isAr = isAr,
             onOpenExternally = onOpenExternally
         )
@@ -487,7 +487,7 @@ private fun OfficeFormatLoadingState(
         ) {
             CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
             Text(
-                text = if (isAr) labelAr else labelEn,
+                text = if (isAr) labelAr else com.example.core.uiLabel(labelEn),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -543,7 +543,7 @@ private fun OfficeFormatErrorState(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text(if (isAr) "فتح بتطبيق خارجي" else "Open externally")
+                        Text(if (isAr) "فتح بتطبيق خارجي" else com.example.core.uiLabel("Open externally"))
                     }
                 }
             }
@@ -582,8 +582,8 @@ internal fun ReaderLayoutItem(
         text = {
             Text(
                 if (original) {
-                    if (isAr) "عرض $alternateAr" else "$alternateEn view"
-                } else if (isAr) "التنسيق الأصلي" else "Original layout"
+                    if (isAr) "عرض $alternateAr" else "$alternateEn ${com.example.core.uiLabel("view")}"
+                } else if (isAr) "التنسيق الأصلي" else com.example.core.uiLabel("Original layout")
             )
         },
         modifier = Modifier.testTag("${format}_wps_mode_toggle_button"),

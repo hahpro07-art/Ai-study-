@@ -49,18 +49,18 @@ class StudyProgressWidgetProvider : AppWidgetProvider() {
                 "setLayoutDirection",
                 if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             )
-            views.setTextViewText(R.id.widget_header_label, if (isAr) "تقدم الدراسة الأسبوعي" else "WEEKLY STUDY PROGRESS")
+            views.setTextViewText(R.id.widget_header_label, if (isAr) "تقدم الدراسة الأسبوعي" else com.example.core.uiLabel("WEEKLY STUDY PROGRESS", snapshot.language))
             views.setTextViewText(
                 R.id.widget_mastery_badge,
-                if (isAr) "الإتقان ${snapshot.overallMasteryPercent}%" else "Mastery ${snapshot.overallMasteryPercent}%"
+                if (isAr) "الإتقان ${snapshot.overallMasteryPercent}%" else "${com.example.core.uiLabel("Mastery", snapshot.language)} ${snapshot.overallMasteryPercent}%"
             )
             views.setTextViewText(R.id.widget_sessions_value, snapshot.weeklySessionsCount.toString())
-            views.setTextViewText(R.id.widget_sessions_label, if (isAr) "جلسات الأسبوع" else "Weekly sessions")
+            views.setTextViewText(R.id.widget_sessions_label, if (isAr) "جلسات الأسبوع" else com.example.core.uiLabel("Weekly sessions", snapshot.language))
             views.setTextViewText(
                 R.id.widget_exam_avg_value,
                 snapshot.quizAveragePercent?.let { "$it%" } ?: "—"
             )
-            views.setTextViewText(R.id.widget_exam_avg_label, if (isAr) "متوسط الاختبارات" else "Exam average")
+            views.setTextViewText(R.id.widget_exam_avg_label, if (isAr) "متوسط الاختبارات" else com.example.core.uiLabel("Exam average", snapshot.language))
             views.setProgressBar(R.id.widget_progress_bar, 100, snapshot.overallMasteryPercent, false)
             views.setTextViewText(
                 R.id.widget_weak_topics,
@@ -70,10 +70,10 @@ class StudyProgressWidgetProvider : AppWidgetProvider() {
                         else "Needs review: ${snapshot.weakTopics.joinToString(" • ")}"
                     snapshot.weeklyActivitiesCount == 0 ->
                         if (isAr) "لا يوجد نشاط مسجّل هذا الأسبوع بعد"
-                        else "No study activity logged yet this week"
+                        else com.example.core.uiLabel("No study activity logged yet this week", snapshot.language)
                     else ->
                         if (isAr) "أداء ممتاز! لا توجد مواضيع ضعيفة مسجلة"
-                        else "Great progress — no weak topics flagged"
+                        else com.example.core.uiLabel("Great progress — no weak topics flagged", snapshot.language)
                 }
             )
 

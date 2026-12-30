@@ -716,7 +716,7 @@ class ScholarAIBackupManager private constructor(
                 state = BackupState.ERROR,
                 fraction = 0f,
                 messageAr = "فشل النسخ الاحتياطي: $errEn",
-                messageEn = "Backup failed: $errEn"
+                messageEn = "${com.example.core.uiLabel("Backup failed")}: $errEn"
             )
             prefsRepo.recordBackupRunStatus(status = "ERROR", errorMessage = errEn)
             BackupRunResult(success = false, errorMessageAr = errEn, errorMessageEn = errEn)
@@ -745,7 +745,7 @@ class ScholarAIBackupManager private constructor(
                         return@withLock RestoreResult(
                             success = false,
                             errorMessageAr = "تعذّر الوصول إلى Google Drive: $msg",
-                            errorMessageEn = "Could not access Google Drive: $msg"
+                            errorMessageEn = "${com.example.core.uiLabel("Could not access Google Drive")}: $msg"
                         )
                     }
                 val manifest = googleDriveProvider.readManifest(folderIds).getOrNull()

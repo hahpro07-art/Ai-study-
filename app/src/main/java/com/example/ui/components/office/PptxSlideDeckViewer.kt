@@ -134,7 +134,7 @@ internal fun PptxSlideDeckViewer(
     if (slides.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (isAr) "لا توجد شرائح قابلة للعرض في هذا الملف." else "No slides found in this presentation.",
+                text = if (isAr) "لا توجد شرائح قابلة للعرض في هذا الملف." else "${com.example.core.uiLabel("No slides found in this presentation")}.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -270,12 +270,12 @@ internal fun PptxSlideDeckViewer(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
-                                placeholder = { Text(if (isAr) "ابحث في الشرائح والملاحظات..." else "Search slides & speaker notes...") },
+                                placeholder = { Text(if (isAr) "ابحث في الشرائح والملاحظات..." else "${com.example.core.uiLabel("Search slides & speaker notes")}...") },
                                 trailingIcon = {
                                     IconButton(onClick = {
                                         if (searchQuery.isNotEmpty()) searchQuery = "" else showSearch = false
                                     }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else com.example.core.uiLabel("Clear"))
                                     }
                                 },
                                 modifier = Modifier
@@ -286,7 +286,7 @@ internal fun PptxSlideDeckViewer(
                         if (searchQuery.isNotBlank()) {
                             if (matchingSlides.isEmpty()) {
                                 Text(
-                                    text = if (isAr) "لا توجد نتائج مطابقة" else "No matching slides",
+                                    text = if (isAr) "لا توجد نتائج مطابقة" else com.example.core.uiLabel("No matching slides"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -304,7 +304,7 @@ internal fun PptxSlideDeckViewer(
                                             modifier = Modifier.minimumInteractiveComponentSize()
                                         ) {
                                             Text(
-                                                text = if (isAr) "شريحة ${s.slideNumber}" else "Slide ${s.slideNumber}",
+                                                text = if (isAr) "شريحة ${s.slideNumber}" else "${com.example.core.uiLabel("Slide")} ${s.slideNumber}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -406,7 +406,7 @@ internal fun PptxSlideDeckViewer(
                         ) {
                             Text(
                                 text = buildString {
-                                    append(if (isAr) "شريحة ${slide.slideNumber} / ${slides.size}" else "Slide ${slide.slideNumber} / ${slides.size}")
+                                    append(if (isAr) "شريحة ${slide.slideNumber} / ${slides.size}" else "${com.example.core.uiLabel("Slide")} ${slide.slideNumber} / ${slides.size}")
                                     val title = slide.inferredTitle
                                     if (title.isNotBlank()) append(" • $title")
                                 },
@@ -442,7 +442,7 @@ internal fun PptxSlideDeckViewer(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            text = if (isAr) "ملاحظات المحاضر" else "Speaker notes",
+                                            text = if (isAr) "ملاحظات المحاضر" else com.example.core.uiLabel("Speaker notes"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
@@ -506,7 +506,7 @@ internal fun PptxSlideDeckViewer(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = if (isAr) "الشريحة السابقة" else "Previous slide"
+                        contentDescription = if (isAr) "الشريحة السابقة" else com.example.core.uiLabel("Previous slide")
                     )
                 }
 
@@ -531,7 +531,7 @@ internal fun PptxSlideDeckViewer(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = if (isAr) "الشريحة التالية" else "Next slide"
+                        contentDescription = if (isAr) "الشريحة التالية" else com.example.core.uiLabel("Next slide")
                     )
                 }
 
@@ -541,14 +541,14 @@ internal fun PptxSlideDeckViewer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
-                        contentDescription = if (isAr) "بحث في الشرائح" else "Search slides"
+                        contentDescription = if (isAr) "بحث في الشرائح" else com.example.core.uiLabel("Search slides")
                     )
                 }
 
                 var more by remember(docKey) { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { more = true }, modifier = Modifier.testTag("pptx_more_menu_button")) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
+                        Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else com.example.core.uiLabel("More"))
                     }
                     DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                         ReaderLayoutItem(isAr, useWpsWebView, "pptx", "بطاقات", "Cards") {
@@ -556,11 +556,11 @@ internal fun PptxSlideDeckViewer(
                             more = false
                         }
                         if (zoomScale > 1.05f) DropdownMenuItem(
-                            text = { Text(if (isAr) "إعادة ضبط التكبير" else "Reset zoom") },
+                            text = { Text(if (isAr) "إعادة ضبط التكبير" else com.example.core.uiLabel("Reset zoom")) },
                             onClick = { zoomScale = 1f; panOffset = Offset.Zero; more = false }
                         )
                         if (onOpenExternally != null) DropdownMenuItem(
-                            text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
+                            text = { Text(if (isAr) "فتح بتطبيق آخر" else com.example.core.uiLabel("Open externally")) },
                             modifier = Modifier.testTag("office_open_external_button"),
                             onClick = { more = false; onOpenExternally() }
                         )
@@ -572,7 +572,7 @@ internal fun PptxSlideDeckViewer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Fullscreen,
-                        contentDescription = if (isAr) "وضع العرض الكامل" else "Presentation mode"
+                        contentDescription = if (isAr) "وضع العرض الكامل" else com.example.core.uiLabel("Presentation mode")
                     )
                 }
             }
@@ -599,12 +599,12 @@ internal fun PptxSlideDeckViewer(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isAr) "جميع الشرائح (${slides.size})" else "All Slides (${slides.size})",
+                                text = if (isAr) "جميع الشرائح (${slides.size})" else "${com.example.core.uiLabel("All Slides")} (${slides.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             IconButton(onClick = { showSlideGrid = false }) {
-                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Close")
+                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -656,7 +656,7 @@ internal fun PptxSlideDeckViewer(
                                         }
                                         Text(
                                             text = s.inferredTitle.ifBlank {
-                                                if (isAr) "شريحة ${s.slideNumber}" else "Slide ${s.slideNumber}"
+                                                if (isAr) "شريحة ${s.slideNumber}" else "${com.example.core.uiLabel("Slide")} ${s.slideNumber}"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 2,
@@ -728,7 +728,7 @@ internal fun PptxSlideDeckViewer(
                                 modifier = Modifier.padding(start = 14.dp, end = 4.dp)
                             )
                             IconButton(onClick = { showPresentationMode = false }) {
-                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق العرض" else "Exit presentation", tint = Color.White)
+                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق العرض" else com.example.core.uiLabel("Exit presentation"), tint = Color.White)
                             }
                         }
                     }

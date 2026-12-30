@@ -89,7 +89,7 @@ fun InteractivePracticeMcqCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "${if (isArabic) "س$questionNumber" else "Q$questionNumber"}: ${question.question}",
+                text = "${if (isArabic) "س$questionNumber" else "${com.example.core.uiLabel("Question")} $questionNumber"}: ${question.question}",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -156,14 +156,14 @@ fun InteractivePracticeMcqCard(
                         if (checked && isRightAnswer) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = if (isArabic) "إجابة صحيحة" else "Correct answer",
+                                contentDescription = if (isArabic) "إجابة صحيحة" else com.example.core.uiLabel("Correct answer"),
                                 tint = colors.success,
                                 modifier = Modifier.size(18.dp)
                             )
                         } else if (checked && isSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = if (isArabic) "إجابة غير صحيحة" else "Incorrect answer",
+                                contentDescription = if (isArabic) "إجابة غير صحيحة" else com.example.core.uiLabel("Incorrect answer"),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -185,7 +185,7 @@ fun InteractivePracticeMcqCard(
                             .heightIn(min = 48.dp)
                             .testTag("mcq_${questionNumber}_check_button")
                     ) {
-                        Text(if (isArabic) "تحقق من الإجابة" else "Check Answer")
+                        Text(if (isArabic) "تحقق من الإجابة" else com.example.core.uiLabel("Check Answer"))
                     }
                 } else {
                     TextButton(
@@ -195,7 +195,7 @@ fun InteractivePracticeMcqCard(
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(if (isArabic) "حاول مجدداً" else "Try Again")
+                        Text(if (isArabic) "حاول مجدداً" else com.example.core.uiLabel("Try Again"))
                     }
                 }
 
@@ -224,7 +224,7 @@ fun InteractivePracticeMcqCard(
                 ) {
                     Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isArabic) "حفظ كبطاقة" else "Save Card")
+                    Text(if (isArabic) "حفظ كبطاقة" else com.example.core.uiLabel("Save Card"))
                 }
             }
 
@@ -242,10 +242,10 @@ fun InteractivePracticeMcqCard(
                     ) {
                         Text(
                             text = if (isCorrect) {
-                                if (isArabic) "إجابة صحيحة!" else "Correct!"
+                                if (isArabic) "إجابة صحيحة!" else "${com.example.core.uiLabel("Correct")}!"
                             } else {
                                 val correctLetter = optionLetters.getOrElse(question.correctOptionIndex) { "" }
-                                if (isArabic) "غير صحيح — الإجابة الصحيحة هي ($correctLetter)." else "Incorrect — the correct answer is ($correctLetter)."
+                                if (isArabic) "غير صحيح — الإجابة الصحيحة هي ($correctLetter)." else "${com.example.core.uiLabel("Incorrect — the correct answer is")} ($correctLetter)."
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
@@ -310,7 +310,7 @@ fun SmartTeacherFlashcardReviewDialog(
                         tint = MaterialTheme.colorScheme.secondary
                     )
                     Text(
-                        text = if (isArabic) "مراجعة البطاقات" else "Flashcard Review",
+                        text = if (isArabic) "مراجعة البطاقات" else com.example.core.uiLabel("Flashcard Review"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -334,7 +334,7 @@ fun SmartTeacherFlashcardReviewDialog(
                         text = if (isArabic) {
                             "لا توجد بطاقات مراجعة لهذه المادة بعد. اطلب من المعلّم الذكي إنشاء بطاقات لحفظها هنا."
                         } else {
-                            "No flashcards saved for this subject yet. Ask Smart Teacher to generate flashcards to save them here."
+                            "${com.example.core.uiLabel("No flashcards saved for this subject yet. Ask Smart Teacher to generate flashcards to save them here")}."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -357,7 +357,7 @@ fun SmartTeacherFlashcardReviewDialog(
                                 modifier = Modifier.size(28.dp)
                             )
                             Text(
-                                text = if (isArabic) "أحسنت! أتممت جلسة المراجعة." else "Nice work! Review session complete.",
+                                text = if (isArabic) "أحسنت! أتممت جلسة المراجعة." else "${com.example.core.uiLabel("Nice work! Review session complete")}.",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.scholarColors.success,
@@ -367,7 +367,7 @@ fun SmartTeacherFlashcardReviewDialog(
                                 text = if (isArabic) {
                                     "المتقَنة: $masteredCount / $total"
                                 } else {
-                                    "Mastered: $masteredCount / $total"
+                                    "${com.example.core.uiLabel("Mastered")}: $masteredCount / $total"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.scholarColors.success
@@ -401,9 +401,9 @@ fun SmartTeacherFlashcardReviewDialog(
                         ) {
                             Text(
                                 text = if (showAnswer) {
-                                    if (isArabic) "الإجابة" else "Answer"
+                                    if (isArabic) "الإجابة" else com.example.core.uiLabel("Answer")
                                 } else {
-                                    if (isArabic) "السؤال" else "Question"
+                                    if (isArabic) "السؤال" else com.example.core.uiLabel("Question")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
@@ -437,7 +437,7 @@ fun SmartTeacherFlashcardReviewDialog(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (isArabic) "اضغط لإظهار الإجابة" else "Tap to reveal answer",
+                                        text = if (isArabic) "اضغط لإظهار الإجابة" else com.example.core.uiLabel("Tap to reveal answer"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -449,7 +449,7 @@ fun SmartTeacherFlashcardReviewDialog(
                     if (showAnswer) {
                         HorizontalDivider(color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.5f))
                         Text(
-                            text = if (isArabic) "كيف كان تذكّرك؟" else "How well did you recall it?",
+                            text = if (isArabic) "كيف كان تذكّرك؟" else "${com.example.core.uiLabel("How well did you recall it")}?",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -458,10 +458,10 @@ fun SmartTeacherFlashcardReviewDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(
-                                Triple(RecallQuality.AGAIN, if (isArabic) "إعادة" else "Again", MaterialTheme.colorScheme.error),
-                                Triple(RecallQuality.HARD, if (isArabic) "صعب" else "Hard", MaterialTheme.scholarColors.warning),
-                                Triple(RecallQuality.GOOD, if (isArabic) "جيد" else "Good", MaterialTheme.colorScheme.secondary),
-                                Triple(RecallQuality.EASY, if (isArabic) "سهل" else "Easy", MaterialTheme.scholarColors.success)
+                                Triple(RecallQuality.AGAIN, if (isArabic) "إعادة" else com.example.core.uiLabel("Again"), MaterialTheme.colorScheme.error),
+                                Triple(RecallQuality.HARD, if (isArabic) "صعب" else com.example.core.uiLabel("Hard"), MaterialTheme.scholarColors.warning),
+                                Triple(RecallQuality.GOOD, if (isArabic) "جيد" else com.example.core.uiLabel("Good"), MaterialTheme.colorScheme.secondary),
+                                Triple(RecallQuality.EASY, if (isArabic) "سهل" else com.example.core.uiLabel("Easy"), MaterialTheme.scholarColors.success)
                             ).forEach { (quality, label, tint) ->
                                 OutlinedButton(
                                     onClick = {
@@ -497,7 +497,7 @@ fun SmartTeacherFlashcardReviewDialog(
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (isArabic) "إغلاق" else "Close")
+                Text(if (isArabic) "إغلاق" else com.example.core.uiLabel("Close"))
             }
         }
     )

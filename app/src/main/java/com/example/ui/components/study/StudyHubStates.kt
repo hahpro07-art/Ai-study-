@@ -64,16 +64,16 @@ fun StudyModeEmptyState(
     val isAr = language == AppLanguage.AR
     val modeOutcomeNote = remember(mode, isAr) {
         when (mode) {
-            StudyMode.EXPLAIN -> if (isAr) "يبني شرحاً منظماً متدرجاً مرتبطاً بصفحات الملف." else "Builds a clear, structured walkthrough linked to source pages."
-            StudyMode.SIMPLIFIED -> if (isAr) "يعرض المفاهيم الصعبة بلغة سهلة وأمثلة مألوفة." else "Breaks down tough ideas using plain language and concrete examples."
-            StudyMode.DETAILED -> if (isAr) "يتعمق في كل محور مع التفصيلات والعلاقات بينها." else "Walks through every nuance, edge case, and concept relationship."
-            StudyMode.SUMMARY -> if (isAr) "يلخص أهم الأفكار والتعاريف للمراجعة السريعة." else "Distills essential definitions and takeaways for fast review."
-            StudyMode.QA -> if (isAr) "ينشئ بطاقات سؤال وجواب تفاعلية قابلة للطي وموثقة." else "Creates expandable Q&A cards grounded directly in your pages."
-            StudyMode.COMPARISON -> if (isAr) "يرتب الفروقات والسمات في جدول مقارنة واضح." else "Organizes differences and criteria into a clean comparison table."
-            StudyMode.EXPLAIN_3D -> if (isAr) "ينشئ نموذجاً تفاعلياً ثلاثي الأبعاد مع خطوات موجهة." else "Builds an interactive 3D structural scene with guided inspection steps."
-            StudyMode.QUIZ -> if (isAr) "يصمم اختباراً تفاعلياً متنوع الأسئلة مع تصحيح فوري وتحليل نقاط الضعف." else "Generates an interactive mixed-format quiz with instant grading and topic insights."
-            StudyMode.FLASHCARDS -> if (isAr) "ينتج بطاقات استرجاع نشط مع تتبع الإتقان والرجوع للمصدر." else "Creates active-recall flashcards with mastery tracking and page citations."
-            StudyMode.EXAM_REVIEW -> if (isAr) "يركز على النقاط عالية الأهمية والأسئلة المتوقعة في الامتحان." else "Highlights high-yield concepts and common exam pitfalls."
+            StudyMode.EXPLAIN -> if (isAr) "يبني شرحاً منظماً متدرجاً مرتبطاً بصفحات الملف." else "${com.example.core.uiLabel("Builds a clear, structured walkthrough linked to source pages")}."
+            StudyMode.SIMPLIFIED -> if (isAr) "يعرض المفاهيم الصعبة بلغة سهلة وأمثلة مألوفة." else "${com.example.core.uiLabel("Breaks down tough ideas using plain language and concrete examples")}."
+            StudyMode.DETAILED -> if (isAr) "يتعمق في كل محور مع التفصيلات والعلاقات بينها." else "${com.example.core.uiLabel("Walks through every nuance, edge case, and concept relationship")}."
+            StudyMode.SUMMARY -> if (isAr) "يلخص أهم الأفكار والتعاريف للمراجعة السريعة." else "${com.example.core.uiLabel("Distills essential definitions and takeaways for fast review")}."
+            StudyMode.QA -> if (isAr) "ينشئ بطاقات سؤال وجواب تفاعلية قابلة للطي وموثقة." else "${com.example.core.uiLabel("Creates expandable Q&A cards grounded directly in your pages")}."
+            StudyMode.COMPARISON -> if (isAr) "يرتب الفروقات والسمات في جدول مقارنة واضح." else "${com.example.core.uiLabel("Organizes differences and criteria into a clean comparison table")}."
+            StudyMode.EXPLAIN_3D -> if (isAr) "ينشئ نموذجاً تفاعلياً ثلاثي الأبعاد مع خطوات موجهة." else "${com.example.core.uiLabel("Builds an interactive 3D structural scene with guided inspection steps")}."
+            StudyMode.QUIZ -> if (isAr) "يصمم اختباراً تفاعلياً متنوع الأسئلة مع تصحيح فوري وتحليل نقاط الضعف." else "${com.example.core.uiLabel("Generates an interactive mixed-format quiz with instant grading and topic insights")}."
+            StudyMode.FLASHCARDS -> if (isAr) "ينتج بطاقات استرجاع نشط مع تتبع الإتقان والرجوع للمصدر." else "${com.example.core.uiLabel("Creates active-recall flashcards with mastery tracking and page citations")}."
+            StudyMode.EXAM_REVIEW -> if (isAr) "يركز على النقاط عالية الأهمية والأسئلة المتوقعة في الامتحان." else "${com.example.core.uiLabel("Highlights high-yield concepts and common exam pitfalls")}."
             StudyMode.WHITEBOARD -> mode.workspaceDescription(isAr)
         }
     }
@@ -150,7 +150,7 @@ fun StudyModeEmptyState(
                             )
                             val scopeText = if (topicSelectionCount > 0) {
                                 if (isAr) "$scopeLabel • $topicSelectionCount مواضيع"
-                                else "$scopeLabel • $topicSelectionCount topics"
+                                else "$scopeLabel • $topicSelectionCount ${com.example.core.uiLabel("topics")}"
                             } else scopeLabel
                             Text(
                                 text = scopeText,
@@ -177,7 +177,7 @@ fun StudyModeEmptyState(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when (mode) {
-                                StudyMode.QUIZ -> if (isAr) "إنشاء اختبار ($quizCount أسئلة)" else "Create $quizCount-Question Quiz"
+                                StudyMode.QUIZ -> if (isAr) "إنشاء اختبار ($quizCount أسئلة)" else "${com.example.core.uiLabel("Create")} $quizCount-${com.example.core.uiLabel("Question Quiz")}"
                                 StudyMode.FLASHCARDS -> strings.generateFlashcards
                                 else -> strings.generateNow
                             },
@@ -232,7 +232,7 @@ fun StudyGenerationProgressBanner(
                             text = if (language == AppLanguage.AR) {
                                 "التغطية التدريجية: ${wholeStudyProgress.completedUnits} / ${wholeStudyProgress.totalUnits} دفعة مكتملة"
                             } else {
-                                "Staged coverage: ${wholeStudyProgress.completedUnits} / ${wholeStudyProgress.totalUnits} batches completed"
+                                "${com.example.core.uiLabel("Staged coverage", language)}: ${wholeStudyProgress.completedUnits} / ${wholeStudyProgress.totalUnits} ${com.example.core.uiLabel("batches completed", language)}"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
@@ -285,7 +285,7 @@ fun StudyErrorAndResumeBanner(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     if (language == AppLanguage.AR) "استئناف من آخر دفعة متبقية (دون إعادة المكتمل)"
-                    else "Resume Remaining Batches (Keep Completed)"
+                    else "${com.example.core.uiLabel("Resume Remaining Batches (Keep Completed", language)})"
                 )
             }
         }

@@ -99,10 +99,10 @@ fun WorkspaceBottomNavBar(
         thickness = 0.75.dp
     )
     val destinations = listOf(
-        Triple(WorkspaceDestination.DOCUMENT, if (isAr) "المستند" else "Document", Icons.Rounded.PictureAsPdf),
-        Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", Icons.Rounded.AutoAwesome),
-        Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", Icons.Rounded.Quiz),
-        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المواضيع" else "Topics", Icons.Rounded.AccountTree)
+        Triple(WorkspaceDestination.DOCUMENT, if (isAr) "المستند" else com.example.core.uiLabel("Document"), Icons.Rounded.PictureAsPdf),
+        Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else com.example.core.uiLabel("Tutor"), Icons.Rounded.AutoAwesome),
+        Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else com.example.core.uiLabel("Exams"), Icons.Rounded.Quiz),
+        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المواضيع" else com.example.core.uiLabel("Topics"), Icons.Rounded.AccountTree)
     )
     if (compact) {
         CompactStudyNavigation(destinations, activeDestination, "workspace_nav_", onSelectDestination)
@@ -169,9 +169,9 @@ fun WorkspaceAssistantTabs(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCreateMenu by remember { mutableStateOf(false) }
     val tabs = listOf(
-        Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else "Tutor", "tablet_tab_tutor"),
-        Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else "Exams", "tablet_tab_exams"),
-        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المواضيع" else "Topics", "tablet_tab_kb")
+        Triple(WorkspaceDestination.TUTOR, if (isAr) "المعلّم" else com.example.core.uiLabel("Tutor"), "tablet_tab_tutor"),
+        Triple(WorkspaceDestination.EXAMS, if (isAr) "الاختبارات" else com.example.core.uiLabel("Exams"), "tablet_tab_exams"),
+        Triple(WorkspaceDestination.KNOWLEDGE, if (isAr) "المواضيع" else com.example.core.uiLabel("Topics"), "tablet_tab_kb")
     )
 
     Row(
@@ -188,7 +188,7 @@ fun WorkspaceAssistantTabs(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = if (isAr) "رجوع" else "Back",
+                    contentDescription = if (isAr) "رجوع" else com.example.core.uiLabel("Back"),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -200,7 +200,7 @@ fun WorkspaceAssistantTabs(
             ) {
                 Icon(
                     imageVector = com.example.ui.components.ReaderIcons.FolderOpen,
-                    contentDescription = if (isAr) "ملفات المادة" else "Subject files",
+                    contentDescription = if (isAr) "ملفات المادة" else com.example.core.uiLabel("Subject files"),
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -263,7 +263,7 @@ fun WorkspaceAssistantTabs(
                 ) {
                     Icon(
                         imageVector = com.example.ui.components.ReaderIcons.Plus,
-                        contentDescription = if (isAr) "إنشاء أو استيراد" else "Create or import",
+                        contentDescription = if (isAr) "إنشاء أو استيراد" else com.example.core.uiLabel("Create or import"),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -290,7 +290,7 @@ fun WorkspaceAssistantTabs(
                 ) {
                     Icon(
                         imageVector = com.example.ui.components.ReaderIcons.Ellipsis,
-                        contentDescription = if (isAr) "خيارات مساحة العمل" else "Workspace options",
+                        contentDescription = if (isAr) "خيارات مساحة العمل" else com.example.core.uiLabel("Workspace options"),
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )

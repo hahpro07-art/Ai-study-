@@ -133,7 +133,7 @@ fun BatchedInteractiveExamScreen(
                             if (isArabic) {
                                 "مجاب: ${session.answeredCount}/${questions.size} • الهدف: ${session.blueprint.totalTargetQuestions}"
                             } else {
-                                "Answered: ${session.answeredCount}/${questions.size} • Target: ${session.blueprint.totalTargetQuestions}"
+                                "${com.example.core.uiLabel("Answered")}: ${session.answeredCount}/${questions.size} • ${com.example.core.uiLabel("Target")}: ${session.blueprint.totalTargetQuestions}"
                             }
                         )
                     },
@@ -151,7 +151,7 @@ fun BatchedInteractiveExamScreen(
             ) {
                 Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isArabic) "الشبكة" else "Grid")
+                Text(if (isArabic) "الشبكة" else com.example.core.uiLabel("Grid"))
             }
         }
 
@@ -167,7 +167,7 @@ fun BatchedInteractiveExamScreen(
                     text = if (isArabic) {
                         "صفحة ${currentPage + 1} من $totalPages (أسئلة $firstNum–$lastNum)"
                     } else {
-                        "Page ${currentPage + 1} of $totalPages (Questions $firstNum–$lastNum)"
+                        "${com.example.core.uiLabel("Page")} ${currentPage + 1} ${com.example.core.uiLabel("of")} $totalPages (${com.example.core.uiLabel("Questions")} $firstNum–$lastNum)"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -244,7 +244,7 @@ fun BatchedInteractiveExamScreen(
                             text = if (isArabic) {
                                 "النتيجة: ${session.scoreCorrect} / ${questions.size} ($pct%)"
                             } else {
-                                "Score: ${session.scoreCorrect} / ${questions.size} ($pct%)"
+                                "${com.example.core.uiLabel("Score")}: ${session.scoreCorrect} / ${questions.size} ($pct%)"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
@@ -255,7 +255,7 @@ fun BatchedInteractiveExamScreen(
                         text = if (isArabic) {
                             "صحيح: ${session.scoreCorrect} • خطأ/بدون إجابة: $incorrect"
                         } else {
-                            "Correct: ${session.scoreCorrect} • Incorrect/Unanswered: $incorrect"
+                            "${com.example.core.uiLabel("Correct")}: ${session.scoreCorrect} • ${com.example.core.uiLabel("Incorrect/Unanswered")}: $incorrect"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface
@@ -266,7 +266,7 @@ fun BatchedInteractiveExamScreen(
                             .take(4)
                             .joinToString(" • ") { "${it.key} (${it.value})" }
                         Text(
-                            text = if (isArabic) "مواضيع تحتاج مراجعة: $weakText" else "Topics to review: $weakText",
+                            text = if (isArabic) "مواضيع تحتاج مراجعة: $weakText" else "${com.example.core.uiLabel("Topics to review")}: $weakText",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -287,7 +287,7 @@ fun BatchedInteractiveExamScreen(
                     text = if (isArabic) {
                         "لا توجد أسئلة جاهزة للعرض في هذا الامتحان بعد."
                     } else {
-                        "No questions are ready to display in this exam yet."
+                        "${com.example.core.uiLabel("No questions are ready to display in this exam yet")}."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -339,7 +339,7 @@ fun BatchedInteractiveExamScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isArabic) "السابق" else "Previous")
+                    Text(if (isArabic) "السابق" else com.example.core.uiLabel("Previous"))
                 }
 
                 if (currentPage < totalPages - 1) {
@@ -352,7 +352,7 @@ fun BatchedInteractiveExamScreen(
                             .heightIn(min = 48.dp)
                             .testTag("exam_next_page_button")
                     ) {
-                        Text(if (isArabic) "المجموعة التالية" else "Next Group")
+                        Text(if (isArabic) "المجموعة التالية" else com.example.core.uiLabel("Next Group"))
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
@@ -363,7 +363,7 @@ fun BatchedInteractiveExamScreen(
                             .heightIn(min = 48.dp)
                             .testTag("exam_submit_button")
                     ) {
-                        Text(if (isArabic) "تسليم الامتحان" else "Submit Exam")
+                        Text(if (isArabic) "تسليم الامتحان" else com.example.core.uiLabel("Submit Exam"))
                     }
                 } else {
                     Button(
@@ -372,7 +372,7 @@ fun BatchedInteractiveExamScreen(
                             .heightIn(min = 48.dp)
                             .testTag("exam_done_button")
                     ) {
-                        Text(if (isArabic) "إنهاء" else "Done")
+                        Text(if (isArabic) "إنهاء" else com.example.core.uiLabel("Done"))
                     }
                 }
             }
@@ -382,7 +382,7 @@ fun BatchedInteractiveExamScreen(
     if (showJumpGrid) {
         AlertDialog(
             onDismissRequest = { showJumpGrid = false },
-            title = { Text(if (isArabic) "خريطة أسئلة الامتحان" else "Question Navigator") },
+            title = { Text(if (isArabic) "خريطة أسئلة الامتحان" else com.example.core.uiLabel("Question Navigator")) },
             text = {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(5),
@@ -440,7 +440,7 @@ fun BatchedInteractiveExamScreen(
                     onClick = { showJumpGrid = false },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(if (isArabic) "إغلاق" else "Close")
+                    Text(if (isArabic) "إغلاق" else com.example.core.uiLabel("Close"))
                 }
             }
         )
@@ -450,7 +450,7 @@ fun BatchedInteractiveExamScreen(
         val unanswered = (questions.size - session.answeredCount).coerceAtLeast(0)
         AlertDialog(
             onDismissRequest = { showSubmitConfirm = false },
-            title = { Text(if (isArabic) "تأكيد تسليم الامتحان" else "Submit Exam?") },
+            title = { Text(if (isArabic) "تأكيد تسليم الامتحان" else "${com.example.core.uiLabel("Submit Exam")}?") },
             text = {
                 Text(
                     if (isArabic) {
@@ -472,7 +472,7 @@ fun BatchedInteractiveExamScreen(
                         .heightIn(min = 48.dp)
                         .testTag("exam_submit_confirm_button")
                 ) {
-                    Text(if (isArabic) "تسليم" else "Submit")
+                    Text(if (isArabic) "تسليم" else com.example.core.uiLabel("Submit"))
                 }
             },
             dismissButton = {
@@ -480,7 +480,7 @@ fun BatchedInteractiveExamScreen(
                     onClick = { showSubmitConfirm = false },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(if (isArabic) "متابعة الحل" else "Keep Going")
+                    Text(if (isArabic) "متابعة الحل" else com.example.core.uiLabel("Keep Going"))
                 }
             }
         )
@@ -509,9 +509,9 @@ private fun ExamQuestionCard(
     }
 
     val typeBadgeLabel = when {
-        question.questionType.equals("TRUE_FALSE", ignoreCase = true) -> if (isArabic) "صح / خطأ" else "True / False"
-        question.selectionType == ExamQuestionSelectionType.MULTI_CHOICE -> if (isArabic) "اختيار متعدد" else "Multi-Select"
-        else -> if (isArabic) "اختيار من متعدد" else "MCQ"
+        question.questionType.equals("TRUE_FALSE", ignoreCase = true) -> if (isArabic) "صح / خطأ" else com.example.core.uiLabel("True / False")
+        question.selectionType == ExamQuestionSelectionType.MULTI_CHOICE -> if (isArabic) "اختيار متعدد" else com.example.core.uiLabel("Multi-Select")
+        else -> if (isArabic) "اختيار من متعدد" else com.example.core.stringsFor(com.example.core.UiLocaleState.current).multipleChoice
     }
 
     Surface(
@@ -541,7 +541,7 @@ private fun ExamQuestionCard(
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
-                            text = if (isArabic) "س${question.index}/$totalQuestions" else "Q${question.index}/$totalQuestions",
+                            text = if (isArabic) "س${question.index}/$totalQuestions" else "${com.example.core.uiLabel("Question")} ${question.index}/$totalQuestions",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -563,9 +563,9 @@ private fun ExamQuestionCard(
                         Icon(
                             imageVector = if (isQuestionCorrect) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
                             contentDescription = if (isQuestionCorrect) {
-                                if (isArabic) "صحيح" else "Correct"
+                                if (isArabic) "صحيح" else com.example.core.uiLabel("Correct")
                             } else {
-                                if (isArabic) "خطأ" else "Incorrect"
+                                if (isArabic) "خطأ" else com.example.core.uiLabel("Incorrect")
                             },
                             tint = if (isQuestionCorrect) colors.success else MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(20.dp)
@@ -580,12 +580,12 @@ private fun ExamQuestionCard(
                 ) {
                     Icon(
                         imageVector = if (isFlagged) Icons.Rounded.Flag else Icons.Rounded.OutlinedFlag,
-                        contentDescription = if (isArabic) "تعليم للمراجعة" else "Flag for review",
+                        contentDescription = if (isArabic) "تعليم للمراجعة" else com.example.core.uiLabel("Flag for review"),
                         tint = if (isFlagged) colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isArabic) "تعليم" else "Flag")
+                    Text(if (isArabic) "تعليم" else com.example.core.uiLabel("Flag"))
                 }
             }
 
@@ -640,14 +640,14 @@ private fun ExamQuestionCard(
                             )
                             if (isSubmitted && isCorrectOpt) {
                                 Text(
-                                    text = if (isArabic) "صحيحة" else "Correct",
+                                    text = if (isArabic) "صحيحة" else com.example.core.uiLabel("Correct"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.success
                                 )
                             } else if (isSubmitted && isSelected) {
                                 Text(
-                                    text = if (isArabic) "إجابتك" else "Your choice",
+                                    text = if (isArabic) "إجابتك" else com.example.core.uiLabel("Your choice"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.error
@@ -670,7 +670,7 @@ private fun ExamQuestionCard(
                     ) {
                         if (question.explanation.isNotBlank()) {
                             Text(
-                                text = if (isArabic) "التفسير" else "Explanation",
+                                text = if (isArabic) "التفسير" else com.example.core.uiLabel("Explanation"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary

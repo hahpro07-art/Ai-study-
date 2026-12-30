@@ -72,7 +72,7 @@ fun SolverFollowUpCard(
         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
     ) {
         ScholarSectionHeader(
-            title = if (isAr) "أسئلة المتابعة والتعمّق" else "Follow-Up Questions",
+            title = if (isAr) "أسئلة المتابعة والتعمّق" else com.example.core.uiLabel("Follow-Up Questions"),
             icon = Icons.Rounded.AutoAwesome,
             countBadge = if (followUpTurns.isNotEmpty()) "${followUpTurns.size / 2}" else null
         )
@@ -142,9 +142,9 @@ fun SolverFollowUpCard(
                         ) {
                             Text(
                                 text = if (turn.isUser) {
-                                    if (isAr) "سؤالك" else "You"
+                                    if (isAr) "سؤالك" else com.example.core.uiLabel("You")
                                 } else {
-                                    if (isAr) "المدرّس الذكي" else "AI Tutor"
+                                    if (isAr) "المدرّس الذكي" else com.example.core.uiLabel("AI Tutor")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -172,7 +172,7 @@ fun SolverFollowUpCard(
 
                 if (isResponding) {
                     ScholarLoadingState(
-                        label = if (isAr) "جاري تجهيز الشرح التفصيلي..." else "Preparing detailed follow-up...",
+                        label = if (isAr) "جاري تجهيز الشرح التفصيلي..." else "${com.example.core.uiLabel("Preparing detailed follow-up")}...",
                         showSkeletonLines = false
                     )
                 } else if (!streamingReply.isNullOrBlank()) {

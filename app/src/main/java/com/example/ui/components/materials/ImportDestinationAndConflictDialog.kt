@@ -166,7 +166,7 @@ fun ImportDestinationAndConflictDialog(
                     ) {
                         Icon(
                             imageVector = ReaderIcons.X,
-                            contentDescription = if (isAr) "إلغاء" else "Close"
+                            contentDescription = if (isAr) "إلغاء" else com.example.core.uiLabel("Close")
                         )
                     }
                 }
@@ -196,9 +196,9 @@ fun ImportDestinationAndConflictDialog(
                         val dup = item.existingDuplicate
                         val existingSubjectName = dup?.let { existing ->
                             if (existing.subjectId == UNFILED_SUBJECT_ID || existing.subjectId.isBlank()) {
-                                if (isAr) "غير موزع" else "Unfiled"
+                                if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled")
                             } else {
-                                subjectsById[existing.subjectId]?.title ?: if (isAr) "مادة أخرى" else "Other Subject"
+                                subjectsById[existing.subjectId]?.title ?: if (isAr) "مادة أخرى" else com.example.core.uiLabel("Other Subject")
                             }
                         }
 
@@ -261,7 +261,7 @@ fun ImportDestinationAndConflictDialog(
                                             color = MaterialTheme.colorScheme.tertiaryContainer
                                         ) {
                                             Text(
-                                                text = if (isAr) "ملف مكرر" else "Duplicate",
+                                                text = if (isAr) "ملف مكرر" else com.example.core.uiLabel("Duplicate"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -276,7 +276,7 @@ fun ImportDestinationAndConflictDialog(
                                         text = if (isAr) {
                                             "موجود مسبقاً باسم «${dup.displayName}» في «$existingSubjectName»"
                                         } else {
-                                            "Already exists as \"${dup.displayName}\" in \"$existingSubjectName\""
+                                            "${com.example.core.uiLabel("Already exists as")} \"${dup.displayName}\" ${com.example.core.uiLabel("in")} \"$existingSubjectName\""
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -300,7 +300,7 @@ fun ImportDestinationAndConflictDialog(
                                             },
                                             label = {
                                                 Text(
-                                                    text = if (isAr) "كتابة فوق القديم" else "Overwrite existing",
+                                                    text = if (isAr) "كتابة فوق القديم" else com.example.core.uiLabel("Overwrite existing"),
                                                     maxLines = 1
                                                 )
                                             },
@@ -325,7 +325,7 @@ fun ImportDestinationAndConflictDialog(
                                                     text = if (isAr) {
                                                         "إضافة جديد (${item.suggestedNumberedName})"
                                                     } else {
-                                                        "Add new (${item.suggestedNumberedName})"
+                                                        "${com.example.core.uiLabel("Add new")} (${item.suggestedNumberedName})"
                                                     },
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -348,7 +348,7 @@ fun ImportDestinationAndConflictDialog(
                                                 )
                                             },
                                             label = {
-                                                Text(if (isAr) "تخطي" else "Skip", maxLines = 1)
+                                                Text(if (isAr) "تخطي" else com.example.core.uiLabel("Skip"), maxLines = 1)
                                             },
                                             modifier = Modifier
                                                 .heightIn(min = ScholarSizes.minTouchTarget)
@@ -371,7 +371,7 @@ fun ImportDestinationAndConflictDialog(
                             .weight(1f)
                             .heightIn(min = ScholarSizes.minTouchTarget)
                     ) {
-                        Text(if (isAr) "إلغاء" else "Cancel")
+                        Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                     }
                     Button(
                         onClick = { onConfirm(selectedSubjectId, itemsState.toList()) },
@@ -384,7 +384,7 @@ fun ImportDestinationAndConflictDialog(
                         Icon(ReaderIcons.FolderInput, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isAr) "استيراد الآن ($actionableCount)" else "Import ($actionableCount)",
+                            text = if (isAr) "استيراد الآن ($actionableCount)" else "${com.example.core.uiLabel("Import")} ($actionableCount)",
                             maxLines = 1
                         )
                     }
@@ -443,7 +443,7 @@ fun ImportImagesDestinationDialog(
                         text = if (isAr) {
                             "تصدير ${reviewState.uris.size} صورة كملف PDF"
                         } else {
-                            "Import ${reviewState.uris.size} Image(s) as PDF"
+                            "${com.example.core.uiLabel("Import")} ${reviewState.uris.size} ${com.example.core.uiLabel("Image(s) as PDF")}"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -469,7 +469,7 @@ fun ImportImagesDestinationDialog(
                             .weight(1f)
                             .heightIn(min = ScholarSizes.minTouchTarget)
                     ) {
-                        Text(if (isAr) "إلغاء" else "Cancel")
+                        Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                     }
                     Button(
                         onClick = { onConfirm(selectedSubjectId, reviewState.uris) },
@@ -478,7 +478,7 @@ fun ImportImagesDestinationDialog(
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .testTag("import_images_confirm_button")
                     ) {
-                        Text(if (isAr) "إضافة للمادة" else "Add to Subject")
+                        Text(if (isAr) "إضافة للمادة" else com.example.core.uiLabel("Add to Subject"))
                     }
                 }
             }
@@ -502,7 +502,7 @@ fun SubjectDestinationChipSelector(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = if (isAr) "المادة المستهدفة" else "Target Subject",
+            text = if (isAr) "المادة المستهدفة" else com.example.core.uiLabel("Target Subject"),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -526,7 +526,7 @@ fun SubjectDestinationChipSelector(
                         modifier = Modifier.size(16.dp)
                     )
                 },
-                label = { Text(if (isAr) "غير موزع" else "Unfiled", maxLines = 1) },
+                label = { Text(if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled"), maxLines = 1) },
                 modifier = Modifier
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("import_target_subject_unfiled")
@@ -578,7 +578,7 @@ fun SubjectDestinationChipSelector(
                 ) {
                     Icon(ReaderIcons.FolderPlus, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isAr) "مادة جديدة" else "New Subject", maxLines = 1)
+                    Text(if (isAr) "مادة جديدة" else com.example.core.uiLabel("New Subject"), maxLines = 1)
                 }
             }
         }

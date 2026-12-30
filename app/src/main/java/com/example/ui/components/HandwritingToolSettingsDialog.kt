@@ -137,13 +137,13 @@ fun HandwritingToolSettingsContent(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (isAr) "رجوع" else "Back"
+                            contentDescription = if (isAr) "رجوع" else com.example.core.uiLabel("Back")
                         )
                     }
                 }
                 Text(
                     text = when {
-                        pickingField != null -> if (isAr) "اختر الوظيفة" else "Select Action"
+                        pickingField != null -> if (isAr) "اختر الوظيفة" else com.example.core.uiLabel("Select Action")
                         isAr -> "إعدادات القلم"
                         else -> "Pen Settings"
                     },
@@ -160,7 +160,7 @@ fun HandwritingToolSettingsContent(
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .testTag("handwriting_settings_reset_button")
                     ) {
-                        Text(if (isAr) "إعادة ضبط" else "Reset")
+                        Text(if (isAr) "إعادة ضبط" else com.example.core.uiLabel("Reset"))
                     }
                 }
             }
@@ -228,7 +228,7 @@ fun HandwritingToolSettingsContent(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isAr) action.titleAr else action.titleEn,
+                                text = if (isAr) action.titleAr else com.example.core.uiLabel(action.titleEn),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
@@ -285,7 +285,7 @@ fun HandwritingToolSettingsContent(
                                     modifier = Modifier.size(ScholarSizes.iconMd)
                                 )
                                 Text(
-                                    text = if (isAr) "ملخص إعدادات القلم" else "Pen Dash Summary",
+                                    text = if (isAr) "ملخص إعدادات القلم" else com.example.core.uiLabel("Pen Dash Summary"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -293,9 +293,9 @@ fun HandwritingToolSettingsContent(
                             }
                             ScholarStatusBadge(
                                 label = if (settings.palmRejectionStylusOnly) {
-                                    if (isAr) "رفض اليد مفعّل" else "Palm Guard On"
+                                    if (isAr) "رفض اليد مفعّل" else com.example.core.uiLabel("Palm Guard On")
                                 } else {
-                                    if (isAr) "اللمس والقلم" else "Touch + Stylus"
+                                    if (isAr) "اللمس والقلم" else com.example.core.uiLabel("Touch + Stylus")
                                 },
                                 tone = if (settings.palmRejectionStylusOnly) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
                             )
@@ -305,18 +305,18 @@ fun HandwritingToolSettingsContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             PenSummaryStatChip(
-                                label = if (isAr) "القلم" else "Pen",
+                                label = if (isAr) "القلم" else com.example.core.uiLabel("Pen"),
                                 value = "$penPct%",
                                 modifier = Modifier.weight(1f)
                             )
                             PenSummaryStatChip(
-                                label = if (isAr) "الممحاة" else "Eraser",
+                                label = if (isAr) "الممحاة" else com.example.core.uiLabel("Eraser"),
                                 value = "$eraserPct%",
                                 modifier = Modifier.weight(1f)
                             )
                             PenSummaryStatChip(
-                                label = if (isAr) "التنعيم" else "Smooth",
-                                value = if (isAr) settings.smoothingLevel.titleAr else settings.smoothingLevel.titleEn,
+                                label = if (isAr) "التنعيم" else com.example.core.uiLabel("Smooth"),
+                                value = if (isAr) settings.smoothingLevel.titleAr else com.example.core.uiLabel(settings.smoothingLevel.titleEn),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -325,7 +325,7 @@ fun HandwritingToolSettingsContent(
 
                 // 1. Input & Palm Rejection
                 ScholarSectionHeader(
-                    title = if (isAr) "الإدخال وراحة اليد" else "Input & Palm Rejection"
+                    title = if (isAr) "الإدخال وراحة اليد" else com.example.core.uiLabel("Input & Palm Rejection")
                 )
                 ScholarGroupedContainer {
                     Row(
@@ -354,12 +354,12 @@ fun HandwritingToolSettingsContent(
                             )
                             Column {
                                 Text(
-                                    text = if (isAr) "رفض راحة اليد" else "Palm Rejection",
+                                    text = if (isAr) "رفض راحة اليد" else com.example.core.uiLabel("Palm Rejection"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (isAr) "القلم للكتابة والإصبع للتمرير والتكبير" else "Stylus writes, finger scrolls & zooms",
+                                    text = if (isAr) "القلم للكتابة والإصبع للتمرير والتكبير" else com.example.core.uiLabel("Stylus writes, finger scrolls & zooms"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -379,7 +379,7 @@ fun HandwritingToolSettingsContent(
 
                 // 2. Precision, Sensitivity & Pressure Eraser
                 ScholarSectionHeader(
-                    title = if (isAr) "الحساسية والضغط" else "Sensitivity & Pressure"
+                    title = if (isAr) "الحساسية والضغط" else com.example.core.uiLabel("Sensitivity & Pressure")
                 )
 
                 ScholarGroupedContainer {
@@ -405,7 +405,7 @@ fun HandwritingToolSettingsContent(
                                     modifier = Modifier.size(ScholarSizes.iconMd)
                                 )
                                 Text(
-                                    text = if (isAr) "حساسية القلم" else "Pen Sensitivity",
+                                    text = if (isAr) "حساسية القلم" else com.example.core.uiLabel("Pen Sensitivity"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -448,7 +448,7 @@ fun HandwritingToolSettingsContent(
                                     modifier = Modifier.size(ScholarSizes.iconMd)
                                 )
                                 Text(
-                                    text = if (isAr) "حساسية الممحاة" else "Eraser Sensitivity",
+                                    text = if (isAr) "حساسية الممحاة" else com.example.core.uiLabel("Eraser Sensitivity"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -521,12 +521,12 @@ fun HandwritingToolSettingsContent(
                                 )
                                 Column {
                                     Text(
-                                        text = if (isAr) "ممحاة الضغط" else "Pressure Eraser",
+                                        text = if (isAr) "ممحاة الضغط" else com.example.core.uiLabel("Pressure Eraser"),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (isAr) "يتطلب قلماً يدعم الضغط المتغيّر" else "Requires a variable-pressure stylus",
+                                        text = if (isAr) "يتطلب قلماً يدعم الضغط المتغيّر" else com.example.core.uiLabel("Requires a variable-pressure stylus"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -549,7 +549,7 @@ fun HandwritingToolSettingsContent(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (isAr) "عتبة الضغط" else "Pressure Threshold",
+                                    text = if (isAr) "عتبة الضغط" else com.example.core.uiLabel("Pressure Threshold"),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -576,7 +576,7 @@ fun HandwritingToolSettingsContent(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (isAr) "العودة التلقائية للقلم" else "Auto-return to Pen",
+                                    text = if (isAr) "العودة التلقائية للقلم" else com.example.core.uiLabel("Auto-return to Pen"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
@@ -596,14 +596,14 @@ fun HandwritingToolSettingsContent(
 
                 // 3. Hardware Button & Gesture Shortcuts
                 ScholarSectionHeader(
-                    title = if (isAr) "اختصارات الأزرار والإيماءات" else "Button & Gesture Shortcuts"
+                    title = if (isAr) "اختصارات الأزرار والإيماءات" else com.example.core.uiLabel("Button & Gesture Shortcuts")
                 )
 
                 Text(
                     text = if (isAr) {
                         "تعتمد هذه الاختصارات على الأزرار والإيماءات التي يدعمها قلمك (مستقلة تماماً عن شريط أدوات PDF العائم)."
                     } else {
-                        "Shortcut availability depends on your stylus hardware (separate from the PDF floating dock)."
+                        "${com.example.core.uiLabel("Shortcut availability depends on your stylus hardware (separate from the PDF floating dock")})."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -612,7 +612,7 @@ fun HandwritingToolSettingsContent(
 
                 ScholarGroupedContainer {
                     StylusSettingNavigationRow(
-                        title = if (isAr) "النقر المزدوج" else "Double Tap",
+                        title = if (isAr) "النقر المزدوج" else com.example.core.uiLabel("Double Tap"),
                         currentAction = settings.stylusDoubleTapAction,
                         isAr = isAr,
                         testTagName = "stylus_double_tap_row",
@@ -645,12 +645,12 @@ fun HandwritingToolSettingsContent(
                             )
                             Column {
                                 Text(
-                                    text = if (isAr) "النقر المزدوج على الشاشة" else "On-Screen Double Tap",
+                                    text = if (isAr) "النقر المزدوج على الشاشة" else com.example.core.uiLabel("On-Screen Double Tap"),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (isAr) "بديل للأقلام بدون زر جانبي" else "Fallback for buttonless styluses",
+                                    text = if (isAr) "بديل للأقلام بدون زر جانبي" else com.example.core.uiLabel("Fallback for buttonless styluses"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -667,7 +667,7 @@ fun HandwritingToolSettingsContent(
                     }
                     ScholarHairlineDivider()
                     StylusSettingNavigationRow(
-                        title = if (isAr) "الضغط المطوّل على الزر" else "Button Long Press",
+                        title = if (isAr) "الضغط المطوّل على الزر" else com.example.core.uiLabel("Button Long Press"),
                         currentAction = settings.stylusButtonLongPressAction,
                         isAr = isAr,
                         testTagName = "stylus_long_press_row",
@@ -675,7 +675,7 @@ fun HandwritingToolSettingsContent(
                     )
                     ScholarHairlineDivider()
                     StylusSettingNavigationRow(
-                        title = if (isAr) "الزر الرئيسي" else "Main Button",
+                        title = if (isAr) "الزر الرئيسي" else com.example.core.uiLabel("Main Button"),
                         currentAction = settings.stylusMainButtonAction,
                         isAr = isAr,
                         testTagName = "stylus_main_button_row",
@@ -683,7 +683,7 @@ fun HandwritingToolSettingsContent(
                     )
                     ScholarHairlineDivider()
                     StylusSettingNavigationRow(
-                        title = if (isAr) "الزر الثانوي" else "Secondary Button",
+                        title = if (isAr) "الزر الثانوي" else com.example.core.uiLabel("Secondary Button"),
                         currentAction = settings.stylusSecondaryButtonAction,
                         isAr = isAr,
                         testTagName = "stylus_secondary_button_row",
@@ -691,7 +691,7 @@ fun HandwritingToolSettingsContent(
                     )
                     ScholarHairlineDivider()
                     StylusSettingNavigationRow(
-                        title = if (isAr) "السحب لأعلى / لأسفل" else "Up / Down Swipe",
+                        title = if (isAr) "السحب لأعلى / لأسفل" else com.example.core.uiLabel("Up / Down Swipe"),
                         currentAction = settings.stylusSwipeAction,
                         isAr = isAr,
                         testTagName = "stylus_swipe_row",
@@ -783,7 +783,7 @@ private fun StylusSettingNavigationRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = if (isAr) currentAction.shortBadgeAr else currentAction.shortBadgeEn,
+                text = if (isAr) currentAction.shortBadgeAr else com.example.core.uiLabel(currentAction.shortBadgeEn),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (currentAction != StylusShortcutAction.NONE) FontWeight.Bold else FontWeight.Normal,
                 color = if (currentAction != StylusShortcutAction.NONE) MaterialTheme.colorScheme.primary

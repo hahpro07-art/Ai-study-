@@ -274,7 +274,7 @@ private fun PdfStaticRenderedPageCard(
             if (imgBitmap != null) {
                 Image(
                     bitmap = imgBitmap,
-                    contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "PDF page $pageNumber",
+                    contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "${com.example.core.uiLabel("PDF page")} $pageNumber",
                     contentScale = scaleMode,
                     colorFilter = nightFilter,
                     modifier = Modifier.fillMaxSize()

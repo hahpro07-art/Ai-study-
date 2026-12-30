@@ -249,7 +249,7 @@ fun SettingsAccountDetailContent(
                         text = if (isSignedIn) {
                             userEmail ?: backupUiState.userEmail
                         } else {
-                            if (isAr) "سجّل الدخول لحماية دراستك وتفعيل الاستعادة السحابية" else "Sign in to protect study data and enable cloud restore"
+                            if (isAr) "سجّل الدخول لحماية دراستك وتفعيل الاستعادة السحابية" else com.example.core.uiLabel("Sign in to protect study data and enable cloud restore")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -260,9 +260,9 @@ fun SettingsAccountDetailContent(
 
                 ScholarStatusBadge(
                     label = if (isSignedIn) {
-                        if (isAr) "متصل" else "Connected"
+                        if (isAr) "متصل" else com.example.core.uiLabel("Connected")
                     } else {
-                        if (isAr) "محلي" else "Local"
+                        if (isAr) "محلي" else com.example.core.uiLabel("Local")
                     },
                     tone = if (isSignedIn) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
                 )
@@ -292,7 +292,7 @@ fun SettingsAccountDetailContent(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (isAr) "تم اكتشاف تبديل حساب Google" else "Different Google Account Detected",
+                                text = if (isAr) "تم اكتشاف تبديل حساب Google" else com.example.core.uiLabel("Different Google Account Detected"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -302,7 +302,7 @@ fun SettingsAccountDetailContent(
                             text = if (isAr) {
                                 "توجد بيانات محلية من حساب سابق على هذا الجهاز. أوقفنا النسخ التلقائي لحمايتها حتى تربطها بالحساب (${notice.newAccountEmail}) أو تستعيد نسخته."
                             } else {
-                                "Local data on this device belonged to a previous account. Auto-backup is paused until you claim local data for ${notice.newAccountEmail} or restore its Drive backup."
+                                "${com.example.core.uiLabel("Local data on this device belonged to a previous account. Auto-backup is paused until you claim local data for")} ${notice.newAccountEmail} ${com.example.core.uiLabel("or restore its Drive backup")}."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -320,7 +320,7 @@ fun SettingsAccountDetailContent(
                                     .testTag("settings_claim_local_data_button")
                             ) {
                                 Text(
-                                    text = if (isAr) "ربط البيانات المحلية" else "Keep & Claim Local",
+                                    text = if (isAr) "ربط البيانات المحلية" else com.example.core.uiLabel("Keep & Claim Local"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -329,7 +329,7 @@ fun SettingsAccountDetailContent(
                                 onClick = onDismissAccountSwitchNotice,
                                 modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                             ) {
-                                Text(if (isAr) "لاحقاً" else "Later")
+                                Text(if (isAr) "لاحقاً" else com.example.core.uiLabel("Later"))
                             }
                         }
                     }
@@ -355,7 +355,8 @@ fun SettingsAppearanceAndLanguageCard(
     onOpenLanguageSheet: () -> Unit,
     onToggleKeepScreenOn: () -> Unit
 ) {
-    val isAr = language == AppLanguage.AR
+    val isAr = language.isRtl
+    val copy = com.example.core.settingsLabels(language)
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         SettingsGroupTitle(
@@ -369,19 +370,13 @@ fun SettingsAppearanceAndLanguageCard(
                     .padding(ScholarSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
-                Text(
-                    text = if (isAr) "المظهر" else "Appearance",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                 ) {
                     ThemeChoiceChip(
                         icon = Icons.Rounded.LightMode,
-                        label = if (isAr) "فاتح" else "Light",
+                        label = copy.light,
                         selected = !isDarkTheme,
                         onClick = { onSelectTheme(ThemePreference.LIGHT) },
                         testTag = "settings_theme_light_button",
@@ -389,7 +384,7 @@ fun SettingsAppearanceAndLanguageCard(
                     )
                     ThemeChoiceChip(
                         icon = Icons.Rounded.DarkMode,
-                        label = if (isAr) "داكن" else "Dark",
+                        label = copy.dark,
                         selected = isDarkTheme,
                         onClick = { onSelectTheme(ThemePreference.DARK) },
                         testTag = "settings_theme_dark_button",
@@ -400,8 +395,8 @@ fun SettingsAppearanceAndLanguageCard(
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "اللغات" else if (language == AppLanguage.EN) "Languages" else com.example.core.stringsFor(language).toggleLanguage,
-                subtitle = if (isAr) "الواجهة والشرح والامتحانات" else if (language == AppLanguage.EN) "Interface, teaching and exams" else language.nativeName,
+                title = copy.languages,
+                subtitle = language.resolved().nativeName,
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )
@@ -431,15 +426,11 @@ fun SettingsAppearanceAndLanguageCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "إبقاء الشاشة مضاءة" else "Keep Screen Awake",
+                        text = copy.awake,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = if (isAr) "أثناء القراءة والمذاكرة" else "During study sessions",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
                 }
                 Switch(
                     checked = keepScreenOn,
@@ -530,7 +521,7 @@ fun SettingsDataAndBackupContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
         SettingsGroupTitle(
-            title = if (isAr) "التخزين والنسخ الاحتياطي" else "Storage & Backup"
+            title = if (isAr) "التخزين والنسخ الاحتياطي" else com.example.core.uiLabel("Storage & Backup")
         )
 
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_local_storage_card")) {
@@ -556,7 +547,7 @@ fun SettingsDataAndBackupContent(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "مساحة المكتبة المحلية" else "Local Library Storage",
+                        text = if (isAr) "مساحة المكتبة المحلية" else com.example.core.uiLabel("Local Library Storage"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -564,7 +555,7 @@ fun SettingsDataAndBackupContent(
                         text = if (isAr) {
                             "$totalActiveDocsCount مستند في $subjectCount مادة • $trashedDocsCount في السلة"
                         } else {
-                            "$totalActiveDocsCount active doc(s) across $subjectCount subject(s) • $trashedDocsCount in Trash"
+                            "$totalActiveDocsCount ${com.example.core.uiLabel("active doc(s) across")} $subjectCount ${com.example.core.uiLabel("subject(s")}) • $trashedDocsCount ${com.example.core.uiLabel("in Trash")}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -612,7 +603,7 @@ fun SettingsUpdatesAndAboutContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
         SettingsGroupTitle(
-            title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
+            title = if (isAr) "التحديثات وحول التطبيق" else com.example.core.uiLabel("Updates & About")
         )
 
         ScholarGroupedContainer(modifier = Modifier.testTag("settings_app_updates_card")) {
@@ -628,30 +619,30 @@ fun SettingsUpdatesAndAboutContent(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "تحديثات Knowra" else "Knowra App Updates",
+                        text = if (isAr) "تحديثات Knowra" else com.example.core.uiLabel("Knowra App Updates"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     val subtitleText = when {
                         updateUiState.stage == UpdateProcessStage.CHECKING ->
-                            if (isAr) "جارٍ التحقق من وجود تحديثات..." else "Checking for updates..."
+                            if (isAr) "جارٍ التحقق من وجود تحديثات..." else "${com.example.core.uiLabel("Checking for updates")}..."
                         updateUiState.availableManifest != null ->
                             if (isAr) {
                                 "يتوفر الإصدار الجديد v${updateUiState.availableManifest.versionName}"
                             } else {
-                                "New update available: v${updateUiState.availableManifest.versionName}"
+                                "${com.example.core.uiLabel("New update available: v")}${updateUiState.availableManifest.versionName}"
                             }
                         updateUiState.stage == UpdateProcessStage.UP_TO_DATE ->
                             if (isAr) {
                                 "أنت على أحدث إصدار (v${updateUiState.installedVersionName})"
                             } else {
-                                "You are up to date (v${updateUiState.installedVersionName})"
+                                "${com.example.core.uiLabel("You are up to date (v")}${updateUiState.installedVersionName})"
                             }
                         !updateUiState.errorMessage.isNullOrBlank() -> updateUiState.errorMessage
                         else -> if (isAr) {
                             "الإصدار المثبت: v${updateUiState.installedVersionName} (${updateUiState.installedVersionCode})"
                         } else {
-                            "Installed: v${updateUiState.installedVersionName} (${updateUiState.installedVersionCode})"
+                            "${com.example.core.uiLabel("Installed: v")}${updateUiState.installedVersionName} (${updateUiState.installedVersionCode})"
                         }
                     }
                     Text(
@@ -673,7 +664,7 @@ fun SettingsUpdatesAndAboutContent(
                 } else {
                     ScholarStatusBadge(
                         label = if (updateUiState.availableManifest != null) {
-                            if (isAr) "متاح" else "Available"
+                            if (isAr) "متاح" else com.example.core.uiLabel("Available")
                         } else {
                             "v${updateUiState.installedVersionName}"
                         },
@@ -706,7 +697,7 @@ fun SettingsUpdatesAndAboutContent(
                 ) {
                     Icon(com.example.ui.components.ReaderIcons.Update, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isAr) "فحص الآن" else "Check Now", maxLines = 1)
+                    Text(if (isAr) "فحص الآن" else com.example.core.uiLabel("Check Now"), maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -718,7 +709,7 @@ fun SettingsUpdatesAndAboutContent(
                 ) {
                     Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "الرابط" else "Endpoint", maxLines = 1)
+                    Text(if (isAr) "الرابط" else com.example.core.uiLabel("Endpoint"), maxLines = 1)
                 }
             }
 
@@ -734,7 +725,7 @@ fun SettingsUpdatesAndAboutContent(
                             .testTag("settings_open_update_dialog_button")
                     ) {
                         Text(
-                            text = if (isAr) "عرض تفاصيل التحديث والتثبيت" else "View Update & Install",
+                            text = if (isAr) "عرض تفاصيل التحديث والتثبيت" else com.example.core.uiLabel("View Update & Install"),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -774,7 +765,7 @@ fun SettingsUpdatesAndAboutContent(
                         text = if (isAr) {
                             "${strings.appSubtitle} • ملفاتك الدراسية محفوظة محلياً مع دعم النسخ السحابي الموثّق."
                         } else {
-                            "${strings.appSubtitle} • Study files stay local with verified cloud backup."
+                            "${strings.appSubtitle} • ${com.example.core.uiLabel("Study files stay local with verified cloud backup")}."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -869,35 +860,35 @@ private fun AccountRemovalControl(uid: String, email: String, ar: Boolean) {
     if (due == 0L) {
         androidx.compose.material3.IconButton(onClick = { confirm = true }, enabled = !saving) {
             Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline,
-                if (ar) "حذف الحساب نهائيًا" else "Delete account permanently", tint = MaterialTheme.colorScheme.error)
+                if (ar) "حذف الحساب نهائيًا" else com.example.core.uiLabel("Delete account permanently"), tint = MaterialTheme.colorScheme.error)
         }
     } else {
         val deadline = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(due))
-        Text(if (ar) "موعد الحذف: $deadline" else "Deletion scheduled for $deadline")
-        if (store.getBoolean("eraseLocal", false)) Text(if (ar) "يشمل بيانات التطبيق المحلية" else "Includes local app data")
+        Text(if (ar) "موعد الحذف: $deadline" else "${com.example.core.uiLabel("Deletion scheduled for")} $deadline")
+        if (store.getBoolean("eraseLocal", false)) Text(if (ar) "يشمل بيانات التطبيق المحلية" else com.example.core.uiLabel("Includes local app data"))
         if (System.currentTimeMillis() >= due || started) {
             Text(if (ar) "لإكمال الحذف، أعد تسجيل الدخول بنفس الحساب وتأكد من ربط Drive ثم اضغط متابعة."
-                else "To finish, sign in again with this account, reconnect Drive and tap Continue.")
-            TextButton(onClick = { AccountDeletion.enqueue(context, uid) }) { Text(if (ar) "متابعة الحذف" else "Continue deletion") }
+                else "${com.example.core.uiLabel("To finish, sign in again with this account, reconnect Drive and tap Continue")}.")
+            TextButton(onClick = { AccountDeletion.enqueue(context, uid) }) { Text(if (ar) "متابعة الحذف" else com.example.core.uiLabel("Continue deletion")) }
         }
         if (!started) TextButton(onClick = {
             failed = !AccountDeletion.cancel(context, uid)
             due = AccountDeletion.due(context, uid)
-        }) { Text(if (ar) "إلغاء الحذف والاحتفاظ بالحساب" else "Cancel deletion and keep account") }
+        }) { Text(if (ar) "إلغاء الحذف والاحتفاظ بالحساب" else com.example.core.uiLabel("Cancel deletion and keep account")) }
     }
-    if (failed) Text(if (ar) "تعذر تحديث الطلب، تحقق من اتصالك وأعد المحاولة." else "Could not update request. Check your connection and retry.")
+    if (failed) Text(if (ar) "تعذر تحديث الطلب، تحقق من اتصالك وأعد المحاولة." else "${com.example.core.uiLabel("Could not update request. Check your connection and retry")}.")
     if (confirm) AlertDialog(
         shape = RoundedCornerShape(24.dp),
         onDismissRequest = { confirm = false },
-        title = { Text(if (ar) "حذف الحساب بعد 7 أيام؟" else "Delete account after 7 days?") },
+        title = { Text(if (ar) "حذف الحساب بعد 7 أيام؟" else "${com.example.core.uiLabel("Delete account after 7 days")}?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(email)
                 Text(if (ar) "سيُحذف حساب التطبيق وسجلاته السحابية ونسخه المرتبطة على Drive. يمكنك إلغاء الطلب من هذا الجهاز خلال 7 أيام. بعدها يصبح الحذف نهائيًا وقد يُطلب تسجيل الدخول مجددًا. أبقِ التطبيق مثبّتًا ومتصلاً."
-                    else "This removes your app account, cloud records and linked Drive backups. Cancel here within 7 days. After that, deletion is permanent and may require signing in again. Keep this app installed and connected.")
+                    else "${com.example.core.uiLabel("This removes your app account, cloud records and linked Drive backups. Cancel here within 7 days. After that, deletion is permanent and may require signing in again. Keep this app installed and connected")}.")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = local, onCheckedChange = { local = it })
-                    Text(if (ar) "مسح كل ملفات التطبيق وإعداداته على هذا الجهاز أيضًا" else "Also clear all app files and settings on this device")
+                    Text(if (ar) "مسح كل ملفات التطبيق وإعداداته على هذا الجهاز أيضًا" else com.example.core.uiLabel("Also clear all app files and settings on this device"))
                 }
             }
         },
@@ -913,7 +904,7 @@ private fun AccountRemovalControl(uid: String, email: String, ar: Boolean) {
                 }.isFailure
                 saving = false
             }
-        }) { Text(if (ar) "جدولة الحذف" else "Schedule deletion", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text(if (ar) "رجوع" else "Back") } }
+        }) { Text(if (ar) "جدولة الحذف" else com.example.core.uiLabel("Schedule deletion"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(if (ar) "رجوع" else com.example.core.uiLabel("Back")) } }
     )
 }

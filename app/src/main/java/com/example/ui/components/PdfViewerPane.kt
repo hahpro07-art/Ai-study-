@@ -482,7 +482,7 @@ fun PdfViewerPane(
                 preparePlacement()
                 placement.aspect = result.second
                 placement.pending = result.first
-            } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else "Could not read image", android.widget.Toast.LENGTH_SHORT).show()
+            } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else com.example.core.uiLabel("Could not read image"), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     fun message(ar: String, en: String) {
@@ -491,13 +491,13 @@ fun PdfViewerPane(
     fun outputOffice(print: Boolean) {
         val source = officeOutput.source
         if (source == null) {
-            message("افتح عرض المستند وانتظر اكتمال التحميل", "Open document view and wait for it to load")
+            message("افتح عرض المستند وانتظر اكتمال التحميل", com.example.core.uiLabel("Open document view and wait for it to load"))
             return
         }
         if (officeOutput.busy) return
         val name = selectedFile?.displayName.orEmpty().substringBeforeLast('.').ifBlank { "Document" } + ".pdf"
         officeOutput.busy = true
-        message("جارٍ تجهيز المستند", "Preparing document")
+        message("جارٍ تجهيز المستند", com.example.core.uiLabel("Preparing document"))
         coroutineScope.launch {
             try {
                 val file = source.renderPdf(fileAnnotations)
@@ -505,7 +505,7 @@ fun PdfViewerPane(
                     else PdfPrintAndShareHelper.shareDocumentFile(context, file, name))
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
-                message("تعذر تجهيز الملف، أعد المحاولة", "Could not prepare document. Please try again.")
+                message("تعذر تجهيز الملف، أعد المحاولة", "${com.example.core.uiLabel("Could not prepare document. Please try again")}.")
             } finally { officeOutput.busy = false }
         }
     }
@@ -554,7 +554,7 @@ fun PdfViewerPane(
                     doc.displayName.substringBeforeLast('.') + "-$page.png", "image/png"))
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
-                message("تعذر تجهيز الصورة", "Could not export page image")
+                message("تعذر تجهيز الصورة", com.example.core.uiLabel("Could not export page image"))
             } finally { officeOutput.busy = false }
         }
     }
@@ -567,11 +567,11 @@ fun PdfViewerPane(
         coroutineScope.launch {
             try {
                 val images = com.example.domain.pdf.DocumentImageExport.extract(context, file, doc.docFormat, page)
-                if (images.isEmpty()) message("لا توجد صور مضمّنة قابلة للاستخراج", "No extractable embedded images")
+                if (images.isEmpty()) message("لا توجد صور مضمّنة قابلة للاستخراج", com.example.core.uiLabel("No extractable embedded images"))
                 else check(com.example.domain.pdf.DocumentImageExport.share(context, images))
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
-                message("تعذر استخراج الصور", "Could not extract images")
+                message("تعذر استخراج الصور", com.example.core.uiLabel("Could not extract images"))
             } finally { officeOutput.busy = false }
         }
     }
@@ -632,7 +632,7 @@ fun PdfViewerPane(
                 if (supportsOfficeInk) outputOffice(true)
                 else if (file == null || !file.exists() || !selectedFile?.docFormat.equals("PDF", true) ||
                     !PdfPrintAndShareHelper.printPdfFile(context, file, docName)) {
-                    message("الطباعة غير متاحة", "Printing unavailable")
+                    message("الطباعة غير متاحة", com.example.core.uiLabel("Printing unavailable"))
                 }
             }
         )
@@ -646,7 +646,7 @@ fun PdfViewerPane(
         if (onCreateQuickNote != null || onImportPdfOnly != null || onImportImages != null) {
             var showCreateMenu by remember { mutableStateOf(false) }
             Box {
-                DockAction(ReaderIcons.Plus, if (isAr) "إنشاء أو استيراد" else "Create or import") {
+                DockAction(ReaderIcons.Plus, if (isAr) "إنشاء أو استيراد" else com.example.core.uiLabel("Create or import")) {
                     showCreateMenu = true
                 }
                 CreationPlusDropdownMenu(
@@ -667,13 +667,13 @@ fun PdfViewerPane(
     val dockActions: @Composable () -> Unit = {
         val direction = if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
-            DockAction(ReaderIcons.Search, if (isAr) "بحث في الملف" else "Search document") {
+            DockAction(ReaderIcons.Search, if (isAr) "بحث في الملف" else com.example.core.uiLabel("Search document")) {
                 ui.inDocSearchInitialQuery = ""
                 ui.showInDocSearchDialog = true
             }
             createAction()
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
-                DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else "Read") {
+                DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else com.example.core.uiLabel("Read")) {
                     gestureState.interactionMode = PdfInteractionMode.READ
                     liveDrawingState.cancelAllActive()
                     ui.lassoSelection = null
@@ -682,7 +682,7 @@ fun PdfViewerPane(
             }
             if (sharedMenu == null) {
                 Box {
-                    DockAction(ReaderIcons.Ellipsis, if (isAr) "خيارات المستند" else "Document options") {
+                    DockAction(ReaderIcons.Ellipsis, if (isAr) "خيارات المستند" else com.example.core.uiLabel("Document options")) {
                         ui.showToolsOverflowMenu = true
                     }
                     KnowraMenu(ui.showToolsOverflowMenu, { ui.showToolsOverflowMenu = false }) {
@@ -1253,11 +1253,11 @@ private fun dispatchPdfStylusTriggerAction(
         StylusShortcutAction.UNDO -> {
             ui.lastTinyDotAddedAtMs = 0L
             performSingleUndo()
-            ui.stylusToastMessage = if (isAr) "تراجع" else "Undo"
+            ui.stylusToastMessage = if (isAr) "تراجع" else com.example.core.uiLabel("Undo")
         }
         StylusShortcutAction.REDO -> {
             performSingleRedo()
-            ui.stylusToastMessage = if (isAr) "إعادة" else "Redo"
+            ui.stylusToastMessage = if (isAr) "إعادة" else com.example.core.uiLabel("Redo")
         }
         StylusShortcutAction.TOGGLE_ERASER -> {
             if (gestureState.interactionMode != PdfInteractionMode.PEN) {
@@ -1276,14 +1276,14 @@ private fun dispatchPdfStylusTriggerAction(
                 ui.activeTool = restore
                 liveDrawingState.hoverIsEraser = false
                 liveDrawingState.invalidatePage(liveDrawingState.hoverPageNumber)
-                ui.stylusToastMessage = if (isAr) restore.titleAr else restore.titleEn
+                ui.stylusToastMessage = if (isAr) restore.titleAr else com.example.core.uiLabel(restore.titleEn)
             } else {
                 ui.previousTool = ui.activeTool
                 ui.activeTool = PdfAnnotationTool.ERASER
                 ui.lassoSelection = null
                 liveDrawingState.hoverIsEraser = true
                 liveDrawingState.invalidatePage(liveDrawingState.hoverPageNumber)
-                ui.stylusToastMessage = if (isAr) "الممحاة" else "Eraser"
+                ui.stylusToastMessage = if (isAr) "الممحاة" else com.example.core.uiLabel("Eraser")
             }
         }
         StylusShortcutAction.SWITCH_HIGHLIGHTER -> {
@@ -1293,7 +1293,7 @@ private fun dispatchPdfStylusTriggerAction(
             if (ui.activeTool != PdfAnnotationTool.HIGHLIGHTER) ui.previousTool = ui.activeTool
             ui.activeTool = PdfAnnotationTool.HIGHLIGHTER
             ui.lassoSelection = null
-            ui.stylusToastMessage = if (isAr) "المظلّل" else "Highlighter"
+            ui.stylusToastMessage = if (isAr) "المظلّل" else com.example.core.uiLabel("Highlighter")
         }
         StylusShortcutAction.SWITCH_LASSO -> {
             gestureState.interactionMode = PdfInteractionMode.PEN
@@ -1301,7 +1301,7 @@ private fun dispatchPdfStylusTriggerAction(
             ui.hardwareEraserOverride = false
             if (ui.activeTool != PdfAnnotationTool.LASSO) ui.previousTool = ui.activeTool
             ui.activeTool = PdfAnnotationTool.LASSO
-            ui.stylusToastMessage = if (isAr) "التحديد الحر" else "Lasso"
+            ui.stylusToastMessage = if (isAr) "التحديد الحر" else com.example.core.uiLabel("Lasso")
         }
         StylusShortcutAction.SWITCH_LASER -> {
             gestureState.interactionMode = PdfInteractionMode.PEN
@@ -1310,7 +1310,7 @@ private fun dispatchPdfStylusTriggerAction(
             if (ui.activeTool != PdfAnnotationTool.LASER_POINTER) ui.previousTool = ui.activeTool
             ui.activeTool = PdfAnnotationTool.LASER_POINTER
             ui.lassoSelection = null
-            ui.stylusToastMessage = if (isAr) "مؤشر الليزر" else "Laser Pointer"
+            ui.stylusToastMessage = if (isAr) "مؤشر الليزر" else com.example.core.uiLabel("Laser Pointer")
         }
         StylusShortcutAction.TOGGLE_READ_PEN -> {
             val nextMode = if (gestureState.interactionMode == PdfInteractionMode.PEN) {
@@ -1325,7 +1325,7 @@ private fun dispatchPdfStylusTriggerAction(
                 ui.lassoSelection = null
                 liveDrawingState.cancelAllActive()
             }
-            ui.stylusToastMessage = if (isAr) nextMode.titleAr else nextMode.titleEn
+            ui.stylusToastMessage = if (isAr) nextMode.titleAr else com.example.core.uiLabel(nextMode.titleEn)
         }
         StylusShortcutAction.PREVIOUS_TOOL -> {
             gestureState.interactionMode = PdfInteractionMode.PEN
@@ -1334,7 +1334,7 @@ private fun dispatchPdfStylusTriggerAction(
             val prev = ui.previousTool
             ui.previousTool = ui.activeTool
             ui.activeTool = prev
-            ui.stylusToastMessage = if (isAr) prev.titleAr else prev.titleEn
+            ui.stylusToastMessage = if (isAr) prev.titleAr else com.example.core.uiLabel(prev.titleEn)
         }
     }
 }
@@ -2048,7 +2048,7 @@ private fun PdfViewerContinuousReadingList(
                                 ui.stylusToastMessage = if (isAr) {
                                     "لا يوجد نص قابل للتحديد — استخدم OCR من خيارات المستند"
                                 } else {
-                                    "No selectable text — run OCR from Document Actions"
+                                    com.example.core.uiLabel("No selectable text — run OCR from Document Actions")
                                 }
                             } else {
                                 val hitWord = PdfTextSelectionEngine.findWordAt(layout, normX, normY, maxRadiusNorm = 0.012f)
@@ -2483,7 +2483,7 @@ private fun PdfViewerFloatingOverlays(
                         val copied = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
                         if (copied.isNotEmpty()) {
                             ui.lassoClipboard = copied
-                            ui.stylusToastMessage = if (isAr) "تم نسخ ${copied.size} عنصر" else "Copied ${copied.size} item(s)"
+                            ui.stylusToastMessage = if (isAr) "تم نسخ ${copied.size} عنصر" else "${com.example.core.uiLabel("Copied")} ${copied.size} ${com.example.core.uiLabel("item(s")})"
                         }
                     },
                     onPasteLassoSelection = {
@@ -2507,7 +2507,7 @@ private fun PdfViewerFloatingOverlays(
                                 selectedAnnotationIds = pastedList.map { it.id }.toSet(),
                                 selectionBounds = NormalizedPdfRect.unionAll(pastedList.map { it.boundingBox })
                             )
-                            ui.stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "Pasted on p.$currentPageNumber"
+                            ui.stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "${com.example.core.uiLabel("Pasted on p")}.$currentPageNumber"
                         }
                     },
                     language = language,
@@ -2578,7 +2578,7 @@ private fun PdfViewerFloatingOverlays(
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(ReaderIcons.InkOptions,
-                            if (isAr) "إظهار شريط الكتابة، اسحب للتحريك" else "Show pen tools, drag to move",
+                            if (isAr) "إظهار شريط الكتابة، اسحب للتحريك" else com.example.core.uiLabel("Show pen tools, drag to move"),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(25.dp))
                         Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(13.dp)
                             .background(Color(activeToolSettings.colorArgb), CircleShape)
@@ -2614,7 +2614,7 @@ private fun PdfViewerFloatingOverlays(
                     ) {
                         Icon(
                             Icons.Rounded.DragIndicator,
-                            contentDescription = if (isAr) "اسحب لنقل التراجع والإعادة" else "Drag Undo/Redo",
+                            contentDescription = if (isAr) "اسحب لنقل التراجع والإعادة" else com.example.core.uiLabel("Drag Undo/Redo"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(14.dp)
                         )
@@ -2625,7 +2625,7 @@ private fun PdfViewerFloatingOverlays(
                         ) {
                             Icon(
                                 if (isAr) ReaderIcons.Redo else ReaderIcons.Undo,
-                                contentDescription = if (isAr) "تراجع" else "Undo",
+                                contentDescription = if (isAr) "تراجع" else com.example.core.uiLabel("Undo"),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -2640,7 +2640,7 @@ private fun PdfViewerFloatingOverlays(
                         ) {
                             Icon(
                                 if (isAr) ReaderIcons.Undo else ReaderIcons.Redo,
-                                contentDescription = if (isAr) "إعادة" else "Redo",
+                                contentDescription = if (isAr) "إعادة" else com.example.core.uiLabel("Redo"),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -2725,7 +2725,7 @@ private fun PdfViewerFloatingOverlays(
                     onCopy = {
                         clipboardManager.setText(AnnotatedString(selectedTextStr))
                         doc.activeSelection = null
-                        ui.stylusToastMessage = if (isAr) "تم نسخ النص المحدد" else "Copied selected text"
+                        ui.stylusToastMessage = if (isAr) "تم نسخ النص المحدد" else com.example.core.uiLabel("Copied selected text")
                     },
                     onHighlight = {
                         val lineRects = PdfTextSelectionEngine.computeSelectionLineRects(selLayout, currentSelSnapshot)
@@ -2832,7 +2832,7 @@ private fun PdfViewerFloatingOverlays(
                 language = language,
                 onCopyResult = {
                     clipboardManager.setText(AnnotatedString(selectionAiResult))
-                    ui.stylusToastMessage = if (isAr) "تم نسخ الإجابة" else "Copied AI result"
+                    ui.stylusToastMessage = if (isAr) "تم نسخ الإجابة" else com.example.core.uiLabel("Copied AI result")
                 },
                 onAskFollowUp = {
                     onExplainSelectedSnippet("$selectionAiSelectedText\n\n${selectionAiResult.take(400)}")
@@ -2852,7 +2852,7 @@ private fun PdfViewerFloatingOverlays(
                     liveDrawingState.commitStrokeOptimistically(pinAnn)
                     onAddAnnotation(pinAnn)
                     onDismissSelectionAiResult()
-                    ui.stylusToastMessage = if (isAr) "تم تثبيت النتيجة كملاحظة لاصقة" else "Pinned as Sticky Note"
+                    ui.stylusToastMessage = if (isAr) "تم تثبيت النتيجة كملاحظة لاصقة" else com.example.core.uiLabel("Pinned as Sticky Note")
                 },
                 onDismiss = onDismissSelectionAiResult,
                 modifier = Modifier

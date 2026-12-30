@@ -97,7 +97,7 @@ private suspend fun StudySession.registerGeneratedPdfDocument(
         val subjectObj = currentSubjectsList().firstOrNull { it.id == subjectId }
         if (subjectObj != null) {
             val lang = preferences.value.language
-            val detail = if (lang == AppLanguage.AR) "إنشاء مستند جديد: $displayName" else "Created new document: $displayName"
+            val detail = if (lang == AppLanguage.AR) "إنشاء مستند جديد: $displayName" else "${com.example.core.uiLabel("Created new document", lang)}: $displayName"
             cloudRepo.recordActivity(subjectId, subjectObj.title, "UPLOAD", detail)
         }
     }
@@ -120,7 +120,7 @@ internal fun StudySession.createQuickNote(
             val targetSubjectId = ensureTargetSubjectId(subjectId)
             val lang = preferences.value.language
             val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
-            val title = if (lang == AppLanguage.AR) "ملاحظة سريعة $stamp" else "QuickNote $stamp"
+            val title = if (lang == AppLanguage.AR) "ملاحظة سريعة $stamp" else "${com.example.core.uiLabel("QuickNote", lang)} $stamp"
             val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("qnote")
             val pages = NotebookPdfGenerator.createQuickNotePdf(
                 targetFile = targetFile,
@@ -155,7 +155,7 @@ internal fun StudySession.createWhiteboard(
             val lang = preferences.value.language
             val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
             val resolvedTitle = title.trim().ifBlank {
-                if (lang == AppLanguage.AR) "سبورة جديدة $stamp" else "Whiteboard $stamp"
+                if (lang == AppLanguage.AR) "سبورة جديدة $stamp" else "${com.example.core.uiLabel("Whiteboard", lang)} $stamp"
             }
             val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("wboard")
             val pages = NotebookPdfGenerator.createWhiteboardPdf(
@@ -193,7 +193,7 @@ internal fun StudySession.createNotebook(
             val lang = preferences.value.language
             val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
             val resolvedTitle = title.trim().ifBlank {
-                if (lang == AppLanguage.AR) "دفتر جديد $stamp" else "Notebook $stamp"
+                if (lang == AppLanguage.AR) "دفتر جديد $stamp" else "${com.example.core.uiLabel("Notebook", lang)} $stamp"
             }
             val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("nbk")
             val pages = NotebookPdfGenerator.createNotebookPdf(
@@ -243,7 +243,7 @@ internal fun StudySession.importImagesAsPdf(
             if (written <= 0) {
                 storageManager.deleteLocalPdf(targetFile.absolutePath)
                 throw IllegalStateException(
-                    if (lang == AppLanguage.AR) "تعذّر قراءة الصور المختارة." else "Could not decode selected images."
+                    if (lang == AppLanguage.AR) "تعذّر قراءة الصور المختارة." else "${com.example.core.uiLabel("Could not decode selected images", lang)}."
                 )
             }
             registerGeneratedPdfDocument(
@@ -455,7 +455,7 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
             val detail = if (lang == AppLanguage.AR) {
                 "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
             } else {
-                "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
+                "${com.example.core.uiLabel("Uploaded & indexed", lang)} ${summary.succeededCount} ${com.example.core.uiLabel("study file(s", lang)}) (${summary.totalPagesAdded} ${com.example.core.uiLabel("pages", lang)})"
             }
             cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
         }
@@ -481,9 +481,9 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
         summary.failedFiles.joinToString("\n") { (name, reason) ->
             val readable = when {
                 reason.contains("PASSWORD_PROTECTED") ->
-                    if (lang == AppLanguage.AR) "محمي بكلمة مرور" else "Password-protected"
+                    if (lang == AppLanguage.AR) "محمي بكلمة مرور" else com.example.core.uiLabel("Password-protected", lang)
                 else ->
-                    if (lang == AppLanguage.AR) "ملف تالف أو غير صالح" else "Corrupted or unreadable"
+                    if (lang == AppLanguage.AR) "ملف تالف أو غير صالح" else com.example.core.uiLabel("Corrupted or unreadable", lang)
             }
             "$name: $readable"
         }

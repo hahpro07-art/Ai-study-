@@ -159,24 +159,24 @@ fun PdfAnnotationToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QuickTool(ReaderIcons.InkOptions, if (isAr) "إعدادات الكتابة" else "Handwriting settings",
+                    QuickTool(ReaderIcons.InkOptions, if (isAr) "إعدادات الكتابة" else com.example.core.uiLabel("Handwriting settings"),
                         Modifier.testTag("pdf_open_stylus_settings_button")) {
                         quickActions = false
                         onOpenStylusSettings()
                     }
                     if (onToggleFullscreen != null) QuickTool(
                         if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,
-                        if (isFullscreen) (if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen")
-                        else (if (isAr) "ملء الشاشة" else "Fullscreen"),
+                        if (isFullscreen) (if (isAr) "إنهاء ملء الشاشة" else com.example.core.uiLabel("Exit fullscreen"))
+                        else (if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen")),
                         Modifier.testTag("pdf_dock_fullscreen_toggle")) {
                         quickActions = false
                         onToggleFullscreen()
                     }
                     if (onToggleKeepScreenOn != null) QuickTool(ReaderIcons.KeepAwake,
-                        if (isAr) "إبقاء الشاشة مضاءة" else "Keep screen awake",
+                        if (isAr) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake"),
                         active = keepScreenOn, click = onToggleKeepScreenOn)
                     if (onNight != null) QuickTool(ReaderIcons.Night,
-                        if (isAr) "القراءة الليلية" else "Night reading",
+                        if (isAr) "القراءة الليلية" else com.example.core.uiLabel("Night reading"),
                         active = night, click = onNight)
                 }
             }
@@ -194,9 +194,9 @@ fun PdfAnnotationToolbar(
                 ) {
                     Text(
                         text = if (hasActiveLassoSelection) {
-                            if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else "Drag to move or pull corner to resize"
+                            if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else com.example.core.uiLabel("Drag to move or pull corner to resize")
                         } else {
-                            if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else "Ready to paste copy on current page"
+                            if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else com.example.core.uiLabel("Ready to paste copy on current page")
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -213,11 +213,11 @@ fun PdfAnnotationToolbar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = if (isAr) "نسخ" else "Copy",
+                                    contentDescription = if (isAr) "نسخ" else com.example.core.uiLabel("Copy"),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
-                                Text(if (isAr) "نسخ" else "Copy", fontSize = 11.sp)
+                                Text(if (isAr) "نسخ" else com.example.core.uiLabel("Copy"), fontSize = 11.sp)
                             }
                         }
                         if (hasLassoClipboard) {
@@ -227,11 +227,11 @@ fun PdfAnnotationToolbar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentPaste,
-                                    contentDescription = if (isAr) "لصق" else "Paste",
+                                    contentDescription = if (isAr) "لصق" else com.example.core.uiLabel("Paste"),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
-                                Text(if (isAr) "لصق" else "Paste", fontSize = 11.sp)
+                                Text(if (isAr) "لصق" else com.example.core.uiLabel("Paste"), fontSize = 11.sp)
                             }
                         }
                         if (hasActiveLassoSelection) {
@@ -239,13 +239,13 @@ fun PdfAnnotationToolbar(
                                 onClick = onDeleteLassoSelection,
                                 modifier = Modifier.testTag("pdf_lasso_delete_button")
                             ) {
-                                Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                Text(if (isAr) "حذف" else com.example.core.uiLabel("Delete"), color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                             }
                             TextButton(
                                 onClick = onClearLassoSelection,
                                 modifier = Modifier.testTag("pdf_lasso_clear_button")
                             ) {
-                                Text(if (isAr) "إلغاء" else "Cancel", fontSize = 11.sp)
+                                Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"), fontSize = 11.sp)
                             }
                         }
                     }
@@ -355,7 +355,7 @@ fun PdfAnnotationToolbar(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DragIndicator,
-                                contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else "Drag to move pen dock",
+                                contentDescription = if (isAr) "اسحب لتحريك حاملة الأقلام" else com.example.core.uiLabel("Drag to move pen dock"),
                                 tint = iconMutedOnDark,
                                 modifier = Modifier.size((17f * dockScale).coerceIn(15f, 21f).dp)
                             )
@@ -382,7 +382,7 @@ fun PdfAnnotationToolbar(
                                         if (selected) !isSettingsExpanded else double)
                                 }
                                 StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
-                                    selected, if (isAr) tool.titleAr else tool.titleEn, dockScale,
+                                    selected, if (isAr) tool.titleAr else com.example.core.uiLabel(tool.titleEn), dockScale,
                                     onClick = { select(false) }, onDoubleClick = { select(true) })
                                 if (tool == PdfAnnotationTool.SHAPE_TOOL) {
                                     fun ruler() {
@@ -392,18 +392,18 @@ fun PdfAnnotationToolbar(
                                         setSettingsExpanded(rulerActive && !isSettingsExpanded)
                                     }
                                     StationeryPenItem(tool, iconActiveBlue, rulerActive,
-                                        if (isAr) "مسطرة" else "Ruler", dockScale, ::ruler, ::ruler, ruler = true)
+                                        if (isAr) "مسطرة" else com.example.core.uiLabel("Ruler"), dockScale, ::ruler, ::ruler, ruler = true)
                                 }
                             }
                             Spacer(Modifier.padding(horizontal = 6.dp).size(1.dp, 24.dp)
                                 .background(MaterialTheme.colorScheme.outlineVariant))
                             if (onAddTextNote != null) DockAction(ReaderIcons.Type,
-                                if (isAr) "إضافة نص" else "Add text", Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
+                                if (isAr) "إضافة نص" else com.example.core.uiLabel("Add text"), Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
                             if (onInsertImage != null) DockAction(ReaderIcons.Image,
-                                if (isAr) "إدراج صورة" else "Insert image", Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
+                                if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image"), Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
                             dockActions()
                         }
-                        DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else "Quick tools",
+                        DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
                             Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {
                             setSettingsExpanded(false)
                             quickActions = !quickActions
@@ -414,13 +414,13 @@ fun PdfAnnotationToolbar(
                         ) {
                             Box(
                                 Modifier.fillMaxSize().clip(CircleShape)
-                                    .clickable(onClickLabel = if (isAr) "تصغير" else "Minimize") {
+                                    .clickable(onClickLabel = if (isAr) "تصغير" else com.example.core.uiLabel("Minimize")) {
                                         setSettingsExpanded(false)
                                         quickActions = false
                                         onMinimizeToolbar?.invoke()
                                     }.semantics {
                                         contentDescription = if (isAr) "اضغط للتصغير أو اسحب لليمين للتكبير"
-                                            else "Tap to minimize or drag right to widen"
+                                            else com.example.core.uiLabel("Tap to minimize or drag right to widen")
                                     }.testTag("pdf_toolbar_minimize_button"),
                                 contentAlignment = Alignment.Center
                             ) {

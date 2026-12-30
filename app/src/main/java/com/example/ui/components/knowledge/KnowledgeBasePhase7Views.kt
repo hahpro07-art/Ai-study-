@@ -112,9 +112,9 @@ fun KnowledgeBaseScopeBar(
         else subjectFiles.firstOrNull { it.id == selectedScopeFileId } ?: subjectFiles.firstOrNull()
     }
     val scopeLabel = when {
-        isExplicitAllFiles -> if (isArabic) "كل ملفات المادة (${subjectFiles.size})" else "All files (${subjectFiles.size})"
+        isExplicitAllFiles -> if (isArabic) "كل ملفات المادة (${subjectFiles.size})" else "${com.example.core.uiLabel("All files")} (${subjectFiles.size})"
         activeFile != null -> activeFile.displayName
-        else -> if (isArabic) "لا توجد ملفات" else "No files"
+        else -> if (isArabic) "لا توجد ملفات" else com.example.core.uiLabel("No files")
     }
 
     Row(
@@ -143,7 +143,7 @@ fun KnowledgeBaseScopeBar(
                 ) {
                     Icon(
                         imageVector = if (isExplicitAllFiles) Icons.Rounded.FolderOpen else Icons.Rounded.Description,
-                        contentDescription = if (isArabic) "نطاق المواضيع" else "Topics scope",
+                        contentDescription = if (isArabic) "نطاق المواضيع" else com.example.core.uiLabel("Topics scope"),
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(16.dp)
                     )
@@ -171,7 +171,7 @@ fun KnowledgeBaseScopeBar(
                 }
                 if (subjectFiles.isNotEmpty()) HorizontalDivider()
                 DropdownMenuItem(
-                    text = { Text(if (isArabic) "كل ملفات هذه المادة" else "All files in this subject") },
+                    text = { Text(if (isArabic) "كل ملفات هذه المادة" else com.example.core.uiLabel("All files in this subject")) },
                     leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = {
                         onSelectScopeFile(null)
@@ -187,7 +187,7 @@ fun KnowledgeBaseScopeBar(
                 onClick = onOpenSmartTeacher,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("kb_link_smart_teacher")
             ) {
-                Icon(Icons.Rounded.School, if (isArabic) "المعلّم الذكي" else "Smart Teacher")
+                Icon(Icons.Rounded.School, if (isArabic) "المعلّم الذكي" else com.example.core.uiLabel("Smart Teacher"))
             }
         }
 
@@ -196,7 +196,7 @@ fun KnowledgeBaseScopeBar(
                 onClick = onOpenExams,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("kb_link_exams")
             ) {
-                Icon(Icons.Rounded.Quiz, if (isArabic) "الامتحانات" else "Exams")
+                Icon(Icons.Rounded.Quiz, if (isArabic) "الامتحانات" else com.example.core.uiLabel("Exams"))
             }
         }
     }
@@ -249,14 +249,14 @@ fun KnowledgeRelatedSection(
                         selected = !listMode,
                         onClick = { listMode = false },
                         leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (isArabic) "مخطط" else "Graph") },
+                        label = { Text(if (isArabic) "مخطط" else com.example.core.uiLabel("Graph")) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("kb_related_mode_graph")
                     )
                     FilterChip(
                         selected = listMode,
                         onClick = { listMode = true },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.List, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (isArabic) "قائمة" else "List") },
+                        label = { Text(if (isArabic) "قائمة" else com.example.core.uiLabel("List")) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("kb_related_mode_list")
                     )
                 }
@@ -268,7 +268,7 @@ fun KnowledgeRelatedSection(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isArabic) "تحديث الروابط" else "Analyze")
+                        Text(if (isArabic) "تحديث الروابط" else com.example.core.uiLabel("Analyze"))
                     }
                 }
             }
@@ -292,7 +292,7 @@ fun KnowledgeRelatedSection(
                             text = if (isArabic) {
                                 "لا توجد علاقات مستخرجة في هذا النطاق بعد. فهرس الملفات أو اختر «كل ملفات هذه المادة» لاكتشاف الروابط."
                             } else {
-                                "No extracted relationships in this scope yet. Index files or choose All files in this subject to discover connections."
+                                "${com.example.core.uiLabel("No extracted relationships in this scope yet. Index files or choose All files in this subject to discover connections")}."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -419,12 +419,12 @@ fun KnowledgeRelatedSection(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (isArabic) "● مستخرج" else "● Extracted",
+                                text = if (isArabic) "● مستخرج" else "● ${com.example.core.uiLabel("Extracted")}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                             Text(
-                                text = if (isArabic) "◌ استدلال AI" else "◌ AI-inferred",
+                                text = if (isArabic) "◌ استدلال AI" else "◌ ${com.example.core.uiLabel("AI-inferred")}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.scholarColors.warning
                             )
@@ -438,7 +438,7 @@ fun KnowledgeRelatedSection(
                                 },
                                 modifier = Modifier.align(Alignment.TopEnd).heightIn(min = 48.dp)
                             ) {
-                                Text(if (isArabic) "إعادة ضبط" else "Reset")
+                                Text(if (isArabic) "إعادة ضبط" else com.example.core.uiLabel("Reset"))
                             }
                         }
                     }
@@ -528,7 +528,7 @@ fun KnowledgeRelatedSection(
                         }
                         if (relatedNodes.isNotEmpty()) {
                             Text(
-                                text = (if (isArabic) "مرتبط بـ: " else "Linked: ") + relatedNodes.joinToString(" • ") { it.label },
+                                text = (if (isArabic) "مرتبط بـ: " else "${com.example.core.uiLabel("Linked")}: ") + relatedNodes.joinToString(" • ") { it.label },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -541,7 +541,7 @@ fun KnowledgeRelatedSection(
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (isArabic) "ص ${selectedNode.pageNumber}" else "p.${selectedNode.pageNumber}")
+                                    Text(if (isArabic) "ص ${selectedNode.pageNumber}" else "${com.example.core.sourcePagePrefix()}${selectedNode.pageNumber}")
                                 }
                             }
                             if (selectedNode.kind == KnowledgeNodeKind.CONCEPT) {
@@ -551,7 +551,7 @@ fun KnowledgeRelatedSection(
                                 ) {
                                     Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (isArabic) "اشرح في المعلّم الذكي" else "Ask Smart Teacher")
+                                    Text(if (isArabic) "اشرح في المعلّم الذكي" else com.example.core.uiLabel("Ask Smart Teacher"))
                                 }
                             }
                         }
@@ -597,11 +597,11 @@ fun KnowledgeSummaryTreeSection(
                     TextButton(
                         onClick = { treeNodes.forEach { expandedState[it.id] = true } },
                         modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text(if (isArabic) "توسيع الكل" else "Expand all") }
+                    ) { Text(if (isArabic) "توسيع الكل" else com.example.core.uiLabel("Expand all")) }
                     TextButton(
                         onClick = { treeNodes.forEach { expandedState[it.id] = false } },
                         modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text(if (isArabic) "طي الكل" else "Collapse") }
+                    ) { Text(if (isArabic) "طي الكل" else com.example.core.uiLabel("Collapse")) }
                 }
                 OutlinedButton(
                     onClick = onBuildOrRebuild,
@@ -610,7 +610,7 @@ fun KnowledgeSummaryTreeSection(
                 ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (treeNodes.isEmpty()) (if (isArabic) "بناء" else "Build") else (if (isArabic) "تحديث" else "Rebuild"))
+                    Text(if (treeNodes.isEmpty()) (if (isArabic) "بناء" else com.example.core.uiLabel("Build")) else (if (isArabic) "تحديث" else com.example.core.uiLabel("Rebuild")))
                 }
             }
         }
@@ -630,7 +630,7 @@ fun KnowledgeSummaryTreeSection(
                     ) {
                         Icon(Icons.Rounded.AccountTree, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(34.dp))
                         Text(
-                            text = if (isArabic) "لا توجد شجرة مفاهيم لهذا النطاق بعد." else "No concept summary tree for this scope yet.",
+                            text = if (isArabic) "لا توجد شجرة مفاهيم لهذا النطاق بعد." else "${com.example.core.uiLabel("No concept summary tree for this scope yet")}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -659,7 +659,7 @@ fun KnowledgeSummaryTreeSection(
                         ) {
                             Icon(
                                 imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = if (isExpanded) (if (isArabic) "طي" else "Collapse") else (if (isArabic) "توسيع" else "Expand"),
+                                contentDescription = if (isExpanded) (if (isArabic) "طي" else com.example.core.uiLabel("Collapse")) else (if (isArabic) "توسيع" else com.example.core.uiLabel("Expand")),
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                             Text(
@@ -671,7 +671,7 @@ fun KnowledgeSummaryTreeSection(
                             )
                             if (root.fileName.isNotBlank() && root.pageNumber != null) {
                                 Text(
-                                    text = if (isArabic) "ص ${root.pageNumber}" else "p.${root.pageNumber}",
+                                    text = if (isArabic) "ص ${root.pageNumber}" else "${com.example.core.sourcePagePrefix()}${root.pageNumber}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -696,7 +696,7 @@ fun KnowledgeSummaryTreeSection(
                                             onClick = { onOpenSource(root.fileName, root.pageNumber) },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
-                                            val pageTag = if (isArabic) "ص ${root.pageNumber}" else "p.${root.pageNumber}"
+                                            val pageTag = if (isArabic) "ص ${root.pageNumber}" else "${com.example.core.sourcePagePrefix()}${root.pageNumber}"
                                             Text("${root.fileName.removeSuffix(".pdf").take(16)} • $pageTag")
                                         }
                                     }
@@ -704,7 +704,7 @@ fun KnowledgeSummaryTreeSection(
                                         onClick = { onAskSmartTeacher(root.title, root.pageNumber) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text(if (isArabic) "اشرح" else "Explain")
+                                        Text(if (isArabic) "اشرح" else com.example.core.uiLabel("Explain"))
                                     }
                                 }
                                 root.children.forEach { child ->
@@ -733,7 +733,7 @@ fun KnowledgeSummaryTreeSection(
                                                         onClick = { onOpenSource(child.fileName, child.pageNumber) },
                                                         modifier = Modifier.heightIn(min = 48.dp)
                                                     ) {
-                                                        Text(if (isArabic) "ص ${child.pageNumber}" else "p.${child.pageNumber}")
+                                                        Text(if (isArabic) "ص ${child.pageNumber}" else "${com.example.core.sourcePagePrefix()}${child.pageNumber}")
                                                     }
                                                 }
                                             }
@@ -790,7 +790,7 @@ fun KnowledgeCoverageSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isArabic) "بعض الصفحات المصوّرة تحتاج OCR لإكمال الفهرسة." else "Some scanned pages need OCR to complete indexing.",
+                            text = if (isArabic) "بعض الصفحات المصوّرة تحتاج OCR لإكمال الفهرسة." else "${com.example.core.uiLabel("Some scanned pages need OCR to complete indexing")}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.scholarColors.warning,
                             modifier = Modifier.weight(1f)
@@ -800,7 +800,7 @@ fun KnowledgeCoverageSection(
                             enabled = !isRunningOcr,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("kb_coverage_run_ocr")
                         ) {
-                            Text(if (isArabic) "تشغيل OCR" else "Run OCR")
+                            Text(if (isArabic) "تشغيل OCR" else com.example.core.uiLabel("Run OCR"))
                         }
                     }
                 }
@@ -816,7 +816,7 @@ fun KnowledgeCoverageSection(
                     modifier = Modifier.fillMaxWidth().testTag("kb_coverage_empty_state")
                 ) {
                     Text(
-                        text = if (isArabic) "لا توجد ملفات في هذا النطاق لعرض تغطية الفهرسة." else "No files in this scope to show indexing coverage.",
+                        text = if (isArabic) "لا توجد ملفات في هذا النطاق لعرض تغطية الفهرسة." else "${com.example.core.uiLabel("No files in this scope to show indexing coverage")}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(ScholarSpacing.md)
@@ -826,12 +826,12 @@ fun KnowledgeCoverageSection(
         } else {
             items(summaries, key = { it.documentId }) { item ->
                 val (badgeLabel, badgeIcon, badgeColor) = when (item.status) {
-                    CoverageFileStatus.COMPLETED -> Triple(if (isArabic) "مكتمل" else "Completed", Icons.Rounded.CheckCircle, MaterialTheme.scholarColors.success)
-                    CoverageFileStatus.PARTIAL -> Triple(if (isArabic) "جزئي" else "Partial", Icons.Rounded.WarningAmber, MaterialTheme.scholarColors.warning)
-                    CoverageFileStatus.QUEUED -> Triple(if (isArabic) "قيد الانتظار" else "Queued", Icons.Rounded.Schedule, MaterialTheme.colorScheme.secondary)
-                    CoverageFileStatus.FAILED -> Triple(if (isArabic) "تعذّر" else "Failed", Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.error)
-                    CoverageFileStatus.UNSUPPORTED -> Triple(if (isArabic) "غير مدعوم" else "Unsupported", Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.onSurfaceVariant)
-                    CoverageFileStatus.NOT_INDEXED -> Triple(if (isArabic) "غير مفهرس" else "Not Indexed", Icons.Rounded.Schedule, MaterialTheme.colorScheme.onSurfaceVariant)
+                    CoverageFileStatus.COMPLETED -> Triple(if (isArabic) "مكتمل" else com.example.core.uiLabel("Completed"), Icons.Rounded.CheckCircle, MaterialTheme.scholarColors.success)
+                    CoverageFileStatus.PARTIAL -> Triple(if (isArabic) "جزئي" else com.example.core.uiLabel("Partial"), Icons.Rounded.WarningAmber, MaterialTheme.scholarColors.warning)
+                    CoverageFileStatus.QUEUED -> Triple(if (isArabic) "قيد الانتظار" else com.example.core.uiLabel("Queued"), Icons.Rounded.Schedule, MaterialTheme.colorScheme.secondary)
+                    CoverageFileStatus.FAILED -> Triple(if (isArabic) "تعذّر" else com.example.core.uiLabel("Failed"), Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.error)
+                    CoverageFileStatus.UNSUPPORTED -> Triple(if (isArabic) "غير مدعوم" else com.example.core.uiLabel("Unsupported"), Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.onSurfaceVariant)
+                    CoverageFileStatus.NOT_INDEXED -> Triple(if (isArabic) "غير مفهرس" else com.example.core.uiLabel("Not Indexed"), Icons.Rounded.Schedule, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Surface(
@@ -868,7 +868,7 @@ fun KnowledgeCoverageSection(
                                 text = if (isArabic) {
                                     "الصفحات المستخرجة: ${item.extractedPages} من ${item.totalPages}"
                                 } else {
-                                    "Extracted pages: ${item.extractedPages} of ${item.totalPages}"
+                                    "${com.example.core.uiLabel("Extracted pages")}: ${item.extractedPages} ${com.example.core.uiLabel("of")} ${item.totalPages}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -893,7 +893,7 @@ fun KnowledgeCoverageSection(
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (isArabic) "استئناف الفهرسة" else "Resume")
+                                        Text(if (isArabic) "استئناف الفهرسة" else com.example.core.uiLabel("Resume"))
                                     }
                                 }
                                 if (item.canReprocess) {
@@ -903,7 +903,7 @@ fun KnowledgeCoverageSection(
                                     ) {
                                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (isArabic) "إعادة المعالجة" else "Reprocess")
+                                        Text(if (isArabic) "إعادة المعالجة" else com.example.core.uiLabel("Reprocess"))
                                     }
                                 }
                             }
@@ -923,9 +923,9 @@ private fun ProvenanceBadge(provenance: KnowledgeRelationProvenance, isArabic: B
     Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = bg) {
         Text(
             text = if (isAi) {
-                if (isArabic) "استدلال AI" else "AI-inferred"
+                if (isArabic) "استدلال AI" else com.example.core.uiLabel("AI-inferred")
             } else {
-                if (isArabic) "مستخرج" else "Extracted"
+                if (isArabic) "مستخرج" else com.example.core.uiLabel("Extracted")
             },
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,

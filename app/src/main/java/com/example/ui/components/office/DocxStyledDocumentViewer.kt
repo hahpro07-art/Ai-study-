@@ -121,7 +121,7 @@ internal fun DocxStyledDocumentViewer(
     if (document.blocks.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (isAr) "المستند فارغ أو تعذّرت قراءة تنسيقه." else "Document is empty or unreadable.",
+                text = if (isAr) "المستند فارغ أو تعذّرت قراءة تنسيقه." else "${com.example.core.uiLabel("Document is empty or unreadable")}.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -251,14 +251,14 @@ internal fun DocxStyledDocumentViewer(
                             onClick = { showSearch = !showSearch },
                             modifier = Modifier.testTag("docx_search_toggle_button")
                         ) {
-                            Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث" else "Search")
+                            Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث" else com.example.core.uiLabel("Search"))
                         }
                         if (outlineItems.isNotEmpty()) {
                             IconButton(
                                 onClick = { showOutline = !showOutline },
                                 modifier = Modifier.testTag("docx_outline_toggle_button")
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = if (isAr) "فهرس العناوين" else "Outline")
+                                Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = if (isAr) "فهرس العناوين" else com.example.core.uiLabel("Outline"))
                             }
                         }
                         if (onToggleFullscreen != null) {
@@ -268,7 +268,7 @@ internal fun DocxStyledDocumentViewer(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Fullscreen,
-                                    contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                    contentDescription = if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen"),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -280,7 +280,7 @@ internal fun DocxStyledDocumentViewer(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
+                                    contentDescription = if (isAr) "المزيد من الخيارات" else com.example.core.uiLabel("More options"),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -294,7 +294,7 @@ internal fun DocxStyledDocumentViewer(
                                         enabled = textScale > 0.82f,
                                         modifier = Modifier.testTag("docx_zoom_out_button")
                                     ) {
-                                        Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير النص" else "Decrease text size")
+                                        Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير النص" else com.example.core.uiLabel("Decrease text size"))
                                     }
                                     Text(
                                         text = "${(textScale * 100).toInt()}%",
@@ -307,7 +307,7 @@ internal fun DocxStyledDocumentViewer(
                                         enabled = textScale < 1.88f,
                                         modifier = Modifier.testTag("docx_zoom_in_button")
                                     ) {
-                                        Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير النص" else "Increase text size")
+                                        Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير النص" else com.example.core.uiLabel("Increase text size"))
                                     }
                                 }
                                 ReaderLayoutItem(isAr, useWpsWebView, "docx", "انسيابي", "Reflow") {
@@ -315,9 +315,9 @@ internal fun DocxStyledDocumentViewer(
                                     showMoreMenu = false
                                 }
                                 listOf(
-                                    DocxPaperTheme.LIGHT to (if (isAr) "ورقة فاتحة" else "Paper: Light"),
-                                    DocxPaperTheme.SEPIA to (if (isAr) "ورقة سيبيا" else "Paper: Sepia"),
-                                    DocxPaperTheme.DARK to (if (isAr) "ورقة ليلية" else "Paper: Dark")
+                                    DocxPaperTheme.LIGHT to (if (isAr) "ورقة فاتحة" else com.example.core.uiLabel("Paper: Light")),
+                                    DocxPaperTheme.SEPIA to (if (isAr) "ورقة سيبيا" else com.example.core.uiLabel("Paper: Sepia")),
+                                    DocxPaperTheme.DARK to (if (isAr) "ورقة ليلية" else com.example.core.uiLabel("Paper: Dark"))
                                 ).forEach { (themeOpt, label) ->
                                     val selected = paperTheme == themeOpt
                                     DropdownMenuItem(
@@ -336,7 +336,7 @@ internal fun DocxStyledDocumentViewer(
                                 if (onOpenExternally != null) {
                                     HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text(if (isAr) "فتح بتطبيق خارجي" else "Open in external app") },
+                                        text = { Text(if (isAr) "فتح بتطبيق خارجي" else com.example.core.uiLabel("Open in external app")) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -366,11 +366,11 @@ internal fun DocxStyledDocumentViewer(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
-                                placeholder = { Text(if (isAr) "ابحث داخل المستند..." else "Search document...") },
+                                placeholder = { Text(if (isAr) "ابحث داخل المستند..." else "${com.example.core.uiLabel("Search document")}...") },
                                 trailingIcon = if (searchQuery.isNotEmpty()) {
                                     {
                                         IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                            Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else com.example.core.uiLabel("Clear"))
                                         }
                                     }
                                 } else null,
@@ -405,7 +405,7 @@ internal fun DocxStyledDocumentViewer(
                                     },
                                     enabled = count > 0
                                 ) {
-                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "النتيجة السابقة" else "Previous match")
+                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "النتيجة السابقة" else com.example.core.uiLabel("Previous match"))
                                 }
                                 IconButton(
                                     onClick = {
@@ -421,7 +421,7 @@ internal fun DocxStyledDocumentViewer(
                                     },
                                     enabled = count > 0
                                 ) {
-                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "النتيجة التالية" else "Next match")
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "النتيجة التالية" else com.example.core.uiLabel("Next match"))
                                 }
                             }
                         }
@@ -562,7 +562,7 @@ internal fun DocxStyledDocumentViewer(
                                     border = BorderStroke(0.5.dp, paperBorder)
                                 ) {
                                     Text(
-                                        text = if (isAr) "صفحة ${block.pageIndexAfter}" else "Page ${block.pageIndexAfter}",
+                                        text = if (isAr) "صفحة ${block.pageIndexAfter}" else "${com.example.core.uiLabel("Page")} ${block.pageIndexAfter}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = defaultBodyInk.copy(alpha = 0.7f),
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -674,7 +674,7 @@ internal fun DocxStyledDocumentViewer(
                     .minimumInteractiveComponentSize()
             ) {
                 Text(
-                    text = "${(textScale * 100).toInt()}% • ${if (isAr) "إعادة الضبط" else "Reset"}",
+                    text = "${(textScale * 100).toInt()}% • ${if (isAr) "إعادة الضبط" else com.example.core.uiLabel("Reset")}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)

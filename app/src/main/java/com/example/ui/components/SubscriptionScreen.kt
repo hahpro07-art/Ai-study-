@@ -49,7 +49,7 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
     val gradient = Brush.horizontalGradient(listOf(gold, lilac, Color(0xFF64DEEB)))
     val shape = RoundedCornerShape(20.dp)
     val ready = state.status == PlayStatus.READY && selected != null && context is Activity
-    val cycle = if (yearly) (if (ar) "سنوياً" else "yearly") else (if (ar) "شهرياً" else "monthly")
+    val cycle = if (yearly) (if (ar) "سنوياً" else com.example.core.uiLabel("yearly")) else (if (ar) "شهرياً" else com.example.core.uiLabel("monthly"))
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(Color(0xFF272043), Color(0xFF100E22), Color(0xFF17152E)))), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -65,18 +65,18 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
                         androidx.compose.ui.geometry.Offset(b.first*w,b.second*h), 2.dp.toPx())
                 }
             }
-            Text(if (ar) "اختر خطتك في Knowra" else "Choose your Knowra plan",
+            Text(if (ar) "اختر خطتك في Knowra" else com.example.core.uiLabel("Choose your Knowra plan"),
                 color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().background(Color.White.copy(.08f), shape).padding(4.dp)) {
                 listOf(false, true).forEach { annual ->
-                    val title = if (annual) (if (ar) "سنوي" else "Yearly") else (if (ar) "شهري" else "Monthly")
+                    val title = if (annual) (if (ar) "سنوي" else com.example.core.uiLabel("Yearly")) else (if (ar) "شهري" else com.example.core.uiLabel("Monthly"))
                     Box(Modifier.weight(1f).clip(shape).background(if (annual == yearly) Color(0xFF524763) else Color.Transparent)
                         .selectable(annual == yearly, role = Role.RadioButton) { yearly = annual }.padding(13.dp),
                         contentAlignment = Alignment.Center) { Text(title, color = Color.White) }
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (ar) "تضمين الذكاء الاصطناعي" else "Include AI", Modifier.weight(1f), color = Color.White)
+                Text(if (ar) "تضمين الذكاء الاصطناعي" else com.example.core.uiLabel("Include AI"), Modifier.weight(1f), color = Color.White)
                 Switch(ai, { ai = it })
             }
             for (name in listOf("plus", "pro")) {
@@ -89,42 +89,42 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text((if (chosen) "✓  " else "") + "Knowra " + name.replaceFirstChar { it.uppercase() },
                         color = if (chosen) gold else Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text(offer?.let { "${it.price} / $cycle" } ?: if (ar) "السعر غير متاح" else "Price unavailable",
+                    Text(offer?.let { "${it.price} / $cycle" } ?: if (ar) "السعر غير متاح" else com.example.core.uiLabel("Price unavailable"),
                         color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     Text(if (ai) {
                         val factor = if (name == "plus") 3 else 6
-                        if (ar) "وزن حصّة الذكاء الاصطناعي ×$factor" else "AI allowance weight ×$factor"
-                    } else if (ar) "اشتراك التطبيق فقط" else "App only", color = muted)
+                        if (ar) "وزن حصّة الذكاء الاصطناعي ×$factor" else "${com.example.core.uiLabel("AI allowance weight")} ×$factor"
+                    } else if (ar) "اشتراك التطبيق فقط" else com.example.core.uiLabel("App only"), color = muted)
                 }
             }
             val message = when {
-                uid == null -> if (ar) "سجّل الدخول لعرض الأسعار والاشتراك" else "Sign in to see prices and subscribe"
-                state.status == PlayStatus.ACTIVE -> (if (ar) "اشتراك نشط  " else "Active  ") +
+                uid == null -> if (ar) "سجّل الدخول لعرض الأسعار والاشتراك" else com.example.core.uiLabel("Sign in to see prices and subscribe")
+                state.status == PlayStatus.ACTIVE -> (if (ar) "اشتراك نشط  " else "${com.example.core.uiLabel("Active")}  ") +
                     state.active.orEmpty().removePrefix("knowra_").replace('_',' ').uppercase()
-                state.status == PlayStatus.PENDING -> if (ar) "بانتظار إتمام الدفع" else "Payment pending"
-                state.status == PlayStatus.FAILED -> if (ar) "تعذّر التأكيد. جرّب استعادة المشتريات بنفس الحساب." else "Could not confirm. Restore with the same account."
-                state.status == PlayStatus.UNAVAILABLE -> if (ar) "خدمة الاشتراك غير متاحة حالياً" else "Subscriptions are unavailable"
-                state.status != PlayStatus.READY -> if (ar) "جارٍ التحقق…" else "Checking…"
-                else -> if (ar) "يتجدد الاشتراك $cycle حتى تلغيه من Google Play." else "Renews $cycle until canceled in Google Play."
+                state.status == PlayStatus.PENDING -> if (ar) "بانتظار إتمام الدفع" else com.example.core.uiLabel("Payment pending")
+                state.status == PlayStatus.FAILED -> if (ar) "تعذّر التأكيد. جرّب استعادة المشتريات بنفس الحساب." else "${com.example.core.uiLabel("Could not confirm. Restore with the same account")}."
+                state.status == PlayStatus.UNAVAILABLE -> if (ar) "خدمة الاشتراك غير متاحة حالياً" else com.example.core.uiLabel("Subscriptions are unavailable")
+                state.status != PlayStatus.READY -> if (ar) "جارٍ التحقق…" else "${com.example.core.uiLabel("Checking")}…"
+                else -> if (ar) "يتجدد الاشتراك $cycle حتى تلغيه من Google Play." else "${com.example.core.uiLabel("Renews")} $cycle ${com.example.core.uiLabel("until canceled in Google Play")}."
             }
             Text(message, color = muted)
             if (state.status != PlayStatus.ACTIVE) {
                 Box(Modifier.fillMaxWidth().clip(shape).background(if (ready) gradient else Brush.horizontalGradient(listOf(muted, muted)))
                     .clickable(enabled = ready, role = Role.Button) { store?.buy(context as Activity, selected!!) }
                     .padding(15.dp), contentAlignment = Alignment.Center) {
-                    Text(if (ar) "الاشتراك عبر Google Play" else "Subscribe with Google Play",
+                    Text(if (ar) "الاشتراك عبر Google Play" else com.example.core.uiLabel("Subscribe with Google Play"),
                         color = Color(0xFF17152E), fontWeight = FontWeight.Bold)
                 }
             }
             if (store != null) TextButton(onClick = { store.refresh() }) {
-                Text(if (ar) "استعادة المشتريات" else "Restore purchases", color = lilac)
+                Text(if (ar) "استعادة المشتريات" else com.example.core.uiLabel("Restore purchases"), color = lilac)
             }
             TextButton(onClick = {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/account/subscriptions"))
                 try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                 }
-            }) { Text(if (ar) "إدارة الاشتراك أو إلغاؤه" else "Manage or cancel subscription", color = muted) }
+            }) { Text(if (ar) "إدارة الاشتراك أو إلغاؤه" else com.example.core.uiLabel("Manage or cancel subscription"), color = muted) }
         }
     }
 }

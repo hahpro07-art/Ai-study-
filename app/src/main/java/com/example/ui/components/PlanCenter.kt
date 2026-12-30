@@ -71,7 +71,7 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
     val used = maxOf(local, cloud ?: 0L)
     val percent = budget.percent(used, plan)
     val remaining = (budget.limit(plan) - used).coerceAtLeast(0)
-    val caption = if (ar) "حصة الذكاء الاصطناعي، المتبقي $remaining" else "AI allowance, $remaining left"
+    val caption = if (ar) "حصة الذكاء الاصطناعي، المتبقي $remaining" else "${com.example.core.uiLabel("AI allowance")}, $remaining ${com.example.core.uiLabel("left")}"
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.tourAnchor(StudyTour.USAGE, ar).semantics { contentDescription = caption }) {
             Box(contentAlignment = Alignment.Center) {
@@ -84,12 +84,12 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Column(Modifier.widthIn(max = 260.dp).padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(if (ar) "رصيد الذكاء الاصطناعي" else "AI balance", style = MaterialTheme.typography.labelLarge)
+                Text(if (ar) "رصيد الذكاء الاصطناعي" else com.example.core.uiLabel("AI balance"), style = MaterialTheme.typography.labelLarge)
                 Text(if (ar) "متبقي $remaining من ${budget.limit(plan)} طلب اليوم"
-                     else "$remaining of ${budget.limit(plan)} requests left today", fontWeight = FontWeight.Bold)
-                if (credits > 0) Text(if (ar) "رصيد إضافي $credits" else "$credits extra credits")
-                if (!verified || !budget.configured) Text(if (ar) "الحصة تقديرية" else "Estimated allowance")
-                if (cloud == null) Text(if (ar) "الاستخدام على هذا الجهاز" else "Device usage only")
+                     else "$remaining ${com.example.core.uiLabel("of")} ${budget.limit(plan)} ${com.example.core.uiLabel("requests left today")}", fontWeight = FontWeight.Bold)
+                if (credits > 0) Text(if (ar) "رصيد إضافي $credits" else "$credits ${com.example.core.uiLabel("extra credits")}")
+                if (!verified || !budget.configured) Text(if (ar) "الحصة تقديرية" else com.example.core.uiLabel("Estimated allowance"))
+                if (cloud == null) Text(if (ar) "الاستخدام على هذا الجهاز" else com.example.core.uiLabel("Device usage only"))
             }
         }
     }

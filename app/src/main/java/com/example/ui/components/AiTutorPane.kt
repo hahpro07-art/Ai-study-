@@ -196,7 +196,7 @@ fun AiTutorPane(
                     readTutorPhoto(photoContext, uri)
                 }
                 if (attached == null) android.widget.Toast.makeText(photoContext,
-                    if (arPhoto) "تعذر فتح الصورة" else "Could not open image", android.widget.Toast.LENGTH_SHORT).show()
+                    if (arPhoto) "تعذر فتح الصورة" else com.example.core.uiLabel("Could not open image"), android.widget.Toast.LENGTH_SHORT).show()
             } finally { loadingPhoto = false }
         }
     }
@@ -232,9 +232,9 @@ fun AiTutorPane(
     }
     val selectedScopeName = remember(effectiveScopeFile, isExplicitAllFilesScope, isAr) {
         when {
-            isExplicitAllFilesScope -> if (isAr) "كل ملفات المادة" else "All files"
+            isExplicitAllFilesScope -> if (isAr) "كل ملفات المادة" else com.example.core.uiLabel("All files")
             effectiveScopeFile != null -> effectiveScopeFile.displayName
-            else -> if (isAr) "لا يوجد ملف" else "No file"
+            else -> if (isAr) "لا يوجد ملف" else com.example.core.uiLabel("No file")
         }
     }
     val indexCoverage = remember(pdfFiles, pdfPages, effectiveScopeFileId, subjectIdForScope) {
@@ -346,13 +346,13 @@ fun AiTutorPane(
                 ) {
                     Icon(
                         imageVector = ReaderIcons.Chat,
-                        contentDescription = if (isAr) "سجل المحادثات" else "Conversations",
+                        contentDescription = if (isAr) "سجل المحادثات" else com.example.core.uiLabel("Conversations"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = activeConversation?.title?.takeIf { it.isNotBlank() }
-                            ?: if (isAr) "محادثة جديدة" else "New Chat",
+                            ?: if (isAr) "محادثة جديدة" else com.example.core.uiLabel("New Chat"),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -381,7 +381,7 @@ fun AiTutorPane(
             ) {
                 Icon(
                     imageVector = ReaderIcons.NewChat,
-                    contentDescription = if (isAr) "محادثة جديدة" else "New Conversation",
+                    contentDescription = if (isAr) "محادثة جديدة" else com.example.core.uiLabel("New Conversation"),
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(6.dp).size(16.dp)
                 )
@@ -406,7 +406,7 @@ fun AiTutorPane(
                     ) {
                         Icon(
                             imageVector = ReaderIcons.Tune,
-                            contentDescription = if (isAr) "خيارات المساعد الذكي" else "AI Options",
+                            contentDescription = if (isAr) "خيارات المساعد الذكي" else com.example.core.uiLabel("AI Options"),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(19.dp)
                         )
@@ -426,7 +426,7 @@ fun AiTutorPane(
                     onDismissRequest = { showAiOptionsMenu = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text(if (isAr) "مراجعة البطاقات ($unmasteredCardsCount)" else "Review cards ($unmasteredCardsCount)") },
+                        text = { Text(if (isAr) "مراجعة البطاقات ($unmasteredCardsCount)" else "${com.example.core.uiLabel("Review cards")} ($unmasteredCardsCount)") },
                         leadingIcon = { Icon(ReaderIcons.Copy, contentDescription = null) },
                         onClick = { showAiOptionsMenu = false; showFlashcardReviewDialog = true },
                         modifier = Modifier.testTag("tutor_flashcard_review_chip")
@@ -434,7 +434,7 @@ fun AiTutorPane(
                     DropdownMenuItem(
                         text = {
                             Column {
-                                Text(if (isAr) "أسلوب الشرح" else "Teaching Style", fontWeight = FontWeight.SemiBold)
+                                Text(if (isAr) "أسلوب الشرح" else com.example.core.uiLabel("Teaching Style"), fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (isAr) teachingStyle.arLabel else teachingStyle.enLabel,
                                     style = MaterialTheme.typography.labelSmall,
@@ -454,7 +454,7 @@ fun AiTutorPane(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    if (isAr) "مسح المحادثة الحالية" else "Clear Chat",
+                                    if (isAr) "مسح المحادثة الحالية" else com.example.core.uiLabel("Clear Chat"),
                                     color = MaterialTheme.colorScheme.error
                                 )
                             },
@@ -522,12 +522,12 @@ fun AiTutorPane(
                     ) {
                         Icon(
                             imageVector = ReaderIcons.ScanText,
-                            contentDescription = if (isAr) "محتوى الصفحة الظاهرة" else "Visible PDF Page Context",
+                            contentDescription = if (isAr) "محتوى الصفحة الظاهرة" else com.example.core.uiLabel("Visible PDF Page Context"),
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = if (isAr) "اشرح ص $currentPdfPageNumber" else "Explain p.$currentPdfPageNumber",
+                            text = if (isAr) "اشرح ص $currentPdfPageNumber" else "${com.example.core.uiLabel("Explain p")}.$currentPdfPageNumber",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -570,7 +570,7 @@ fun AiTutorPane(
                     ) {
                         Icon(
                             imageVector = ReaderIcons.FolderOpen,
-                            contentDescription = if (isAr) "نطاق الملفات" else "File Scope",
+                            contentDescription = if (isAr) "نطاق الملفات" else com.example.core.uiLabel("File Scope"),
                             tint = if (isExplicitAllFilesScope) MaterialTheme.colorScheme.onSecondaryContainer
                             else MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(16.dp)
@@ -632,7 +632,7 @@ fun AiTutorPane(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (isAr) "كل ملفات هذه المادة" else "All files in this subject",
+                                text = if (isAr) "كل ملفات هذه المادة" else com.example.core.uiLabel("All files in this subject"),
                                 fontWeight = if (isExplicitAllFilesScope) FontWeight.Bold else FontWeight.Normal
                             )
                         },
@@ -725,7 +725,7 @@ fun AiTutorPane(
                                 )
                             }
                             Text(
-                            text = if (isAr) "اسأل عن الملف أو اختر صفحة لشرحها." else "Ask about the file or pick a page to explain.",
+                            text = if (isAr) "اسأل عن الملف أو اختر صفحة لشرحها." else "${com.example.core.uiLabel("Ask about the file or pick a page to explain")}.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
@@ -769,10 +769,10 @@ fun AiTutorPane(
                                 Text(
                                     text = if (hiddenEarlierCount > 0) {
                                         if (isAr) "عرض الرسائل الأقدم (+$hiddenEarlierCount)"
-                                        else "Show earlier messages (+$hiddenEarlierCount)"
+                                        else "${com.example.core.uiLabel("Show earlier messages")} (+$hiddenEarlierCount)"
                                     } else {
                                         if (isAr) "تحميل رسائل أقدم من السجل"
-                                        else "Load earlier history"
+                                        else com.example.core.uiLabel("Load earlier history")
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
@@ -812,17 +812,17 @@ fun AiTutorPane(
                                     .filter { it.pageNumber > 0 }
                                     .map { it.documentName + (if (isAr) " · ص " else " · p. ") + it.pageNumber }
                                 com.example.domain.pdf.StudyTextPdf(
-                                    if (isAr) "رد المعلّم" else "Teacher reply", answer, isAr, references
+                                    if (isAr) "رد المعلّم" else com.example.core.uiLabel("Teacher reply"), answer, isAr, references
                                 )
                             }
                         }
-                    ) { Text(if (isAr) "حفظ PDF" else "Save PDF") }
+                    ) { Text(if (isAr) "حفظ PDF" else com.example.core.uiLabel("Save PDF")) }
                     if (msg.content.length > 450 || msg.content.count { it == '\n' } >= 6) {
                         IconButton(onClick = { collapsed = !collapsed },
                             modifier = Modifier.size(48.dp).testTag("tutor_fold_${msg.id}")) {
                             Icon(if (collapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                                if (collapsed) (if (isAr) "توسيع الرسالة" else "Expand message")
-                                else (if (isAr) "طي الرسالة" else "Collapse message"))
+                                if (collapsed) (if (isAr) "توسيع الرسالة" else com.example.core.uiLabel("Expand message"))
+                                else (if (isAr) "طي الرسالة" else com.example.core.uiLabel("Collapse message")))
                         }
                     }
                 }
@@ -887,7 +887,7 @@ fun AiTutorPane(
                                     text = if (isAr) {
                                         "جيميناي يجهّز الشرح الكامل في الخلفية وسيعرضه لك دفعة واحدة..."
                                     } else {
-                                        "Gemini is preparing the complete response and will display it all at once..."
+                                        "${com.example.core.uiLabel("Gemini is preparing the complete response and will display it all at once")}..."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1068,7 +1068,7 @@ fun AiTutorPane(
                 ) {
                     Icon(
                         imageVector = ReaderIcons.Prompt,
-                        contentDescription = if (isAr) "اقتراحات سريعة" else "Quick prompts",
+                        contentDescription = if (isAr) "اقتراحات سريعة" else com.example.core.uiLabel("Quick prompts"),
                         tint = if (showQuickPrompts) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
@@ -1079,7 +1079,7 @@ fun AiTutorPane(
                     if (attached != null) attached = null else picker.launch("image/*")
                 }, modifier = Modifier.testTag("tutor_attach_image")) {
                     if (loadingPhoto) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp))
-                    else if (attached == null) Icon(ReaderIcons.Image, if (isAr) "إرفاق صورة" else "Attach image")
+                    else if (attached == null) Icon(ReaderIcons.Image, if (isAr) "إرفاق صورة" else com.example.core.uiLabel("Attach image"))
                     else {
                         val preview = remember(attached) {
                             val data = requireNotNull(attached)
@@ -1087,7 +1087,7 @@ fun AiTutorPane(
                                 android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 })
                         }
                         if (preview != null) androidx.compose.foundation.Image(preview.asImageBitmap(),
-                            if (isAr) "إزالة الصورة" else "Remove photo", Modifier.size(38.dp))
+                            if (isAr) "إزالة الصورة" else com.example.core.uiLabel("Remove photo"), Modifier.size(38.dp))
                     }
                 }
             }
@@ -1111,7 +1111,7 @@ fun AiTutorPane(
                         val q = inputText.trim()
                         val photo = attached
                         if (photo != null && onSendImage != null && !isResponding) {
-                            onSendImage(q.ifBlank { if (isAr) "اشرح الصورة المرفقة" else "Explain the attached image" }, photo)
+                            onSendImage(q.ifBlank { if (isAr) "اشرح الصورة المرفقة" else com.example.core.uiLabel("Explain the attached image") }, photo)
                             attached = null
                             inputText = ""
                         } else if (q.isNotEmpty() && !isResponding) {
@@ -1142,14 +1142,14 @@ fun AiTutorPane(
             shape = RoundedCornerShape(ScholarRadius.xl),
             containerColor = MaterialTheme.colorScheme.surface,
             title = {
-                Text(if (isAr) "مسح رسائل المحادثة الحالية؟" else "Clear Current Conversation?")
+                Text(if (isAr) "مسح رسائل المحادثة الحالية؟" else "${com.example.core.uiLabel("Clear Current Conversation")}?")
             },
             text = {
                 Text(
                     if (isAr) {
                         "سيتم حذف رسائل هذه المحادثة فقط دون المساس بالمحادثات الأخرى أو ملفات الـ PDF."
                     } else {
-                        "This clears messages in the active conversation only without touching other conversations or your PDFs."
+                        "${com.example.core.uiLabel("This clears messages in the active conversation only without touching other conversations or your PDFs")}."
                     }
                 )
             },
@@ -1162,12 +1162,12 @@ fun AiTutorPane(
                     },
                     modifier = Modifier.testTag("confirm_clear_tutor_chat_button")
                 ) {
-                    Text(if (isAr) "مسح المحادثة" else "Clear Chat")
+                    Text(if (isAr) "مسح المحادثة" else com.example.core.uiLabel("Clear Chat"))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showClearChatDialog = false }) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -1244,7 +1244,7 @@ private fun ConversationHistoryDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isAr) "سجل المحادثات" else "Conversations",
+                    text = if (isAr) "سجل المحادثات" else com.example.core.uiLabel("Conversations"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1255,7 +1255,7 @@ private fun ConversationHistoryDialog(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "محادثة جديدة" else "New Chat", style = MaterialTheme.typography.labelMedium)
+                    Text(if (isAr) "محادثة جديدة" else com.example.core.uiLabel("New Chat"), style = MaterialTheme.typography.labelMedium)
                 }
             }
         },
@@ -1267,7 +1267,7 @@ private fun ConversationHistoryDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text(if (isAr) "ابحث في المحادثات..." else "Search conversations...") },
+                    placeholder = { Text(if (isAr) "ابحث في المحادثات..." else "${com.example.core.uiLabel("Search conversations")}...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -1278,7 +1278,7 @@ private fun ConversationHistoryDialog(
 
                 if (filtered.isEmpty()) {
                     Text(
-                        text = if (isAr) "لا توجد محادثات مطابقة بعد." else "No matching conversations yet.",
+                        text = if (isAr) "لا توجد محادثات مطابقة بعد." else "${com.example.core.uiLabel("No matching conversations yet")}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 12.dp)
@@ -1315,13 +1315,13 @@ private fun ConversationHistoryDialog(
                                         if (conv.isPinned) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PushPin,
-                                                contentDescription = if (isAr) "مثبّتة" else "Pinned",
+                                                contentDescription = if (isAr) "مثبّتة" else com.example.core.uiLabel("Pinned"),
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                         }
                                         Text(
-                                            text = conv.title.ifBlank { if (isAr) "محادثة بدون عنوان" else "Untitled Conversation" },
+                                            text = conv.title.ifBlank { if (isAr) "محادثة بدون عنوان" else com.example.core.uiLabel("Untitled Conversation") },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
@@ -1350,7 +1350,7 @@ private fun ConversationHistoryDialog(
                                     ) {
                                         Text(
                                             text = buildString {
-                                                append(if (isAr) "${conv.messageCount} رسالة" else "${conv.messageCount} msgs")
+                                                append(if (isAr) "${conv.messageCount} رسالة" else "${conv.messageCount} ${com.example.core.uiLabel("msgs")}")
                                                 if (conv.linkedDocumentName.isNotBlank()) {
                                                     append(" • ")
                                                     append(conv.linkedDocumentName.take(24))
@@ -1368,7 +1368,7 @@ private fun ConversationHistoryDialog(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.PushPin,
-                                                    contentDescription = if (isAr) "تثبيت" else "Pin",
+                                                    contentDescription = if (isAr) "تثبيت" else com.example.core.uiLabel("Pin"),
                                                     tint = if (conv.isPinned) MaterialTheme.colorScheme.primary
                                                     else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(18.dp)
@@ -1382,7 +1382,7 @@ private fun ConversationHistoryDialog(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Edit,
-                                                    contentDescription = if (isAr) "إعادة تسمية" else "Rename",
+                                                    contentDescription = if (isAr) "إعادة تسمية" else com.example.core.uiLabel("Rename"),
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -1391,7 +1391,7 @@ private fun ConversationHistoryDialog(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Delete,
-                                                    contentDescription = if (isAr) "حذف" else "Delete",
+                                                    contentDescription = if (isAr) "حذف" else com.example.core.uiLabel("Delete"),
                                                     tint = MaterialTheme.colorScheme.error,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -1407,7 +1407,7 @@ private fun ConversationHistoryDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (isAr) "إغلاق" else "Close")
+                Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
             }
         }
     )
@@ -1416,7 +1416,7 @@ private fun ConversationHistoryDialog(
         AlertDialog(
             shape = RoundedCornerShape(24.dp),
             onDismissRequest = { renameTarget = null },
-            title = { Text(if (isAr) "إعادة تسمية المحادثة" else "Rename Conversation") },
+            title = { Text(if (isAr) "إعادة تسمية المحادثة" else com.example.core.uiLabel("Rename Conversation")) },
             text = {
                 OutlinedTextField(
                     value = renameInput,
@@ -1433,12 +1433,12 @@ private fun ConversationHistoryDialog(
                         renameTarget = null
                     }
                 ) {
-                    Text(if (isAr) "حفظ" else "Save")
+                    Text(if (isAr) "حفظ" else com.example.core.uiLabel("Save"))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { renameTarget = null }) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -1448,11 +1448,11 @@ private fun ConversationHistoryDialog(
         AlertDialog(
             shape = RoundedCornerShape(24.dp),
             onDismissRequest = { deleteTarget = null },
-            title = { Text(if (isAr) "حذف المحادثة؟" else "Delete Conversation?") },
+            title = { Text(if (isAr) "حذف المحادثة؟" else "${com.example.core.uiLabel("Delete Conversation")}?") },
             text = {
                 Text(
                     if (isAr) "سيتم حذف «${target.title}» وجميع رسائلها نهائياً."
-                    else "This permanently deletes \"${target.title}\" and all its messages."
+                    else "${com.example.core.uiLabel("This permanently deletes")} \"${target.title}\" ${com.example.core.uiLabel("and all its messages")}."
                 )
             },
             confirmButton = {
@@ -1462,12 +1462,12 @@ private fun ConversationHistoryDialog(
                         deleteTarget = null
                     }
                 ) {
-                    Text(if (isAr) "حذف" else "Delete")
+                    Text(if (isAr) "حذف" else com.example.core.uiLabel("Delete"))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { deleteTarget = null }) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -1500,9 +1500,9 @@ internal fun TutorQuestion(content: String, isAr: Boolean) {
             TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("question_details")) {
                 Text(
                     when {
-                        expanded -> if (isAr) "عرض أقل" else "Show less"
-                        hasQuote && !clipped -> if (isAr) "عرض المقتطف" else "Show excerpt"
-                        else -> if (isAr) "عرض الكل" else "Show more"
+                        expanded -> if (isAr) "عرض أقل" else com.example.core.uiLabel("Show less")
+                        hasQuote && !clipped -> if (isAr) "عرض المقتطف" else com.example.core.uiLabel("Show excerpt")
+                        else -> if (isAr) "عرض الكل" else com.example.core.uiLabel("Show more")
                     },
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
@@ -1632,9 +1632,9 @@ internal fun hydrateStructuredCardFromHistory(
     }
     val isAr = language == AppLanguage.AR
     val title = when (intent) {
-        AssistantIntentKind.COMPARE -> if (isAr) "جدول مقارنة محفوظ" else "Saved Comparison"
-        AssistantIntentKind.EQUATIONS -> if (isAr) "معادلات مستخرجة" else "Extracted Equations"
-        else -> if (isAr) "أسئلة وأجوبة للمراجعة" else "Study Q&A"
+        AssistantIntentKind.COMPARE -> if (isAr) "جدول مقارنة محفوظ" else com.example.core.uiLabel("Saved Comparison")
+        AssistantIntentKind.EQUATIONS -> if (isAr) "معادلات مستخرجة" else com.example.core.uiLabel("Extracted Equations")
+        else -> if (isAr) "أسئلة وأجوبة للمراجعة" else com.example.core.uiLabel("Study Q&A")
     }
     val request = CentralAssistantRequest(
         query = title,

@@ -129,7 +129,7 @@ fun AppUpdateDialog(
                         ScholarAtelierMonogram(size = 46.dp)
                         Column {
                             Text(
-                                text = if (isAr) "تحديث Knowra" else "Knowra update",
+                                text = if (isAr) "تحديث Knowra" else com.example.core.uiLabel("Knowra update"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -143,7 +143,7 @@ fun AppUpdateDialog(
                     }
 
                     if (updateState.isMandatory) ScholarStatusBadge(
-                        label = if (isAr) "إلزامي" else "Required", tone = ScholarBadgeTone.WARNING
+                        label = if (isAr) "إلزامي" else com.example.core.uiLabel("Required"), tone = ScholarBadgeTone.WARNING
                     )
                 }
 
@@ -172,7 +172,7 @@ fun AppUpdateDialog(
                                 text = if (isAr) {
                                     "تحديث مطلوب لاستمرار التوافق والأمان."
                                 } else {
-                                    "Required update for compatibility and security."
+                                    "${com.example.core.uiLabel("Required update for compatibility and security")}."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
@@ -184,8 +184,8 @@ fun AppUpdateDialog(
 
                 TextButton(onClick = { details = !details }, modifier = Modifier.testTag("update_details_toggle")) {
                     Text(if (details) {
-                        if (isAr) "عرض أقل" else "See less"
-                    } else if (isAr) "عرض المزيد" else "See more")
+                        if (isAr) "عرض أقل" else com.example.core.uiLabel("See less")
+                    } else if (isAr) "عرض المزيد" else com.example.core.uiLabel("See more"))
                 }
                 androidx.compose.animation.AnimatedVisibility(visible = details) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -206,7 +206,7 @@ fun AppUpdateDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = if (isAr) "الإصدار الحالي المثبت:" else "Installed Version:",
+                                        text = if (isAr) "الإصدار الحالي المثبت:" else "${com.example.core.uiLabel("Installed Version")}:",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -222,7 +222,7 @@ fun AppUpdateDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = if (isAr) "الإصدار الجديد:" else "New Version:",
+                                        text = if (isAr) "الإصدار الجديد:" else "${com.example.core.uiLabel("New Version")}:",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -239,7 +239,7 @@ fun AppUpdateDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = if (isAr) "حجم التحديث:" else "Update Size:",
+                                            text = if (isAr) "حجم التحديث:" else "${com.example.core.uiLabel("Update Size")}:",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -274,7 +274,7 @@ fun AppUpdateDialog(
                         if (manifest.releaseNotes.isNotBlank()) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = if (isAr) "ملاحظات الإصدار:" else "Release Notes:",
+                                    text = if (isAr) "ملاحظات الإصدار:" else "${com.example.core.uiLabel("Release Notes")}:",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -322,7 +322,7 @@ fun AppUpdateDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (isAr) "جارٍ تنزيل حزمة التحديث..." else "Downloading APK package...",
+                                        text = if (isAr) "جارٍ تنزيل حزمة التحديث..." else "${com.example.core.uiLabel("Downloading APK package")}...",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
@@ -378,12 +378,12 @@ fun AppUpdateDialog(
                                 )
                                 Column {
                                     Text(
-                                        text = if (isAr) "جارٍ التحقق من الحزمة..." else "Verifying update package...",
+                                        text = if (isAr) "جارٍ التحقق من الحزمة..." else "${com.example.core.uiLabel("Verifying update package")}...",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (isAr) "التحقق من SHA-256 والتوقيع" else "Checking SHA-256 & signature",
+                                        text = if (isAr) "التحقق من SHA-256 والتوقيع" else com.example.core.uiLabel("Checking SHA-256 & signature"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -416,14 +416,14 @@ fun AppUpdateDialog(
                                 )
                                 Column {
                                     Text(
-                                        text = if (isAr) "تم التحقق — جاهز للتثبيت" else "Verified — ready to install",
+                                        text = if (isAr) "تم التحقق — جاهز للتثبيت" else com.example.core.uiLabel("Verified — ready to install"),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = semantic.onSuccessContainer
                                     )
                                     if (updateState.stage == UpdateProcessStage.INSTALL_CANCELLED) {
                                         Text(
-                                            text = if (isAr) "أُلغي التثبيت. الملف جاهز لإعادة المحاولة." else "Install cancelled. File is ready to install.",
+                                            text = if (isAr) "أُلغي التثبيت. الملف جاهز لإعادة المحاولة." else "${com.example.core.uiLabel("Install cancelled. File is ready to install")}.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = semantic.onSuccessContainer
                                         )
@@ -457,7 +457,7 @@ fun AppUpdateDialog(
                                     text = if (isAr) {
                                         "اسمح بتثبيت التحديثات من Knowra ثم عد للإكمال."
                                     } else {
-                                        "Allow installs from Knowra, then return to continue."
+                                        "${com.example.core.uiLabel("Allow installs from Knowra, then return to continue")}."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
@@ -522,7 +522,7 @@ fun AppUpdateDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isAr) "تذكيري لاحقاً" else "Remind Me Later",
+                            text = if (isAr) "تذكيري لاحقاً" else com.example.core.uiLabel("Remind Me Later"),
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -549,7 +549,7 @@ fun AppUpdateDialog(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isAr) "تثبيت التحديث" else "Install Update",
+                                    text = if (isAr) "تثبيت التحديث" else com.example.core.uiLabel("Install Update"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -572,7 +572,7 @@ fun AppUpdateDialog(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isAr) "منح الإذن" else "Grant Permission",
+                                    text = if (isAr) "منح الإذن" else com.example.core.uiLabel("Grant Permission"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -602,13 +602,13 @@ fun AppUpdateDialog(
                                 Text(
                                     text = when {
                                         updateState.hasPartialResumableDownload -> {
-                                            if (isAr) "استئناف التنزيل" else "Resume Update"
+                                            if (isAr) "استئناف التنزيل" else com.example.core.uiLabel("Resume Update")
                                         }
                                         updateState.stage == UpdateProcessStage.ERROR -> {
-                                            if (isAr) "إعادة المحاولة" else "Retry Update"
+                                            if (isAr) "إعادة المحاولة" else com.example.core.uiLabel("Retry Update")
                                         }
                                         else -> {
-                                            if (isAr) "التحديث الآن" else "Update Now"
+                                            if (isAr) "التحديث الآن" else com.example.core.uiLabel("Update Now")
                                         }
                                     },
                                     style = MaterialTheme.typography.labelLarge,
@@ -661,7 +661,7 @@ fun ConfigureUpdateEndpointDialog(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = if (isAr) "إعداد رابط ملف التحديث (update.json)" else "Configure Update Manifest Endpoint",
+                        text = if (isAr) "إعداد رابط ملف التحديث (update.json)" else com.example.core.uiLabel("Configure Update Manifest Endpoint"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -674,7 +674,7 @@ fun ConfigureUpdateEndpointDialog(
                     text = if (isAr) {
                         "أدخل رابط ملف update.json أو معرّف Google Drive (تأكد من مشاركة الملف للعرض)."
                     } else {
-                        "Enter the update.json URL or Google Drive File ID (shared as Viewer)."
+                        "${com.example.core.uiLabel("Enter the update.json URL or Google Drive File ID (shared as Viewer")})."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -686,7 +686,7 @@ fun ConfigureUpdateEndpointDialog(
                     isError = isDriveFolderLink,
                     label = {
                         Text(
-                            if (isAr) "رابط ملف update.json أو File ID" else "update.json URL or Drive File ID"
+                            if (isAr) "رابط ملف update.json أو File ID" else com.example.core.uiLabel("update.json URL or Drive File ID")
                         )
                     },
                     supportingText = if (isDriveFolderLink) {
@@ -695,7 +695,7 @@ fun ConfigureUpdateEndpointDialog(
                                 text = if (isAr) {
                                     "هذا رابط مجلد Drive وليس رابط ملف update.json. افتح المجلد وانسخ رابط ملف update.json نفسه."
                                 } else {
-                                    "This is a Drive folder link. Open the folder and copy the share link of update.json itself."
+                                    "${com.example.core.uiLabel("This is a Drive folder link. Open the folder and copy the share link of update.json itself")}."
                                 },
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -713,7 +713,7 @@ fun ConfigureUpdateEndpointDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text(if (isAr) "إلغاء" else "Cancel")
+                        Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                     }
                     Spacer(Modifier.width(8.dp))
                     FilledTonalButton(
@@ -724,7 +724,7 @@ fun ConfigureUpdateEndpointDialog(
                         enabled = !isDriveFolderLink,
                         modifier = Modifier.testTag("save_update_endpoint_button")
                     ) {
-                        Text(if (isAr) "حفظ" else "Save")
+                        Text(if (isAr) "حفظ" else com.example.core.uiLabel("Save"))
                     }
                 }
             }

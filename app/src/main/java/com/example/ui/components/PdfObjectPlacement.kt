@@ -116,8 +116,8 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
             Box(Modifier.align(Alignment.Center).padding(16.dp).readerEntrance(state.text)
                 .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(20.dp))) {
                 Text(if (state.text) {
-                    if (isAr) "اضغط على الصفحة لتختار مكان الكتابة" else "Tap the page to place text"
-                } else if (isAr) "اضغط على الصفحة لتختار مكان الصورة" else "Tap the page to place the image",
+                    if (isAr) "اضغط على الصفحة لتختار مكان الكتابة" else com.example.core.uiLabel("Tap the page to place text")
+                } else if (isAr) "اضغط على الصفحة لتختار مكان الصورة" else com.example.core.uiLabel("Tap the page to place the image"),
                     Modifier.padding(14.dp), color = MaterialTheme.colorScheme.inverseOnSurface)
             }
         } else {
@@ -178,17 +178,17 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
             else Alignment.TopCenter).padding(8.dp).readerEntrance(image?.id),
             shape = RoundedCornerShape(24.dp), shadowElevation = 3.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { state.reset() }) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else "Cancel") }
+                IconButton(onClick = { state.reset() }) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel")) }
                 if (image != null) {
-                    Text(if (isAr) "اسحب الصورة أو أي زاوية" else "Drag image or any corner",
+                    Text(if (isAr) "اسحب الصورة أو أي زاوية" else com.example.core.uiLabel("Drag image or any corner"),
                         Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium)
                     state.original?.let { old ->
                         IconButton(onClick = { delete(old); state.reset() }) {
-                            Icon(ReaderIcons.Trash, if (isAr) "حذف الصورة" else "Delete image", tint = MaterialTheme.colorScheme.error)
+                            Icon(ReaderIcons.Trash, if (isAr) "حذف الصورة" else com.example.core.uiLabel("Delete image"), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                     IconButton(onClick = { save(image.copy(updatedAtMillis = System.currentTimeMillis())); state.reset() }) {
-                        Icon(ReaderIcons.Check, if (isAr) "حفظ" else "Save", tint = accent)
+                        Icon(ReaderIcons.Check, if (isAr) "حفظ" else com.example.core.uiLabel("Save"), tint = accent)
                     }
                 }
             }
@@ -235,10 +235,10 @@ private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: ()
         )
         Row(Modifier.align(if (y < height / 2) Alignment.BottomEnd else Alignment.TopEnd)
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp))) {
-            IconButton(onClick = cancel) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else "Cancel") }
+            IconButton(onClick = cancel) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel")) }
             IconButton(onClick = { finish() }, enabled = value.isNotBlank(),
                 modifier = Modifier.testTag("confirm_add_text_note_button")) {
-                Icon(ReaderIcons.Check, if (isAr) "حفظ النص" else "Save text")
+                Icon(ReaderIcons.Check, if (isAr) "حفظ النص" else com.example.core.uiLabel("Save text"))
             }
         }
     }

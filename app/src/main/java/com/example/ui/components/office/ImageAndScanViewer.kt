@@ -88,7 +88,7 @@ internal fun ImageAndScanViewer(
     if (file == null || !file.exists()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (isAr) "ملف الصورة غير متوفر." else "Image file is unavailable.",
+                text = if (isAr) "ملف الصورة غير متوفر." else "${com.example.core.uiLabel("Image file is unavailable")}.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -225,7 +225,7 @@ internal fun ImageAndScanViewer(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.RotateRight,
-                            contentDescription = if (isAr) "تدوير 90°" else "Rotate 90°"
+                            contentDescription = if (isAr) "تدوير 90°" else "${com.example.core.uiLabel("Rotate 90")}°"
                         )
                     }
                     if (zoomScale > 1.05f || rotationDeg != 0) {
@@ -237,14 +237,14 @@ internal fun ImageAndScanViewer(
                             },
                             modifier = Modifier.testTag("image_reset_button")
                         ) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = if (isAr) "إعادة الضبط" else "Reset view")
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = if (isAr) "إعادة الضبط" else com.example.core.uiLabel("Reset view"))
                         }
                     }
 
                     listOf(
-                        ScanEnhancementFilter.ORIGINAL to (if (isAr) "الأصلي" else "Original"),
-                        ScanEnhancementFilter.CLEAR_SCAN to (if (isAr) "تحسين المستند" else "Clear Scan"),
-                        ScanEnhancementFilter.BW_DOCUMENT to (if (isAr) "أبيض وأسود" else "B&W")
+                        ScanEnhancementFilter.ORIGINAL to (if (isAr) "الأصلي" else com.example.core.uiLabel("Original")),
+                        ScanEnhancementFilter.CLEAR_SCAN to (if (isAr) "تحسين المستند" else com.example.core.uiLabel("Clear Scan")),
+                        ScanEnhancementFilter.BW_DOCUMENT to (if (isAr) "أبيض وأسود" else com.example.core.uiLabel("B&W"))
                     ).forEach { (mode, label) ->
                         val selected = scanFilter == mode
                         Surface(
@@ -279,7 +279,7 @@ internal fun ImageAndScanViewer(
                     var more by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { more = true }, modifier = Modifier.testTag("image_more_button")) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else "More")
+                            Icon(Icons.Rounded.MoreVert, contentDescription = if (isAr) "المزيد" else com.example.core.uiLabel("More"))
                         }
                         DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +292,7 @@ internal fun ImageAndScanViewer(
                                     enabled = zoomScale > 1.05f,
                                     modifier = Modifier.testTag("image_zoom_out_button")
                                 ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else "Zoom out")
+                                    Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else com.example.core.uiLabel("Zoom out"))
                                 }
                                 Text(
                                     text = "${(zoomScale * 100).toInt()}%",
@@ -305,11 +305,11 @@ internal fun ImageAndScanViewer(
                                     enabled = zoomScale < 4.95f,
                                     modifier = Modifier.testTag("image_zoom_in_button")
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Zoom in")
+                                    Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else com.example.core.uiLabel("Zoom in"))
                                 }
                             }
                             if (onOpenExternally != null) DropdownMenuItem(
-                                text = { Text(if (isAr) "فتح بتطبيق آخر" else "Open externally") },
+                                text = { Text(if (isAr) "فتح بتطبيق آخر" else com.example.core.uiLabel("Open externally")) },
                                 modifier = Modifier.testTag("office_open_external_button"),
                                 onClick = { more = false; onOpenExternally() }
                             )
@@ -322,7 +322,7 @@ internal fun ImageAndScanViewer(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Fullscreen,
-                                contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                contentDescription = if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen"),
                                 modifier = Modifier.size(20.dp)
                             )
                         }

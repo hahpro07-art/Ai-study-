@@ -97,7 +97,7 @@ data class AuthFailureDiagnostic(
     val traceSummary: String = ""
 ) {
     fun localizedMessage(language: AppLanguage): String =
-        if (language == AppLanguage.AR) userMessageAr else userMessageEn
+        if (language == AppLanguage.AR) userMessageAr else com.example.core.uiLabel(userMessageEn, language)
 }
 
 data class InteractiveAuthUiState(
@@ -325,7 +325,7 @@ fun classifyAuthFailure(
             stage = stage,
             errorCode = codeUpper.ifBlank { "OAUTH_SHA_MISMATCH" },
             userMessageAr = "تعذّر التحقق من توقيع التطبيق أو إعدادات Google OAuth ($buildType). تأكد من تسجيل بصمة SHA-1 و SHA-256 لهذه النسخة في Firebase Console ثم أعد المحاولة.",
-            userMessageEn = "Google Play Services rejected app OAuth configuration ($buildType build). Register this build's SHA-1 & SHA-256 fingerprints in Firebase Console and retry.",
+            userMessageEn = "${com.example.core.uiLabel("Google Play Services rejected app OAuth configuration")} ($buildType ${com.example.core.uiLabel("build). Register this build's SHA-1 & SHA-256 fingerprints in Firebase Console and retry")}.",
             technicalHint = "OAuth/SHA-1 mismatch at $stage$timingHint ($exceptionClassName)$shaHint",
             exceptionClass = exceptionClassName,
             traceSummary = traceSummary
@@ -341,7 +341,7 @@ fun classifyAuthFailure(
             stage = stage,
             errorCode = "CREDENTIAL_CANCELLED",
             userMessageAr = "لم يكتمل تسجيل الدخول عبر Google (تم إغلاق نافذة الاختيار أو رفضتها خدمات Google Play). إذا اخترت حسابك ثم عاد التطبيق إلى هنا مباشرة، فغالباً ما تكون بصمة SHA-1 لنسخة ($buildType) غير مسجلة في Firebase Console أو تم رفض الطلب بعد اختيار الحساب.",
-            userMessageEn = "Google Sign-In did not complete (picker cancelled or rejected by Google Play Services). If you selected an account and returned here immediately, verify that this $buildType build's SHA-1 fingerprint is registered in Firebase Console.",
+            userMessageEn = "${com.example.core.uiLabel("Google Sign-In did not complete (picker cancelled or rejected by Google Play Services). If you selected an account and returned here immediately, verify that this")} $buildType ${com.example.core.uiLabel("build's SHA-1 fingerprint is registered in Firebase Console")}.",
             technicalHint = "$exceptionClassName at $stage$timingHint (type=${errorType.ifBlank { "CANCELLED" }})$shaHint",
             exceptionClass = exceptionClassName,
             traceSummary = traceSummary
@@ -388,7 +388,7 @@ fun classifyAuthFailure(
             stage = stage,
             errorCode = "NO_CREDENTIAL",
             userMessageAr = "لم يتم العثور على حساب Google جاهز على الجهاز. أضف حساب Google في إعدادات الجهاز، وتأكد من مطابقة بصمة SHA-1 لنسخة ($buildType) في Firebase.",
-            userMessageEn = "No eligible Google account found on this device. Add a Google account in device Settings and verify that this $buildType build's SHA-1 is registered in Firebase.",
+            userMessageEn = "${com.example.core.uiLabel("No eligible Google account found on this device. Add a Google account in device Settings and verify that this")} $buildType ${com.example.core.uiLabel("build's SHA-1 is registered in Firebase")}.",
             technicalHint = "NoCredentialException at $stage$timingHint$shaHint",
             exceptionClass = exceptionClassName,
             traceSummary = traceSummary
@@ -497,7 +497,7 @@ fun classifyAuthFailure(
         stage = stage,
         errorCode = codeUpper.ifBlank { errorType.ifBlank { exceptionClassName } },
         userMessageAr = "فشل تسجيل الدخول بحساب Google ($safeDetail). يرجى المحاولة مرة أخرى.",
-        userMessageEn = "Google Sign-In failed ($safeDetail). Please try again.",
+        userMessageEn = "${com.example.core.uiLabel("Google Sign-In failed")} ($safeDetail). ${com.example.core.uiLabel("Please try again")}.",
         technicalHint = "Unhandled auth error at $stage: $exceptionClassName$shaHint",
         exceptionClass = exceptionClassName,
         traceSummary = traceSummary
@@ -719,7 +719,7 @@ fun onGoogleSignInClicked(
                     stage = AuthTraceStage.CREDENTIAL_TYPE_IDENTIFIED.code,
                     errorCode = "UNEXPECTED_CREDENTIAL_TYPE",
                     userMessageAr = "تم استلام نوع بيانات اعتماد غير متوقع من النظام (${cred.type}).",
-                    userMessageEn = "Unexpected credential type received: ${cred.type}",
+                    userMessageEn = "${com.example.core.uiLabel("Unexpected credential type received")}: ${cred.type}",
                     technicalHint = "Expected Google ID Token CustomCredential, got ${cred.javaClass.simpleName}(${cred.type})",
                     exceptionClass = "UnexpectedCredentialType",
                     traceSummary = traceBreadcrumb()
@@ -740,7 +740,7 @@ fun onGoogleSignInClicked(
                     stage = AuthTraceStage.ID_TOKEN_VALIDATED.code,
                     errorCode = tokenValidation.reason,
                     userMessageAr = "لم يتم استلام رمز Google ID Token صالح (${tokenValidation.reason}).",
-                    userMessageEn = "Google returned an invalid ID Token (${tokenValidation.reason}).",
+                    userMessageEn = "${com.example.core.uiLabel("Google returned an invalid ID Token")} (${tokenValidation.reason}).",
                     technicalHint = "Token validation failed: ${tokenValidation.reason}, segments=${tokenValidation.segmentCount}",
                     exceptionClass = "InvalidIdToken",
                     traceSummary = traceBreadcrumb()

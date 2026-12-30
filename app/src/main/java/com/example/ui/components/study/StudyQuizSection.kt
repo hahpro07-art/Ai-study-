@@ -126,9 +126,9 @@ fun InteractiveQuizWorkspace(
                             )
                             Text(
                                 text = if (pct >= 70) {
-                                    if (isAr) "أداء ممتاز! راجع الشروحات لتثبيت المعلومات." else "Great work! Review explanations to lock in mastery."
+                                    if (isAr) "أداء ممتاز! راجع الشروحات لتثبيت المعلومات." else "${com.example.core.uiLabel("Great work! Review explanations to lock in mastery")}."
                                 } else {
-                                    if (isAr) "راجع الأسئلة غير الصحيحة ومصدرها في الملف." else "Review missed questions and jump to their source pages."
+                                    if (isAr) "راجع الأسئلة غير الصحيحة ومصدرها في الملف." else "${com.example.core.uiLabel("Review missed questions and jump to their source pages")}."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = (if (pct >= 70) semantic.onSuccessContainer else MaterialTheme.colorScheme.onSecondaryContainer).copy(alpha = 0.85f)
@@ -181,7 +181,7 @@ fun InteractiveQuizWorkspace(
                         ) {
                             Text(
                                 text = if (isAr) "الانتقال لأول سؤال خاطئ (س${firstMissedIndex + 1})"
-                                else "Jump to First Missed (Q${firstMissedIndex + 1})"
+                                else "${com.example.core.uiLabel("Jump to First Missed (Q")}${firstMissedIndex + 1})"
                             )
                         }
                     }
@@ -214,7 +214,7 @@ fun InteractiveQuizWorkspace(
                         )
                         Text(
                             text = if (isAr) "تمت الإجابة على $answeredCount من ${questions.size}"
-                            else "Answered $answeredCount of ${questions.size}",
+                            else "${com.example.core.uiLabel("Answered")} $answeredCount ${com.example.core.uiLabel("of")} ${questions.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -241,9 +241,9 @@ fun InteractiveQuizWorkspace(
                             )
                             Text(
                                 text = if (focusMode) {
-                                    if (isAr) "عرض الكل" else "Show All"
+                                    if (isAr) "عرض الكل" else com.example.core.uiLabel("Show All")
                                 } else {
-                                    if (isAr) "سؤال بسؤال" else "Step Focus"
+                                    if (isAr) "سؤال بسؤال" else com.example.core.uiLabel("Step Focus")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -346,7 +346,7 @@ fun InteractiveQuizWorkspace(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "السابق" else "Prev")
+                    Text(if (isAr) "السابق" else com.example.core.uiLabel("Prev"))
                 }
 
                 Spacer(Modifier.weight(1f))
@@ -357,7 +357,7 @@ fun InteractiveQuizWorkspace(
                         shape = RoundedCornerShape(ScholarRadius.md),
                         modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                     ) {
-                        Text(if (isAr) "التالي" else "Next")
+                        Text(if (isAr) "التالي" else com.example.core.uiLabel("Next"))
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null)
                     }
@@ -486,9 +486,9 @@ private fun QuizHistoryCollapsibleCard(
                 }
                 Text(
                     text = if (expanded) {
-                        if (isAr) "إخفاء" else "Hide"
+                        if (isAr) "إخفاء" else com.example.core.uiLabel("Hide")
                     } else {
-                        if (isAr) "عرض" else "Show"
+                        if (isAr) "عرض" else com.example.core.uiLabel("Show")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,

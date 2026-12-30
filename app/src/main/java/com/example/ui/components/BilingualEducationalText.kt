@@ -484,7 +484,7 @@ fun BilingualEducationalText(
                 strokeWidth = 2.dp
             )
             Text(
-                text = if (language == AppLanguage.AR) "جارٍ تنسيق الشرح الأكاديمي..." else "Formatting academic explanation...",
+                text = if (language == AppLanguage.AR) "جارٍ تنسيق الشرح الأكاديمي..." else "${com.example.core.uiLabel("Formatting academic explanation", language)}...",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -108,14 +108,14 @@ fun SolverCompactQuestionBanner(
                     )
                     if (hasAttachedImage) {
                         ScholarStatusBadge(
-                            label = if (isAr) "صورة مرفقة" else "Photo",
+                            label = if (isAr) "صورة مرفقة" else com.example.core.uiLabel("Photo"),
                             tone = ScholarBadgeTone.NEUTRAL
                         )
                     }
                 }
                 Text(
                     text = problemPreview.ifBlank {
-                        if (isAr) "مسألة مصوّرة" else "Captured problem"
+                        if (isAr) "مسألة مصوّرة" else com.example.core.uiLabel("Captured problem")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -132,7 +132,7 @@ fun SolverCompactQuestionBanner(
                 Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (isAr) "تعديل" else "Edit",
+                    text = if (isAr) "تعديل" else com.example.core.uiLabel("Edit"),
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -144,7 +144,7 @@ fun SolverCompactQuestionBanner(
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (isAr) "جديد" else "New",
+                    text = if (isAr) "جديد" else com.example.core.uiLabel("New"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -195,7 +195,7 @@ fun SolverProblemComposerCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (isAr) "حلّال المسائل الذكي" else "AI PROBLEM SOLVER",
+                        text = if (isAr) "حلّال المسائل الذكي" else com.example.core.uiLabel("AI PROBLEM SOLVER"),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.secondary
@@ -219,7 +219,7 @@ fun SolverProblemComposerCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = if (isAr) "إخفاء" else "Collapse"
+                            contentDescription = if (isAr) "إخفاء" else com.example.core.uiLabel("Collapse")
                         )
                     }
                 }
@@ -292,7 +292,7 @@ fun SolverProblemComposerCard(
                         if (previewImageBitmap != null) {
                             Image(
                                 bitmap = previewImageBitmap,
-                                contentDescription = if (isAr) "صورة المسألة" else "Homework problem image",
+                                contentDescription = if (isAr) "صورة المسألة" else com.example.core.uiLabel("Homework problem image"),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )

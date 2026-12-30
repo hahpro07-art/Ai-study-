@@ -270,7 +270,7 @@ internal fun PptxChartPreviewView(
         ) {
             Text(
                 text = element.title.ifBlank {
-                    if (isAr) "رسم بياني (${element.chartKind})" else "Chart (${element.chartKind})"
+                    if (isAr) "رسم بياني (${element.chartKind})" else "${com.example.core.uiLabel("Chart")} (${element.chartKind})"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = (11f * fontScaleFactor).coerceIn(7f, 13f).sp,
@@ -281,7 +281,7 @@ internal fun PptxChartPreviewView(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = element.seriesName.ifBlank { if (isAr) "معاينة" else "Chart" },
+                text = element.seriesName.ifBlank { if (isAr) "معاينة" else com.example.core.uiLabel("Chart") },
                 fontSize = (8.5f * fontScaleFactor).coerceIn(6f, 10f).sp,
                 color = Color(0xFF64748B)
             )

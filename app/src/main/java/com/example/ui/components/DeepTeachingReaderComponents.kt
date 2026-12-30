@@ -166,7 +166,7 @@ fun DeepTopicResumeBanner(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "أكمل من حيث توقفت" else "Continue Where You Left Off",
+                        text = if (isAr) "أكمل من حيث توقفت" else com.example.core.uiLabel("Continue Where You Left Off"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -197,7 +197,7 @@ fun DeepTopicResumeBanner(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (isAr) "استئناف" else "Resume",
+                        text = if (isAr) "استئناف" else com.example.core.uiLabel("Resume"),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -209,7 +209,7 @@ fun DeepTopicResumeBanner(
                         text = if (isAr) {
                             "آخر قسم: ${progress.lastSectionIndex + 1}. ${progress.lastSectionTitle}"
                         } else {
-                            "Last section: ${progress.lastSectionIndex + 1}. ${progress.lastSectionTitle}"
+                            "${com.example.core.uiLabel("Last section")}: ${progress.lastSectionIndex + 1}. ${progress.lastSectionTitle}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -222,7 +222,7 @@ fun DeepTopicResumeBanner(
                         text = if (isAr) {
                             "القسم الفرعي: ${progress.lastSubsectionTitle}"
                         } else {
-                            "Subsection: ${progress.lastSubsectionTitle}"
+                            "${com.example.core.uiLabel("Subsection")}: ${progress.lastSubsectionTitle}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
@@ -238,7 +238,7 @@ fun DeepTopicResumeBanner(
                         text = if (isAr) {
                             "الموضع المحفوظ: ${progress.lastPositionLabel}"
                         } else {
-                            "Saved position: ${progress.lastPositionLabel}"
+                            "${com.example.core.uiLabel("Saved position")}: ${progress.lastPositionLabel}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
@@ -258,7 +258,7 @@ fun DeepTopicResumeBanner(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = if (isAr) "آخر دراسة: $formattedDate" else "Last studied: $formattedDate",
+                            text = if (isAr) "آخر دراسة: $formattedDate" else "${com.example.core.uiLabel("Last studied")}: $formattedDate",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
                         )
@@ -306,7 +306,7 @@ fun DeepTeachingProgressAndDuplicateBar(
                     text = if (isAr) {
                         "تقدم الدراسة: ${summary.completedSections} من ${summary.totalSections} أقسام مكتملة"
                     } else {
-                        "Study Progress: ${summary.completedSections} / ${summary.totalSections} sections completed"
+                        "${com.example.core.uiLabel("Study Progress")}: ${summary.completedSections} / ${summary.totalSections} ${com.example.core.uiLabel("sections completed")}"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
@@ -338,22 +338,22 @@ fun DeepTeachingProgressAndDuplicateBar(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "إخفاء المعلومات المكررة" else "Hide Repeated Information",
+                        text = if (isAr) "إخفاء المعلومات المكررة" else com.example.core.uiLabel("Hide Repeated Information"),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     val subtitle = when {
-                        isAnalyzingDuplicates -> if (isAr) "جارٍ فحص التكرار بين الأقسام المتجاورة..." else "Checking adjacent sections for repeated info..."
-                        detectedRepeatCount == 0 -> if (isAr) "لا توجد معلومات مكررة بين الأقسام المتجاورة" else "No repeated passages detected across adjacent sections"
+                        isAnalyzingDuplicates -> if (isAr) "جارٍ فحص التكرار بين الأقسام المتجاورة..." else "${com.example.core.uiLabel("Checking adjacent sections for repeated info")}..."
+                        detectedRepeatCount == 0 -> if (isAr) "لا توجد معلومات مكررة بين الأقسام المتجاورة" else com.example.core.uiLabel("No repeated passages detected across adjacent sections")
                         hideRepeatedInformation -> if (isAr) {
                             "يتم طي $autoHideableCount فقرة مكررة فقط مع إمكانية عرضها بضغطة واحدة"
                         } else {
-                            "Collapsing $autoHideableCount repeated block(s); tap any notice to view"
+                            "${com.example.core.uiLabel("Collapsing")} $autoHideableCount ${com.example.core.uiLabel("repeated block(s); tap any notice to view")}"
                         }
                         else -> if (isAr) {
                             "تم رصد $detectedRepeatCount فقرة مكررة من القسم السابق (معروضة مع شارة)"
                         } else {
-                            "$detectedRepeatCount repeated passage(s) detected from preceding section"
+                            "$detectedRepeatCount ${com.example.core.uiLabel("repeated passage(s) detected from preceding section")}"
                         }
                     }
                     Text(
@@ -459,9 +459,9 @@ fun DeepTeachingSectionHeaderCard(
 
                 // Manual Completed Toggle (48dp accessible touch target)
                 val completeLabel = if (isManuallyCompleted) {
-                    if (isAr) "إلغاء علامة الاكتمال" else "Mark section incomplete"
+                    if (isAr) "إلغاء علامة الاكتمال" else com.example.core.uiLabel("Mark section incomplete")
                 } else {
-                    if (isAr) "تحديد القسم كمكتمل" else "Mark section completed"
+                    if (isAr) "تحديد القسم كمكتمل" else com.example.core.uiLabel("Mark section completed")
                 }
                 IconButton(
                     onClick = { onToggleCompleted(!isManuallyCompleted) },
@@ -478,7 +478,7 @@ fun DeepTeachingSectionHeaderCard(
                 }
 
                 // Mark as My Stopping Point (48dp accessible touch target)
-                val stopLabel = if (isAr) "علّم مكان توقفي" else "Mark as My Stopping Point"
+                val stopLabel = if (isAr) "علّم مكان توقفي" else com.example.core.uiLabel("Mark as My Stopping Point")
                 FilledTonalIconButton(
                     onClick = onMarkStoppingPoint,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -518,7 +518,7 @@ fun DeepTeachingSectionHeaderCard(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = if (isAr) "آخر مكان وصلت إليه" else "Last Stopping Point",
+                        text = if (isAr) "آخر مكان وصلت إليه" else com.example.core.uiLabel("Last Stopping Point"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -539,13 +539,13 @@ private fun SectionStateBadge(
     val (label, tint) = when (state) {
         EffectiveSectionState.LAST_STOPPING_POINT -> {
             val suffix = if (isManuallyCompleted) {
-                if (isAr) " • مكتمل" else " • Completed"
+                if (isAr) " • مكتمل" else " • ${com.example.core.uiLabel("Completed")}"
             } else ""
-            (if (isAr) "آخر مكان وصلت إليه$suffix" else "Last Stopping Point$suffix") to MaterialTheme.colorScheme.primary
+            (if (isAr) "آخر مكان وصلت إليه$suffix" else "${com.example.core.uiLabel("Last Stopping Point")}$suffix") to MaterialTheme.colorScheme.primary
         }
-        EffectiveSectionState.COMPLETED -> (if (isAr) "مكتمل" else "Completed") to MaterialTheme.colorScheme.primary
-        EffectiveSectionState.IN_PROGRESS -> (if (isAr) "قيد الدراسة" else "In Progress") to MaterialTheme.colorScheme.secondary
-        EffectiveSectionState.NOT_STARTED -> (if (isAr) "لم يبدأ" else "Not Started") to MaterialTheme.colorScheme.onSurfaceVariant
+        EffectiveSectionState.COMPLETED -> (if (isAr) "مكتمل" else com.example.core.uiLabel("Completed")) to MaterialTheme.colorScheme.primary
+        EffectiveSectionState.IN_PROGRESS -> (if (isAr) "قيد الدراسة" else com.example.core.uiLabel("In Progress")) to MaterialTheme.colorScheme.secondary
+        EffectiveSectionState.NOT_STARTED -> (if (isAr) "لم يبدأ" else com.example.core.uiLabel("Not Started")) to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
@@ -575,7 +575,7 @@ fun DeepTeachingSubsectionHeaderRow(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    val stopLabel = if (isAr) "علّم مكان توقفي" else "Mark as My Stopping Point"
+    val stopLabel = if (isAr) "علّم مكان توقفي" else com.example.core.uiLabel("Mark as My Stopping Point")
     val bgColor by animateColorAsState(
         targetValue = when {
             isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -619,7 +619,7 @@ fun DeepTeachingSubsectionHeaderRow(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = if (isAr) "آخر مكان وصلت إليه" else "Last Stopping Point",
+                            text = if (isAr) "آخر مكان وصلت إليه" else com.example.core.uiLabel("Last Stopping Point"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -715,7 +715,7 @@ fun DeepTeachingContentBlockCard(
                     text = if (isAr) {
                         "تم شرح هذه المعلومة في القسم السابق (${duplicateFinding.originalSectionTitle}) — اضغط لعرضها"
                     } else {
-                        "Previously explained in ${duplicateFinding.originalSectionTitle} — Tap to view"
+                        "${com.example.core.uiLabel("Previously explained in")} ${duplicateFinding.originalSectionTitle} — ${com.example.core.uiLabel("Tap to view")}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -724,7 +724,7 @@ fun DeepTeachingContentBlockCard(
                 )
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = if (isAr) "عرض المعلومة المكررة" else "Expand repeated content",
+                    contentDescription = if (isAr) "عرض المعلومة المكررة" else com.example.core.uiLabel("Expand repeated content"),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -795,7 +795,7 @@ fun DeepTeachingContentBlockCard(
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = if (isAr) "الانتقال للقسم الأصلي" else "Jump to original section",
+                            contentDescription = if (isAr) "الانتقال للقسم الأصلي" else com.example.core.uiLabel("Jump to original section"),
                             tint = badgeTint,
                             modifier = Modifier.size(14.dp)
                         )
@@ -817,7 +817,7 @@ fun DeepTeachingContentBlockCard(
                             Icon(Icons.Rounded.ExpandLess, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isAr) "طي المعلومة المكررة" else "Hide again",
+                                text = if (isAr) "طي المعلومة المكررة" else com.example.core.uiLabel("Hide again"),
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }

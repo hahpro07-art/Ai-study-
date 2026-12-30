@@ -83,13 +83,13 @@ fun buildPedagogyPrompt(
     parts += if (isAr) {
         "[مستوى بلوم: ${depth.arLabel}] ${depth.arDirective}"
     } else {
-        "[Bloom Level: ${depth.enLabel}] ${depth.enDirective}"
+        "[${com.example.core.uiLabel("Bloom Level")}: ${depth.enLabel}] ${depth.enDirective}"
     }
     if (socraticMode) {
         parts += if (isAr) {
             "[الأسلوب السقراطي مفعّل] لا تعطِ الجواب النهائي فوراً؛ قدّمني بخطوة تلميحية أو سؤال موجّه واحد قصير يقودني للاكتشاف."
         } else {
-            "[Socratic Mode ON] Do not reveal the final answer immediately; lead with a short hint or one guiding question."
+            "[${com.example.core.uiLabel("Socratic Mode ON] Do not reveal the final answer immediately; lead with a short hint or one guiding question")}."
         }
     }
     return parts.joinToString("\n")
@@ -154,7 +154,7 @@ fun TutorPedagogyControlStrip(
                     },
                     label = {
                         Text(
-                            text = if (isAr) "سقراطي (تلميح قبل الجواب)" else "Socratic Mode",
+                            text = if (isAr) "سقراطي (تلميح قبل الجواب)" else com.example.core.uiLabel("Socratic Mode"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (socraticMode) FontWeight.Bold else FontWeight.Medium
                         )
@@ -196,7 +196,7 @@ fun TutorPedagogyControlStrip(
                         val base = if (isAr) {
                             "فهمت هذه النقطة تماماً ✓ انتقل للخطوة التالية و اربطها بما سبق باختصار."
                         } else {
-                            "I got this completely ✓ Move to the next step and briefly connect it to what came before."
+                            "${com.example.core.uiLabel("I got this completely ✓ Move to the next step and briefly connect it to what came before")}."
                         }
                         onTriggerPulseCheck(buildPedagogyPrompt(base, selectedDepth, socraticMode, language))
                     },
@@ -207,7 +207,7 @@ fun TutorPedagogyControlStrip(
                     },
                     label = {
                         Text(
-                            text = if (isAr) "فهمت تمام ✓" else "Got it ✓",
+                            text = if (isAr) "فهمت تمام ✓" else "${com.example.core.uiLabel("Got it")} ✓",
                             style = MaterialTheme.typography.labelSmall
                         )
                     },
@@ -220,7 +220,7 @@ fun TutorPedagogyControlStrip(
                         val base = if (isAr) {
                             "أحتاج مثالاً عملياً أو تشبيهاً واقعياً يوضّح هذه الفكرة مع خطوات واضحة."
                         } else {
-                            "Give me a concrete practical example or everyday analogy illustrating this idea step by step."
+                            "${com.example.core.uiLabel("Give me a concrete practical example or everyday analogy illustrating this idea step by step")}."
                         }
                         onTriggerPulseCheck(buildPedagogyPrompt(base, selectedDepth, socraticMode, language))
                     },
@@ -231,7 +231,7 @@ fun TutorPedagogyControlStrip(
                     },
                     label = {
                         Text(
-                            text = if (isAr) "أحتاج مثالاً" else "Need Example",
+                            text = if (isAr) "أحتاج مثالاً" else com.example.core.uiLabel("Need Example"),
                             style = MaterialTheme.typography.labelSmall
                         )
                     },
@@ -244,7 +244,7 @@ fun TutorPedagogyControlStrip(
                         val base = if (isAr) {
                             "بسّطها لي أكثر: اشرح نفس الفكرة من الصفر بكلمات يومية سهلة جداً وتجنّب التعقيد."
                         } else {
-                            "Simplify this for me: explain the same idea from scratch in plain everyday language."
+                            "${com.example.core.uiLabel("Simplify this for me: explain the same idea from scratch in plain everyday language")}."
                         }
                         onTriggerPulseCheck(buildPedagogyPrompt(base, selectedDepth, socraticMode, language))
                     },
@@ -255,7 +255,7 @@ fun TutorPedagogyControlStrip(
                     },
                     label = {
                         Text(
-                            text = if (isAr) "بسّطها لي" else "Simplify",
+                            text = if (isAr) "بسّطها لي" else com.example.core.uiLabel("Simplify"),
                             style = MaterialTheme.typography.labelSmall
                         )
                     },
@@ -268,7 +268,7 @@ fun TutorPedagogyControlStrip(
                         val base = if (isAr) {
                             "اختبر فهمي الآن بسؤال واحد مركّز وتفاعلي على هذه النقطة فقط، وانتظر إجابتي."
                         } else {
-                            "Quiz me now with one focused interactive question on this exact point, and wait for my answer."
+                            "${com.example.core.uiLabel("Quiz me now with one focused interactive question on this exact point, and wait for my answer")}."
                         }
                         onTriggerPulseCheck(buildPedagogyPrompt(base, selectedDepth, socraticMode, language))
                     },
@@ -279,7 +279,7 @@ fun TutorPedagogyControlStrip(
                     },
                     label = {
                         Text(
-                            text = if (isAr) "اختبرني" else "Quiz Me",
+                            text = if (isAr) "اختبرني" else com.example.core.uiLabel("Quiz Me"),
                             style = MaterialTheme.typography.labelSmall
                         )
                     },

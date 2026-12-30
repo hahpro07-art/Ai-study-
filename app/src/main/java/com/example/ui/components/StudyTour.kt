@@ -97,8 +97,8 @@ internal fun Modifier.tourAnchor(step: StudyTour, ar: Boolean, enabled: Boolean 
                         Text(if (ar) step.arabic else step.english, style = MaterialTheme.typography.titleMedium)
                         Text(if (ar) step.hint else step.tip, style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = { complete(true) }) { Text(if (ar) "تخطي الجولة" else "Skip tour", color = MaterialTheme.colorScheme.inversePrimary) }
-                            FilledTonalButton(onClick = { complete(false) }) { Text(if (ar) "فهمت" else "Got it") }
+                            TextButton(onClick = { complete(true) }) { Text(if (ar) "تخطي الجولة" else com.example.core.uiLabel("Skip tour"), color = MaterialTheme.colorScheme.inversePrimary) }
+                            FilledTonalButton(onClick = { complete(false) }) { Text(if (ar) "فهمت" else com.example.core.uiLabel("Got it")) }
                         }
                     }
                 }

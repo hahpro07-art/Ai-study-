@@ -88,11 +88,11 @@ fun PenSettingsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (isAr) "رجوع" else "Back"
+                            contentDescription = if (isAr) "رجوع" else com.example.core.uiLabel("Back")
                         )
                     }
                     Text(
-                        text = if (isAr) "إعدادات القلم" else "Pen Settings",
+                        text = if (isAr) "إعدادات القلم" else com.example.core.uiLabel("Pen Settings"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -105,7 +105,7 @@ fun PenSettingsScreen(
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .testTag("pen_settings_reset_button")
                     ) {
-                        Text(if (isAr) "إعادة ضبط" else "Reset")
+                        Text(if (isAr) "إعادة ضبط" else com.example.core.uiLabel("Reset"))
                     }
                 }
             }

@@ -424,7 +424,7 @@ fun DeepTopicExplanationReaderView(
             onDismissRequest = { showReexplainDialog = false },
             title = {
                 Text(
-                    text = if (isAr) "إعادة الشرح (نسخة جديدة)" else "Re-explain (New Version)",
+                    text = if (isAr) "إعادة الشرح (نسخة جديدة)" else "${com.example.core.uiLabel("Re-explain (New Version")})",
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -434,7 +434,7 @@ fun DeepTopicExplanationReaderView(
                         text = if (isAr) {
                             "سيتم إنشاء نسخة جديدة (${explanation.totalVersions + 1}) مع الاحتفاظ الكامل بجميع النسخ السابقة للرجوع إليها في أي وقت."
                         } else {
-                            "This creates a new version (v${explanation.totalVersions + 1}) while safely preserving all previous versions in history."
+                            "${com.example.core.uiLabel("This creates a new version (v")}${explanation.totalVersions + 1}) ${com.example.core.uiLabel("while safely preserving all previous versions in history")}."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -447,7 +447,7 @@ fun DeepTopicExplanationReaderView(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isAr) "تضمين معلومات إضافية خارجية (C) بوضوح" else "Include clearly labeled External Knowledge (C)",
+                                text = if (isAr) "تضمين معلومات إضافية خارجية (C) بوضوح" else "${com.example.core.uiLabel("Include clearly labeled External Knowledge (C")})",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
@@ -479,7 +479,7 @@ fun DeepTopicExplanationReaderView(
                         placeholder = {
                             Text(
                                 if (isAr) "ملاحظة اختيارية (مثلاً: ركّز على المعادلات)..."
-                                else "Optional note (e.g., focus on equations)..."
+                                else "${com.example.core.uiLabel("Optional note (e.g., focus on equations")})..."
                             )
                         },
                         singleLine = true,
@@ -506,12 +506,12 @@ fun DeepTopicExplanationReaderView(
                     },
                     modifier = Modifier.testTag("confirm_reexplain_button")
                 ) {
-                    Text(if (isAr) "إعادة الشرح الآن" else "Re-explain Now")
+                    Text(if (isAr) "إعادة الشرح الآن" else com.example.core.uiLabel("Re-explain Now"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showReexplainDialog = false }) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -546,12 +546,12 @@ fun DeepTopicExplanationReaderView(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (isAr) "الخروج إلى المواضيع" else "Back to Topics",
+                            contentDescription = if (isAr) "الخروج إلى المواضيع" else com.example.core.uiLabel("Back to Topics"),
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isAr) "المواضيع" else "Topics",
+                            text = if (isAr) "المواضيع" else com.example.core.uiLabel("Topics"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -568,7 +568,7 @@ fun DeepTopicExplanationReaderView(
                         )
                         if (currentTopicPosition != null && totalTopicsCount != null && totalTopicsCount > 1) {
                             Text(
-                                text = if (isAr) "الموضوع $currentTopicPosition من $totalTopicsCount" else "Topic $currentTopicPosition of $totalTopicsCount",
+                                text = if (isAr) "الموضوع $currentTopicPosition من $totalTopicsCount" else "${com.example.core.uiLabel("Topic")} $currentTopicPosition ${com.example.core.uiLabel("of")} $totalTopicsCount",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1
@@ -579,7 +579,7 @@ fun DeepTopicExplanationReaderView(
                     TextButton(
                         enabled = topicExport.enabled && !isRegenerating,
                         modifier = Modifier.testTag("topic_export_pdf").semantics {
-                            contentDescription = if (isAr) "حفظ الشرح بصيغة PDF" else "Save explanation as PDF"
+                            contentDescription = if (isAr) "حفظ الشرح بصيغة PDF" else com.example.core.uiLabel("Save explanation as PDF")
                         },
                         onClick = {
                             val chosen = explanation
@@ -600,12 +600,12 @@ fun DeepTopicExplanationReaderView(
                                     append(document)
                                     if (pages.isNotEmpty()) {
                                         if (isNotEmpty()) append(" · ")
-                                        append(if (isAr) "الصفحات " else "Pages ")
+                                        append(if (isAr) "الصفحات " else "${com.example.core.uiLabel("Pages")} ")
                                         append(pages.joinToString(", "))
                                     }
                                 }
                                 com.example.domain.pdf.StudyTextPdf(
-                                    chosen.title.ifBlank { if (isAr) "شرح الموضوع" else "Topic explanation" },
+                                    chosen.title.ifBlank { if (isAr) "شرح الموضوع" else com.example.core.uiLabel("Topic explanation") },
                                     body, isAr, listOf(reference)
                                 )
                             }
@@ -621,7 +621,7 @@ fun DeepTopicExplanationReaderView(
                         } else {
                             Icon(
                                 Icons.Rounded.Refresh,
-                                contentDescription = if (isAr) "إعادة الشرح" else "Re-explain",
+                                contentDescription = if (isAr) "إعادة الشرح" else com.example.core.uiLabel("Re-explain"),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -647,9 +647,9 @@ fun DeepTopicExplanationReaderView(
                     modifier = Modifier.testTag("lesson_details_toggle")
                 ) {
                     Text(when {
-                        showLessonDetails -> if (isAr) "إخفاء التفاصيل" else "Hide details"
-                        uncoveredReasons.isNotEmpty() -> if (isAr) "تغطية جزئية · عرض المصادر" else "Partial coverage · View sources"
-                        else -> if (isAr) "المصادر والتفاصيل" else "Sources and details"
+                        showLessonDetails -> if (isAr) "إخفاء التفاصيل" else com.example.core.uiLabel("Hide details")
+                        uncoveredReasons.isNotEmpty() -> if (isAr) "تغطية جزئية · عرض المصادر" else com.example.core.uiLabel("Partial coverage · View sources")
+                        else -> if (isAr) "المصادر والتفاصيل" else com.example.core.uiLabel("Sources and details")
                     })
                 }
                 if (showLessonDetails) {
@@ -677,7 +677,7 @@ fun DeepTopicExplanationReaderView(
                         ) {
                             Text(
                                 text = if (isAr) "النسخة ${explanation.versionNumber} من ${explanation.totalVersions.coerceAtLeast(1)}"
-                                else "Version ${explanation.versionNumber} of ${explanation.totalVersions.coerceAtLeast(1)}",
+                                else "${com.example.core.uiLabel("Version")} ${explanation.versionNumber} ${com.example.core.uiLabel("of")} ${explanation.totalVersions.coerceAtLeast(1)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.Bold,
@@ -732,7 +732,7 @@ fun DeepTopicExplanationReaderView(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (isAr) "سجل النسخ السابقة (${versions.size})" else "Explanation Version History (${versions.size})",
+                            text = if (isAr) "سجل النسخ السابقة (${versions.size})" else "${com.example.core.uiLabel("Explanation Version History")} (${versions.size})",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -833,7 +833,7 @@ fun DeepTopicExplanationReaderView(
                             )
                             Text(
                                 text = if (isAr) "التغطية المصدرية: ${coveredBlocks.size}/${retrievedBlocks.size} كتلة (${explanation.coveragePercent}%)"
-                                else "Verified Source Coverage: ${coveredBlocks.size}/${retrievedBlocks.size} blocks (${explanation.coveragePercent}%)",
+                                else "${com.example.core.uiLabel("Verified Source Coverage")}: ${coveredBlocks.size}/${retrievedBlocks.size} ${com.example.core.uiLabel("blocks")} (${explanation.coveragePercent}%)",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -861,7 +861,7 @@ fun DeepTopicExplanationReaderView(
                                     }
                                 ) {
                                     Text(
-                                        text = if (isAr) "ص $p" else "p.$p",
+                                        text = if (isAr) "ص $p" else "${com.example.core.uiLabel("Page")} $p",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.Bold,
@@ -878,15 +878,15 @@ fun DeepTopicExplanationReaderView(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ProvenancePill(
-                            label = if (isAr) "A • حقائق من المستند" else "A • Document Facts",
+                            label = if (isAr) "A • حقائق من المستند" else com.example.core.uiLabel("A • Document Facts"),
                             color = MaterialTheme.colorScheme.primary
                         )
                         ProvenancePill(
-                            label = if (isAr) "B • شرح أكاديمي" else "B • AI Explanation",
+                            label = if (isAr) "B • شرح أكاديمي" else com.example.core.uiLabel("B • AI Explanation"),
                             color = MaterialTheme.colorScheme.secondary
                         )
                         ProvenancePill(
-                            label = if (isAr) "C • إثراء خارجي" else "C • External Knowledge",
+                            label = if (isAr) "C • إثراء خارجي" else com.example.core.uiLabel("C • External Knowledge"),
                             color = MaterialTheme.colorScheme.tertiary
                         )
                     }
@@ -933,7 +933,7 @@ fun DeepTopicExplanationReaderView(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         Text(
-                            text = if (isAr) "جارٍ تحميل الشرح الجامعي العميق..." else "Loading deep university explanation...",
+                            text = if (isAr) "جارٍ تحميل الشرح الجامعي العميق..." else "${com.example.core.uiLabel("Loading deep university explanation")}...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1053,9 +1053,9 @@ fun DeepTopicExplanationReaderView(
                                 TextButton(onClick = { expanded = !expanded }) {
                                     Text(
                                         when {
-                                            expanded -> if (isAr) "إخفاء السؤال" else "Hide question"
-                                            practice.options.size == 2 -> if (isAr) "اختبر فهمك · صح أم خطأ؟" else "Quick check · True or false?"
-                                            else -> if (isAr) "اختبر فهمك · اختر الإجابة" else "Quick check · Multiple choice"
+                                            expanded -> if (isAr) "إخفاء السؤال" else com.example.core.uiLabel("Hide question")
+                                            practice.options.size == 2 -> if (isAr) "اختبر فهمك · صح أم خطأ؟" else "${com.example.core.uiLabel("Quick check · True or false")}?"
+                                            else -> if (isAr) "اختبر فهمك · اختر الإجابة" else com.example.core.uiLabel("Quick check · Multiple choice")
                                         }
                                     )
                                 }
@@ -1067,7 +1067,7 @@ fun DeepTopicExplanationReaderView(
                                         onSaveAsFlashcard = null
                                     )
                                     Text(
-                                        text = if (isAr) "المصدر · صفحة ${practice.sourcePage}" else "Source · Page ${practice.sourcePage}",
+                                        text = if (isAr) "المصدر · صفحة ${practice.sourcePage}" else "${com.example.core.uiLabel("Source · Page")} ${practice.sourcePage}",
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(8.dp)
                                     )
@@ -1100,9 +1100,9 @@ fun DeepTopicExplanationReaderView(
                             com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
                         Text(
                             text = if (isDocSummary) {
-                                if (isAr) "ابدأ دراسة أول موضوع في الملف" else "Start First Extracted Topic"
+                                if (isAr) "ابدأ دراسة أول موضوع في الملف" else com.example.core.uiLabel("Start First Extracted Topic")
                             } else {
-                                if (isAr) "الموضوع التالي في الملف" else "Next Topic in This File"
+                                if (isAr) "الموضوع التالي في الملف" else com.example.core.uiLabel("Next Topic in This File")
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
@@ -1152,9 +1152,9 @@ fun DeepTopicExplanationReaderView(
                     } else {
                         Text(
                             text = if (explanation.workflowType == com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY) {
-                                if (isAr) "انتهى ملخص الملف الشامل" else "End of Document Summary"
+                                if (isAr) "انتهى ملخص الملف الشامل" else com.example.core.uiLabel("End of Document Summary")
                             } else {
-                                if (isAr) "وصلت إلى نهاية الشرح ومواضيع هذا الملف" else "You've reached the end of this file's topics"
+                                if (isAr) "وصلت إلى نهاية الشرح ومواضيع هذا الملف" else com.example.core.uiLabel("You've reached the end of this file's topics")
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
@@ -1173,7 +1173,7 @@ fun DeepTopicExplanationReaderView(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "العودة إلى المواضيع" else "Return to Topics")
+                        Text(if (isAr) "العودة إلى المواضيع" else com.example.core.uiLabel("Return to Topics"))
                     }
                 }
             }

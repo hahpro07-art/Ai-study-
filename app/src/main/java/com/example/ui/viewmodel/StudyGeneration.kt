@@ -38,7 +38,7 @@ internal fun StudySession.runOcrOnCurrentPage() {
             it.copy(
                 statusBannerMessage = if (lang == AppLanguage.AR)
                     "التحليل البصري OCR يتطلب اتصالاً بالإنترنت."
-                else "Vision OCR requires an active internet connection."
+                else "${com.example.core.uiLabel("Vision OCR requires an active internet connection", lang)}."
             )
         }
         return
@@ -77,7 +77,7 @@ internal fun StudySession.runOcrOnCurrentPage() {
                 it.copy(
                     statusBannerMessage = if (lang == AppLanguage.AR)
                         "جارٍ تحليل الصفحة $pageNum في الخلفية — يمكنك متابعة الدراسة أو مغادرة التطبيق بأمان."
-                    else "Analyzing page $pageNum in background — safe to switch apps."
+                    else "${com.example.core.uiLabel("Analyzing page", lang)} $pageNum ${com.example.core.uiLabel("in background — safe to switch apps", lang)}."
                 )
             }
         }
@@ -116,7 +116,7 @@ internal fun StudySession.runOcrOnCurrentPage() {
                     isRunningPageOcr = false,
                     statusBannerMessage = if (preferences.value.language == AppLanguage.AR)
                         "انتهت مهلة التحليل البصري OCR للصفحة. يرجى المحاولة مرة أخرى."
-                    else "Vision OCR timed out for this page. Please try again."
+                    else "${com.example.core.uiLabel("Vision OCR timed out for this page. Please try again")}."
                 )
             }
         } catch (e: CancellationException) {
@@ -170,7 +170,7 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                         isBuildingKnowledgeBase = false,
                         knowledgeBaseError = if (lang == AppLanguage.AR)
                             "يرجى رفع ملف PDF واحد على الأقل أولاً."
-                        else "Please upload at least one PDF file first."
+                        else "${com.example.core.uiLabel("Please upload at least one PDF file first", lang)}."
                     )
                 }
                 return@launch
@@ -226,7 +226,7 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                         isBuildingKnowledgeBase = false,
                         knowledgeBaseError = if (lang == AppLanguage.AR)
                             "لا يوجد اتصال بالإنترنت لتحديث المواضيع."
-                        else "No internet connection to build Topics."
+                        else "${com.example.core.uiLabel("No internet connection to build Topics", lang)}."
                     )
                 }
                 return@launch
@@ -250,7 +250,7 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                         isBuildingKnowledgeBase = false,
                         knowledgeBaseError = if (lang == AppLanguage.AR)
                             "يرجى رفع ملف PDF واحد على الأقل أولاً."
-                        else "Please upload at least one PDF file first."
+                        else "${com.example.core.uiLabel("Please upload at least one PDF file first", lang)}."
                     )
                 }
                 return@launch
@@ -323,7 +323,7 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                     activityType = "ANALYZE",
                     detail = if (lang == AppLanguage.AR)
                         "تم بناء المواضيع (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
-                    else "Built Topics (${kb.units.size} units, ${kb.concepts.size} concepts)"
+                    else "${com.example.core.uiLabel("Built Topics", lang)} (${kb.units.size} ${com.example.core.uiLabel("units", lang)}, ${kb.concepts.size} ${com.example.core.uiLabel("concepts", lang)})"
                 )
             }
             _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
@@ -334,7 +334,7 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                     isBuildingKnowledgeBase = false,
                     knowledgeBaseError = if (preferences.value.language == AppLanguage.AR)
                         "انتهت مهلة التحليل بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى."
-                    else "Analysis timed out. Please try again."
+                    else "${com.example.core.uiLabel("Analysis timed out. Please try again")}."
                 )
             }
         } catch (e: CancellationException) {
@@ -445,7 +445,7 @@ internal fun StudySession.generateActiveStudyMode(
     if (!requestCoordinator.tryAcquire(reqKey)) return
 
     val scopeLabel = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName
-        ?: if (preferences.value.language == AppLanguage.AR) "جميع الملفات" else "All Files"
+        ?: if (preferences.value.language == AppLanguage.AR) "جميع الملفات" else com.example.core.uiLabel("All Files")
 
     val job = viewModelScope.launch {
         updateModeGenerationState(
@@ -470,7 +470,7 @@ internal fun StudySession.generateActiveStudyMode(
                     isGenerating = false,
                     error = if (lang == AppLanguage.AR)
                         "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
-                    else "Please upload a PDF file first so Gemini can explain it."
+                    else "${com.example.core.uiLabel("Please upload a PDF file first so Gemini can explain it", lang)}."
                 )
                 return@launch
             }
@@ -578,7 +578,7 @@ internal fun StudySession.generateActiveStudyMode(
                     isGenerating = false,
                     error = if (lang == AppLanguage.AR)
                         "لا يوجد اتصال بالإنترنت لتوليد محتوى جديد."
-                    else "No internet connection to generate new content."
+                    else "${com.example.core.uiLabel("No internet connection to generate new content", lang)}."
                 )
                 return@launch
             }
@@ -618,7 +618,7 @@ internal fun StudySession.generateActiveStudyMode(
                     isGenerating = false,
                     error = if (lang == AppLanguage.AR)
                         "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
-                    else "Please upload a PDF file first so Gemini can explain it."
+                    else "${com.example.core.uiLabel("Please upload a PDF file first so Gemini can explain it", lang)}."
                 )
                 return@launch
             }
@@ -727,7 +727,7 @@ internal fun StudySession.generateActiveStudyMode(
                             it.copy(
                                 statusBannerMessage = if (lang == AppLanguage.AR)
                                     "بدأ التوليد في الخلفية عبر مركز المهام — سيستمر العمل حتى لو غادرت التطبيق."
-                                else "Generation started in Background Task Center — continues even if you leave Knowra."
+                                else "${com.example.core.uiLabel("Generation started in Background Task Center — continues even if you leave Knowra", lang)}."
                             )
                         }
                         return@launch
@@ -881,7 +881,7 @@ internal fun StudySession.generateActiveStudyMode(
                             val partialMsg = if (lang == AppLanguage.AR) {
                                 "توقفت المعالجة عند الدفعة ${done + 1} من $total. تم حفظ الدفعات المكتملة ($done/$total) ويمكنك الضغط على استئناف لإكمال الباقي دون إعادة المعالجة."
                             } else {
-                                "Processing paused at batch ${done + 1} of $total. Completed batches ($done/$total) are saved — tap Resume to continue without re-running completed sections."
+                                "${com.example.core.uiLabel("Processing paused at batch", lang)} ${done + 1} ${com.example.core.uiLabel("of", lang)} $total. ${com.example.core.uiLabel("Completed batches", lang)} ($done/$total) ${com.example.core.uiLabel("are saved — tap Resume to continue without re-running completed sections", lang)}."
                             }
                             _workspace.update {
                                 it.copy(wholeStudyPartialResumeAvailable = done > 0)
@@ -1171,7 +1171,7 @@ internal fun StudySession.generateActiveStudyMode(
                 error = if (preferences.value.language == AppLanguage.AR)
                     "انقطع البث قبل اكتمال الشرح أو التلخيص (${e.reason}). تم إبقاء الجزء الظاهر على الشاشة دون حفظه كملف مكتمل — اضغط «إعادة المحاولة» لإنتاج شرح كامل."
                 else
-                    "Response was interrupted before completing (${e.reason}). Partial output was kept on screen without saving — tap Retry to generate a complete response."
+                    "${com.example.core.uiLabel("Response was interrupted before completing")} (${e.reason}). ${com.example.core.uiLabel("Partial output was kept on screen without saving — tap Retry to generate a complete response")}."
             )
         } catch (e: TimeoutCancellationException) {
             AppLogger.e(VM_TAG, "Study generation timed out", e)
@@ -1181,7 +1181,7 @@ internal fun StudySession.generateActiveStudyMode(
                 isGenerating = false,
                 error = if (preferences.value.language == AppLanguage.AR)
                     "انتهت مهلة طلب الذكاء الاصطناعي. يرجى المحاولة مرة أخرى."
-                else "AI request timed out. Please retry."
+                else "${com.example.core.uiLabel("AI request timed out. Please retry")}."
             )
         } catch (e: CancellationException) {
             updateModeGenerationState(subjectId = subjectId, mode = mode, isGenerating = false)
@@ -1238,7 +1238,7 @@ internal fun StudySession.submitWhiteboardStudentTurn(
                         isProfessorEvaluating = false,
                         whiteboardFeedbackError = if (preferences.value.language == AppLanguage.AR)
                             "لا يوجد اتصال بالإنترنت للتواصل مع الأستاذ."
-                        else "No internet connection to reach the professor."
+                        else "${com.example.core.uiLabel("No internet connection to reach the professor")}."
                     )
                 }
                 return@launch

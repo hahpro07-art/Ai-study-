@@ -179,12 +179,12 @@ fun BatchedInteractiveExamDialog(
     }
     val sourceSummaryText = when {
         useAllFilesExplicitly && subjectFiles.isEmpty() && onConfigureAndStartExam == null ->
-            if (isArabic) "كل ملفات هذه المادة" else "All files in this subject"
+            if (isArabic) "كل ملفات هذه المادة" else com.example.core.uiLabel("All files in this subject")
         useAllFilesExplicitly && subjectFiles.isNotEmpty() ->
-            if (isArabic) "كل ملفات هذه المادة (${subjectFiles.size})" else "All files in this subject (${subjectFiles.size})"
+            if (isArabic) "كل ملفات هذه المادة (${subjectFiles.size})" else "${com.example.core.uiLabel("All files in this subject")} (${subjectFiles.size})"
         selectedFileEntity != null -> selectedFileEntity.displayName
-        subjectFiles.isEmpty() -> if (isArabic) "لا توجد ملفات مضافة بعد" else "No files added yet"
-        else -> if (isArabic) "اختر ملفاً" else "Select a file"
+        subjectFiles.isEmpty() -> if (isArabic) "لا توجد ملفات مضافة بعد" else com.example.core.uiLabel("No files added yet")
+        else -> if (isArabic) "اختر ملفاً" else com.example.core.uiLabel("Select a file")
     }
 
     Dialog(
@@ -211,7 +211,7 @@ fun BatchedInteractiveExamDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = if (isArabic) "إغلاق" else "Close"
+                                contentDescription = if (isArabic) "إغلاق" else com.example.core.uiLabel("Close")
                             )
                         }
                     }
@@ -260,7 +260,7 @@ fun BatchedInteractiveExamDialog(
                                 // Source scope selector (selected file default, explicit All Files opt-in)
                                 if (subjectFiles.isNotEmpty()) {
                                     Text(
-                                        text = if (isArabic) "المصدر" else "Source",
+                                        text = if (isArabic) "المصدر" else com.example.core.uiLabel("Source"),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -298,7 +298,7 @@ fun BatchedInteractiveExamDialog(
                                             },
                                             label = {
                                                 Text(
-                                                    text = if (isArabic) "كل ملفات هذه المادة" else "All files in this subject"
+                                                    text = if (isArabic) "كل ملفات هذه المادة" else com.example.core.uiLabel("All files in this subject")
                                                 )
                                             },
                                             modifier = Modifier
@@ -339,7 +339,7 @@ fun BatchedInteractiveExamDialog(
 
                                 // Supported question types
                                 Text(
-                                    text = if (isArabic) "أنواع الأسئلة" else "Question Types",
+                                    text = if (isArabic) "أنواع الأسئلة" else com.example.core.uiLabel("Question Types"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -415,7 +415,7 @@ fun BatchedInteractiveExamDialog(
                                             text = if (isArabic) {
                                                 "المادة: $subjectTitle • المصدر: $sourceSummaryText • الأسئلة: $selectedQuestionCount (دفعات من 20)"
                                             } else {
-                                                "Subject: $subjectTitle • Source: $sourceSummaryText • Questions: $selectedQuestionCount (batches of 20)"
+                                                "${com.example.core.uiLabel("Subject")}: $subjectTitle • ${com.example.core.uiLabel("Source")}: $sourceSummaryText • ${com.example.core.uiLabel("Questions")}: $selectedQuestionCount (${com.example.core.uiLabel("batches of 20")})"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurface
@@ -439,7 +439,7 @@ fun BatchedInteractiveExamDialog(
                                                 text = if (isArabic) {
                                                     "أضف ملفات إلى هذه المادة أولاً لتوليد امتحان مسند بالمصادر."
                                                 } else {
-                                                    "Add files to this subject first to generate a source-grounded exam."
+                                                    "${com.example.core.uiLabel("Add files to this subject first to generate a source-grounded exam")}."
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.scholarColors.warning
@@ -542,10 +542,10 @@ fun BatchedInteractiveExamDialog(
                                                     Text(
                                                         text = if (saved.isSubmitted) {
                                                             if (isArabic) "مكتمل • ${saved.scoreCorrect}/${saved.questions.size}"
-                                                            else "Submitted • ${saved.scoreCorrect}/${saved.questions.size}"
+                                                            else "${com.example.core.uiLabel("Submitted")} • ${saved.scoreCorrect}/${saved.questions.size}"
                                                         } else {
                                                             if (isArabic) "تم توليد ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • مجاب: ${saved.answeredCount}"
-                                                            else "Generated ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • Answered: ${saved.answeredCount}"
+                                                            else "${com.example.core.uiLabel("Generated")} ${saved.questions.size}/${saved.blueprint.totalTargetQuestions} • ${com.example.core.uiLabel("Answered")}: ${saved.answeredCount}"
                                                         },
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -557,7 +557,7 @@ fun BatchedInteractiveExamDialog(
                                                         .heightIn(min = 48.dp)
                                                         .testTag("saved_exam_open_${saved.blueprint.examId}")
                                                 ) {
-                                                    Text(if (isArabic) "فتح" else "Open", fontWeight = FontWeight.SemiBold)
+                                                    Text(if (isArabic) "فتح" else com.example.core.uiLabel("Open"), fontWeight = FontWeight.SemiBold)
                                                 }
                                             }
                                             if ((canRegen && onRegenerateSavedExam != null) || onDeleteSavedExam != null) {
@@ -576,7 +576,7 @@ fun BatchedInteractiveExamDialog(
                                                         ) {
                                                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                                             Spacer(Modifier.width(4.dp))
-                                                            Text(if (isArabic) "إعادة التوليد" else "Regenerate")
+                                                            Text(if (isArabic) "إعادة التوليد" else com.example.core.uiLabel("Regenerate"))
                                                         }
                                                     }
                                                     if (onDeleteSavedExam != null) {
@@ -588,7 +588,7 @@ fun BatchedInteractiveExamDialog(
                                                         ) {
                                                             Icon(
                                                                 Icons.Rounded.DeleteOutline,
-                                                                contentDescription = if (isArabic) "حذف الامتحان" else "Delete exam",
+                                                                contentDescription = if (isArabic) "حذف الامتحان" else com.example.core.uiLabel("Delete exam"),
                                                                 tint = MaterialTheme.colorScheme.error,
                                                                 modifier = Modifier.size(16.dp)
                                                             )
@@ -629,7 +629,7 @@ fun BatchedInteractiveExamDialog(
                                     text = if (isArabic) {
                                         "التوليد: ${activeSession.questions.size} / ${activeSession.blueprint.totalTargetQuestions} • محفوظ تلقائياً"
                                     } else {
-                                        "Generated: ${activeSession.questions.size} / ${activeSession.blueprint.totalTargetQuestions} • Auto-saved"
+                                        "${com.example.core.uiLabel("Generated")}: ${activeSession.questions.size} / ${activeSession.blueprint.totalTargetQuestions} • ${com.example.core.uiLabel("Auto-saved")}"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -654,7 +654,7 @@ fun BatchedInteractiveExamDialog(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             if (isArabic) "دفعة ${nextRange.first}-${nextRange.last}"
-                                            else "Batch ${nextRange.first}-${nextRange.last}"
+                                            else "${com.example.core.uiLabel("Batch")} ${nextRange.first}-${nextRange.last}"
                                         )
                                     }
                                 }
@@ -685,7 +685,7 @@ fun BatchedInteractiveExamDialog(
                             CircularProgressIndicator()
                             Spacer(Modifier.height(14.dp))
                             Text(
-                                text = if (isArabic) "جارٍ إعداد أسئلة الامتحان في الخلفية..." else "Preparing exam questions in the background...",
+                                text = if (isArabic) "جارٍ إعداد أسئلة الامتحان في الخلفية..." else "${com.example.core.uiLabel("Preparing exam questions in the background")}...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -717,7 +717,7 @@ fun BatchedInteractiveExamDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (isArabic) "ركّز على نقاط الضعف التي أخطأت فيها" else "Retest topics you missed",
+                                            text = if (isArabic) "ركّز على نقاط الضعف التي أخطأت فيها" else com.example.core.uiLabel("Retest topics you missed"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.scholarColors.warning,
                                             modifier = Modifier.weight(1f)
@@ -730,7 +730,7 @@ fun BatchedInteractiveExamDialog(
                                         ) {
                                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(if (isArabic) "إعادة اختبار الضعف" else "Retest Weak")
+                                            Text(if (isArabic) "إعادة اختبار الضعف" else com.example.core.uiLabel("Retest Weak"))
                                         }
                                     }
                                 }
@@ -745,11 +745,11 @@ fun BatchedInteractiveExamDialog(
     pendingDeleteExamId?.let { examId ->
         AlertDialog(
             onDismissRequest = { pendingDeleteExamId = null },
-            title = { Text(if (isArabic) "حذف الامتحان؟" else "Delete Exam?") },
+            title = { Text(if (isArabic) "حذف الامتحان؟" else "${com.example.core.uiLabel("Delete Exam")}?") },
             text = {
                 Text(
                     if (isArabic) "سيتم حذف هذا الامتحان المحفوظ وإجاباته نهائياً من هذه المادة."
-                    else "This saved exam and its answers will be permanently deleted from this subject."
+                    else "${com.example.core.uiLabel("This saved exam and its answers will be permanently deleted from this subject")}."
                 )
             },
             confirmButton = {

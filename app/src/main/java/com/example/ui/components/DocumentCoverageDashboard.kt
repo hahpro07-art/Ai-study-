@@ -84,7 +84,7 @@ fun DocumentCoverageDashboardSection(
                         )
                         Text(
                             text = if (isAr) "ارفع ملف PDF لبدء تتبع التغطية الحقيقية لكل صفحة وكتلة وجدول ومعادلة."
-                            else "Upload a PDF to track truthful page, block, table, figure, and equation coverage.",
+                            else "${com.example.core.uiLabel("Upload a PDF to track truthful page, block, table, figure, and equation coverage")}.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -139,9 +139,9 @@ fun DocumentCoverageDashboardSection(
                                     )
                                     Text(
                                         text = if (cov.isTrulyComplete) {
-                                            if (isAr) "مكتمل 100%" else "Truly Complete"
+                                            if (isAr) "مكتمل 100%" else com.example.core.uiLabel("Truly Complete")
                                         } else {
-                                            if (isAr) "غير مكتمل (${cov.blockCoveragePercent}%)" else "Incomplete (${cov.blockCoveragePercent}%)"
+                                            if (isAr) "غير مكتمل (${cov.blockCoveragePercent}%)" else "${com.example.core.uiLabel("Incomplete")} (${cov.blockCoveragePercent}%)"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = badgeColor,
@@ -161,33 +161,33 @@ fun DocumentCoverageDashboardSection(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CoverageMetricTile(
-                                label = if (isAr) "الصفحات المستخرجة" else "Extracted Pages",
+                                label = if (isAr) "الصفحات المستخرجة" else com.example.core.uiLabel("Extracted Pages"),
                                 value = "${cov.extractedPages} / ${cov.totalPages}"
                             )
                             CoverageMetricTile(
-                                label = if (isAr) "بانتظار OCR" else "OCR Pending",
+                                label = if (isAr) "بانتظار OCR" else com.example.core.uiLabel("OCR Pending"),
                                 value = "${cov.ocrPendingPages}",
                                 highlightWarning = cov.ocrPendingPages > 0
                             )
                             CoverageMetricTile(
-                                label = if (isAr) "الكتل المفهرسة" else "Indexed Blocks",
+                                label = if (isAr) "الكتل المفهرسة" else com.example.core.uiLabel("Indexed Blocks"),
                                 value = "${cov.indexedBlocks} / ${cov.totalBlocks}"
                             )
                             CoverageMetricTile(
-                                label = if (isAr) "كتل غير مفهرسة" else "Unprocessed Blocks",
+                                label = if (isAr) "كتل غير مفهرسة" else com.example.core.uiLabel("Unprocessed Blocks"),
                                 value = "${cov.unprocessedBlocks}",
                                 highlightWarning = cov.unprocessedBlocks > 0
                             )
                             CoverageMetricTile(
-                                label = if (isAr) "الجداول" else "Tables",
+                                label = if (isAr) "الجداول" else com.example.core.uiLabel("Tables"),
                                 value = "${cov.tablesProcessed}"
                             )
                             CoverageMetricTile(
-                                label = if (isAr) "المعادلات" else "Equations",
+                                label = if (isAr) "المعادلات" else com.example.core.uiLabel("Equations"),
                                 value = "${cov.equationsProcessed}"
                             )
                             CoverageMetricTile(
-                                label = if (isAr) "الأشكال" else "Figures",
+                                label = if (isAr) "الأشكال" else com.example.core.uiLabel("Figures"),
                                 value = "${cov.figuresProcessed}"
                             )
                         }
@@ -203,7 +203,7 @@ fun DocumentCoverageDashboardSection(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = if (isAr) "تقرير الفجوات الشفاف:" else "Truthful Coverage Gaps:",
+                                        text = if (isAr) "تقرير الفجوات الشفاف:" else "${com.example.core.uiLabel("Truthful Coverage Gaps")}:",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.error,
                                         fontWeight = FontWeight.Bold
@@ -233,10 +233,10 @@ fun DocumentCoverageDashboardSection(
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         if (isRunningOcr) {
-                                            if (isAr) "جارٍ تشغيل OCR..." else "Running OCR..."
+                                            if (isAr) "جارٍ تشغيل OCR..." else "${com.example.core.uiLabel("Running OCR")}..."
                                         } else {
                                             if (isAr) "تشغيل OCR للصفحات المتبقية (${cov.ocrPendingPages})"
-                                            else "Run Vision OCR (${cov.ocrPendingPages} pending)"
+                                            else "${com.example.core.uiLabel("Run Vision OCR")} (${cov.ocrPendingPages} ${com.example.core.uiLabel("pending")})"
                                         }
                                     )
                                 }
@@ -255,7 +255,7 @@ fun DocumentCoverageDashboardSection(
                                         if (missingPages.size > 4) "…" else ""
                                     Text(
                                         if (isAr) "إضافة الصفحات الناقصة فقط ($preview)"
-                                        else "Add Missing Pages Only ($preview)"
+                                        else "${com.example.core.uiLabel("Add Missing Pages Only")} ($preview)"
                                     )
                                 }
                             }
@@ -268,7 +268,7 @@ fun DocumentCoverageDashboardSection(
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (isAr) "استئناف فهرسة المستند" else "Resume Document Indexing")
+                                    Text(if (isAr) "استئناف فهرسة المستند" else com.example.core.uiLabel("Resume Document Indexing"))
                                 }
                             }
                         }

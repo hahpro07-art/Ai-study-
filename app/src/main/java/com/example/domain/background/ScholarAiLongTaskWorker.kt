@@ -90,11 +90,9 @@ class ScholarAiLongTaskWorker(
             return Result.failure()
         }
         val payload = runCatching { JSONObject(task.payloadJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
-        val lang = if (payload.optString("languageCode", "ar").equals("en", ignoreCase = true)) {
-            AppLanguage.EN
-        } else {
-            AppLanguage.AR
-        }
+        val lang = AppLanguage.entries.firstOrNull {
+            it.code.equals(payload.optString("languageCode", "ar"), ignoreCase = true)
+        }?.resolved() ?: AppLanguage.AR
         runtime.prefsRepo.getAcademicLanguageConfigNow()
         val defaultModelId = runCatching {
             runtime.prefsRepo.preferencesFlow.first().selectedModel.modelId
@@ -140,7 +138,7 @@ class ScholarAiLongTaskWorker(
         // Promote worker to dataSync foreground service immediately (gracefully degrades if OS restricts FGS)
         emitProgress(
             stageText = task.currentStage.ifBlank {
-                if (lang == AppLanguage.AR) "جارٍ البدء في الخلفية..." else "Starting in background..."
+                if (lang == AppLanguage.AR) "جارٍ البدء في الخلفية..." else "${com.example.core.uiLabel("Starting in background", lang)}..."
             },
             fraction = task.progressFraction.coerceAtLeast(0.03f),
             force = true
@@ -335,7 +333,7 @@ class ScholarAiLongTaskWorker(
                         stage = if (lang == AppLanguage.AR) {
                             "بانتظار استقرار الاتصال/النظام للاستئناف تلقائياً..."
                         } else {
-                            "Waiting for stable network/system to resume automatically..."
+                            "${com.example.core.uiLabel("Waiting for stable network/system to resume automatically", lang)}..."
                         },
                         progressFraction = latest?.progressFraction ?: task.progressFraction,
                         errorMessage = "",
@@ -378,7 +376,7 @@ class ScholarAiLongTaskWorker(
                     stage = if (lang == AppLanguage.AR) {
                         "انقطع الاتصال — إعادة المحاولة تلقائياً ($nextRetry/${latest.maxRetries})..."
                     } else {
-                        "Connection interrupted — retrying automatically ($nextRetry/${latest.maxRetries})..."
+                        "${com.example.core.uiLabel("Connection interrupted — retrying automatically", lang)} ($nextRetry/${latest.maxRetries})..."
                     },
                     progressFraction = latest.progressFraction,
                     errorMessage = rawMessage,
@@ -395,7 +393,7 @@ class ScholarAiLongTaskWorker(
                     currentStage = if (lang == AppLanguage.AR) {
                         "توقفت المهمة — التقدم المكتمل محفوظ ويمكنك الاستئناف"
                     } else {
-                        "Task failed — completed checkpoints saved for resume"
+                        com.example.core.uiLabel("Task failed — completed checkpoints saved for resume", lang)
                     },
                     errorMessage = rawMessage,
                     retryCount = runAttemptCount,
@@ -515,7 +513,7 @@ class ScholarAiLongTaskWorker(
                             val stage = if (language == AppLanguage.AR) {
                                 "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount}..."
                             } else {
-                                "Vision OCR page $pageNum of ${pdf.pageCount}..."
+                                "${com.example.core.uiLabel("Vision OCR page", language)} $pageNum ${com.example.core.uiLabel("of", language)} ${pdf.pageCount}..."
                             }
                             onProgress(stage, frac, doneBefore + inWave, pdf.pageCount)
                         }
@@ -538,7 +536,7 @@ class ScholarAiLongTaskWorker(
                 currentCoroutineContext().ensureActive()
                 onProgress(
                     if (language == AppLanguage.AR) "استخراج البنية الأكاديمية لملف ${pdf.displayName}..."
-                    else "Extracting academic structure for ${pdf.displayName}...",
+                    else "${com.example.core.uiLabel("Extracting academic structure for", language)} ${pdf.displayName}...",
                     0.50f,
                     fileIdx,
                     targetFiles.size
@@ -579,7 +577,7 @@ class ScholarAiLongTaskWorker(
                 currentCoroutineContext().ensureActive()
                 onProgress(
                     if (language == AppLanguage.AR) "إنشاء ملخص الملف الشامل: ${pdf.displayName}..."
-                    else "Generating Document Summary: ${pdf.displayName}...",
+                    else "${com.example.core.uiLabel("Generating Document Summary", language)}: ${pdf.displayName}...",
                     0.96f,
                     fileIdx + 1,
                     targetFiles.size
@@ -631,19 +629,19 @@ class ScholarAiLongTaskWorker(
         } else ""
         val localNotice = if (language == AppLanguage.AR)
             "الفهرس المحلي متاح. استأنف لإكمال التحليل السحابي."
-        else "Local index available. Resume to complete cloud analysis."
+        else "${com.example.core.uiLabel("Local index available. Resume to complete cloud analysis", language)}."
         val summary = if (localIndexAvailable) {
             localNotice
         } else if (hasWarnings) {
             if (language == AppLanguage.AR) {
                 "خريطة المعرفة مكتملة مع تحذيرات ($totalTopics موضوع • $warningSummary)"
             } else {
-                "Knowledge Map complete with warnings ($totalTopics topics • $warningSummary)"
+                "${com.example.core.uiLabel("Knowledge Map complete with warnings", language)} ($totalTopics ${com.example.core.uiLabel("topics", language)} • $warningSummary)"
             }
         } else if (language == AppLanguage.AR) {
             "اكتملت خريطة المعرفة بنجاح ($totalTopics موضوع ومفهوم)"
         } else {
-            "Knowledge Map complete ($totalTopics topics & concepts)"
+            "${com.example.core.uiLabel("Knowledge Map complete", language)} ($totalTopics ${com.example.core.uiLabel("topics & concepts", language)})"
         }
         return TaskCompletion(
             summaryStage = summary,
@@ -693,7 +691,7 @@ class ScholarAiLongTaskWorker(
                 val frac = 0.05f + ((idx.toFloat() / ocrTargets.size.coerceAtLeast(1)) * 0.40f)
                 onProgress(
                     if (language == AppLanguage.AR) "قراءة بصرية (OCR) للصفحة $pageNum..."
-                    else "Vision OCR for page $pageNum...",
+                    else "${com.example.core.uiLabel("Vision OCR for page", language)} $pageNum...",
                     frac,
                     idx,
                     requestedPages.size
@@ -738,7 +736,7 @@ class ScholarAiLongTaskWorker(
                 currentCoroutineContext().ensureActive()
                 onProgress(
                     if (language == AppLanguage.AR) "تحديث الأجزاء المتأثرة في ملخص الملف..."
-                    else "Updating affected parts of Document Summary...",
+                    else "${com.example.core.uiLabel("Updating affected parts of Document Summary", language)}...",
                     0.89f,
                     addResult.addedPages.size,
                     requestedPages.size
@@ -763,7 +761,7 @@ class ScholarAiLongTaskWorker(
                 val targetExplainPage = addResult.addedPages.firstOrNull() ?: requestedPages.first()
                 onProgress(
                     if (language == AppLanguage.AR) "توليد شرح الصفحة $targetExplainPage بعد إضافتها..."
-                    else "Generating complete explanation for page $targetExplainPage...",
+                    else "${com.example.core.uiLabel("Generating complete explanation for page", language)} $targetExplainPage...",
                     0.92f,
                     requestedPages.size,
                     requestedPages.size
@@ -786,18 +784,18 @@ class ScholarAiLongTaskWorker(
             val warningMsg = if (hasIncrementalWarnings) {
                 val csv = addResult.failedPages.sorted().take(6).joinToString(", ")
                 if (language == AppLanguage.AR) "تعذّرت فهرسة الصفحات: $csv"
-                else "Failed to index pages: $csv"
+                else "${com.example.core.uiLabel("Failed to index pages", language)}: $csv"
             } else ""
             val summary = if (hasIncrementalWarnings) {
                 if (language == AppLanguage.AR) {
                     "تمت إضافة ${addResult.addedPages.size} صفحة مع تحذيرات (${addResult.failedPages.size} متعثرة)"
                 } else {
-                    "Added ${addResult.addedPages.size} page(s) with warnings (${addResult.failedPages.size} failed)"
+                    "${com.example.core.uiLabel("Added", language)} ${addResult.addedPages.size} ${com.example.core.uiLabel("page(s) with warnings", language)} (${addResult.failedPages.size} ${com.example.core.uiLabel("failed", language)})"
                 }
             } else if (language == AppLanguage.AR) {
                 "تمت إضافة ${addResult.addedPages.size} صفحة (تخطي ${addResult.skippedAlreadyIndexedPages.size} مفهرسة مسبقاً)"
             } else {
-                "Added ${addResult.addedPages.size} page(s) (${addResult.skippedAlreadyIndexedPages.size} already indexed)"
+                "${com.example.core.uiLabel("Added", language)} ${addResult.addedPages.size} ${com.example.core.uiLabel("page(s", language)}) (${addResult.skippedAlreadyIndexedPages.size} ${com.example.core.uiLabel("already indexed", language)})"
             }
             TaskCompletion(
                 summaryStage = summary,
@@ -833,7 +831,7 @@ class ScholarAiLongTaskWorker(
                 val frac = ((idx.toFloat() / requestedPages.size.coerceAtLeast(1)) * 0.90f).coerceIn(0.05f, 0.95f)
                 onProgress(
                     if (language == AppLanguage.AR) "قراءة بصرية (OCR) للصفحة $pageNum..."
-                    else "Vision OCR for page $pageNum...",
+                    else "${com.example.core.uiLabel("Vision OCR for page", language)} $pageNum...",
                     frac,
                     idx,
                     requestedPages.size
@@ -849,7 +847,7 @@ class ScholarAiLongTaskWorker(
             val summary = if (language == AppLanguage.AR) {
                 "اكتملت القراءة البصرية لـ ${requestedPages.size} صفحة"
             } else {
-                "Vision OCR complete for ${requestedPages.size} page(s)"
+                "${com.example.core.uiLabel("Vision OCR complete for", language)} ${requestedPages.size} ${com.example.core.uiLabel("page(s", language)})"
             }
             TaskCompletion(summary, requestedPages.size, requestedPages.size, pdf.id)
         } else {
@@ -872,7 +870,7 @@ class ScholarAiLongTaskWorker(
                         val frac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)).coerceIn(0.05f, 0.96f)
                         onProgress(
                             if (language == AppLanguage.AR) "قراءة بصرية لصفحة $pageNum من ${pdf.pageCount}..."
-                            else "Vision OCR page $pageNum of ${pdf.pageCount}...",
+                            else "${com.example.core.uiLabel("Vision OCR page", language)} $pageNum ${com.example.core.uiLabel("of", language)} ${pdf.pageCount}...",
                             frac,
                             doneBefore + inWave,
                             pdf.pageCount
@@ -899,20 +897,20 @@ class ScholarAiLongTaskWorker(
                 if (language == AppLanguage.AR) {
                     "اكتملت القراءة البصرية لـ $totalDone صفحة (تعذّرت ${failedPagesInRun.size} صفحة: $skippedCsv)"
                 } else {
-                    "Vision OCR completed $totalDone page(s) (${failedPagesInRun.size} page(s) failed: $skippedCsv)"
+                    "${com.example.core.uiLabel("Vision OCR completed", language)} $totalDone ${com.example.core.uiLabel("page(s", language)}) (${failedPagesInRun.size} ${com.example.core.uiLabel("page(s) failed", language)}: $skippedCsv)"
                 }
             } else {
                 if (language == AppLanguage.AR) {
                     "اكتملت القراءة البصرية للمستند ($totalDone صفحة)"
                 } else {
-                    "Document Vision OCR complete ($totalDone page(s))"
+                    "${com.example.core.uiLabel("Document Vision OCR complete", language)} ($totalDone ${com.example.core.uiLabel("page(s", language)}))"
                 }
             }
             val hasOcrWarnings = failedPagesInRun.isNotEmpty()
             val ocrWarningMsg = if (hasOcrWarnings) {
                 val skippedCsv = failedPagesInRun.sorted().take(6).joinToString(", ")
                 if (language == AppLanguage.AR) "الصفحات المتعثرة: $skippedCsv"
-                else "Failed pages: $skippedCsv"
+                else "${com.example.core.uiLabel("Failed pages", language)}: $skippedCsv"
             } else ""
             TaskCompletion(
                 summaryStage = summary,
@@ -948,7 +946,7 @@ class ScholarAiLongTaskWorker(
 
         onProgress(
             if (language == AppLanguage.AR) "تجميع كل مقاطع الموضوع من المستند..."
-            else "Assembling all topic sections across the document...",
+            else "${com.example.core.uiLabel("Assembling all topic sections across the document", language)}...",
             0.12f,
             0,
             1
@@ -976,7 +974,7 @@ class ScholarAiLongTaskWorker(
         val summary = if (language == AppLanguage.AR) {
             "اكتمل الشرح العميق لموضوع: ${explanation.title}"
         } else {
-            "Deep explanation ready: ${explanation.title}"
+            "${com.example.core.uiLabel("Deep explanation ready", language)}: ${explanation.title}"
         }
         return TaskCompletion(
             summaryStage = summary,
@@ -998,7 +996,7 @@ class ScholarAiLongTaskWorker(
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException(
                 if (language == AppLanguage.AR) "لم يتم العثور على الملف على الجهاز."
-                else "Document not found on disk."
+                else "${com.example.core.uiLabel("Document not found on disk", language)}."
             )
         val includeExternal = payload.optBoolean("includeExternalKnowledge", false)
         val forceRegenerate = payload.optBoolean("forceRegenerate", false)
@@ -1018,7 +1016,7 @@ class ScholarAiLongTaskWorker(
                 if (language == AppLanguage.AR) {
                     "لا توجد مواضيع مستخرجة لهذا الملف بعد. قم ببناء خريطة المعرفة أولاً."
                 } else {
-                    "No extracted topics found for this file yet. Build the Knowledge Map first."
+                    "${com.example.core.uiLabel("No extracted topics found for this file yet. Build the Knowledge Map first", language)}."
                 }
             )
         }
@@ -1047,7 +1045,7 @@ class ScholarAiLongTaskWorker(
             val summary = if (language == AppLanguage.AR) {
                 "جميع مواضيع الملف (${targetTopics.size}) مشروحة بالفعل بعمق."
             } else {
-                "All ${targetTopics.size} topic(s) in this file already have deep explanations."
+                "${com.example.core.uiLabel("All", language)} ${targetTopics.size} ${com.example.core.uiLabel("topic(s) in this file already have deep explanations", language)}."
             }
             return TaskCompletion(
                 summaryStage = summary,
@@ -1072,14 +1070,14 @@ class ScholarAiLongTaskWorker(
 
             val topicNumber = index + 1
             val topicLabel = topic.title.trim().ifBlank {
-                if (language == AppLanguage.AR) "موضوع $topicNumber" else "Topic $topicNumber"
+                if (language == AppLanguage.AR) "موضوع $topicNumber" else "${com.example.core.uiLabel("Topic", language)} $topicNumber"
             }
             val startFrac = (0.04f + (index.toFloat() / total) * 0.94f).coerceIn(0.04f, 0.96f)
             onProgress(
                 if (language == AppLanguage.AR) {
                     "موضوع $topicNumber/$total: $topicLabel — جارٍ الشرح العميق..."
                 } else {
-                    "Topic $topicNumber/$total: $topicLabel — deep teaching..."
+                    "${com.example.core.uiLabel("Topic", language)} $topicNumber/$total: $topicLabel — ${com.example.core.uiLabel("deep teaching", language)}..."
                 },
                 startFrac,
                 index,
@@ -1106,7 +1104,7 @@ class ScholarAiLongTaskWorker(
                         val stage = if (language == AppLanguage.AR) {
                             "موضوع $topicNumber/$total (${topicLabel.take(26)}): ${p.statusLabel}"
                         } else {
-                            "Topic $topicNumber/$total (${topicLabel.take(26)}): ${p.statusLabel}"
+                            "${com.example.core.uiLabel("Topic", language)} $topicNumber/$total (${topicLabel.take(26)}): ${p.statusLabel}"
                         }
                         onProgress(stage, combinedFrac, topicNumber, total, false)
                     }
@@ -1183,7 +1181,7 @@ class ScholarAiLongTaskWorker(
         val stageSummary = if (language == AppLanguage.AR) {
             "اكتمل إنشاء ملخص الملف: ${pdf.displayName}"
         } else {
-            "Document Summary ready: ${pdf.displayName}"
+            "${com.example.core.uiLabel("Document Summary ready", language)}: ${pdf.displayName}"
         }
         return TaskCompletion(
             summaryStage = stageSummary,
@@ -1210,7 +1208,7 @@ class ScholarAiLongTaskWorker(
 
         onProgress(
             if (language == AppLanguage.AR) "قراءة الصفحة $pageNumber ومخططاتها وتوليد الشرح الكامل..."
-            else "Reading page $pageNumber & diagrams to generate complete explanation...",
+            else "${com.example.core.uiLabel("Reading page", language)} $pageNumber & ${com.example.core.uiLabel("diagrams to generate complete explanation", language)}...",
             0.25f
         )
 
@@ -1234,7 +1232,7 @@ class ScholarAiLongTaskWorker(
         val summary = if (language == AppLanguage.AR) {
             "اكتمل شرح الصفحة $pageNumber"
         } else {
-            "Complete explanation ready for page $pageNumber"
+            "${com.example.core.uiLabel("Complete explanation ready for page", language)} $pageNumber"
         }
         return TaskCompletion(
             summaryStage = summary,
@@ -1324,7 +1322,7 @@ class ScholarAiLongTaskWorker(
             // Fallback for scanned/image-only PDFs with no extracted text yet
             onProgress(
                 if (language == AppLanguage.AR) "توليد المحتوى التعليمي من المستند..."
-                else "Generating study mode content...",
+                else "${com.example.core.uiLabel("Generating study mode content", language)}...",
                 0.25f,
                 0,
                 1,
@@ -1353,7 +1351,7 @@ class ScholarAiLongTaskWorker(
                 latestText = partial
                 onProgress(
                     if (language == AppLanguage.AR) "جارٍ كتابة الشرح الكامل في الخلفية..."
-                    else "Writing full explanation in background...",
+                    else "${com.example.core.uiLabel("Writing full explanation in background", language)}...",
                     0.65f,
                     0,
                     1,
@@ -1491,7 +1489,7 @@ class ScholarAiLongTaskWorker(
                     if (language == AppLanguage.AR) {
                         "توقفت المعالجة عند الدفعة ${completedLedger.completedUnitsCount + 1} من ${completedLedger.totalUnitsCount}. تم حفظ الدفعات المكتملة للاستئناف."
                     } else {
-                        "Processing stopped at batch ${completedLedger.completedUnitsCount + 1} of ${completedLedger.totalUnitsCount}. Completed batches are saved for resume."
+                        "${com.example.core.uiLabel("Processing stopped at batch", language)} ${completedLedger.completedUnitsCount + 1} ${com.example.core.uiLabel("of", language)} ${completedLedger.totalUnitsCount}. ${com.example.core.uiLabel("Completed batches are saved for resume", language)}."
                     }
                 )
             }
@@ -1547,7 +1545,7 @@ class ScholarAiLongTaskWorker(
         val summary = if (language == AppLanguage.AR) {
             "اكتمل توليد وضع الدراسة (${mode.key}) وحفظه بنجاح"
         } else {
-            "Study mode (${mode.key}) generated and saved"
+            "${com.example.core.uiLabel("Study mode", language)} (${mode.key}) ${com.example.core.uiLabel("generated and saved", language)}"
         }
         return TaskCompletion(
             summaryStage = summary,
@@ -1643,7 +1641,7 @@ class ScholarAiLongTaskWorker(
 
         var session = BatchedInteractiveExamEngine.loadSessionFromFile(sessionFile)
             ?: throw IllegalStateException(
-                if (isAr) "ملف جلسة الامتحان غير موجود." else "Exam session file not found."
+                if (isAr) "ملف جلسة الامتحان غير موجود." else "${com.example.core.uiLabel("Exam session file not found")}."
             )
 
         // Strict cross-subject safeguard
@@ -1666,11 +1664,11 @@ class ScholarAiLongTaskWorker(
         if (validation !is ExamSourceValidationResult.Valid) {
             val missingMsg = when (validation) {
                 is ExamSourceValidationResult.MissingSourceFile ->
-                    if (isAr) "تم حذف ملف المصدر الأصلي أو لم يعد متاحاً." else "The original source file was deleted or is unavailable."
+                    if (isAr) "تم حذف ملف المصدر الأصلي أو لم يعد متاحاً." else "${com.example.core.uiLabel("The original source file was deleted or is unavailable")}."
                 is ExamSourceValidationResult.CrossSubjectMismatch ->
-                    if (isAr) "تم حظر تعارض بين المواد لحماية دقة الامتحان." else "Cross-subject mismatch blocked to protect exam accuracy."
+                    if (isAr) "تم حظر تعارض بين المواد لحماية دقة الامتحان." else "${com.example.core.uiLabel("Cross-subject mismatch blocked to protect exam accuracy")}."
                 else ->
-                    if (isAr) "لا توجد ملفات مصدر متاحة في هذه المادة." else "No source files available in this subject."
+                    if (isAr) "لا توجد ملفات مصدر متاحة في هذه المادة." else "${com.example.core.uiLabel("No source files available in this subject")}."
             }
             session = session.copy(
                 blueprint = bp.copy(
@@ -1694,7 +1692,7 @@ class ScholarAiLongTaskWorker(
         val allChunks = com.example.domain.intelligence.SubjectKnowledge(runtime.localDao, runtime.docIntelligenceDao).chunks(task.subjectId)
             .filter { validation.resolvedScopeFileId == null || it.pdfFileId == validation.resolvedScopeFileId }
         if (allChunks.isEmpty()) {
-            val msg = if (isAr) "لا توجد مقاطع مفهرسة كافية في المصدر المحدد." else "No indexed text chunks available for the selected source."
+            val msg = if (isAr) "لا توجد مقاطع مفهرسة كافية في المصدر المحدد." else "${com.example.core.uiLabel("No indexed text chunks available for the selected source")}."
             session = session.copy(
                 blueprint = bp.copy(
                     generationStatus = ExamGenerationStatus.PARTIAL_WARNING.storageKey,
@@ -1759,7 +1757,7 @@ class ScholarAiLongTaskWorker(
 
                 onProgress(
                     if (isAr) "جارٍ توليد الأسئلة ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} من $targetTotal"
-                    else "Generating questions ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} of $targetTotal",
+                    else "${com.example.core.uiLabel("Generating questions")} ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} ${com.example.core.uiLabel("of")} $targetTotal",
                     (session.questions.size.toFloat() / targetTotal.toFloat()).coerceIn(0.05f, 0.95f),
                     session.questions.size,
                     targetTotal,
@@ -1801,7 +1799,7 @@ class ScholarAiLongTaskWorker(
                         warningMsg = if (isAr) {
                             "تم حفظ ${session.questions.size} من $targetTotal سؤال. لم تتوفر أسئلة جديدة غير مكررة من المصدر."
                         } else {
-                            "Saved ${session.questions.size} of $targetTotal questions. No additional unique questions could be generated from the source."
+                            "${com.example.core.uiLabel("Saved")} ${session.questions.size} ${com.example.core.uiLabel("of")} $targetTotal ${com.example.core.uiLabel("questions. No additional unique questions could be generated from the source")}."
                         }
                         break
                     }
@@ -1861,10 +1859,10 @@ class ScholarAiLongTaskWorker(
 
         return TaskCompletion(
             summaryStage = if (isComplete) {
-                if (isAr) "اكتمل توليد الامتحان ($finalDone/$targetTotal سؤال)" else "Exam ready ($finalDone/$targetTotal questions)"
+                if (isAr) "اكتمل توليد الامتحان ($finalDone/$targetTotal سؤال)" else "${com.example.core.uiLabel("Exam ready")} ($finalDone/$targetTotal ${com.example.core.uiLabel("questions")})"
             } else {
                 warningMsg.ifBlank {
-                    if (isAr) "تم توليد $finalDone من $targetTotal سؤال" else "Generated $finalDone of $targetTotal questions"
+                    if (isAr) "تم توليد $finalDone من $targetTotal سؤال" else "${com.example.core.uiLabel("Generated")} $finalDone ${com.example.core.uiLabel("of")} $targetTotal ${com.example.core.uiLabel("questions")}"
                 }
             },
             completedItems = finalDone,

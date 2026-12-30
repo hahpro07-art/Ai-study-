@@ -147,13 +147,13 @@ fun IncomingImportPreviewDialog(
                     Text(
                         text = when (payload) {
                             is IncomingIntentPayload.OpenExternalPdf ->
-                                if (isAr) "فتح ملف PDF خارجي" else "Open External PDF"
+                                if (isAr) "فتح ملف PDF خارجي" else com.example.core.uiLabel("Open External PDF")
                             is IncomingIntentPayload.ImportFiles ->
-                                if (isAr) "معاينة الاستيراد" else "Import Preview"
+                                if (isAr) "معاينة الاستيراد" else com.example.core.uiLabel("Import Preview")
                             is IncomingIntentPayload.SharedTextOrUrl ->
-                                if (isAr) "محتوى مشترك" else "Shared Content"
+                                if (isAr) "محتوى مشترك" else com.example.core.uiLabel("Shared Content")
                             is IncomingIntentPayload.Error ->
-                                if (isAr) "تعذر فتح الملف" else "Unable to Open File"
+                                if (isAr) "تعذر فتح الملف" else com.example.core.uiLabel("Unable to Open File")
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -164,7 +164,7 @@ fun IncomingImportPreviewDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = if (isAr) "إغلاق" else "Close"
+                            contentDescription = if (isAr) "إغلاق" else com.example.core.uiLabel("Close")
                         )
                     }
                 }
@@ -209,7 +209,7 @@ fun IncomingImportPreviewDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                         ) {
-                            Text(if (isAr) "حسناً" else "OK")
+                            Text(if (isAr) "حسناً" else com.example.core.uiLabel("OK"))
                         }
                     }
 
@@ -259,7 +259,7 @@ fun IncomingImportPreviewDialog(
                             ) {
                                 Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isAr) "فتح مؤقت" else "Open Temporarily")
+                                Text(if (isAr) "فتح مؤقت" else com.example.core.uiLabel("Open Temporarily"))
                             }
                             Button(
                                 onClick = {
@@ -290,11 +290,11 @@ fun IncomingImportPreviewDialog(
                                 Text(
                                     when {
                                         file.isDuplicateOfFileId != null && selectedChoice == DuplicateResolutionChoice.OVERWRITE_EXISTING ->
-                                            if (isAr) "استبدال المحفوظ" else "Overwrite Saved"
+                                            if (isAr) "استبدال المحفوظ" else com.example.core.uiLabel("Overwrite Saved")
                                         file.isDuplicateOfFileId != null ->
-                                            if (isAr) "إضافة نسخة مرقّمة" else "Add Numbered Copy"
+                                            if (isAr) "إضافة نسخة مرقّمة" else com.example.core.uiLabel("Add Numbered Copy")
                                         else ->
-                                            if (isAr) "استيراد للمواد" else "Import to Materials"
+                                            if (isAr) "استيراد للمواد" else com.example.core.uiLabel("Import to Materials")
                                     }
                                 )
                             }
@@ -366,7 +366,7 @@ fun IncomingImportPreviewDialog(
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
                                 ) {
-                                    Text(if (isAr) "عرض مؤقت" else "View Only")
+                                    Text(if (isAr) "عرض مؤقت" else com.example.core.uiLabel("View Only"))
                                 }
                             }
                             Button(
@@ -385,7 +385,7 @@ fun IncomingImportPreviewDialog(
                             ) {
                                 Text(
                                     if (isAr) "تأكيد الاستيراد (${importable.size})"
-                                    else "Confirm Import (${importable.size})"
+                                    else "${com.example.core.uiLabel("Confirm Import")} (${importable.size})"
                                 )
                             }
                         }
@@ -447,7 +447,7 @@ fun IncomingImportPreviewDialog(
                             ) {
                                 Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isAr) "حفظ كمادة دراسية" else "Save as Study Material")
+                                Text(if (isAr) "حفظ كمادة دراسية" else com.example.core.uiLabel("Save as Study Material"))
                             }
                             FilledTonalButton(
                                 onClick = { onAskAiAboutSharedText(payload.text) },
@@ -458,7 +458,7 @@ fun IncomingImportPreviewDialog(
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isAr) "اسأل الذكاء الاصطناعي عن المحتوى" else "Ask AI About Content")
+                                Text(if (isAr) "اسأل الذكاء الاصطناعي عن المحتوى" else com.example.core.uiLabel("Ask AI About Content"))
                             }
                             OutlinedButton(
                                 onClick = {
@@ -471,7 +471,7 @@ fun IncomingImportPreviewDialog(
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isAr) "إنشاء ملاحظات دراسية" else "Create Study Notes")
+                                Text(if (isAr) "إنشاء ملاحظات دراسية" else com.example.core.uiLabel("Create Study Notes"))
                             }
                         }
                     }
@@ -519,7 +519,7 @@ private fun IncomingFileRow(file: IncomingFileMetadata, isAr: Boolean) {
                 )
                 val sizeLabel = formatReadableSize(file.sizeBytes)
                 val pagesLabel = if (file.pageCount > 0) {
-                    if (isAr) " • ${file.pageCount} ص" else " • ${file.pageCount} pages"
+                    if (isAr) " • ${file.pageCount} ص" else " • ${file.pageCount} ${com.example.core.uiLabel("pages")}"
                 } else ""
                 Text(
                     text = if (file.isValid) "${file.format} • $sizeLabel$pagesLabel"
@@ -535,7 +535,7 @@ private fun IncomingFileRow(file: IncomingFileMetadata, isAr: Boolean) {
                     color = MaterialTheme.colorScheme.tertiaryContainer
                 ) {
                     Text(
-                        text = if (isAr) "موجود" else "Exists",
+                        text = if (isAr) "موجود" else com.example.core.uiLabel("Exists"),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -571,7 +571,7 @@ private fun DuplicateBanner(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isAr) "هذا الملف موجود مسبقاً في موادك" else "Already in your materials",
+                    text = if (isAr) "هذا الملف موجود مسبقاً في موادك" else com.example.core.uiLabel("Already in your materials"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -579,7 +579,7 @@ private fun DuplicateBanner(
                 val sub = buildString {
                     append(existingTitle)
                     if (knownPage != null && knownPage > 0) {
-                        append(if (isAr) " • آخر صفحة: $knownPage" else " • Last page: $knownPage")
+                        append(if (isAr) " • آخر صفحة: $knownPage" else " • ${com.example.core.uiLabel("Last page")}: $knownPage")
                     }
                 }
                 Text(
@@ -594,7 +594,7 @@ private fun DuplicateBanner(
                 onClick = onOpenExisting,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(if (isAr) "فتح المحفوظ" else "Open Saved")
+                Text(if (isAr) "فتح المحفوظ" else com.example.core.uiLabel("Open Saved"))
             }
         }
     }
@@ -609,7 +609,7 @@ private fun SubjectDestinationPicker(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = if (isAr) "المادة المستهدفة" else "Destination Subject",
+            text = if (isAr) "المادة المستهدفة" else com.example.core.uiLabel("Destination Subject"),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -621,7 +621,7 @@ private fun SubjectDestinationPicker(
             modifier = Modifier.fillMaxWidth()
         ) {
             LazyColumn(modifier = Modifier.heightIn(max = 150.dp)) {
-                val unfiledItem = UNFILED_SUBJECT_ID to (if (isAr) "غير موزع (Unfiled)" else "Unfiled")
+                val unfiledItem = UNFILED_SUBJECT_ID to (if (isAr) "غير موزع (Unfiled)" else com.example.core.uiLabel("Unfiled"))
                 val entries = listOf(unfiledItem) + subjects.map { it.id to it.title }
                 items(entries, key = { it.first }) { (id, title) ->
                     val selected = selectedSubjectId == id
@@ -672,7 +672,7 @@ private fun DuplicateResolutionChips(
             selected = choice == DuplicateResolutionChoice.OVERWRITE_EXISTING,
             onClick = { onSelectChoice(DuplicateResolutionChoice.OVERWRITE_EXISTING) },
             leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text(if (isAr) "كتابة فوق القديم" else "Overwrite existing", maxLines = 1) },
+            label = { Text(if (isAr) "كتابة فوق القديم" else com.example.core.uiLabel("Overwrite existing"), maxLines = 1) },
             modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
         )
         FilterChip(
@@ -681,7 +681,7 @@ private fun DuplicateResolutionChips(
             leadingIcon = { Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
             label = {
                 Text(
-                    text = if (isAr) "نسخة جديدة ($numberedName)" else "Add new ($numberedName)",
+                    text = if (isAr) "نسخة جديدة ($numberedName)" else "${com.example.core.uiLabel("Add new")} ($numberedName)",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -693,7 +693,7 @@ private fun DuplicateResolutionChips(
                 selected = choice == DuplicateResolutionChoice.SKIP,
                 onClick = { onSelectChoice(DuplicateResolutionChoice.SKIP) },
                 leadingIcon = { Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text(if (isAr) "تخطي" else "Skip", maxLines = 1) },
+                label = { Text(if (isAr) "تخطي" else com.example.core.uiLabel("Skip"), maxLines = 1) },
                 modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
             )
         }

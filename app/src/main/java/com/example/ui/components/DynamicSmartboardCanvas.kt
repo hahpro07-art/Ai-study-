@@ -233,10 +233,10 @@ fun DynamicSmartboardCanvas(
                     )
                     val drawCounter = if (timelineState != null && timelineState.totalPrimitiveCount > 0) {
                         if (isAr) " • رسم ${timelineState.drawnPrimitiveCount}/${timelineState.totalPrimitiveCount}"
-                        else " • Drawn ${timelineState.drawnPrimitiveCount}/${timelineState.totalPrimitiveCount}"
+                        else " • ${com.example.core.uiLabel("Drawn")} ${timelineState.drawnPrimitiveCount}/${timelineState.totalPrimitiveCount}"
                     } else ""
                     Text(
-                        text = (if (isAr) "لوح الشرح والرسم (${elements.size})" else "Smartboard (${elements.size})") + drawCounter,
+                        text = (if (isAr) "لوح الشرح والرسم (${elements.size})" else "${com.example.core.uiLabel("Smartboard")} (${elements.size})") + drawCounter,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFE0F2F1),
@@ -258,7 +258,7 @@ fun DynamicSmartboardCanvas(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = if (isAr) "إعادة رسم المخطط خطوة بخطوة" else "Redraw diagram step by step",
+                                contentDescription = if (isAr) "إعادة رسم المخطط خطوة بخطوة" else com.example.core.uiLabel("Redraw diagram step by step"),
                                 tint = Color(0xFF80DEEA),
                                 modifier = Modifier.size(20.dp)
                             )
@@ -273,7 +273,7 @@ fun DynamicSmartboardCanvas(
                         ) {
                             Icon(
                                 imageVector = if (showAllElements) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (isAr) "إظهار جميع العناصر" else "Show all elements",
+                                contentDescription = if (isAr) "إظهار جميع العناصر" else com.example.core.uiLabel("Show all elements"),
                                 tint = ChalkboardActiveBorder,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -287,7 +287,7 @@ fun DynamicSmartboardCanvas(
                     ) {
                         Icon(
                             Icons.Rounded.ZoomOut,
-                            contentDescription = if (isAr) "تصغير السبورة" else "Zoom out",
+                            contentDescription = if (isAr) "تصغير السبورة" else com.example.core.uiLabel("Zoom out"),
                             tint = Color(0xFFB2DFDB),
                             modifier = Modifier.size(20.dp)
                         )
@@ -305,7 +305,7 @@ fun DynamicSmartboardCanvas(
                     ) {
                         Icon(
                             Icons.Rounded.ZoomIn,
-                            contentDescription = if (isAr) "تكبير السبورة" else "Zoom in",
+                            contentDescription = if (isAr) "تكبير السبورة" else com.example.core.uiLabel("Zoom in"),
                             tint = Color(0xFFB2DFDB),
                             modifier = Modifier.size(20.dp)
                         )
@@ -322,7 +322,7 @@ fun DynamicSmartboardCanvas(
                         ) {
                             Icon(
                                 Icons.Rounded.CenterFocusStrong,
-                                contentDescription = if (isAr) "إعادة الضبط" else "Reset view",
+                                contentDescription = if (isAr) "إعادة الضبط" else com.example.core.uiLabel("Reset view"),
                                 tint = ChalkboardActiveBorder,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -337,7 +337,7 @@ fun DynamicSmartboardCanvas(
                         ) {
                             Icon(
                                 Icons.Rounded.ClearAll,
-                                contentDescription = if (isAr) "مسح السبورة" else "Clear board",
+                                contentDescription = if (isAr) "مسح السبورة" else com.example.core.uiLabel("Clear board"),
                                 tint = Color(0xFFEF9A9A),
                                 modifier = Modifier.size(20.dp)
                             )
@@ -464,13 +464,13 @@ fun DynamicSmartboardCanvas(
                                         text = if (isAr)
                                             "سيتم رسم/كتابة $queuedFutureCount عنصر قادم بالتزامن مع صوت المدرّس..."
                                         else
-                                            "$queuedFutureCount upcoming board item(s) synced to tutor narration...",
+                                            "$queuedFutureCount ${com.example.core.uiLabel("upcoming board item(s) synced to tutor narration")}...",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color(0xFFB2DFDB),
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = if (isAr) "عرض الكل" else "Show All",
+                                        text = if (isAr) "عرض الكل" else com.example.core.uiLabel("Show All"),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = ChalkboardActiveBorder
@@ -504,7 +504,7 @@ private fun EmptySmartboardPlaceholder(isAr: Boolean) {
             text = if (isAr)
                 "السبورة جاهزة! سيقوم المدرّس بالرسم، كتابة المعادلات، عرض صفحات الملف، أو توليد صور علمية هنا تلقائياً."
             else
-                "Smartboard ready! Your AI Tutor will dynamically draw diagrams, write equations, display source pages, and generate scientific visuals here.",
+                "${com.example.core.uiLabel("Smartboard ready! Your AI Tutor will dynamically draw diagrams, write equations, display source pages, and generate scientific visuals here")}.",
             style = MaterialTheme.typography.bodyMedium,
             color = Color(0xFFB2DFDB),
             textAlign = TextAlign.Center
@@ -592,7 +592,7 @@ private fun SmartboardElementCard(
                             border = BorderStroke(0.8.dp, ChalkboardActiveBorder.copy(alpha = 0.7f))
                         ) {
                             Text(
-                                text = if (isAr) "يشرح الآن" else "Explaining",
+                                text = if (isAr) "يشرح الآن" else com.example.core.uiLabel("Explaining"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = ChalkboardActiveBorder,
@@ -604,8 +604,8 @@ private fun SmartboardElementCard(
                     // Clear distinction between Source-grounded vs Supplemental Analogy/Illustration
                     val badgeText = when {
                         element.isFromSource && element.sourceCitation.isNotBlank() -> element.sourceCitation
-                        element.isFromSource -> if (isAr) "من الملف" else "From Source"
-                        else -> if (isAr) "توضيح إضافي" else "Extra Analogy"
+                        element.isFromSource -> if (isAr) "من الملف" else com.example.core.uiLabel("From Source")
+                        else -> if (isAr) "توضيح إضافي" else com.example.core.uiLabel("Extra Analogy")
                     }
                     val badgeColor = if (element.isFromSource) ChalkboardSourceBadge else ChalkboardExtraBadge
                     Surface(
@@ -689,7 +689,7 @@ private fun SmartboardElementCard(
                             ) {
                                 Text(
                                     text = buildString {
-                                        append(if (isAr) "الجزء المحدد: " else "Selected part: ")
+                                        append(if (isAr) "الجزء المحدد: " else "${com.example.core.uiLabel("Selected part")}: ")
                                         append(tapped.label)
                                         if (tapped.subLabel.isNotBlank()) {
                                             append(" — ")
@@ -855,7 +855,7 @@ private fun SmartboardElementCard(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (isAr) "تعريف ومفهوم أساسي" else "Core Definition & Concept",
+                                text = if (isAr) "تعريف ومفهوم أساسي" else com.example.core.uiLabel("Core Definition & Concept"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = accentColor
@@ -1314,7 +1314,7 @@ private fun SourcePageSnapshotRenderer(
                 )
                 else -> Text(
                     text = if (isAr) "تعذّر عرض معاينة الصفحة ($fileName - ص $pageNumber). اضغط لفتحها."
-                    else "Preview unavailable ($fileName - p.$pageNumber). Tap to open page.",
+                    else "${com.example.core.uiLabel("Preview unavailable")} ($fileName - p.$pageNumber). ${com.example.core.uiLabel("Tap to open page")}.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFB2DFDB),
                     textAlign = TextAlign.Center,
@@ -1383,7 +1383,7 @@ private fun AiScientificImageRenderer(
                     CircularProgressIndicator(color = ChalkboardExtraBadge, modifier = Modifier.size(30.dp))
                     Text(
                         text = if (isAr) "جارٍ توليد رسم علمي دقيق بالذكاء الاصطناعي..."
-                        else "Generating textbook scientific illustration...",
+                        else "${com.example.core.uiLabel("Generating textbook scientific illustration")}...",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFE0F2F1),
                         textAlign = TextAlign.Center
@@ -1412,7 +1412,7 @@ private fun AiScientificImageRenderer(
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إعادة المحاولة" else "Retry")
+                        Text(if (isAr) "إعادة المحاولة" else com.example.core.uiLabel("Retry"))
                     }
                 }
                 else -> OutlinedButton(
@@ -1421,7 +1421,7 @@ private fun AiScientificImageRenderer(
                 ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isAr) "توليد الرسم العلمي الآن" else "Generate Illustration")
+                    Text(if (isAr) "توليد الرسم العلمي الآن" else com.example.core.uiLabel("Generate Illustration"))
                 }
             }
         }
@@ -1469,7 +1469,7 @@ private fun SmartboardCheckpointQuestionRenderer(
                 )
                 Text(
                     text = if (isAr) "سؤال تفاعلي على السبورة — أجب بصوتك أو كتابة"
-                    else "Interactive Smartboard Question — Answer by Voice or Text",
+                    else com.example.core.uiLabel("Interactive Smartboard Question — Answer by Voice or Text"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = gold
@@ -1493,9 +1493,9 @@ private fun SmartboardCheckpointQuestionRenderer(
                 ) {
                     Text(
                         text = if (showHint) {
-                            if (isAr) "تلميح: $hint" else "Hint: $hint"
+                            if (isAr) "تلميح: $hint" else "${com.example.core.uiLabel("Hint")}: $hint"
                         } else {
-                            if (isAr) "اضغط لإظهار التلميح" else "Tap to show hint"
+                            if (isAr) "اضغط لإظهار التلميح" else com.example.core.uiLabel("Tap to show hint")
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = gold,
@@ -1549,21 +1549,21 @@ private fun SmartboardAnswerEvaluationRenderer(
             if (evaluation != null) {
                 if (evaluation.studentAnswer.isNotBlank()) {
                     Text(
-                        text = if (isAr) "إجابتك: ${evaluation.studentAnswer}" else "Your Answer: ${evaluation.studentAnswer}",
+                        text = if (isAr) "إجابتك: ${evaluation.studentAnswer}" else "${com.example.core.uiLabel("Your Answer")}: ${evaluation.studentAnswer}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCFD8DC)
                     )
                 }
                 if (evaluation.correctPart.isNotBlank()) {
                     Text(
-                        text = if (isAr) "✓ الجزء الصحيح: ${evaluation.correctPart}" else "✓ What You Got Right: ${evaluation.correctPart}",
+                        text = if (isAr) "✓ الجزء الصحيح: ${evaluation.correctPart}" else "✓ ${com.example.core.uiLabel("What You Got Right")}: ${evaluation.correctPart}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFA5D6A7)
                     )
                 }
                 if (evaluation.misconceptionPart.isNotBlank()) {
                     Text(
-                        text = if (isAr) "✗ موضع الخلل / النقص: ${evaluation.misconceptionPart}" else "✗ Misconception / Gap: ${evaluation.misconceptionPart}",
+                        text = if (isAr) "✗ موضع الخلل / النقص: ${evaluation.misconceptionPart}" else "✗ ${com.example.core.uiLabel("Misconception / Gap")}: ${evaluation.misconceptionPart}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFFAB91)
                     )
@@ -1584,7 +1584,7 @@ private fun SmartboardAnswerEvaluationRenderer(
                     ) {
                         Text(
                             text = if (isAr) "الإجابة النموذجية: ${evaluation.correctModelAnswer}"
-                            else "Model Answer: ${evaluation.correctModelAnswer}",
+                            else "${com.example.core.uiLabel("Model Answer")}: ${evaluation.correctModelAnswer}",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFB9F6CA),
@@ -1594,7 +1594,7 @@ private fun SmartboardAnswerEvaluationRenderer(
                 }
                 if (evaluation.newExample.isNotBlank()) {
                     Text(
-                        text = if (isAr) "مثال توضيحي جديد: ${evaluation.newExample}" else "Fresh Example: ${evaluation.newExample}",
+                        text = if (isAr) "مثال توضيحي جديد: ${evaluation.newExample}" else "${com.example.core.uiLabel("Fresh Example")}: ${evaluation.newExample}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFFF59D)
                     )

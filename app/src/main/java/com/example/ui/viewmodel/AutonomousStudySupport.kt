@@ -174,7 +174,7 @@ internal fun StudySession.runRemainingOcrForActiveSubject() {
     if (!networkMonitor.isCurrentlyOnline()) {
         val msg = if (lang == AppLanguage.AR)
             "التحليل البصري OCR يتطلب اتصالاً بالإنترنت."
-        else "Vision OCR requires an active internet connection."
+        else "${com.example.core.uiLabel("Vision OCR requires an active internet connection", lang)}."
         _autonomousTutorState.update { it.copy(errorMessage = msg) }
         _workspace.update { it.copy(statusBannerMessage = msg) }
         return
@@ -273,7 +273,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                         currentStage = stage,
                         completedStages = completed.toSet(),
                         progressFraction = fraction.coerceIn(0.05f, 1f),
-                        statusDetail = if (isAr) detailAr else detailEn,
+                        statusDetail = if (isAr) detailAr else com.example.core.uiLabel(detailEn),
                         isRunning = true,
                         failedStage = null,
                         failureReason = null
@@ -297,7 +297,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                 val msg = if (isAr) {
                     "يرجى رفع ملف دراسي واحد على الأقل قبل تحليل المادة وإنشاء الدرس."
                 } else {
-                    "Please upload at least one study file before analyzing material and generating a lesson."
+                    "${com.example.core.uiLabel("Please upload at least one study file before analyzing material and generating a lesson")}."
                 }
                 _autonomousTutorState.update {
                     it.copy(
@@ -484,7 +484,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                 if (mapped.isEmpty()) {
                     throw IllegalStateException(
                         if (isAr) "لم يتم استخراج أي مواضيع صالحة من الملفات."
-                        else "No valid curriculum topics were extracted from the material."
+                        else "${com.example.core.uiLabel("No valid curriculum topics were extracted from the material")}."
                     )
                 }
                 cloudRepo.replaceCourseTopics(subjectId, mapped)
@@ -495,7 +495,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                 ?: entities.firstOrNull()
                 ?: throw IllegalStateException(
                     if (isAr) "لا يوجد موضوع صالح لبدء الدرس."
-                    else "No valid topic found to start the lesson."
+                    else "${com.example.core.uiLabel("No valid topic found to start the lesson")}."
                 )
 
             _autonomousTutorState.update {
@@ -551,7 +551,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
             if (firstTurn.segments.isEmpty() && firstTurn.boardOperations.isEmpty()) {
                 throw IllegalStateException(
                     if (isAr) "أعاد النموذج درساً فارغاً دون فقرات شرح أو عناصر سبورة."
-                    else "AI model returned an empty lesson without spoken segments or board elements."
+                    else "${com.example.core.uiLabel("AI model returned an empty lesson without spoken segments or board elements")}."
                 )
             }
 
@@ -574,7 +574,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                         currentStage = MaterialPipelineStage.PROFESSOR_TEACHING_MODE,
                         completedStages = MaterialPipelineStage.entries.toSet(),
                         progressFraction = 1f,
-                        statusDetail = if (isAr) "بدأ الأستاذ بشرح الدرس الأول على السبورة الذكية" else "Professor teaching mode active",
+                        statusDetail = if (isAr) "بدأ الأستاذ بشرح الدرس الأول على السبورة الذكية" else com.example.core.uiLabel("Professor teaching mode active"),
                         isRunning = false,
                         failedStage = null,
                         failureReason = null,
@@ -590,7 +590,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                     activityType = "AUTONOMOUS_SYLLABUS",
                     detail = if (isAr)
                         "تم بناء خريطة المنهج (${entities.size} موضوع) وبدء الدرس الأول: ${firstTopic.topicTitle}"
-                    else "Built curriculum map (${entities.size} topics) and started lesson: ${firstTopic.topicTitle}"
+                    else "${com.example.core.uiLabel("Built curriculum map")} (${entities.size} ${com.example.core.uiLabel("topics) and started lesson")}: ${firstTopic.topicTitle}"
                 )
             }
         } catch (e: CancellationException) {

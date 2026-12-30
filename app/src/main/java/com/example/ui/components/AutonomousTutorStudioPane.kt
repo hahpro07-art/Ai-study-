@@ -272,7 +272,7 @@ fun AutonomousTutorStudioPane(
             playbackState == AudioPlaybackState.LOADING
         if (isActive) {
             val lessonTitle = state.activeTopic?.topicTitle.orEmpty()
-                .ifBlank { if (isAr) "درس الأستاذ الذكي" else "AI Professor Lesson" }
+                .ifBlank { if (isAr) "درس الأستاذ الذكي" else com.example.core.uiLabel("AI Professor Lesson") }
             val sessionTitle = state.activeTopic?.chapterTitle.orEmpty()
                 .ifBlank { if (isAr) "KNOWRA" else "KNOWRA" }
             com.example.domain.voice.ProfessorPlaybackStateBus.updateState(
@@ -366,7 +366,7 @@ fun AutonomousTutorStudioPane(
             micPermissionError = if (isAr) {
                 "يرجى السماح بصلاحية الميكروفون للتحدث مع المدرّس بالصوت."
             } else {
-                "Please grant microphone permission to speak with your AI Tutor."
+                "${com.example.core.uiLabel("Please grant microphone permission to speak with your AI Tutor")}."
             }
         }
     }
@@ -551,17 +551,17 @@ fun AutonomousTutorStudioPane(
                         }
                         Column {
                             Text(
-                                text = if (isAr) "المدرّس الخصوصي الذكي المستقل" else "Autonomous AI Private Tutor",
+                                text = if (isAr) "المدرّس الخصوصي الذكي المستقل" else com.example.core.uiLabel("Autonomous AI Private Tutor"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (state.syllabusTopics.isNotEmpty()) {
                                     if (isAr) "التغطية الفعلية: ${state.masteredTopicsCount}/${state.syllabusTopics.size} موضوع (${state.realCoveragePercent}%)"
-                                    else "Real Coverage: ${state.masteredTopicsCount}/${state.syllabusTopics.size} topics (${state.realCoveragePercent}%)"
+                                    else "${com.example.core.uiLabel("Real Coverage")}: ${state.masteredTopicsCount}/${state.syllabusTopics.size} ${com.example.core.uiLabel("topics")} (${state.realCoveragePercent}%)"
                                 } else {
                                     if (isAr) "يقرأ المادة كاملة، يبني خريطة المنهج، ويشرح بالصوت والسبورة التفاعلية"
-                                    else "Reads full material, maps full curriculum, and teaches live with voice & smartboard"
+                                    else com.example.core.uiLabel("Reads full material, maps full curriculum, and teaches live with voice & smartboard")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -577,7 +577,7 @@ fun AutonomousTutorStudioPane(
                             Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isAr) "خريطة المنهج" else "Curriculum",
+                                text = if (isAr) "خريطة المنهج" else com.example.core.uiLabel("Curriculum"),
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Icon(
@@ -636,9 +636,9 @@ fun AutonomousTutorStudioPane(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (state.isBuildingSyllabus) {
-                                    if (isAr) "جارٍ قراءة المادة وبناء خريطة المنهج..." else "Analyzing full material & mapping course..."
+                                    if (isAr) "جارٍ قراءة المادة وبناء خريطة المنهج..." else "${com.example.core.uiLabel("Analyzing full material & mapping course")}..."
                                 } else {
-                                    if (isAr) "تحليل المادة بالكامل وبناء خطة التدريس" else "Analyze Full Material & Build Course Plan"
+                                    if (isAr) "تحليل المادة بالكامل وبناء خطة التدريس" else com.example.core.uiLabel("Analyze Full Material & Build Course Plan")
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -680,10 +680,10 @@ fun AutonomousTutorStudioPane(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = when {
-                                    state.isGeneratingTurn -> if (isAr) "المدرّس يجهّز الشرح والرسم..." else "Tutor preparing step & board..."
-                                    state.segments.isEmpty() -> if (isAr) "ابدأ شرح هذا الموضوع" else "Start Teaching Topic"
-                                    state.isAutopilotEnabled && !state.isLessonPaused -> if (isAr) "تخطي للخطوة التالية (الشرح التلقائي نشط)" else "Next Step (Autopilot Active)"
-                                    else -> if (isAr) "واصل الشرح (الخطوة التالية)" else "Continue Lesson (Next Step)"
+                                    state.isGeneratingTurn -> if (isAr) "المدرّس يجهّز الشرح والرسم..." else "${com.example.core.uiLabel("Tutor preparing step & board")}..."
+                                    state.segments.isEmpty() -> if (isAr) "ابدأ شرح هذا الموضوع" else com.example.core.uiLabel("Start Teaching Topic")
+                                    state.isAutopilotEnabled && !state.isLessonPaused -> if (isAr) "تخطي للخطوة التالية (الشرح التلقائي نشط)" else "${com.example.core.uiLabel("Next Step (Autopilot Active")})"
+                                    else -> if (isAr) "واصل الشرح (الخطوة التالية)" else "${com.example.core.uiLabel("Continue Lesson (Next Step")})"
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -696,7 +696,7 @@ fun AutonomousTutorStudioPane(
                                 .height(48.dp)
                                 .testTag("rebuild_syllabus_button")
                         ) {
-                            Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة بناء المنهج" else "Rebuild map", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة بناء المنهج" else com.example.core.uiLabel("Rebuild map"), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -719,8 +719,8 @@ fun AutonomousTutorStudioPane(
                 // Live Autonomous Professor Lifecycle Status & Autopilot / Pause / Auto-Listen Controls
                 if (state.syllabusTopics.isNotEmpty()) {
                     val liveStatusLabel = when {
-                        isListening -> if (isAr) "يستمع إليك الآن — تحدث بإجابتك..." else "Listening to your answer..."
-                        state.isLessonPaused -> if (isAr) "تم إيقاف الدرس مؤقتاً — اضغط متابعة للاستئناف" else "Lesson paused — tap Resume to continue"
+                        isListening -> if (isAr) "يستمع إليك الآن — تحدث بإجابتك..." else "${com.example.core.uiLabel("Listening to your answer")}..."
+                        state.isLessonPaused -> if (isAr) "تم إيقاف الدرس مؤقتاً — اضغط متابعة للاستئناف" else com.example.core.uiLabel("Lesson paused — tap Resume to continue")
                         else -> if (isAr) state.teachingState.arLabel else state.teachingState.enLabel
                     }
                     Surface(
@@ -797,9 +797,9 @@ fun AutonomousTutorStudioPane(
                                     label = {
                                         Text(
                                             text = if (state.isAutopilotEnabled) {
-                                                if (isAr) "تدريس تلقائي مستمر" else "Autopilot ON"
+                                                if (isAr) "تدريس تلقائي مستمر" else com.example.core.uiLabel("Autopilot ON")
                                             } else {
-                                                if (isAr) "وضع يدوي" else "Manual Mode"
+                                                if (isAr) "وضع يدوي" else com.example.core.uiLabel("Manual Mode")
                                             },
                                             style = MaterialTheme.typography.labelSmall
                                         )
@@ -815,9 +815,9 @@ fun AutonomousTutorStudioPane(
                                     label = {
                                         Text(
                                             text = if (state.isVoiceAutoListenEnabled) {
-                                                if (isAr) "استماع تلقائي بعد السؤال" else "Auto-Listen ON"
+                                                if (isAr) "استماع تلقائي بعد السؤال" else com.example.core.uiLabel("Auto-Listen ON")
                                             } else {
-                                                if (isAr) "ميكروفون يدوي" else "Manual Mic"
+                                                if (isAr) "ميكروفون يدوي" else com.example.core.uiLabel("Manual Mic")
                                             },
                                             style = MaterialTheme.typography.labelSmall
                                         )
@@ -842,9 +842,9 @@ fun AutonomousTutorStudioPane(
                                     label = {
                                         Text(
                                             text = if (state.isLessonPaused) {
-                                                if (isAr) "متابعة الدرس" else "Resume Lesson"
+                                                if (isAr) "متابعة الدرس" else com.example.core.uiLabel("Resume Lesson")
                                             } else {
-                                                if (isAr) "إيقاف مؤقت" else "Pause Lesson"
+                                                if (isAr) "إيقاف مؤقت" else com.example.core.uiLabel("Pause Lesson")
                                             },
                                             style = MaterialTheme.typography.labelSmall
                                         )
@@ -919,7 +919,7 @@ fun AutonomousTutorStudioPane(
                                 text = if (isAr)
                                     "الأهداف المغطاة: ${topic.objectivesCoveredCount}/${topic.objectivesTotalCount} • المصدر: ${topic.sourceFileName} (ص ${topic.startPage}–${topic.endPage})"
                                 else
-                                    "Objectives: ${topic.objectivesCoveredCount}/${topic.objectivesTotalCount} • Source: ${topic.sourceFileName} (p.${topic.startPage}–${topic.endPage})",
+                                    "${com.example.core.uiLabel("Objectives")}: ${topic.objectivesCoveredCount}/${topic.objectivesTotalCount} • ${com.example.core.uiLabel("Source")}: ${topic.sourceFileName} (p.${topic.startPage}–${topic.endPage})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -934,7 +934,7 @@ fun AutonomousTutorStudioPane(
                             ) {
                                 Icon(
                                     Icons.Rounded.Bookmark,
-                                    contentDescription = if (isAr) "فتح صفحة المصدر" else "Open source page",
+                                    contentDescription = if (isAr) "فتح صفحة المصدر" else com.example.core.uiLabel("Open source page"),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -999,7 +999,7 @@ fun AutonomousTutorStudioPane(
                     Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isAr) "أجبتُ عن مقاطعتك — جاهز للعودة إلى الدرس" else "Interrupt answered — ready to resume lesson",
+                            text = if (isAr) "أجبتُ عن مقاطعتك — جاهز للعودة إلى الدرس" else com.example.core.uiLabel("Interrupt answered — ready to resume lesson"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -1017,7 +1017,7 @@ fun AutonomousTutorStudioPane(
                         enabled = !state.isGeneratingTurn,
                         modifier = Modifier.testTag("resume_after_interrupt_button")
                     ) {
-                        Text(if (isAr) "استئناف الدرس" else "Resume")
+                        Text(if (isAr) "استئناف الدرس" else com.example.core.uiLabel("Resume"))
                     }
                 }
             }
@@ -1221,9 +1221,9 @@ fun AutonomousTutorStudioPane(
                                     ) {
                                         Text(
                                             text = if (seg.isFromSource) {
-                                                seg.sourceCitation.ifBlank { if (isAr) "من المادة" else "From Material" }
+                                                seg.sourceCitation.ifBlank { if (isAr) "من المادة" else com.example.core.uiLabel("From Material") }
                                             } else {
-                                                if (isAr) "تشبيه / توضيح إضافي" else "Analogy / Supplemental"
+                                                if (isAr) "تشبيه / توضيح إضافي" else com.example.core.uiLabel("Analogy / Supplemental")
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (seg.isFromSource) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
@@ -1257,7 +1257,7 @@ fun AutonomousTutorStudioPane(
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         Text(
-                            text = if (isAr) "سؤال التحقق من الفهم" else "Understanding Check",
+                            text = if (isAr) "سؤال التحقق من الفهم" else com.example.core.uiLabel("Understanding Check"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.secondary
@@ -1276,7 +1276,7 @@ fun AutonomousTutorStudioPane(
                         ) {
                             Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (showCheckpointHint) (if (isAr) "إخفاء التلميح" else "Hide Hint") else (if (isAr) "إظهار تلميح" else "Show Hint"))
+                            Text(if (showCheckpointHint) (if (isAr) "إخفاء التلميح" else com.example.core.uiLabel("Hide Hint")) else (if (isAr) "إظهار تلميح" else com.example.core.uiLabel("Show Hint")))
                         }
                         AnimatedVisibility(visible = showCheckpointHint) {
                             BilingualInlineText(
@@ -1310,7 +1310,7 @@ fun AutonomousTutorStudioPane(
                     Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isAr) "الانتقال للموضوع التالي: ${nextTopic.topicTitle}" else "Next Topic: ${nextTopic.topicTitle}",
+                        text = if (isAr) "الانتقال للموضوع التالي: ${nextTopic.topicTitle}" else "${com.example.core.uiLabel("Next Topic")}: ${nextTopic.topicTitle}",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1331,7 +1331,7 @@ fun AutonomousTutorStudioPane(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (isAr) "تفاعل مع المدرّس أو قاطعه بأي سؤال (نصاً أو صوتاً)" else "Respond or Interrupt Tutor with Any Question (Text or Voice)",
+                        text = if (isAr) "تفاعل مع المدرّس أو قاطعه بأي سؤال (نصاً أو صوتاً)" else "${com.example.core.uiLabel("Respond or Interrupt Tutor with Any Question (Text or Voice")})",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1347,7 +1347,7 @@ fun AutonomousTutorStudioPane(
                             placeholder = {
                                 Text(
                                     if (isAr) "اكتب إجابتك، اشرح بأسلوبك، أو اسأل سؤالاً..."
-                                    else "Type your answer, explain in your own words, or ask..."
+                                    else "${com.example.core.uiLabel("Type your answer, explain in your own words, or ask")}..."
                                 )
                             },
                             maxLines = 3,
@@ -1381,7 +1381,7 @@ fun AutonomousTutorStudioPane(
                         ) {
                             Icon(
                                 imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                contentDescription = if (isAr) "تحدث بالميكروفون" else "Speak with microphone",
+                                contentDescription = if (isAr) "تحدث بالميكروفون" else com.example.core.uiLabel("Speak with microphone"),
                                 tint = if (isListening) ErrorCoral else MaterialTheme.colorScheme.primary
                             )
                         }
@@ -1416,7 +1416,7 @@ fun AutonomousTutorStudioPane(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "إرسال الإجابة" else "Submit Answer")
+                            Text(if (isAr) "إرسال الإجابة" else com.example.core.uiLabel("Submit Answer"))
                         }
 
                         OutlinedButton(
@@ -1435,7 +1435,7 @@ fun AutonomousTutorStudioPane(
                         ) {
                             Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "مقاطعة بسؤال" else "Interrupt & Ask")
+                            Text(if (isAr) "مقاطعة بسؤال" else com.example.core.uiLabel("Interrupt & Ask"))
                         }
 
                         AssistChip(
@@ -1443,12 +1443,12 @@ fun AutonomousTutorStudioPane(
                                 audioEngine.pause()
                                 onRequestNextTurn(
                                     if (isAr) "لم أفهم هذه النقطة جيداً، اشرحها لي بأسلوب مختلف مع مثال مبسّط ورسم أوضح."
-                                    else "I didn't fully understand that. Please reteach it using a simpler style, concrete example, and clearer visual.",
+                                    else "${com.example.core.uiLabel("I didn't fully understand that. Please reteach it using a simpler style, concrete example, and clearer visual")}.",
                                     false
                                 )
                             },
                             enabled = !state.isGeneratingTurn,
-                            label = { Text(if (isAr) "أعد الشرح بطريقة أبسط" else "Reteach Simpler") },
+                            label = { Text(if (isAr) "أعد الشرح بطريقة أبسط" else com.example.core.uiLabel("Reteach Simpler")) },
                             modifier = Modifier.testTag("autonomous_reteach_simpler_chip")
                         )
                     }
@@ -1529,7 +1529,7 @@ private fun ExtractionCompletenessStrip(
                         text = if (isAr)
                             "استيعاب المادة: ${report.extractedTextPages}/${report.totalPages} صفحة (${report.coveragePercent}%) • OCR: ${report.ocrCompletedPages}"
                         else
-                            "Material Read: ${report.extractedTextPages}/${report.totalPages} pages (${report.coveragePercent}%) • OCR: ${report.ocrCompletedPages}",
+                            "${com.example.core.uiLabel("Material Read")}: ${report.extractedTextPages}/${report.totalPages} ${com.example.core.uiLabel("pages")} (${report.coveragePercent}%) • OCR: ${report.ocrCompletedPages}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1549,7 +1549,7 @@ private fun ExtractionCompletenessStrip(
                         }
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isAr) "إكمال OCR (${unextractable.size})" else "Run OCR (${unextractable.size})",
+                            text = if (isAr) "إكمال OCR (${unextractable.size})" else "${com.example.core.uiLabel("Run OCR")} (${unextractable.size})",
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -1594,7 +1594,7 @@ private fun CourseCurriculumMapCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = if (isAr) "خريطة المنهج الكاملة (اضغط على أي موضوع للبدء أو التخطي)" else "Full Course Knowledge Map (Tap any topic to study or skip)",
+                text = if (isAr) "خريطة المنهج الكاملة (اضغط على أي موضوع للبدء أو التخطي)" else "${com.example.core.uiLabel("Full Course Knowledge Map (Tap any topic to study or skip")})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
@@ -1659,7 +1659,7 @@ private fun CourseCurriculumMapCard(
                         ) {
                             Icon(
                                 Icons.Rounded.CheckCircle,
-                                contentDescription = if (isAr) "تحديد كمُتقَن" else "Toggle mastered",
+                                contentDescription = if (isAr) "تحديد كمُتقَن" else com.example.core.uiLabel("Toggle mastered"),
                                 tint = if (status == TopicCoverageStatus.MASTERED) SuccessGreen else MaterialTheme.colorScheme.outline,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1671,7 +1671,7 @@ private fun CourseCurriculumMapCard(
                             ) {
                                 Icon(
                                     Icons.Rounded.Bookmark,
-                                    contentDescription = if (isAr) "فتح المصدر" else "Open source",
+                                    contentDescription = if (isAr) "فتح المصدر" else com.example.core.uiLabel("Open source"),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1708,10 +1708,10 @@ private fun HybridAudioControlBar(
     onRefreshLocalTts: () -> Unit = {}
 ) {
     val backendBadgeText = when (diagnostics.activeBackend) {
-        AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت محلي بدون إنترنت (Android TTS)" else "Offline Android TTS"
-        AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت سحابي" else "Cloud TTS"
-        AudioEngineBackend.INITIALIZING -> if (isAr) "جاري اكتشاف أصوات الجهاز..." else "Scanning Device Voices..."
-        AudioEngineBackend.UNAVAILABLE -> if (isAr) "حزمة الصوت المحلي غير مفعّلة" else "Local Voice Pack Missing"
+        AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت محلي بدون إنترنت (Android TTS)" else com.example.core.uiLabel("Offline Android TTS")
+        AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت سحابي" else com.example.core.uiLabel("Cloud TTS")
+        AudioEngineBackend.INITIALIZING -> if (isAr) "جاري اكتشاف أصوات الجهاز..." else "${com.example.core.uiLabel("Scanning Device Voices")}..."
+        AudioEngineBackend.UNAVAILABLE -> if (isAr) "حزمة الصوت المحلي غير مفعّلة" else com.example.core.uiLabel("Local Voice Pack Missing")
     }
 
     Surface(
@@ -1755,11 +1755,11 @@ private fun HybridAudioControlBar(
                             )
                             AudioPlaybackState.PLAYING -> Icon(
                                 Icons.Rounded.Pause,
-                                contentDescription = if (isAr) "إيقاف مؤقت" else "Pause"
+                                contentDescription = if (isAr) "إيقاف مؤقت" else com.example.core.uiLabel("Pause")
                             )
                             else -> Icon(
                                 Icons.Rounded.PlayArrow,
-                                contentDescription = if (isAr) "تشغيل الصوت" else "Play"
+                                contentDescription = if (isAr) "تشغيل الصوت" else com.example.core.uiLabel("Play")
                             )
                         }
                     }
@@ -1771,7 +1771,7 @@ private fun HybridAudioControlBar(
                             .size(48.dp)
                             .testTag("audio_replay_segment_button")
                     ) {
-                        Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة الفقرة" else "Replay segment")
+                        Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة الفقرة" else com.example.core.uiLabel("Replay segment"))
                     }
 
                     IconButton(
@@ -1781,7 +1781,7 @@ private fun HybridAudioControlBar(
                             .size(48.dp)
                             .testTag("audio_stop_button")
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = if (isAr) "إيقاف" else "Stop")
+                        Icon(Icons.Rounded.Stop, contentDescription = if (isAr) "إيقاف" else com.example.core.uiLabel("Stop"))
                     }
 
                     IconButton(
@@ -1792,7 +1792,7 @@ private fun HybridAudioControlBar(
                     ) {
                         Icon(
                             imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (isAr) "كتم الصوت" else "Toggle mute",
+                            contentDescription = if (isAr) "كتم الصوت" else com.example.core.uiLabel("Toggle mute"),
                             tint = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         )
                     }
@@ -1864,7 +1864,7 @@ private fun HybridAudioControlBar(
                     Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (isAr) "اختبار الصوت الآن" else "Test Audio Now",
+                        text = if (isAr) "اختبار الصوت الآن" else com.example.core.uiLabel("Test Audio Now"),
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
@@ -1918,7 +1918,7 @@ private fun HybridAudioControlBar(
                                 text = if (isAr)
                                     "المشغّل: ${diagnostics.lastPlayerInitStatus}"
                                 else
-                                    "Player: ${diagnostics.lastPlayerInitStatus}",
+                                    "${com.example.core.uiLabel("Player")}: ${diagnostics.lastPlayerInitStatus}",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
@@ -1927,7 +1927,7 @@ private fun HybridAudioControlBar(
                                 text = if (isAr)
                                     "سبب فشل Gemini: ${diagnostics.lastGeminiFailureReason}"
                                 else
-                                    "Gemini Failure: ${diagnostics.lastGeminiFailureReason}",
+                                    "${com.example.core.uiLabel("Gemini Failure")}: ${diagnostics.lastGeminiFailureReason}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -1952,7 +1952,7 @@ private fun HybridAudioControlBar(
                         }
                         if (!diagnostics.lastError.isNullOrBlank()) {
                             Text(
-                                text = if (isAr) "آخر خطأ: ${diagnostics.lastError}" else "Last Error: ${diagnostics.lastError}",
+                                text = if (isAr) "آخر خطأ: ${diagnostics.lastError}" else "${com.example.core.uiLabel("Last Error")}: ${diagnostics.lastError}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -1968,7 +1968,7 @@ private fun HybridAudioControlBar(
                                 Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isAr) "إعادة فحص محرك الصوت المحلي" else "Re-scan Local TTS",
+                                    text = if (isAr) "إعادة فحص محرك الصوت المحلي" else com.example.core.uiLabel("Re-scan Local TTS"),
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -1980,7 +1980,7 @@ private fun HybridAudioControlBar(
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = if (isAr) "إعدادات الصوت العربي في الجهاز" else "Device TTS Settings",
+                                        text = if (isAr) "إعدادات الصوت العربي في الجهاز" else com.example.core.uiLabel("Device TTS Settings"),
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
@@ -2046,7 +2046,7 @@ private fun MaterialPipelineProgressCard(
                     }
                     Column {
                         val stageTitle = activeOrFailed?.let { st ->
-                            val stepLabel = if (isAr) st.labelAr else st.labelEn
+                            val stepLabel = if (isAr) st.labelAr else com.example.core.uiLabel(st.labelEn)
                             "(${st.stepNumber}/${MaterialPipelineStage.TOTAL_STAGES}) $stepLabel"
                         } ?: ""
                         if (stageTitle.isNotBlank()) {
@@ -2075,7 +2075,7 @@ private fun MaterialPipelineProgressCard(
                         Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isAr) "إعادة المحاولة من هذه المرحلة" else "Retry Stage",
+                            text = if (isAr) "إعادة المحاولة من هذه المرحلة" else com.example.core.uiLabel("Retry Stage"),
                             style = MaterialTheme.typography.labelSmall
                         )
                     }

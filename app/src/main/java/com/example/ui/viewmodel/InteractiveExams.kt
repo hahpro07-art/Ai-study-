@@ -132,7 +132,7 @@ internal fun StudySession.regenerateBatchedExam(examId: String) {
             _workspace.update {
                 it.copy(
                     examBatchError = if (isAr) "تعذّر إعادة التوليد لأن ملف المصدر الأصلي لم يعد متاحاً."
-                    else "Cannot regenerate because the original source file is no longer available."
+                    else "${com.example.core.uiLabel("Cannot regenerate because the original source file is no longer available")}."
                 )
             }
             return@launch
@@ -187,11 +187,11 @@ internal fun StudySession.startBatchedInteractiveExam(
         if (validation !is ExamSourceValidationResult.Valid) {
             val errorText = when (validation) {
                 is ExamSourceValidationResult.CrossSubjectMismatch ->
-                    if (isAr) "تم منع تعارض بين المواد: الملف لا ينتمي إلى هذه المادة." else "Cross-subject mismatch blocked: file does not belong to this subject."
+                    if (isAr) "تم منع تعارض بين المواد: الملف لا ينتمي إلى هذه المادة." else "${com.example.core.uiLabel("Cross-subject mismatch blocked: file does not belong to this subject")}."
                 is ExamSourceValidationResult.MissingSourceFile ->
-                    if (isAr) "ملف المصدر المحدد غير موجود أو تم حذفه." else "The selected source file is missing or was deleted."
+                    if (isAr) "ملف المصدر المحدد غير موجود أو تم حذفه." else "${com.example.core.uiLabel("The selected source file is missing or was deleted")}."
                 else ->
-                    if (isAr) "أضف ملفات إلى هذه المادة أولاً لتوليد امتحان مسند بالمصادر." else "Add files to this subject first to generate a grounded exam."
+                    if (isAr) "أضف ملفات إلى هذه المادة أولاً لتوليد امتحان مسند بالمصادر." else "${com.example.core.uiLabel("Add files to this subject first to generate a grounded exam")}."
             }
             _workspace.update {
                 it.copy(showBatchedExamSheet = true, examBatchError = errorText, isGeneratingExamBatch = false)
@@ -216,7 +216,7 @@ internal fun StudySession.startBatchedInteractiveExam(
             intelTopics.ifEmpty { listOf(subject.title) }
         }
         val sourceLabel = if (validation.isExplicitAllFiles) {
-            if (isAr) "كل ملفات المادة (${validation.matchedFiles.size})" else "All files (${validation.matchedFiles.size})"
+            if (isAr) "كل ملفات المادة (${validation.matchedFiles.size})" else "${com.example.core.uiLabel("All files")} (${validation.matchedFiles.size})"
         } else {
             validation.sourceScopeLabel
         }
@@ -225,7 +225,7 @@ internal fun StudySession.startBatchedInteractiveExam(
             scopeFileId = resolvedScopeId,
             title = title.ifBlank {
                 if (isAr) "امتحان ${subject.title} (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} سؤال)"
-                else "${subject.title} Exam (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} Q)"
+                else "${subject.title} ${com.example.core.uiLabel("Exam")} (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} Q)"
             },
             requestedQuestions = requestedCount,
             topicTitles = topics,
@@ -268,7 +268,7 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
             it.copy(
                 isGeneratingExamBatch = false,
                 examBatchError = if (isAr) "لا يوجد اتصال بالإنترنت لتوليد دفعة الأسئلة التالية. تم حفظ تقدمك."
-                else "No internet connection to generate the next batch. Your progress is saved."
+                else "${com.example.core.uiLabel("No internet connection to generate the next batch. Your progress is saved")}."
             )
         }
         return
@@ -394,7 +394,7 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
             if (allChunks.isEmpty()) {
                 throw IllegalStateException(
                     if (isAr) "لا توجد مقاطع مفهرسة كافية لتوليد أسئلة مسندة. ارفع ملفات المادة أولاً."
-                    else "No indexed study chunks available yet to generate grounded questions."
+                    else "${com.example.core.uiLabel("No indexed study chunks available yet to generate grounded questions")}."
                 )
             }
             val batchIndex = (nextRange.first - 1) / BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE
@@ -444,7 +444,7 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
                     isGeneratingExamBatch = false,
                     examBatchError = if (addedCount == 0) {
                         if (isAr) "لم تتوفر أسئلة جديدة غير مكررة في هذه الدفعة. يمكنك حل الأسئلة المتاحة الآن."
-                        else "No new unique questions were returned in this batch. You can proceed with the available questions."
+                        else "${com.example.core.uiLabel("No new unique questions were returned in this batch. You can proceed with the available questions")}."
                     } else null
                 )
             }
@@ -512,7 +512,7 @@ internal fun StudySession.retestWeakBatchedExamTopics() {
         subjectId = current.blueprint.subjectId,
         requestedCount = (weakTopics.size * 5).coerceIn(10, 30),
         scopeFileId = current.blueprint.scopeFileId,
-        title = if (preferences.value.language == AppLanguage.AR) "إعادة اختبار نقاط الضعف" else "Weak Topics Retest",
+        title = if (preferences.value.language == AppLanguage.AR) "إعادة اختبار نقاط الضعف" else com.example.core.uiLabel("Weak Topics Retest"),
         weakTopicsOnly = weakTopics,
         isExplicitAllFilesScope = current.blueprint.isExplicitAllFilesScope || current.blueprint.scopeFileId.isNullOrBlank(),
         allowedQuestionTypes = current.blueprint.allowedQuestionTypes,

@@ -103,7 +103,7 @@ fun PdfEmptyStateView(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                    contentDescription = if (isAr) "لم يتم اختيار ملف" else "No document selected",
+                    contentDescription = if (isAr) "لم يتم اختيار ملف" else com.example.core.uiLabel("No document selected"),
                     modifier = Modifier.size(32.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -111,7 +111,7 @@ fun PdfEmptyStateView(
         }
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = if (isAr) "افتح مستنداً للبدء" else "Open a document to start reading",
+            text = if (isAr) "افتح مستنداً للبدء" else com.example.core.uiLabel("Open a document to start reading"),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -122,7 +122,7 @@ fun PdfEmptyStateView(
             text = if (isAr) {
                 "استورد ملف PDF أو مستنداً دراسياً لقراءة الصفحات، تدوين الملاحظات، والشرح التفاعلي."
             } else {
-                "Import a PDF or study document to read pages, annotate freely, and explore AI explanations."
+                "${com.example.core.uiLabel("Import a PDF or study document to read pages, annotate freely, and explore AI explanations")}."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -376,7 +376,7 @@ internal fun PdfContinuousPageSurface(
                 Box(directInkModifier) {
                     Image(
                         bitmap = displayImageBitmap,
-                        contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "PDF page $pageNumber",
+                        contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "${com.example.core.uiLabel("PDF page")} $pageNumber",
                         contentScale = ContentScale.FillBounds,
                         colorFilter = nightModeFilter,
                         modifier = Modifier.fillMaxSize()
@@ -402,9 +402,9 @@ internal fun PdfContinuousPageSurface(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = if (isRecoveringPdfFromCloud) {
-                                if (isAr) "جارٍ استعادة صفحة $pageNumber..." else "Restoring page $pageNumber..."
+                                if (isAr) "جارٍ استعادة صفحة $pageNumber..." else "${com.example.core.uiLabel("Restoring page")} $pageNumber..."
                             } else {
-                                if (isAr) "صفحة $pageNumber..." else "Page $pageNumber..."
+                                if (isAr) "صفحة $pageNumber..." else "${com.example.core.uiLabel("Page")} $pageNumber..."
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -429,7 +429,7 @@ internal fun PdfContinuousPageSurface(
                                     text = if (isAr) {
                                         "محتوى الصفحة $pageNumber المسترجع (يمكنك الكتابة بالقلم مباشرة)"
                                     } else {
-                                        "Restored text for page $pageNumber (ready for annotations)"
+                                        "${com.example.core.uiLabel("Restored text for page")} $pageNumber (${com.example.core.uiLabel("ready for annotations")})"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -456,7 +456,7 @@ internal fun PdfContinuousPageSurface(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = if (isAr) "صفحة $pageNumber جاهزة للكتابة بالقلم" else "Page $pageNumber ready for notes",
+                                text = if (isAr) "صفحة $pageNumber جاهزة للكتابة بالقلم" else "${com.example.core.uiLabel("Page")} $pageNumber ${com.example.core.uiLabel("ready for notes")}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFF334155),
                                 fontWeight = FontWeight.SemiBold
@@ -465,7 +465,7 @@ internal fun PdfContinuousPageSurface(
                                 text = if (isAr) {
                                     "ملف PDF الأصلي غير متوفر محلياً — ملاحظاتك محفوظة"
                                 } else {
-                                    "Original PDF binary is unavailable locally — annotations remain saved"
+                                    com.example.core.uiLabel("Original PDF binary is unavailable locally — annotations remain saved")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF64748B),

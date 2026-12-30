@@ -150,20 +150,20 @@ fun AnimatedTutorStudioCard(
 
     val statusText = remember(expression, isSpeaking, isListening, isThinking, isAr) {
         when {
-            isListening -> if (isAr) "يستمع إليك الآن..." else "Listening to you..."
-            isThinking -> if (isAr) "يفكّر ويحضّر الشرح..." else "Planning lesson..."
+            isListening -> if (isAr) "يستمع إليك الآن..." else "${com.example.core.uiLabel("Listening to you")}..."
+            isThinking -> if (isAr) "يفكّر ويحضّر الشرح..." else "${com.example.core.uiLabel("Planning lesson")}..."
             isSpeaking && expression == TutorExpression.ANSWERING ->
-                if (isAr) "يجيب على سؤالك" else "Answering your question"
+                if (isAr) "يجيب على سؤالك" else com.example.core.uiLabel("Answering your question")
             isSpeaking && expression == TutorExpression.POINTING_BOARD ->
-                if (isAr) "يشير ويرسم على السبورة" else "Drawing & pointing on board"
+                if (isAr) "يشير ويرسم على السبورة" else com.example.core.uiLabel("Drawing & pointing on board")
             isSpeaking && expression == TutorExpression.QUESTIONING ->
-                if (isAr) "يطرح سؤالاً تفاعلياً" else "Asking a checkpoint question"
+                if (isAr) "يطرح سؤالاً تفاعلياً" else com.example.core.uiLabel("Asking a checkpoint question")
             isSpeaking && expression == TutorExpression.ENCOURAGING ->
-                if (isAr) "يشجّعك ويثبّت الفهم" else "Encouraging & reinforcing"
-            isSpeaking -> if (isAr) "يشرح بصوت متزامن" else "Speaking & explaining live"
+                if (isAr) "يشجّعك ويثبّت الفهم" else com.example.core.uiLabel("Encouraging & reinforcing")
+            isSpeaking -> if (isAr) "يشرح بصوت متزامن" else com.example.core.uiLabel("Speaking & explaining live")
             expression == TutorExpression.QUESTIONING ->
-                if (isAr) "بانتظار إجابتك" else "Awaiting your answer"
-            else -> if (isAr) "المدرّس جاهز للتفاعل (وضع السكون)" else "Tutor ready (Idle)"
+                if (isAr) "بانتظار إجابتك" else com.example.core.uiLabel("Awaiting your answer")
+            else -> if (isAr) "المدرّس جاهز للتفاعل (وضع السكون)" else "${com.example.core.uiLabel("Tutor ready (Idle")})"
         }
     }
 
@@ -325,7 +325,7 @@ fun AnimatedTutorStudioCard(
                             Icon(
                                 imageVector = if (stageFocus == TutorStageFocus.BOARD_FULL_FOCUS)
                                     Icons.Rounded.OpenInFull else Icons.Rounded.CloseFullscreen,
-                                contentDescription = if (isAr) "تبديل حجم السبورة" else "Toggle board focus",
+                                contentDescription = if (isAr) "تبديل حجم السبورة" else com.example.core.uiLabel("Toggle board focus"),
                                 tint = Color(0xFFB2DFDB),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -344,7 +344,7 @@ fun AnimatedTutorStudioCard(
                     )
 
                     Text(
-                        text = if (isAr) "اضغط على المدرّس للتفاعل أو تبديل العرض" else "Tap tutor to interact or switch view",
+                        text = if (isAr) "اضغط على المدرّس للتفاعل أو تبديل العرض" else com.example.core.uiLabel("Tap tutor to interact or switch view"),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF80CBC4),
                         maxLines = 1,
@@ -403,7 +403,7 @@ fun AnimatedTutorStudioCard(
                         Icon(
                             imageVector = if (stageFocus == TutorStageFocus.BOARD_FULL_FOCUS)
                                 Icons.Rounded.OpenInFull else Icons.Rounded.CloseFullscreen,
-                            contentDescription = if (isAr) "توسيع السبورة" else "Expand board",
+                            contentDescription = if (isAr) "توسيع السبورة" else com.example.core.uiLabel("Expand board"),
                             tint = Color(0xFFB2DFDB),
                             modifier = Modifier.size(18.dp)
                         )
@@ -510,7 +510,7 @@ fun CompactTutorPipChip(
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = if (isAr) "المدرّس الذكي • وضع تركيز السبورة" else "AI Tutor • Full Board Focus",
+                    text = if (isAr) "المدرّس الذكي • وضع تركيز السبورة" else com.example.core.uiLabel("AI Tutor • Full Board Focus"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFE0F2F1),
@@ -543,7 +543,7 @@ fun CompactTutorPipChip(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (isAr) "إظهار المدرّس" else "Show Tutor",
+                        text = if (isAr) "إظهار المدرّس" else com.example.core.uiLabel("Show Tutor"),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFE0F2F1)
                     )
@@ -595,7 +595,7 @@ fun Recommended3DLabBanner(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isAr) "مجسّم ثلاثي الأبعاد مقترح للشرح" else "Recommended Interactive 3D Visual",
+                    text = if (isAr) "مجسّم ثلاثي الأبعاد مقترح للشرح" else com.example.core.uiLabel("Recommended Interactive 3D Visual"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFE0F7FA)
@@ -615,7 +615,7 @@ fun Recommended3DLabBanner(
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
-                    text = if (isAr) "فتح 3D" else "Open 3D",
+                    text = if (isAr) "فتح 3D" else com.example.core.uiLabel("Open 3D"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF071D24),

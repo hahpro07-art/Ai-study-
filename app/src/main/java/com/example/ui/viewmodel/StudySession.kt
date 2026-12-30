@@ -630,7 +630,7 @@ internal class StudySession(
             val isAr = preferences.value.language == AppLanguage.AR
             return StudySubject(
                 id = com.example.data.local.UNFILED_SUBJECT_ID,
-                title = if (isAr) "ملفات غير موزعة" else "Unfiled Files"
+                title = if (isAr) "ملفات غير موزعة" else com.example.core.uiLabel("Unfiled Files")
             )
         }
         return currentSubjectsList().firstOrNull { it.id == subjectId }

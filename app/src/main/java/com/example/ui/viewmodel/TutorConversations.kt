@@ -148,7 +148,7 @@ internal fun StudySession.startNewConversation(title: String = "") {
     val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
     viewModelScope.launch(Dispatchers.IO) {
         val defaultTitle = title.ifBlank {
-            if (preferences.value.language == AppLanguage.AR) "محادثة جديدة" else "New Conversation"
+            if (preferences.value.language == AppLanguage.AR) "محادثة جديدة" else com.example.core.uiLabel("New Conversation")
         }
         val created = cloudRepo.createConversation(
             subjectId = subjectId,
@@ -325,7 +325,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                     isTutorResponding = false,
                     tutorError = if (preferences.value.language == AppLanguage.AR)
                         "لا يوجد اتصال بالإنترنت لإرسال السؤال للمدرّس الذكي."
-                    else "No internet connection to reach AI Tutor."
+                    else "${com.example.core.uiLabel("No internet connection to reach AI Tutor")}."
                 )
             }
             return@launch
@@ -712,7 +712,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                     streamingTutorReply = e.partialText.ifBlank { null },
                     tutorError = if (preferences.value.language == AppLanguage.AR)
                         "انقطع الرد قبل الاكتمال (${e.reason}) وتم الاحتفاظ بالجزء الذي وصل. اضغط «إعادة المحاولة» لإنتاج رد كامل."
-                    else "Tutor reply was interrupted before completion (${e.reason}); partial text was preserved. Tap Retry for a complete answer."
+                    else "${com.example.core.uiLabel("Tutor reply was interrupted before completion")} (${e.reason}); ${com.example.core.uiLabel("partial text was preserved. Tap Retry for a complete answer")}."
                 )
             }
         } catch (e: com.example.data.ai.AiStreamingInterruptedException) {
@@ -723,7 +723,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                     streamingTutorReply = e.partialText.ifBlank { null },
                     tutorError = if (preferences.value.language == AppLanguage.AR)
                         "انقطع البث المباشر أثناء التوليد (${e.reason}) وتم الاحتفاظ بالجزء الذي وصل."
-                    else "Live stream interrupted mid-generation (${e.reason}); received partial text was preserved."
+                    else "${com.example.core.uiLabel("Live stream interrupted mid-generation")} (${e.reason}); ${com.example.core.uiLabel("received partial text was preserved")}."
                 )
             }
         } catch (e: TimeoutCancellationException) {
@@ -734,7 +734,7 @@ internal fun StudySession.sendTutorQuestionInternal(
                     streamingTutorReply = it.streamingTutorReply?.takeIf { s -> s.isNotBlank() },
                     tutorError = if (preferences.value.language == AppLanguage.AR)
                         "انتهت مهلة رد المدرّس الذكي. يرجى المحاولة مرة أخرى."
-                    else "AI Tutor timed out. Please try again."
+                    else "${com.example.core.uiLabel("AI Tutor timed out. Please try again")}."
                 )
             }
         } catch (e: CancellationException) {

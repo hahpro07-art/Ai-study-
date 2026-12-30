@@ -59,7 +59,7 @@ fun AiActionableErrorCard(
         message.lines().map { it.trim() }.filter { it.isNotBlank() }
     }
     val headline = lines.firstOrNull().orEmpty().ifBlank {
-        if (isAr) "تعذّر إتمام طلب الذكاء الاصطناعي" else "Could not complete AI request"
+        if (isAr) "تعذّر إتمام طلب الذكاء الاصطناعي" else com.example.core.uiLabel("Could not complete AI request")
     }
     val body = remember(lines) { lines.drop(1).joinToString("\n") }
     var expanded by remember(message) { mutableStateOf(false) }
@@ -137,7 +137,7 @@ fun AiActionableErrorCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = if (isAr) "إعادة المحاولة" else "Retry",
+                            contentDescription = if (isAr) "إعادة المحاولة" else com.example.core.uiLabel("Retry"),
                             tint = contentColor,
                             modifier = Modifier.size(17.dp)
                         )
@@ -153,7 +153,7 @@ fun AiActionableErrorCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = if (isAr) "إغلاق التنبيه" else "Dismiss notice",
+                            contentDescription = if (isAr) "إغلاق التنبيه" else com.example.core.uiLabel("Dismiss notice"),
                             tint = contentColor,
                             modifier = Modifier.size(16.dp)
                         )

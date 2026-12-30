@@ -94,7 +94,7 @@ fun AccountSignInDialog(
         },
         title = {
             Text(
-                text = if (isAr) "حساب Google والمزامنة السحابية" else "Google Account & Cloud Sync",
+                text = if (isAr) "حساب Google والمزامنة السحابية" else com.example.core.uiLabel("Google Account & Cloud Sync"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -109,7 +109,7 @@ fun AccountSignInDialog(
                 if (currentUser != null) {
                     val displayName = currentUser.displayName?.takeIf { it.isNotBlank() }
                         ?: currentUser.email?.substringBefore("@")
-                        ?: if (isAr) "مستخدم Google" else "Google User"
+                        ?: if (isAr) "مستخدم Google" else com.example.core.uiLabel("Google User")
                     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
 
                     Surface(
@@ -184,7 +184,7 @@ fun AccountSignInDialog(
                                 text = if (isAr) {
                                     "الجلسة نشطة. تسجيل الخروج يحتفظ ببياناتك المحلية."
                                 } else {
-                                    "Session active. Signing out keeps your local data."
+                                    "${com.example.core.uiLabel("Session active. Signing out keeps your local data")}."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -209,7 +209,7 @@ fun AccountSignInDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isAr) "تسجيل الخروج (مع حفظ بيانات الجهاز)" else "Sign Out (Keep Local Data)")
+                        Text(if (isAr) "تسجيل الخروج (مع حفظ بيانات الجهاز)" else "${com.example.core.uiLabel("Sign Out (Keep Local Data")})")
                     }
                 } else {
                     Surface(
@@ -231,7 +231,7 @@ fun AccountSignInDialog(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = if (isAr) "الوضع المحلي مفعّل" else "Local Mode Active",
+                                    text = if (isAr) "الوضع المحلي مفعّل" else com.example.core.uiLabel("Local Mode Active"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -239,7 +239,7 @@ fun AccountSignInDialog(
                                     text = if (isAr) {
                                         "سجّل الدخول بحساب Google لتفعيل النسخ الاحتياطي والمزامنة. بياناتك المحلية محفوظة."
                                     } else {
-                                        "Sign in with Google for cloud backup and sync. Your local data stays safe."
+                                        "${com.example.core.uiLabel("Sign in with Google for cloud backup and sync. Your local data stays safe")}."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -270,7 +270,7 @@ fun AccountSignInDialog(
                                     text = if (isAr) {
                                         "المرحلة ${st.stepNumber}/9: ${st.labelAr}"
                                     } else {
-                                        "Stage ${st.stepNumber}/9: ${st.labelEn}"
+                                        "${com.example.core.uiLabel("Stage")} ${st.stepNumber}/9: ${st.labelEn}"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
@@ -304,7 +304,7 @@ fun AccountSignInDialog(
                                     )
                                     Text(
                                         text = diagnostic?.errorCode?.takeIf { it.isNotBlank() }
-                                            ?: if (isAr) "تعذّر تسجيل الدخول" else "Sign-In Failed",
+                                            ?: if (isAr) "تعذّر تسجيل الدخول" else com.example.core.uiLabel("Sign-In Failed"),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onErrorContainer
@@ -389,9 +389,9 @@ fun AccountSignInDialog(
             ) {
                 Text(
                     if (currentUser == null) {
-                        if (isAr) "متابعة محلياً" else "Continue Locally"
+                        if (isAr) "متابعة محلياً" else com.example.core.uiLabel("Continue Locally")
                     } else {
-                        if (isAr) "إغلاق" else "Close"
+                        if (isAr) "إغلاق" else com.example.core.uiLabel("Close")
                     }
                 )
             }

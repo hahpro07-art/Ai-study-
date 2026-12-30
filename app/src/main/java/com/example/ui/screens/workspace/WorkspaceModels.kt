@@ -79,13 +79,13 @@ enum class StudyModeGroup(
     );
 
     fun title(isArabic: Boolean): String = when (this) {
-        UNDERSTAND -> if (isArabic) "الفهم" else "Understand"
-        PRACTICE -> if (isArabic) "التدريب" else "Practice"
+        UNDERSTAND -> if (isArabic) "الفهم" else com.example.core.uiLabel("Understand")
+        PRACTICE -> if (isArabic) "التدريب" else com.example.core.uiLabel("Practice")
     }
 
     fun subtitle(isArabic: Boolean): String = when (this) {
-        UNDERSTAND -> if (isArabic) "شرح، تبسيط، تفصيل، ملخص، أسئلة ومقارنات" else "Explain, simplify, deepen, summarize, Q&A & compare"
-        PRACTICE -> if (isArabic) "اختبارات، بطاقات حفظ ومراجعة امتحان" else "Quizzes, flashcards & exam review"
+        UNDERSTAND -> if (isArabic) "شرح، تبسيط، تفصيل، ملخص، أسئلة ومقارنات" else com.example.core.uiLabel("Explain, simplify, deepen, summarize, Q&A & compare")
+        PRACTICE -> if (isArabic) "اختبارات، بطاقات حفظ ومراجعة امتحان" else com.example.core.uiLabel("Quizzes, flashcards & exam review")
     }
 
     companion object {
@@ -98,17 +98,17 @@ enum class StudyModeGroup(
  * Cohesive description helper for each StudyMode inside the grouped Study Hub.
  */
 fun StudyMode.workspaceDescription(isArabic: Boolean): String = when (this) {
-    StudyMode.EXPLAIN -> if (isArabic) "شرح أكاديمي متوازن ومنظم للمحتوى" else "Balanced, structured academic explanation"
-    StudyMode.SIMPLIFIED -> if (isArabic) "أفكار مبسطة بأمثلة واضحة للمبتدئين" else "Simplified ideas with clear intuitive examples"
-    StudyMode.DETAILED -> if (isArabic) "شرح عميق يغطي التفاصيل والعلاقات" else "Deep walkthrough covering details and nuances"
-    StudyMode.SUMMARY -> if (isArabic) "خلاصة مركزة لأهم النقاط والمفاهيم" else "Concise synthesis of key concepts and points"
-    StudyMode.QA -> if (isArabic) "أسئلة وإجابات موثقة من صفحات الملف" else "Grounded questions & answers tied to pages"
-    StudyMode.COMPARISON -> if (isArabic) "جدول مقارنة بين مفهومين أو موضوعين" else "Side-by-side comparison table across concepts"
-    StudyMode.WHITEBOARD -> if (isArabic) "شرح بصري تفاعلي بالسبورة والأستاذ الذكي" else "Interactive AI whiteboard & professor session"
-    StudyMode.EXPLAIN_3D -> if (isArabic) "مشهد ثلاثي الأبعاد لاستكشاف العلاقات" else "Interactive 3D scene to inspect structure"
-    StudyMode.QUIZ -> if (isArabic) "اختبار تفاعلي سريع مع تصحيح فوري" else "Interactive quiz with instant grading & feedback"
-    StudyMode.FLASHCARDS -> if (isArabic) "بطاقات حفظ ذكية للمراجعة المتباعدة" else "Active-recall flashcards for spaced repetition"
-    StudyMode.EXAM_REVIEW -> if (isArabic) "مراجعة نهائية للأسئلة والنقاط الحاسمة" else "Final exam review of high-yield topics"
+    StudyMode.EXPLAIN -> if (isArabic) "شرح أكاديمي متوازن ومنظم للمحتوى" else com.example.core.uiLabel("Balanced, structured academic explanation")
+    StudyMode.SIMPLIFIED -> if (isArabic) "أفكار مبسطة بأمثلة واضحة للمبتدئين" else com.example.core.uiLabel("Simplified ideas with clear intuitive examples")
+    StudyMode.DETAILED -> if (isArabic) "شرح عميق يغطي التفاصيل والعلاقات" else com.example.core.uiLabel("Deep walkthrough covering details and nuances")
+    StudyMode.SUMMARY -> if (isArabic) "خلاصة مركزة لأهم النقاط والمفاهيم" else com.example.core.uiLabel("Concise synthesis of key concepts and points")
+    StudyMode.QA -> if (isArabic) "أسئلة وإجابات موثقة من صفحات الملف" else com.example.core.uiLabel("Grounded questions & answers tied to pages")
+    StudyMode.COMPARISON -> if (isArabic) "جدول مقارنة بين مفهومين أو موضوعين" else com.example.core.uiLabel("Side-by-side comparison table across concepts")
+    StudyMode.WHITEBOARD -> if (isArabic) "شرح بصري تفاعلي بالسبورة والأستاذ الذكي" else com.example.core.uiLabel("Interactive AI whiteboard & professor session")
+    StudyMode.EXPLAIN_3D -> if (isArabic) "مشهد ثلاثي الأبعاد لاستكشاف العلاقات" else com.example.core.uiLabel("Interactive 3D scene to inspect structure")
+    StudyMode.QUIZ -> if (isArabic) "اختبار تفاعلي سريع مع تصحيح فوري" else com.example.core.uiLabel("Interactive quiz with instant grading & feedback")
+    StudyMode.FLASHCARDS -> if (isArabic) "بطاقات حفظ ذكية للمراجعة المتباعدة" else com.example.core.uiLabel("Active-recall flashcards for spaced repetition")
+    StudyMode.EXAM_REVIEW -> if (isArabic) "مراجعة نهائية للأسئلة والنقاط الحاسمة" else com.example.core.uiLabel("Final exam review of high-yield topics")
 }
 
 fun StudyMode.localizedLabel(strings: StudyStrings): String = when (this) {

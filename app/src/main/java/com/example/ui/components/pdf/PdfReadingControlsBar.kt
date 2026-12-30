@@ -91,7 +91,7 @@ fun PdfReadingControlsBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
-                    contentDescription = if (isAr) "الصفحة السابقة" else "Previous page",
+                    contentDescription = if (isAr) "الصفحة السابقة" else com.example.core.uiLabel("Previous page"),
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -145,7 +145,7 @@ fun PdfReadingControlsBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
-                    contentDescription = if (isAr) "الصفحة التالية" else "Next page",
+                    contentDescription = if (isAr) "الصفحة التالية" else com.example.core.uiLabel("Next page"),
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -189,7 +189,7 @@ fun PdfReadingControlsBar(
                 ) {
                     Icon(
                         imageVector = ReaderIcons.Maximize,
-                        contentDescription = if (isAr) "قراءة بملء الشاشة" else "Fullscreen reading",
+                        contentDescription = if (isAr) "قراءة بملء الشاشة" else com.example.core.uiLabel("Fullscreen reading"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -232,13 +232,13 @@ fun PdfExtractedTextView(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "النص المستخرج — ص $pageNumber" else "Extracted Text — Page $pageNumber",
+                        text = if (isAr) "النص المستخرج — ص $pageNumber" else "${com.example.core.uiLabel("Extracted Text — Page")} $pageNumber",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = if (isAr) "يمكنك تحديد النص ونسخه مباشرة" else "Selectable and copyable page text",
+                        text = if (isAr) "يمكنك تحديد النص ونسخه مباشرة" else com.example.core.uiLabel("Selectable and copyable page text"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -246,7 +246,7 @@ fun PdfExtractedTextView(
                 IconButton(onClick = onCloseTextView) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = if (isAr) "العودة لعرض الصفحة" else "Return to PDF page",
+                        contentDescription = if (isAr) "العودة لعرض الصفحة" else com.example.core.uiLabel("Return to PDF page"),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -268,7 +268,7 @@ fun PdfExtractedTextView(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isAr) "اشرح جزءاً محدداً" else "Explain a Snippet",
+                    text = if (isAr) "اشرح جزءاً محدداً" else com.example.core.uiLabel("Explain a Snippet"),
                     style = MaterialTheme.typography.labelMedium
                 )
             }
@@ -289,7 +289,7 @@ fun PdfExtractedTextView(
                         text = if (isAr) {
                             "لا يوجد نص مستخرج مباشر في هذه الصفحة (قد تكون صورة أو مخططاً). استخدم تحليل OCR من قائمة أدوات المستند."
                         } else {
-                            "No direct extracted text on this page (it may be scanned or visual). Run OCR from the document tools menu."
+                            "${com.example.core.uiLabel("No direct extracted text on this page (it may be scanned or visual). Run OCR from the document tools menu")}."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

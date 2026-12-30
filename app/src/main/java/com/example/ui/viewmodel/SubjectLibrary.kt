@@ -187,17 +187,17 @@ internal fun StudySession.movePdfToSubject(pdfFile: PdfFileEntity, targetSubject
         onLocalDataMutated()
         val lang = preferences.value.language
         val destLabel = if (targetSubjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
-            if (lang == AppLanguage.AR) "غير موزع" else "Unfiled"
+            if (lang == AppLanguage.AR) "غير موزع" else com.example.core.uiLabel("Unfiled", lang)
         } else {
             currentSubjectsList().firstOrNull { it.id == targetSubjectId }?.title
-                ?: if (lang == AppLanguage.AR) "المادة" else "Subject"
+                ?: if (lang == AppLanguage.AR) "المادة" else com.example.core.uiLabel("Subject", lang)
         }
         _workspace.update {
             it.copy(
                 statusBannerMessage = if (lang == AppLanguage.AR) {
                     "تم نقل «${pdfFile.displayName}» إلى «$destLabel»."
                 } else {
-                    "Moved \"${pdfFile.displayName}\" to \"$destLabel\"."
+                    "${com.example.core.uiLabel("Moved", lang)} \"${pdfFile.displayName}\" ${com.example.core.uiLabel("to", lang)} \"$destLabel\"."
                 }
             )
         }
@@ -276,7 +276,7 @@ internal fun StudySession.movePdfToTrash(subjectId: String, pdfFile: PdfFileEnti
                 statusBannerMessage = if (lang == AppLanguage.AR) {
                     "تم نقل \"${pdfFile.displayName}\" إلى سلة المحذوفات."
                 } else {
-                    "Moved \"${pdfFile.displayName}\" to Trash."
+                    "${com.example.core.uiLabel("Moved", lang)} \"${pdfFile.displayName}\" ${com.example.core.uiLabel("to Trash", lang)}."
                 }
             )
         }
@@ -301,7 +301,7 @@ internal fun StudySession.restorePdfFromTrash(pdfFile: PdfFileEntity) {
                 statusBannerMessage = if (lang == AppLanguage.AR) {
                     "تمت استعادة \"${pdfFile.displayName}\" بنجاح."
                 } else {
-                    "Restored \"${pdfFile.displayName}\"."
+                    "${com.example.core.uiLabel("Restored", lang)} \"${pdfFile.displayName}\"."
                 }
             )
         }
@@ -472,9 +472,9 @@ internal fun StudySession.saveQaAsFlashcard(question: String, answer: String, so
         _workspace.update {
             it.copy(
                 statusBannerMessage = if (res.isSuccess) {
-                    if (isAr) "تم حفظ البطاقة في مراجعة المادة." else "Saved as flashcard."
+                    if (isAr) "تم حفظ البطاقة في مراجعة المادة." else "${com.example.core.uiLabel("Saved as flashcard")}."
                 } else {
-                    if (isAr) "تعذّر حفظ البطاقة." else "Could not save flashcard."
+                    if (isAr) "تعذّر حفظ البطاقة." else "${com.example.core.uiLabel("Could not save flashcard")}."
                 }
             )
         }
@@ -505,9 +505,9 @@ internal fun StudySession.saveFlashcardsBatch(items: List<com.example.domain.ass
         _workspace.update {
             it.copy(
                 statusBannerMessage = if (res.isSuccess) {
-                    if (isAr) "تم حفظ ${triples.size} بطاقات في مراجعة المادة." else "Saved ${triples.size} flashcards."
+                    if (isAr) "تم حفظ ${triples.size} بطاقات في مراجعة المادة." else "${com.example.core.uiLabel("Saved")} ${triples.size} ${com.example.core.uiLabel("flashcards")}."
                 } else {
-                    if (isAr) "تعذّر حفظ البطاقات." else "Could not save flashcards."
+                    if (isAr) "تعذّر حفظ البطاقات." else "${com.example.core.uiLabel("Could not save flashcards")}."
                 }
             )
         }
@@ -525,7 +525,7 @@ internal fun StudySession.compareSelectedPdfSnippet(selectedText: String, fileNa
     val prompt = if (isAr) {
         "قارن بين المفهوم/النص المحدد من ($fileName ص.$pageNumber) والمفاهيم المقابلة أو المرتبطة به في ملفات المادة، واعرض جدول مقارنة واضح مع أوجه الشبه والاختلاف والخلاصة."
     } else {
-        "Compare the selected concept/excerpt from ($fileName p.$pageNumber) with related concepts in this subject's materials, and present a clear comparison table with criteria, differences, and a concise summary."
+        "${com.example.core.uiLabel("Compare the selected concept/excerpt from")} ($fileName p.$pageNumber) ${com.example.core.uiLabel("with related concepts in this subject's materials, and present a clear comparison table with criteria, differences, and a concise summary")}."
     }
     onLocalDataMutated()
     sendTutorQuestionInternal(

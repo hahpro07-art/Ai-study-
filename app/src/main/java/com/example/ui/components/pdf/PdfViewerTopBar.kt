@@ -98,7 +98,7 @@ fun PdfViewerTopBar(
     Row(horizontalArrangement = com.example.ui.components.headerArrangement(0.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
             IconButton(onClick = onBack, modifier = Modifier.size(38.dp).testTag("workspace_back_button")) {
-                Icon(ReaderIcons.ArrowLeft, if (isAr) "العودة إلى المكتبة" else "Back to library",
+                Icon(ReaderIcons.ArrowLeft, if (isAr) "العودة إلى المكتبة" else com.example.core.uiLabel("Back to library"),
                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if ((LocalLayoutDirection.current == LayoutDirection.Rtl) != com.example.ui.components.LocalHeadersReversed.current) 180f else 0f))
             }
         }
@@ -111,7 +111,7 @@ fun PdfViewerTopBar(
             ) {
                 val subject = subjectTitle?.takeIf { it.isNotBlank() }
                 val document = documentTitle?.takeIf { it.isNotBlank() }
-                Text(subject ?: document ?: if (isAr) "الملفات" else "Files",
+                Text(subject ?: document ?: if (isAr) "الملفات" else com.example.core.uiLabel("Files"),
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -131,7 +131,7 @@ fun PdfViewerTopBar(
                             text = {
                                 Text(
                                     text = if (isAr) "تصفح الشبكة والصفحات ($safePage/$safeTotal)"
-                                    else "Browse Pages Grid ($safePage/$safeTotal)",
+                                    else "${com.example.core.uiLabel("Browse Pages Grid")} ($safePage/$safeTotal)",
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
@@ -159,7 +159,7 @@ fun PdfViewerTopBar(
                         MenuSectionLabel(
                             text = if (!subjectTitle.isNullOrBlank()) {
                                 "$subjectTitle (${workspaceFiles.size})"
-                            } else if (isAr) "ملفات المادة" else "Subject Files"
+                            } else if (isAr) "ملفات المادة" else com.example.core.uiLabel("Subject Files")
                         )
                         workspaceFiles.forEachIndexed { idx, file ->
                             val isActive = file.id == selectedFileId || (selectedFileId == null && idx == 0)
@@ -272,30 +272,30 @@ internal fun ReaderMenuItems(
                         }
                         if (section == ReaderSection.PAGE && canAddPagesToKnowledgeBase) {
                             val label = when {
-                                isAddingPagesToKnowledgeBase -> if (isAr) "جارٍ الفهرسة…" else "Indexing…"
-                                missingKnowledgeBasePagesCount > 0 -> if (isAr) "فهرسة الصفحات المتبقية ($missingKnowledgeBasePagesCount)" else "Index remaining pages ($missingKnowledgeBasePagesCount)"
-                                else -> if (isAr) "إضافة إلى المواضيع" else "Add to Topics"
+                                isAddingPagesToKnowledgeBase -> if (isAr) "جارٍ الفهرسة…" else "${com.example.core.uiLabel("Indexing")}…"
+                                missingKnowledgeBasePagesCount > 0 -> if (isAr) "فهرسة الصفحات المتبقية ($missingKnowledgeBasePagesCount)" else "${com.example.core.uiLabel("Index remaining pages")} ($missingKnowledgeBasePagesCount)"
+                                else -> if (isAr) "إضافة إلى المواضيع" else com.example.core.uiLabel("Add to Topics")
                             }
                             action(label, "pdf_add_to_knowledge_base_menu_item", !isAddingPagesToKnowledgeBase, onOpenAddToKnowledgeBase)
                         }
                         if (section == ReaderSection.FILE) {
                         action(
-                            if (showTextOverlay) (if (isAr) "عرض الملف" else "Show document")
-                            else (if (isAr) "النص المستخرج" else "Extracted text"),
+                            if (showTextOverlay) (if (isAr) "عرض الملف" else com.example.core.uiLabel("Show document"))
+                            else (if (isAr) "النص المستخرج" else com.example.core.uiLabel("Extracted text")),
                             "toggle_pdf_text_overlay_button", run = onToggleTextOverlay
                         )
                         }
                         if (section == ReaderSection.VIEW) {
                         if (onToggleFullscreen != null) action(
-                            if (isAr) "ملء الشاشة" else "Fullscreen", "reader_fullscreen", run = onToggleFullscreen
+                            if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen"), "reader_fullscreen", run = onToggleFullscreen
                         )
                         if (officeOptions != null) action(
-                            if (isAr) "خيارات العرض" else "View options", "office_view_options", run = officeOptions
+                            if (isAr) "خيارات العرض" else com.example.core.uiLabel("View options"), "office_view_options", run = officeOptions
                         )
                         }
                         if (section == ReaderSection.PAGE && !hasNativeViewer) {
-                            action(if (isAr) "استخراج نص الصفحة (OCR)" else "Scan page (OCR)", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
-                            action(if (isAr) "إضافة ملاحظة" else "Add note", "pdf_menu_sticky_note", run = onPinStickyNote)
+                            action(if (isAr) "استخراج نص الصفحة (OCR)" else "${com.example.core.uiLabel("Scan page (OCR")})", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)
+                            action(if (isAr) "إضافة ملاحظة" else com.example.core.uiLabel("Add note"), "pdf_menu_sticky_note", run = onPinStickyNote)
                         }
                     },
                         isAr = isAr,
@@ -339,20 +339,20 @@ private fun PdfDocumentActionsMenu(
         if (section == ReaderSection.PAGE) {
             if (onSharePageImage != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "مشاركة الصفحة كصورة" else "Share page as image") },
+                    text = { Text(if (isAr) "مشاركة الصفحة كصورة" else com.example.core.uiLabel("Share page as image")) },
                     leadingIcon = { Icon(ReaderIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onSharePageImage() },
                     modifier = Modifier.testTag("reader_share_page_image")
                 )
             }
             if (hasNativeViewer && onSharePageImage == null) {
-                MenuSectionLabel(if (isAr) "لا توجد خيارات لهذه الصفحة" else "No page actions available")
+                MenuSectionLabel(if (isAr) "لا توجد خيارات لهذه الصفحة" else com.example.core.uiLabel("No page actions available"))
             }
         }
         if (section == ReaderSection.FILE) {
             if (onShareDocument != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "مشاركة الملف الأصلي" else "Share Original File") },
+                    text = { Text(if (isAr) "مشاركة الملف الأصلي" else com.example.core.uiLabel("Share Original File")) },
                     leadingIcon = {
                         Icon(ReaderIcons.Share2, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
@@ -365,7 +365,7 @@ private fun PdfDocumentActionsMenu(
             }
             if (onExportAnnotatedPdf != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "مشاركة PDF مع الملاحظات" else "Share annotated PDF") },
+                    text = { Text(if (isAr) "مشاركة PDF مع الملاحظات" else com.example.core.uiLabel("Share annotated PDF")) },
                     leadingIcon = {
                         Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
@@ -378,7 +378,7 @@ private fun PdfDocumentActionsMenu(
             }
             if (onExtractImages != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "استخراج الصور المضمّنة" else "Extract embedded images") },
+                    text = { Text(if (isAr) "استخراج الصور المضمّنة" else com.example.core.uiLabel("Extract embedded images")) },
                     leadingIcon = { Icon(Icons.Rounded.Collections, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onExtractImages() },
                     modifier = Modifier.testTag("reader_extract_images")
@@ -386,7 +386,7 @@ private fun PdfDocumentActionsMenu(
             }
             if (onPrintDocument != null) {
                 DropdownMenuItem(
-                    text = { Text(if (isAr) "طباعة المستند" else "Print PDF") },
+                    text = { Text(if (isAr) "طباعة المستند" else com.example.core.uiLabel("Print PDF")) },
                     leadingIcon = {
                         Icon(ReaderIcons.Printer, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
@@ -406,9 +406,9 @@ private fun PdfDocumentActionsMenu(
                 text = {
                     Text(
                         if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
-                            if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                            if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ ${com.example.core.uiLabel("Split View")} ($pdfPct% / ${100 - pdfPct}%)"
                         } else {
-                            if (isAr) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + AI)"
+                            if (isAr) "عرض مقسّم (مستند + مساعد)" else "${com.example.core.uiLabel("Split View (Doc + AI")})"
                         }
                     )
                 },
@@ -425,7 +425,7 @@ private fun PdfDocumentActionsMenu(
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = if (isAr) "مسح شروح الصفحة $currentPageNumber" else "Clear Page $currentPageNumber Annotations",
+                        text = if (isAr) "مسح شروح الصفحة $currentPageNumber" else "${com.example.core.uiLabel("Clear Page")} $currentPageNumber ${com.example.core.uiLabel("Annotations")}",
                         color = MaterialTheme.colorScheme.error
                     )
                 },
@@ -509,12 +509,12 @@ fun PdfSourceNavigationBanner(
                     val statusText = when {
                         activeSourceHighlight?.anchor?.isApproximatePageOnly == true ->
                             if (isAr) "صفحة ${activeSourceHighlight.anchor.pageNumber} (موقع تقريبي)"
-                            else "Page ${activeSourceHighlight.anchor.pageNumber} (approx.)"
+                            else "${com.example.core.uiLabel("Page")} ${activeSourceHighlight.anchor.pageNumber} (${com.example.core.uiLabel("approx")}.)"
                         activeSourceHighlight != null ->
                             if (isAr) "الموضع المرجعي: ص ${activeSourceHighlight.anchor.pageNumber}"
-                            else "Reference: p.${activeSourceHighlight.anchor.pageNumber}"
+                            else "${com.example.core.uiLabel("Reference: p")}.${activeSourceHighlight.anchor.pageNumber}"
                         else ->
-                            if (isAr) "تم الانتقال إلى المرجع" else "Jumped to reference"
+                            if (isAr) "تم الانتقال إلى المرجع" else com.example.core.uiLabel("Jumped to reference")
                     }
                     Text(
                         text = statusText,
@@ -541,7 +541,7 @@ fun PdfSourceNavigationBanner(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (isAr) "ص ${previousReadingPosition.pageNumber}" else "p.${previousReadingPosition.pageNumber}",
+                                text = if (isAr) "ص ${previousReadingPosition.pageNumber}" else "${com.example.core.uiLabel("Page")} ${previousReadingPosition.pageNumber}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -551,7 +551,7 @@ fun PdfSourceNavigationBanner(
                         IconButton(onClick = onDismissSourceHighlight) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = if (isAr) "إغلاق التنبيه المرجعي" else "Dismiss reference",
+                                contentDescription = if (isAr) "إغلاق التنبيه المرجعي" else com.example.core.uiLabel("Dismiss reference"),
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -611,7 +611,7 @@ fun PdfFullscreenCornerControls(
             ) {
                 Icon(
                     imageVector = ReaderIcons.Minimize,
-                    contentDescription = if (isAr) "إنهاء ملء الشاشة" else "Exit fullscreen",
+                    contentDescription = if (isAr) "إنهاء ملء الشاشة" else com.example.core.uiLabel("Exit fullscreen"),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )

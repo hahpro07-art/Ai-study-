@@ -109,23 +109,23 @@ data class GeminiResponseInspection(
         GeminiEmptyResponseCause.RECITATION_BLOCKED -> if (isAr) {
             "أوقف Gemini الاستجابة بسبب قيد الاقتباس الحرفي (RECITATION). جرّب إعادة الصياغة أو استخدام نموذج آخر."
         } else {
-            "Gemini stopped output due to a copyright/recitation filter (RECITATION). Try rephrasing or another model."
+            "${com.example.core.uiLabel("Gemini stopped output due to a copyright/recitation filter (RECITATION). Try rephrasing or another model")}."
         }
         GeminiEmptyResponseCause.THOUGHT_ONLY_MAX_TOKENS,
         GeminiEmptyResponseCause.THOUGHT_ONLY_STOP -> if (isAr) {
             "استهلك النموذج ($modelId) كامل حد التوكنات في التفكير الداخلي دون إنتاج نص ظاهر ($finishReason). أعد المحاولة أو بدّل إلى نموذج أسرع."
         } else {
-            "Model $modelId spent its output token budget on internal reasoning without emitting visible text ($finishReason). Retry or switch to a faster model."
+            "${com.example.core.uiLabel("Model")} $modelId ${com.example.core.uiLabel("spent its output token budget on internal reasoning without emitting visible text")} ($finishReason). ${com.example.core.uiLabel("Retry or switch to a faster model")}."
         }
         GeminiEmptyResponseCause.MAX_TOKENS_EMPTY -> if (isAr) {
             "وصل النموذج ($modelId) إلى الحد الأقصى للتوكنات (MAX_TOKENS) قبل إخراج النص. أعد المحاولة مع تقليل حجم الجزء المطلوب."
         } else {
-            "Model $modelId hit MAX_TOKENS before producing visible output. Retry with a smaller input chunk."
+            "${com.example.core.uiLabel("Model")} $modelId ${com.example.core.uiLabel("hit MAX_TOKENS before producing visible output. Retry with a smaller input chunk")}."
         }
         GeminiEmptyResponseCause.INTERRUPTED_STREAM -> if (isAr) {
             "انقطع بث استجابة Gemini قبل وصول النص. تحقق من الاتصال وأعد المحاولة."
         } else {
-            "Gemini response stream was interrupted before visible text arrived. Check your connection and retry."
+            "${com.example.core.uiLabel("Gemini response stream was interrupted before visible text arrived. Check your connection and retry")}."
         }
         GeminiEmptyResponseCause.EMPTY_STREAM,
         GeminiEmptyResponseCause.EMPTY_CANDIDATES,
@@ -138,7 +138,7 @@ data class GeminiResponseInspection(
         GeminiEmptyResponseCause.MALFORMED_JSON -> if (isAr) {
             "أعاد خادم Gemini استجابة JSON غير صالحة من $modelId. يرجى إعادة المحاولة."
         } else {
-            "Gemini returned a malformed JSON payload from $modelId. Please retry."
+            "${com.example.core.uiLabel("Gemini returned a malformed JSON payload from")} $modelId. ${com.example.core.uiLabel("Please retry")}."
         }
         GeminiEmptyResponseCause.NONE -> ""
     }

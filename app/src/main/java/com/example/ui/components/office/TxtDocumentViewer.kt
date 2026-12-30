@@ -102,7 +102,7 @@ internal fun TxtDocumentViewer(
     if (rawText.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (isAr) "الملف النصي فارغ." else "Text file is empty.",
+                text = if (isAr) "الملف النصي فارغ." else "${com.example.core.uiLabel("Text file is empty")}.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -227,7 +227,7 @@ internal fun TxtDocumentViewer(
                             onClick = { showSearch = !showSearch },
                             modifier = Modifier.testTag("txt_search_toggle_button")
                         ) {
-                            Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث" else "Search")
+                            Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث" else com.example.core.uiLabel("Search"))
                         }
                         IconButton(
                             onClick = { showLineNumbers = !showLineNumbers },
@@ -235,13 +235,13 @@ internal fun TxtDocumentViewer(
                         ) {
                             Icon(
                                 Icons.Rounded.FormatListNumbered,
-                                contentDescription = if (isAr) "أرقام الأسطر" else "Line numbers",
+                                contentDescription = if (isAr) "أرقام الأسطر" else com.example.core.uiLabel("Line numbers"),
                                 tint = if (showLineNumbers) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(onClick = { showTextOptions = !showTextOptions },
                             modifier = Modifier.testTag("txt_options_button")) {
-                            Icon(Icons.Rounded.Tune, contentDescription = if (isAr) "خيارات النص" else "Text options")
+                            Icon(Icons.Rounded.Tune, contentDescription = if (isAr) "خيارات النص" else com.example.core.uiLabel("Text options"))
                         }
                         if (onToggleFullscreen != null) {
                             IconButton(
@@ -250,7 +250,7 @@ internal fun TxtDocumentViewer(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Fullscreen,
-                                    contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                    contentDescription = if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen"),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -266,7 +266,7 @@ internal fun TxtDocumentViewer(
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.WrapText,
-                                    contentDescription = if (isAr) "التفاف النص" else "Word wrap",
+                                    contentDescription = if (isAr) "التفاف النص" else com.example.core.uiLabel("Word wrap"),
                                     tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -274,19 +274,19 @@ internal fun TxtDocumentViewer(
                                 onClick = { clipboard.setText(AnnotatedString(rawText)) },
                                 modifier = Modifier.testTag("txt_copy_all_button")
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = if (isAr) "نسخ الكل" else "Copy all", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = if (isAr) "نسخ الكل" else com.example.core.uiLabel("Copy all"), modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
                                 enabled = textScale > 0.82f
                             ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else "Smaller", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير" else com.example.core.uiLabel("Smaller"), modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = { textScale = (textScale + 0.1f).coerceAtMost(2.0f) },
                                 enabled = textScale < 1.98f
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Larger", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else com.example.core.uiLabel("Larger"), modifier = Modifier.size(18.dp))
                             }
                             Spacer(modifier = Modifier.weight(1f))
                             if (onOpenExternally != null) {
@@ -296,7 +296,7 @@ internal fun TxtDocumentViewer(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                        contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                                        contentDescription = if (isAr) "فتح بتطبيق خارجي" else com.example.core.uiLabel("Open in external app"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(19.dp)
                                     )
@@ -334,9 +334,9 @@ internal fun TxtDocumentViewer(
                             }
                             Spacer(modifier = Modifier.width(6.dp))
                             listOf(
-                                DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else "Light"),
-                                DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else "Sepia"),
-                                DocxPaperTheme.DARK to (if (isAr) "ليلي" else "Dark")
+                                DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else com.example.core.uiLabel("Light")),
+                                DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else com.example.core.uiLabel("Sepia")),
+                                DocxPaperTheme.DARK to (if (isAr) "ليلي" else com.example.core.uiLabel("Dark"))
                             ).forEach { (themeOpt, label) ->
                                 val selected = paperTheme == themeOpt
                                 Surface(
@@ -368,11 +368,11 @@ internal fun TxtDocumentViewer(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
-                                placeholder = { Text(if (isAr) "ابحث في النص..." else "Search text...") },
+                                placeholder = { Text(if (isAr) "ابحث في النص..." else "${com.example.core.uiLabel("Search text")}...") },
                                 trailingIcon = if (searchQuery.isNotEmpty()) {
                                     {
                                         IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                            Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else com.example.core.uiLabel("Clear"))
                                         }
                                     }
                                 } else null,
@@ -398,7 +398,7 @@ internal fun TxtDocumentViewer(
                                     },
                                     enabled = matchLineIndices.isNotEmpty()
                                 ) {
-                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "السابق" else "Previous match")
+                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "السابق" else com.example.core.uiLabel("Previous match"))
                                 }
                                 IconButton(
                                     onClick = {
@@ -409,7 +409,7 @@ internal fun TxtDocumentViewer(
                                     },
                                     enabled = matchLineIndices.isNotEmpty()
                                 ) {
-                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "التالي" else "Next match")
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "التالي" else com.example.core.uiLabel("Next match"))
                                 }
                             }
                         }
@@ -531,7 +531,7 @@ internal fun TxtDocumentViewer(
                     .minimumInteractiveComponentSize()
             ) {
                 Text(
-                    text = "${(textScale * 100).toInt()}% • ${if (isAr) "إعادة الضبط" else "Reset"}",
+                    text = "${(textScale * 100).toInt()}% • ${if (isAr) "إعادة الضبط" else com.example.core.uiLabel("Reset")}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)

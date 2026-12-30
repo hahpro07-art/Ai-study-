@@ -47,9 +47,9 @@ fun SettingsEcosystemAndReaderContent(
     }
     ScholarGroupedContainer(modifier = modifier.testTag("settings_notifications_card")) {
         EcoToggleRow(
-            title = if (isAr) "الإشعارات" else "Notifications",
-            subtitle = if (!allowed) (if (isAr) "تحتاج إذن الجهاز" else "Permission required")
-                else if (isAr) "تذكيرات الدراسة" else "Study reminders",
+            title = if (isAr) "الإشعارات" else com.example.core.uiLabel("Notifications"),
+            subtitle = if (!allowed) (if (isAr) "تحتاج إذن الجهاز" else com.example.core.uiLabel("Permission required"))
+                else if (isAr) "تذكيرات الدراسة" else com.example.core.uiLabel("Study reminders"),
             checked = notificationPrefs.examRemindersEnabled && allowed,
             onCheckedChange = { enabled ->
                 if (enabled && !allowed) onRequestNotificationPermission()
@@ -70,11 +70,11 @@ fun SettingsEcosystemAndReaderContent(
 internal fun NightReadingSetting(
     language: AppLanguage, readerPrefs: ReaderPreferences, onUpdateReaderPrefs: (ReaderPreferences) -> Unit
 ) {
-    val isAr = language == AppLanguage.AR
+    val copy = com.example.core.settingsLabels(language)
     ScholarGroupedContainer {
             EcoToggleRow(
-                title = if (isAr) "القراءة الليلية لملفات PDF" else "PDF Night Reading Mode",
-                subtitle = if (isAr) "عكس ألوان الصفحات لراحة العين" else "Invert bright pages for comfortable night reading",
+                title = copy.night,
+                subtitle = copy.invert,
                 checked = readerPrefs.pdfNightMode,
                 onCheckedChange = { onUpdateReaderPrefs(readerPrefs.copy(pdfNightMode = it)) },
                 testTag = "settings_reader_night_mode"
