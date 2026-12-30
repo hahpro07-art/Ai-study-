@@ -50,7 +50,7 @@ concurrency:
 jobs:
   build-apk:
     name: Assemble Android APK (${{ inputs.build_type || 'debug' }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
 
     env:
