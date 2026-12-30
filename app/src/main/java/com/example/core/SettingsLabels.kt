@@ -23,6 +23,7 @@ internal class SettingsLabels(
     val invert: String,
     val key: String,
     val back: String,
+    val plans: String,
     val signIn: String
 )
 
@@ -52,6 +53,7 @@ private val settingsByLanguage = mapOf(
         invert = "عكس ألوان الصفحات",
         key = "مفتاح Gemini API",
         back = "رجوع",
+        plans = "الاشتراكات",
         signIn = "تسجيل الدخول باستخدام Google"
     ),
     AppLanguage.EN to SettingsLabels(
@@ -77,6 +79,7 @@ private val settingsByLanguage = mapOf(
         invert = "Invert page colors",
         key = "Gemini API key",
         back = "Back",
+        plans = "Plans",
         signIn = "Sign in with Google"
     ),
     AppLanguage.ZH_HANT to SettingsLabels(
@@ -102,6 +105,7 @@ private val settingsByLanguage = mapOf(
         invert = "反轉頁面顏色",
         key = "Gemini API 金鑰",
         back = "返回",
+        plans = "訂閱方案",
         signIn = "使用 Google 登入"
     ),
     AppLanguage.ZH_HANS to SettingsLabels(
@@ -127,6 +131,7 @@ private val settingsByLanguage = mapOf(
         invert = "反转页面颜色",
         key = "Gemini API 密钥",
         back = "返回",
+        plans = "订阅方案",
         signIn = "使用 Google 登录"
     ),
     AppLanguage.TR to SettingsLabels(
@@ -152,6 +157,7 @@ private val settingsByLanguage = mapOf(
         invert = "Sayfa renklerini ters çevir",
         key = "Gemini API anahtarı",
         back = "Geri",
+        plans = "Abonelikler",
         signIn = "Google ile oturum aç"
     ),
     AppLanguage.ES to SettingsLabels(
@@ -177,6 +183,7 @@ private val settingsByLanguage = mapOf(
         invert = "Invertir colores de página",
         key = "Clave de API de Gemini",
         back = "Atrás",
+        plans = "Suscripciones",
         signIn = "Acceder con Google"
     ),
     AppLanguage.PT_BR to SettingsLabels(
@@ -202,6 +209,7 @@ private val settingsByLanguage = mapOf(
         invert = "Inverter cores da página",
         key = "Chave de API do Gemini",
         back = "Voltar",
+        plans = "Assinaturas",
         signIn = "Entrar com Google"
     ),
     AppLanguage.IT to SettingsLabels(
@@ -227,6 +235,7 @@ private val settingsByLanguage = mapOf(
         invert = "Inverti i colori della pagina",
         key = "Chiave API Gemini",
         back = "Indietro",
+        plans = "Abbonamenti",
         signIn = "Accedi con Google"
     ),
     AppLanguage.JA to SettingsLabels(
@@ -252,6 +261,7 @@ private val settingsByLanguage = mapOf(
         invert = "ページの色を反転",
         key = "Gemini API キー",
         back = "戻る",
+        plans = "サブスクリプション",
         signIn = "Google でログイン"
     ),
     AppLanguage.KO to SettingsLabels(
@@ -277,6 +287,7 @@ private val settingsByLanguage = mapOf(
         invert = "페이지 색상 반전",
         key = "Gemini API 키",
         back = "뒤로",
+        plans = "구독",
         signIn = "Google로 로그인"
     ),
     AppLanguage.DE to SettingsLabels(
@@ -302,6 +313,7 @@ private val settingsByLanguage = mapOf(
         invert = "Seitenfarben umkehren",
         key = "Gemini-API-Schlüssel",
         back = "Zurück",
+        plans = "Abonnements",
         signIn = "Mit Google anmelden"
     ),
     AppLanguage.TH to SettingsLabels(
@@ -327,6 +339,7 @@ private val settingsByLanguage = mapOf(
         invert = "กลับสีหน้าเอกสาร",
         key = "คีย์ Gemini API",
         back = "กลับ",
+        plans = "การสมัครใช้บริการ",
         signIn = "เข้าสู่ระบบด้วย Google"
     ),
     AppLanguage.FR to SettingsLabels(
@@ -352,6 +365,7 @@ private val settingsByLanguage = mapOf(
         invert = "Inverser les couleurs des pages",
         key = "Clé API Gemini",
         back = "Retour",
+        plans = "Abonnements",
         signIn = "Se connecter avec Google"
     ),
     AppLanguage.VI to SettingsLabels(
@@ -377,6 +391,7 @@ private val settingsByLanguage = mapOf(
         invert = "Đảo màu trang",
         key = "Khóa API Gemini",
         back = "Quay lại",
+        plans = "Gói đăng ký",
         signIn = "Đăng nhập bằng Google"
     ),
     AppLanguage.PL to SettingsLabels(
@@ -402,6 +417,7 @@ private val settingsByLanguage = mapOf(
         invert = "Odwróć kolory stron",
         key = "Klucz API Gemini",
         back = "Wstecz",
+        plans = "Subskrypcje",
         signIn = "Zaloguj przez Google"
     ),
     AppLanguage.ID to SettingsLabels(
@@ -427,6 +443,7 @@ private val settingsByLanguage = mapOf(
         invert = "Balik warna halaman",
         key = "Kunci API Gemini",
         back = "Kembali",
+        plans = "Langganan",
         signIn = "Masuk dengan Google"
     ),
     AppLanguage.RU to SettingsLabels(
@@ -452,6 +469,7 @@ private val settingsByLanguage = mapOf(
         invert = "Инвертировать цвета страниц",
         key = "Ключ API Gemini",
         back = "Назад",
+        plans = "Подписки",
         signIn = "Войти через Google"
     ),
     AppLanguage.HI to SettingsLabels(
@@ -477,6 +495,7 @@ private val settingsByLanguage = mapOf(
         invert = "पृष्ठ के रंग उलटें",
         key = "Gemini API कुंजी",
         back = "वापस",
+        plans = "सदस्यताएँ",
         signIn = "Google से साइन इन करें"
     ),
     AppLanguage.MS to SettingsLabels(
@@ -502,6 +521,7 @@ private val settingsByLanguage = mapOf(
         invert = "Songsangkan warna halaman",
         key = "Kunci API Gemini",
         back = "Kembali",
+        plans = "Langganan",
         signIn = "Log masuk dengan Google"
     ),
     AppLanguage.CS to SettingsLabels(
@@ -527,6 +547,7 @@ private val settingsByLanguage = mapOf(
         invert = "Invertovat barvy stránek",
         key = "Klíč API Gemini",
         back = "Zpět",
+        plans = "Předplatné",
         signIn = "Přihlásit přes Google"
     ),
     AppLanguage.NL to SettingsLabels(
@@ -552,6 +573,7 @@ private val settingsByLanguage = mapOf(
         invert = "Paginakleuren omkeren",
         key = "Gemini API-sleutel",
         back = "Terug",
+        plans = "Abonnementen",
         signIn = "Inloggen met Google"
     ),
     AppLanguage.UK to SettingsLabels(
@@ -577,6 +599,7 @@ private val settingsByLanguage = mapOf(
         invert = "Інвертувати кольори сторінок",
         key = "Ключ API Gemini",
         back = "Назад",
+        plans = "Підписки",
         signIn = "Увійти через Google"
     ),
     AppLanguage.EL to SettingsLabels(
@@ -602,6 +625,7 @@ private val settingsByLanguage = mapOf(
         invert = "Αντιστροφή χρωμάτων σελίδας",
         key = "Κλειδί API Gemini",
         back = "Πίσω",
+        plans = "Συνδρομές",
         signIn = "Σύνδεση με Google"
     ),
     AppLanguage.DA to SettingsLabels(
@@ -627,6 +651,7 @@ private val settingsByLanguage = mapOf(
         invert = "Vend sidefarver om",
         key = "Gemini API-nøgle",
         back = "Tilbage",
+        plans = "Abonnementer",
         signIn = "Log ind med Google"
     ),
     AppLanguage.HU to SettingsLabels(
@@ -652,6 +677,7 @@ private val settingsByLanguage = mapOf(
         invert = "Oldalszínek megfordítása",
         key = "Gemini API-kulcs",
         back = "Vissza",
+        plans = "Előfizetések",
         signIn = "Bejelentkezés Google-fiókkal"
     ),
     AppLanguage.NB to SettingsLabels(
@@ -677,6 +703,7 @@ private val settingsByLanguage = mapOf(
         invert = "Inverter sidefarger",
         key = "Gemini API-nøkkel",
         back = "Tilbake",
+        plans = "Abonnementer",
         signIn = "Logg på med Google"
     ),
     AppLanguage.SV to SettingsLabels(
@@ -702,6 +729,7 @@ private val settingsByLanguage = mapOf(
         invert = "Invertera sidfärger",
         key = "Gemini API-nyckel",
         back = "Tillbaka",
+        plans = "Prenumerationer",
         signIn = "Logga in med Google"
     ),
     AppLanguage.FI to SettingsLabels(
@@ -727,6 +755,7 @@ private val settingsByLanguage = mapOf(
         invert = "Käännä sivun värit",
         key = "Gemini API -avain",
         back = "Takaisin",
+        plans = "Tilaukset",
         signIn = "Kirjaudu Google-tilillä"
     ),
     AppLanguage.RO to SettingsLabels(
@@ -752,6 +781,7 @@ private val settingsByLanguage = mapOf(
         invert = "Inversează culorile paginii",
         key = "Cheie API Gemini",
         back = "Înapoi",
+        plans = "Abonamente",
         signIn = "Conectare cu Google"
     ),
     AppLanguage.FIL to SettingsLabels(
@@ -777,6 +807,7 @@ private val settingsByLanguage = mapOf(
         invert = "Baligtarin ang mga kulay ng pahina",
         key = "Susi ng Gemini API",
         back = "Bumalik",
+        plans = "Mga subscription",
         signIn = "Mag-sign in gamit ang Google"
     )
 )

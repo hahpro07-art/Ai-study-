@@ -60,11 +60,19 @@ fun LanguageSelectionBottomSheet(
     val locale = currentLanguage.resolved()
     val labels = com.example.core.stringsFor(locale)
     val copy = settingsLabels(locale)
+    val displayNames = remember(locale) {
+        val uiLocale = java.util.Locale.forLanguageTag(locale.code)
+        AppLanguage.entries.filterNot { it == AppLanguage.SYSTEM }.associateWith { option ->
+            if (option == locale) option.nativeName
+            else java.util.Locale.forLanguageTag(option.code).getDisplayName(uiLocale)
+                .takeIf { it.isNotBlank() && it != option.code } ?: option.nativeName
+        }
+    }
     fun name(value: Enum<*>): String = when (value.name) {
-        "SYSTEM" -> labels.followSystem + " · " + AppLanguage.SYSTEM.resolved().nativeName
-        "BILINGUAL" -> "العربية + English"
+        "SYSTEM" -> labels.followSystem + " · " + displayNames.getValue(AppLanguage.SYSTEM.resolved())
+        "BILINGUAL" -> displayNames.getValue(AppLanguage.AR) + " + " + displayNames.getValue(AppLanguage.EN)
         "MATCH_EXAM" -> copy.match + " · " + name(pendingAcademic.examLanguage)
-        else -> AppLanguage.valueOf(value.name).nativeName
+        else -> displayNames.getValue(AppLanguage.valueOf(value.name))
     }
 
     val direction = if (locale.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -172,7 +180,18 @@ private fun <T : Enum<T>> LanguageField(
         ) {
             options.forEach { value ->
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(label(value)) },
+                    text = {
+                        val native = AppLanguage.entries.firstOrNull {
+                            it != AppLanguage.SYSTEM && it.name == value.name
+                        }?.nativeName
+                        val translated = label(value)
+                        Column {
+                            Text(translated)
+                            if (native != null && native != translated) {
+                                Text(native, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    },
                     trailingIcon = { if (value == selectedValue) Text("✓") },
                     modifier = Modifier.semantics { selected = value == selectedValue }
                         .testTag("${tagPrefix}_${value.name.lowercase()}"),

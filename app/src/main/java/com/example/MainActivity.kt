@@ -1609,7 +1609,7 @@ private fun StudyAppShell(
             val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
                 Triple(AppNavTab.LIBRARY, strings.navMaterials, com.example.ui.components.ReaderIcons.Folder),
                 Triple(AppNavTab.SOLVER, strings.navSolver, com.example.ui.components.ReaderIcons.ScanText),
-                Triple(AppNavTab.PLANS, if (prefs.language == AppLanguage.AR) "الاشتراكات" else "Plans", Icons.Rounded.Star),
+                Triple(AppNavTab.PLANS, com.example.core.settingsLabels(prefs.language).plans, Icons.Rounded.Star),
                 Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
             )
 
@@ -1645,14 +1645,14 @@ private fun StudyAppShell(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = if (isArShell) "العودة للمواد" else "Back to Library"
+                                                contentDescription = com.example.core.settingsLabels(prefs.language).back + " · " + strings.navMaterials
                                             )
                                         }
                                     },
                                     title = {
                                         Text(
                                             text = when (activeNavTab) {
-                                                AppNavTab.PLANS -> if (isArShell) "الاشتراكات" else "Subscriptions"
+                                                AppNavTab.PLANS -> com.example.core.settingsLabels(prefs.language).plans
                                                 AppNavTab.SOLVER -> strings.navSolver
                                                 AppNavTab.SETTINGS -> strings.navSettings
                                                 AppNavTab.LIBRARY -> strings.navMaterials

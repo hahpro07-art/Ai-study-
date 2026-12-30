@@ -154,7 +154,9 @@ class Phase2SettingsAndUiVerificationTest {
         field.assertTextContains("繁體中文").performClick()
         composeTestRule.onNodeWithTag("language_option_zh_hant").performScrollTo().assertIsSelected()
         composeTestRule.onNodeWithTag("language_option_ar").performScrollTo().performClick()
-        field.assertTextContains("العربية").assertTextContains("應用程式語言")
+        field.assertTextContains("應用程式語言")
+        field.performClick()
+        composeTestRule.onNodeWithTag("language_option_ar").assertIsSelected()
     }
 
     @Test
