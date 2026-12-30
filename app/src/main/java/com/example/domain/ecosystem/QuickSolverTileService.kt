@@ -1,5 +1,6 @@
 package com.example.domain.ecosystem
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -21,6 +22,7 @@ class QuickSolverTileService : TileService() {
         }
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = StudyDeepLinkContract.createMainActivityIntent(

@@ -9,7 +9,7 @@
         <intent
             android:action="com.example.action.OPEN_SOLVER"
             android:targetClass="com.example.MainActivity"
-            android:targetPackage="com.aistudio.studycompanion.kxmvrt">
+            android:targetPackage="com.knowra.app">
             <extra
                 android:name="ecosystem_target"
                 android:value="solver" />
@@ -28,7 +28,7 @@
         <intent
             android:action="com.example.action.OPEN_MATERIALS"
             android:targetClass="com.example.MainActivity"
-            android:targetPackage="com.aistudio.studycompanion.kxmvrt">
+            android:targetPackage="com.knowra.app">
             <extra
                 android:name="ecosystem_target"
                 android:value="materials" />
@@ -47,7 +47,7 @@
         <intent
             android:action="com.example.action.OPEN_STUDY_TOOLS"
             android:targetClass="com.example.MainActivity"
-            android:targetPackage="com.aistudio.studycompanion.kxmvrt">
+            android:targetPackage="com.knowra.app">
             <extra
                 android:name="ecosystem_target"
                 android:value="study_tools" />

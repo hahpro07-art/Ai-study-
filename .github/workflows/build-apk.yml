@@ -95,7 +95,7 @@ jobs:
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               data = json.load(f)
 
-          target_pkg = "com.aistudio.studycompanion.kxmvrt"
+          target_pkg = "com.knowra.app"
           packages = [
               c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
               for c in data.get("client", [])
@@ -621,7 +621,7 @@ jobs:
 
           sha1 = os.environ.get("APK_SIGNING_CERT_SHA1", "").strip().lower()
           sha256 = os.environ.get("APK_SIGNING_CERT_SHA256", "").strip().lower()
-          target_pkg = "com.aistudio.studycompanion.kxmvrt"
+          target_pkg = "com.knowra.app"
           registered = set()
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               data = json.load(f)

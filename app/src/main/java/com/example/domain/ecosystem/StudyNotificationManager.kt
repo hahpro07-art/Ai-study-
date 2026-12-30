@@ -165,10 +165,20 @@ object StudyNotificationManager {
             )
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_FLASHCARDS, notification) }
-            .onSuccess { markPosted(context, key) }
-            .onFailure { return false }
-        return true
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_FLASHCARDS, notification)
+            markPosted(context, key)
+            return true
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: Throwable) {
+            return false
+        }
     }
 
     fun showStudySessionReminder(
@@ -230,10 +240,20 @@ object StudyNotificationManager {
             .addAction(0, if (isAr) "متابعة" else com.example.core.uiLabel("Resume", language), openPending)
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_STUDY_SESSION, notification) }
-            .onSuccess { markPosted(context, key) }
-            .onFailure { return false }
-        return true
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_STUDY_SESSION, notification)
+            markPosted(context, key)
+            return true
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: Throwable) {
+            return false
+        }
     }
 
     fun showDailySummaryNotification(
@@ -283,10 +303,20 @@ object StudyNotificationManager {
             .setAutoCancel(true)
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_DAILY_SUMMARY, notification) }
-            .onSuccess { markPosted(context, key) }
-            .onFailure { return false }
-        return true
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_DAILY_SUMMARY, notification)
+            markPosted(context, key)
+            return true
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: Throwable) {
+            return false
+        }
     }
 
     fun showExamReminder(
@@ -337,10 +367,20 @@ object StudyNotificationManager {
             .addAction(0, if (isAr) "ابدأ التحضير" else com.example.core.uiLabel("Prepare Now", language), openPending)
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(notifId, notification) }
-            .onSuccess { markPosted(context, key) }
-            .onFailure { return false }
-        return true
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+            markPosted(context, key)
+            return true
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: Throwable) {
+            return false
+        }
     }
 
     fun showAiProcessingResultNotification(
@@ -395,6 +435,17 @@ object StudyNotificationManager {
             builder.addAction(0, if (isAr) "إعادة المحاولة" else com.example.core.uiLabel("Retry", language), retryPending)
         }
 
-        runCatching { NotificationManagerCompat.from(context).notify(notifId, builder.build()) }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; skip notification.
+        } catch (_: Throwable) {
+            // Ignore notification delivery failures.
+        }
     }
 }

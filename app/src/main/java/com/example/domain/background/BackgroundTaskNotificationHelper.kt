@@ -213,11 +213,23 @@ object BackgroundTaskNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
             NotificationManagerCompat.from(context).notify(
                 terminalNotificationId(task.taskId),
                 notification
             )
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; skip notification.
+        } catch (_: Throwable) {
+            // Notification delivery failure should not crash background task completion.
         }
     }
 

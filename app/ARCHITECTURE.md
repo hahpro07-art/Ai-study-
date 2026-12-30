@@ -1,7 +1,7 @@
 # KNOWRA — Android Architecture & Navigation Map
 
 This document maps the actual structure of the Android project (`namespace = "com.example"`,
-`applicationId = "com.aistudio.studycompanion.kxmvrt"`, Room schema v15, Jetpack Compose + Material 3).
+`applicationId = "com.knowra.app"`, Room schema v15, Jetpack Compose + Material 3).
 It exists to make navigation, debugging, and incremental refactoring fast for engineers and AI agents. See the [repository-wide runtime map](../docs/PROJECT_MAP.md) and [shared agent rules](../AGENTS.md).
 
 ## 1. High-Level Layers

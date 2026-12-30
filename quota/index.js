@@ -58,7 +58,7 @@ exports.refreshKnowraPreview = onSchedule({schedule: 'every 60 minutes', maxInst
 const {onCall, HttpsError} = require('firebase-functions/v2/https');
 const {onMessagePublished} = require('firebase-functions/v2/pubsub');
 const {digest, accountId, entitlement} = require('./subscription');
-const packageName = 'com.aistudio.studycompanion.kxmvrt';
+const packageName = 'com.knowra.app';
 const publisher = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/' + packageName;
 
 // Mint a short-lived token for a dedicated Play service account. No key files in the app.

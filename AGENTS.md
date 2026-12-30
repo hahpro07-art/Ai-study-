@@ -46,7 +46,7 @@ Before adding a class or file:
 
 These identifiers are persisted, externally configured, or required to update installed copies. A display-name change is not permission to change them.
 
-- Android `applicationId = com.aistudio.studycompanion.kxmvrt`, namespace, signing configuration, key alias, and signing certificates.
+- Android `applicationId = com.knowra.app`, namespace, signing configuration, key alias, and signing certificates.
 - Firebase project/database identifiers, OAuth client IDs, App Check configuration, and Cloudflare/Drive secret names.
 - Room database name, entity/table/column names, schema version, exported schemas, and migration history.
 - DataStore/SharedPreferences file names and keys; Android backup/data-extraction rule paths; Keystore aliases.

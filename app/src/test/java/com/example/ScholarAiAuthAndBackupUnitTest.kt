@@ -592,8 +592,8 @@ class ScholarAiAuthAndBackupUnitTest {
 
             // Cross-device portable path remapping
             val portable = BackupCollector.toPortableRelativePath(
-                rawPath = "/data/user/0/com.aistudio.studycompanion.kxmvrt/files/study_pdfs/pdf_1.pdf",
-                filesRootCanonical = "/data/user/0/com.aistudio.studycompanion.kxmvrt/files"
+                rawPath = "/data/user/0/com.knowra.app/files/study_pdfs/pdf_1.pdf",
+                filesRootCanonical = "/data/user/0/com.knowra.app/files"
             )
             assertEquals("study_pdfs/pdf_1.pdf", portable)
             val newDeviceFilesRoot = File(tempDir, "new_device_files").apply { mkdirs() }

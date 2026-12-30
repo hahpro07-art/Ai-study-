@@ -4,7 +4,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -172,9 +171,73 @@ object SecureLocalKeyCipher {
 
     private fun encodeBase64(bytes: ByteArray): String =
         runCatching { android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) }
-            .getOrElse { Base64.getEncoder().encodeToString(bytes) }
+            .getOrElse { encodeBase64Pure(bytes) }
 
     private fun decodeBase64(input: String): ByteArray =
         runCatching { android.util.Base64.decode(input, android.util.Base64.DEFAULT) }
-            .getOrElse { Base64.getDecoder().decode(input) }
+            .getOrElse { decodeBase64Pure(input) }
+
+    private const val BASE64_ALPHABET =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    private fun encodeBase64Pure(data: ByteArray): String {
+        if (data.isEmpty()) return ""
+        val out = StringBuilder(((data.size + 2) / 3) * 4)
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xFF
+            val hasB1 = i + 1 < data.size
+            val hasB2 = i + 2 < data.size
+            val b1 = if (hasB1) data[i + 1].toInt() and 0xFF else 0
+            val b2 = if (hasB2) data[i + 2].toInt() and 0xFF else 0
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(BASE64_ALPHABET[(triple ushr 18) and 0x3F])
+            out.append(BASE64_ALPHABET[(triple ushr 12) and 0x3F])
+            out.append(if (hasB1) BASE64_ALPHABET[(triple ushr 6) and 0x3F] else '=')
+            out.append(if (hasB2) BASE64_ALPHABET[triple and 0x3F] else '=')
+            i += 3
+        }
+        return out.toString()
+    }
+
+    private fun decodeBase64Pure(input: String): ByteArray {
+        val cleaned = buildString(input.length) {
+            for (ch in input) {
+                if (!ch.isWhitespace()) append(ch)
+            }
+        }
+        if (cleaned.isEmpty()) return ByteArray(0)
+        require(cleaned.length % 4 == 0) { "Invalid Base64 length" }
+        val padding = when {
+            cleaned.endsWith("==") -> 2
+            cleaned.endsWith("=") -> 1
+            else -> 0
+        }
+        val out = ByteArray((cleaned.length / 4) * 3 - padding)
+        var outIndex = 0
+        var i = 0
+        while (i < cleaned.length) {
+            val v0 = decodeBase64Char(cleaned[i])
+            val v1 = decodeBase64Char(cleaned[i + 1])
+            val c2 = cleaned[i + 2]
+            val c3 = cleaned[i + 3]
+            val v2 = if (c2 == '=') 0 else decodeBase64Char(c2)
+            val v3 = if (c3 == '=') 0 else decodeBase64Char(c3)
+            val triple = (v0 shl 18) or (v1 shl 12) or (v2 shl 6) or v3
+            out[outIndex++] = ((triple ushr 16) and 0xFF).toByte()
+            if (c2 != '=') out[outIndex++] = ((triple ushr 8) and 0xFF).toByte()
+            if (c3 != '=') out[outIndex++] = (triple and 0xFF).toByte()
+            i += 4
+        }
+        return out
+    }
+
+    private fun decodeBase64Char(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch - 'A'
+        in 'a'..'z' -> ch - 'a' + 26
+        in '0'..'9' -> ch - '0' + 52
+        '+' -> 62
+        '/' -> 63
+        else -> throw IllegalArgumentException("Invalid Base64 character: $ch")
+    }
 }

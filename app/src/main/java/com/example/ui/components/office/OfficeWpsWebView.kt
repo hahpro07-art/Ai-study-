@@ -57,6 +57,10 @@ internal class OfficeWpsJsBridge(
     }
 }
 
+private fun WebView.attachOfficeBridge(bridge: OfficeWpsJsBridge) {
+    addJavascriptInterface(bridge, "OfficeBridge")
+}
+
 /**
  * Scroll/size state read inside GPU graphicsLayer & draw phases so ink annotations
  * track WebView scrolling synchronously without recomposing or lagging behind text.
@@ -115,7 +119,7 @@ internal fun OfficeWpsWebView(
     var lastLoadedKey by remember(htmlKey) { mutableStateOf<String?>(null) }
 
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-    val jsBridge = remember(mainHandler) {
+    val jsBridge: OfficeWpsJsBridge = remember(mainHandler) {
         OfficeWpsJsBridge(
             onCellSelectedCallback = { r, c ->
                 mainHandler.post {
@@ -202,7 +206,7 @@ internal fun OfficeWpsWebView(
                         overScrollMode = android.view.View.OVER_SCROLL_NEVER
                         isHorizontalScrollBarEnabled = true
                         isVerticalScrollBarEnabled = true
-                        addJavascriptInterface(jsBridge, "OfficeBridge")
+                        attachOfficeBridge(jsBridge)
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)

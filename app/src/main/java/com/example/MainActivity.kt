@@ -9,6 +9,7 @@ import com.example.ui.app.ActiveSubjectWorkspaceHost
 import com.example.ui.app.MULTI_FORMAT_MIME_TYPES
 import com.example.ui.app.PDF_ONLY_MIME_TYPES
 import com.example.ui.app.OFFICE_AND_EPUB_MIME_TYPES
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -438,6 +439,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         val isSystemNavOrVolumeKey = code == KeyEvent.KEYCODE_BACK ||
