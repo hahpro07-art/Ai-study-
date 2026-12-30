@@ -541,7 +541,7 @@ fun KnowledgeRelatedSection(
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (isArabic) "ص ${selectedNode.pageNumber}" else "${com.example.core.uiLabel("Page")} ${selectedNode.pageNumber}")
+                                    Text(if (isArabic) "ص ${selectedNode.pageNumber}" else "${com.example.core.sourcePagePrefix()}${selectedNode.pageNumber}")
                                 }
                             }
                             if (selectedNode.kind == KnowledgeNodeKind.CONCEPT) {
@@ -671,7 +671,7 @@ fun KnowledgeSummaryTreeSection(
                             )
                             if (root.fileName.isNotBlank() && root.pageNumber != null) {
                                 Text(
-                                    text = if (isArabic) "ص ${root.pageNumber}" else "${com.example.core.uiLabel("Page")} ${root.pageNumber}",
+                                    text = if (isArabic) "ص ${root.pageNumber}" else "${com.example.core.sourcePagePrefix()}${root.pageNumber}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -696,7 +696,7 @@ fun KnowledgeSummaryTreeSection(
                                             onClick = { onOpenSource(root.fileName, root.pageNumber) },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
-                                            val pageTag = if (isArabic) "ص ${root.pageNumber}" else "${com.example.core.uiLabel("Page")} ${root.pageNumber}"
+                                            val pageTag = if (isArabic) "ص ${root.pageNumber}" else "${com.example.core.sourcePagePrefix()}${root.pageNumber}"
                                             Text("${root.fileName.removeSuffix(".pdf").take(16)} • $pageTag")
                                         }
                                     }
@@ -733,7 +733,7 @@ fun KnowledgeSummaryTreeSection(
                                                         onClick = { onOpenSource(child.fileName, child.pageNumber) },
                                                         modifier = Modifier.heightIn(min = 48.dp)
                                                     ) {
-                                                        Text(if (isArabic) "ص ${child.pageNumber}" else "${com.example.core.uiLabel("Page")} ${child.pageNumber}")
+                                                        Text(if (isArabic) "ص ${child.pageNumber}" else "${com.example.core.sourcePagePrefix()}${child.pageNumber}")
                                                     }
                                                 }
                                             }

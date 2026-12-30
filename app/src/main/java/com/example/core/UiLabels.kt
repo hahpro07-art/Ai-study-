@@ -28,3 +28,9 @@ internal fun uiLabel(source: String, language: AppLanguage = UiLocaleState.curre
     val id = index[key] ?: return source
     return source.replaceRange(start, end, labels[id])
 }
+
+/** Source chips use the compact English citation form, e.g. p.4. */
+internal fun sourcePagePrefix(): String = when (val language = UiLocaleState.current) {
+    AppLanguage.AR, AppLanguage.EN -> "p."
+    else -> uiLabel("Page", language) + " "
+}
