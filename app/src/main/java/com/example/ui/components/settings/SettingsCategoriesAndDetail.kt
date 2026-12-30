@@ -355,7 +355,8 @@ fun SettingsAppearanceAndLanguageCard(
     onOpenLanguageSheet: () -> Unit,
     onToggleKeepScreenOn: () -> Unit
 ) {
-    val isAr = language == AppLanguage.AR
+    val isAr = language.isRtl
+    val copy = com.example.core.settingsLabels(language)
 
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         SettingsGroupTitle(
@@ -369,19 +370,13 @@ fun SettingsAppearanceAndLanguageCard(
                     .padding(ScholarSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
-                Text(
-                    text = if (isAr) "المظهر" else "Appearance",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                 ) {
                     ThemeChoiceChip(
                         icon = Icons.Rounded.LightMode,
-                        label = if (isAr) "فاتح" else "Light",
+                        label = copy.light,
                         selected = !isDarkTheme,
                         onClick = { onSelectTheme(ThemePreference.LIGHT) },
                         testTag = "settings_theme_light_button",
@@ -389,7 +384,7 @@ fun SettingsAppearanceAndLanguageCard(
                     )
                     ThemeChoiceChip(
                         icon = Icons.Rounded.DarkMode,
-                        label = if (isAr) "داكن" else "Dark",
+                        label = copy.dark,
                         selected = isDarkTheme,
                         onClick = { onSelectTheme(ThemePreference.DARK) },
                         testTag = "settings_theme_dark_button",
@@ -400,8 +395,8 @@ fun SettingsAppearanceAndLanguageCard(
             ScholarHairlineDivider()
             SettingsActionRow(
                 icon = Icons.Rounded.Translate,
-                title = if (isAr) "اللغات" else if (language == AppLanguage.EN) "Languages" else com.example.core.stringsFor(language).toggleLanguage,
-                subtitle = if (isAr) "الواجهة والشرح والامتحانات" else if (language == AppLanguage.EN) "Interface, teaching and exams" else language.nativeName,
+                title = copy.languages,
+                subtitle = language.resolved().nativeName,
                 onClick = onOpenLanguageSheet,
                 testTag = "settings_language_row"
             )
@@ -431,15 +426,11 @@ fun SettingsAppearanceAndLanguageCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "إبقاء الشاشة مضاءة" else "Keep Screen Awake",
+                        text = copy.awake,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = if (isAr) "أثناء القراءة والمذاكرة" else "During study sessions",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
                 }
                 Switch(
                     checked = keepScreenOn,

@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -139,7 +140,25 @@ class Phase2SettingsAndUiVerificationTest {
     }
 
     @Test
-    fun languageBottomSheetHasTwoChoicesAndRequiresExplicitSave() {
+    fun traditionalChineseSheetKeepsItsLanguageUntilSave() {
+        composeTestRule.setContent {
+            StudyCompanionTheme(darkTheme = false) {
+                LanguageSelectionBottomSheet(
+                    currentLanguage = AppLanguage.ZH_HANT,
+                    onSaveLanguage = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        val field = composeTestRule.onNodeWithTag("language_option_more")
+        field.assertTextContains("繁體中文").performClick()
+        composeTestRule.onNodeWithTag("language_option_zh_hant").performScrollTo().assertIsSelected()
+        composeTestRule.onNodeWithTag("language_option_ar").performScrollTo().performClick()
+        field.assertTextContains("العربية").assertTextContains("應用程式語言")
+    }
+
+    @Test
+    fun languageBottomSheetShowsCurrentChoiceAndRequiresExplicitSave() {
         var saved: AppLanguage? = null
         var dismissed = false
 
@@ -155,6 +174,7 @@ class Phase2SettingsAndUiVerificationTest {
             }
         }
 
+        composeTestRule.onNodeWithTag("language_option_more").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("language_option_ar").assertIsDisplayed().assertIsSelected()
         composeTestRule.onNodeWithTag("language_option_en").assertIsDisplayed()
 

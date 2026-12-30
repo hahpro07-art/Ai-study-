@@ -225,11 +225,15 @@ class LandscapePenAndUnifiedLanguagesTest {
         }
 
         // All 4 controls exist in the single unified sheet
+        composeTestRule.onNodeWithTag("language_option_more").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("language_option_en").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("learning_lang_more").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("learning_lang_bilingual").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("exam_lang_more").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("exam_lang_ar").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("exam_explain_lang_more").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("exam_explain_lang_bilingual").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("unified_languages_preview").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("unified_languages_preview").assertIsDisplayed()
 
         // Nothing committed before explicit Save
         assertNull(savedAppLang)
