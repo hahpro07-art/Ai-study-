@@ -120,7 +120,8 @@ class BackupRestorer(
         folderIds: RemoteFolderIds = RemoteFolderIds(),
         localDeletedSubjectIds: Set<String> = emptySet(),
         localDeletedPdfIds: Set<String> = emptySet(),
-        isAuthorized: () -> Boolean = { true }
+        isAuthorized: () -> Boolean = { true },
+        legacyTargetUid: String? = null
     ): RestoreResult = withContext(Dispatchers.IO) {
         val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(8)}")
         val rollbackFilesDir = File(stagingDir, "rollback_files")
@@ -133,6 +134,7 @@ class BackupRestorer(
             check(isAuthorized()) { "Account changed during restore" }
             BackupVerifier.validateManifestCompatibility(manifest).getOrThrow()
             BackupVerifier.validateSnapshotSchema(snapshot).getOrThrow()
+            if (legacyTargetUid != null) LegacyBackupPolicy.validateSnapshot(manifest, snapshot)
 
             // Step 1: Download metadata archive into staging
             onProgress(
@@ -158,6 +160,7 @@ class BackupRestorer(
                     messageEn = "Verifying archive integrity (SHA-256)..."
                 )
             )
+            if (legacyTargetUid != null) check(archiveFile.length() == snapshot.archiveSizeBytes)
             val verification = BackupVerifier.verifyFileChecksum(archiveFile, snapshot.archiveSha256)
             if (!verification.isValid) {
                 throw SecurityException("Backup verification failed: ${verification.errorReason}")
@@ -170,8 +173,12 @@ class BackupRestorer(
             if (!dbExportFile.exists()) {
                 throw IllegalStateException("Corrupted backup archive: database_export.json missing.")
             }
-            val remoteDbSnapshot = BackupSerializer.readDatabaseSnapshotFromFile(dbExportFile)
-            check(remoteDbSnapshot.firebaseUid == manifest.firebaseUid) { "Backup belongs to a different account" }
+            val decodedSnapshot = BackupSerializer.readDatabaseSnapshotFromFile(dbExportFile)
+            check(decodedSnapshot.firebaseUid == manifest.firebaseUid) { "Backup belongs to a different account" }
+            check(decodedSnapshot.dbSchemaVersion == snapshot.dbSchemaVersion &&
+                decodedSnapshot.dbSchemaVersion in 1..BackupManifest.CURRENT_DB_SCHEMA_VERSION) { "Database schema mismatch" }
+            val remoteDbSnapshot = if (legacyTargetUid != null)
+                LegacyBackupPolicy.rebind(decodedSnapshot, manifest.firebaseUid, legacyTargetUid) else decodedSnapshot
             val prefsExportFile = File(extractedDir, "preferences_export.json")
             val safePrefsMap = if (prefsExportFile.exists()) {
                 BackupJsonCodec.decodeStringMap(prefsExportFile.readText(Charsets.UTF_8))
@@ -223,6 +230,7 @@ class BackupRestorer(
                     )
                     val stagedFile = File(stagedAssetsDir, "${idx}_${asset.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}")
                     provider.downloadFileStreaming(asset.remoteFileId, stagedFile).getOrThrow()
+                    if (legacyTargetUid != null) check(stagedFile.length() == asset.sizeBytes)
                     val assetCheck = BackupVerifier.verifyFileChecksum(stagedFile, asset.sha256)
                     if (!assetCheck.isValid) {
                         throw SecurityException("Restored asset checksum mismatch for ${asset.fileName}: ${assetCheck.errorReason}")
@@ -309,7 +317,7 @@ class BackupRestorer(
                 val target = File(pdf.localPath)
                 !target.exists() || target.length() <= 0L
             }
-            if (missingPdfEntities.isNotEmpty() && folderIds.documentsFolderId.isNotBlank()) {
+            if (legacyTargetUid == null && missingPdfEntities.isNotEmpty() && folderIds.documentsFolderId.isNotBlank()) {
                 val remoteDocs = provider.listFilesInFolder(folderIds.documentsFolderId).getOrDefault(emptyList())
                 if (remoteDocs.isNotEmpty()) {
                     for (pdf in missingPdfEntities) {
@@ -363,6 +371,26 @@ class BackupRestorer(
                         }
                     }
                 }
+            }
+
+            if (legacyTargetUid != null) {
+                val expectedByPath = assetsToRestore.associateBy {
+                    BackupVerifier.resolveConfinedTarget(filesRoot, it.relativePath).canonicalPath
+                }
+                for (pdf in remoteDbSnapshot.pdfFiles.filter {
+                    it.id !in combinedDeletedPdfs && it.subjectId !in combinedDeletedSubjects
+                }) {
+                    val target = File(BackupCollector.resolveRestoredLocalPath(
+                        pdf.localPath, filesRoot, pdf.id, pdf.displayName))
+                    val asset = requireNotNull(expectedByPath[target.canonicalPath]) { "Missing legacy document checksum" }
+                    check(target.length() == asset.sizeBytes &&
+                        BackupVerifier.verifyFileChecksum(target, asset.sha256).isValid &&
+                        BackupVerifier.isValidBinaryDocumentHeader(target, target.name)) { "Legacy document failed verification" }
+                }
+                check(remappedPdfFiles.all { pdf ->
+                    val file = File(pdf.localPath)
+                    BackupVerifier.isValidBinaryDocumentHeader(file, file.name)
+                }) { "Restore would leave missing or corrupted documents" }
             }
 
             // Step 7: Transactional Room DB restoration (parent-before-child foreign key order!)
