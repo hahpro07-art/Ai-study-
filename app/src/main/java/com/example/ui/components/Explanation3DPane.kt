@@ -427,9 +427,9 @@ fun Explanation3DSceneCard(
                         label = {
                             Text(
                                 text = if (prefer2DView) {
-                                    if (isAr) "معاينة ثلاثية الأبعاد (اختياري)" else "View 3D Model (Optional)"
+                                    if (isAr) "معاينة ثلاثية الأبعاد (اختياري)" else "${com.example.core.uiLabel("View 3D Model (Optional")})"
                                 } else {
-                                    if (isAr) "التبديل للرسم التوضيحي 2D" else "Switch to 2D Diagram"
+                                    if (isAr) "التبديل للرسم التوضيحي 2D" else com.example.core.uiLabel("Switch to 2D Diagram")
                                 },
                                 style = MaterialTheme.typography.labelSmall
                             )
@@ -452,9 +452,9 @@ fun Explanation3DSceneCard(
                         label = {
                             Text(
                                 text = if (controller.useWebGlEngine) {
-                                    if (isAr) "محرك WebGL 3D" else "WebGL 3D Engine"
+                                    if (isAr) "محرك WebGL 3D" else com.example.core.uiLabel("WebGL 3D Engine")
                                 } else {
-                                    if (isAr) "رسم متجهي (Canvas)" else "Vector Canvas"
+                                    if (isAr) "رسم متجهي (Canvas)" else com.example.core.uiLabel("Vector Canvas")
                                 },
                                 style = MaterialTheme.typography.labelSmall
                             )
@@ -477,14 +477,14 @@ fun Explanation3DSceneCard(
                     ) {
                         if (scene.educationalObjective.isNotBlank()) {
                             BilingualInlineText(
-                                rawText = (if (isAr) "**الهدف التعليمي:** " else "**Learning Objective:** ") + scene.educationalObjective,
+                                rawText = (if (isAr) "**الهدف التعليمي:** " else "**${com.example.core.uiLabel("Learning Objective")}:** ") + scene.educationalObjective,
                                 language = language,
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         if (scene.modalityRationale.isNotBlank() && scene.recommendedModality != ModalityRecommendation.MODEL_3D) {
                             BilingualInlineText(
-                                rawText = (if (isAr) "**لماذا هذا العرض الأنسب؟** " else "**Why this view fits best:** ") + scene.modalityRationale,
+                                rawText = (if (isAr) "**لماذا هذا العرض الأنسب؟** " else "**${com.example.core.uiLabel("Why this view fits best")}:** ") + scene.modalityRationale,
                                 language = language,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
@@ -758,9 +758,9 @@ fun Explanation3DSceneCard(
                             )
                             Text(
                                 text = if (controller.isPanMode) {
-                                    if (isAr) "وضع التحريك — اسحب لنقل المشهد" else "Pan Mode — Drag to move"
+                                    if (isAr) "وضع التحريك — اسحب لنقل المشهد" else com.example.core.uiLabel("Pan Mode — Drag to move")
                                 } else {
-                                    if (isAr) "اسحب للتدوير • قرّب بإصبعين • انقر على أي جزء" else "Drag to rotate • Pinch to zoom • Tap any part"
+                                    if (isAr) "اسحب للتدوير • قرّب بإصبعين • انقر على أي جزء" else com.example.core.uiLabel("Drag to rotate • Pinch to zoom • Tap any part")
                                 },
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
@@ -779,40 +779,40 @@ fun Explanation3DSceneCard(
                     ) {
                         Small3DIconButton(
                             icon = if (controller.isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.Rotate90DegreesCcw,
-                            description = if (isAr) "التبديل بين التدوير والتحريك" else "Toggle Rotate / Pan",
+                            description = if (isAr) "التبديل بين التدوير والتحريك" else com.example.core.uiLabel("Toggle Rotate / Pan"),
                             active = controller.isPanMode,
                             testTag = "toggle_pan_3d_button",
                             onClick = { controller.isPanMode = !controller.isPanMode }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.AutoMode,
-                            description = if (isAr) "تدوير تلقائي" else "Auto-Orbit",
+                            description = if (isAr) "تدوير تلقائي" else com.example.core.uiLabel("Auto-Orbit"),
                             active = controller.autoOrbit,
                             testTag = "toggle_auto_orbit_3d_button",
                             onClick = { controller.autoOrbit = !controller.autoOrbit }
                         )
                         Small3DIconButton(
                             icon = if (controller.animateMotion) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            description = if (isAr) "تشغيل أو إيقاف الحركة" else "Toggle Motion",
+                            description = if (isAr) "تشغيل أو إيقاف الحركة" else com.example.core.uiLabel("Toggle Motion"),
                             active = controller.animateMotion,
                             testTag = "toggle_motion_3d_button",
                             onClick = { controller.animateMotion = !controller.animateMotion }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.ZoomIn,
-                            description = if (isAr) "تكبير" else "Zoom In",
+                            description = if (isAr) "تكبير" else com.example.core.uiLabel("Zoom In"),
                             testTag = "zoom_in_3d_button",
                             onClick = { controller.adjustZoom(0.18f) }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.ZoomOut,
-                            description = if (isAr) "تصغير" else "Zoom Out",
+                            description = if (isAr) "تصغير" else com.example.core.uiLabel("Zoom Out"),
                             testTag = "zoom_out_3d_button",
                             onClick = { controller.adjustZoom(-0.18f) }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.Refresh,
-                            description = if (isAr) "إعادة ضبط المنظور" else "Reset 3D View",
+                            description = if (isAr) "إعادة ضبط المنظور" else com.example.core.uiLabel("Reset 3D View"),
                             testTag = "reset_3d_view_button",
                             onClick = { controller.resetView() }
                         )
@@ -843,7 +843,7 @@ fun Explanation3DSceneCard(
                                 )
                                 Text(
                                     text = if (isAr) "مقطع عرضي (كشف الداخل): ${(controller.crossSectionRatio * 100).roundToInt()}%"
-                                    else "Cross-Section Cutaway: ${(controller.crossSectionRatio * 100).roundToInt()}%",
+                                    else "${com.example.core.uiLabel("Cross-Section Cutaway")}: ${(controller.crossSectionRatio * 100).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
@@ -874,7 +874,7 @@ fun Explanation3DSceneCard(
                                 )
                                 Text(
                                     text = if (isAr) "فك الطبقات (Explode): ${(controller.explodeRatio * 100).roundToInt()}%"
-                                    else "Exploded View: ${(controller.explodeRatio * 100).roundToInt()}%",
+                                    else "${com.example.core.uiLabel("Exploded View")}: ${(controller.explodeRatio * 100).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
@@ -916,7 +916,7 @@ fun Explanation3DSceneCard(
                                 },
                                 label = {
                                     Text(
-                                        text = if (isAr) "أشعة سينية" else "X-Ray",
+                                        text = if (isAr) "أشعة سينية" else com.example.core.uiLabel("X-Ray"),
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 },
@@ -941,7 +941,7 @@ fun Explanation3DSceneCard(
                                 onClick = { controller.showLabels = !controller.showLabels },
                                 label = {
                                     Text(
-                                        text = if (isAr) "التسميات" else "Labels",
+                                        text = if (isAr) "التسميات" else com.example.core.uiLabel("Labels"),
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 },
@@ -952,7 +952,7 @@ fun Explanation3DSceneCard(
                                 onClick = { controller.showPartsDrawer = !controller.showPartsDrawer },
                                 label = {
                                     Text(
-                                        text = if (isAr) "الأجزاء (${scene.nodes.size})" else "Parts (${scene.nodes.size})",
+                                        text = if (isAr) "الأجزاء (${scene.nodes.size})" else "${com.example.core.uiLabel("Parts")} (${scene.nodes.size})",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 },
@@ -1014,7 +1014,7 @@ fun Explanation3DSceneCard(
                         ) {
                             Text(
                                 text = if (isAr) "الخطوة ${controller.activeStepIdx + 1}/${scene.guidedSteps.size}"
-                                else "Step ${controller.activeStepIdx + 1}/${scene.guidedSteps.size}",
+                                else "${com.example.core.uiLabel("Step")} ${controller.activeStepIdx + 1}/${scene.guidedSteps.size}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
@@ -1055,7 +1055,7 @@ fun Explanation3DSceneCard(
                                         .height(48.dp)
                                         .testTag("step_3d_prev")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = if (isAr) "الخطوة السابقة" else "Previous step")
+                                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = if (isAr) "الخطوة السابقة" else com.example.core.uiLabel("Previous step"))
                                 }
                                 FilledTonalButton(
                                     onClick = {
@@ -1069,7 +1069,7 @@ fun Explanation3DSceneCard(
                                         .height(48.dp)
                                         .testTag("step_3d_next")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = if (isAr) "الخطوة التالية" else "Next step")
+                                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = if (isAr) "الخطوة التالية" else com.example.core.uiLabel("Next step"))
                                 }
                             }
                         }
@@ -1087,7 +1087,7 @@ fun Explanation3DSceneCard(
                         )
                         if (activeStep.motionDescription.isNotBlank()) {
                             BilingualInlineText(
-                                rawText = (if (isAr) "**دلالة الحركة / المقطع:** " else "**Visual Change Meaning:** ") + activeStep.motionDescription,
+                                rawText = (if (isAr) "**دلالة الحركة / المقطع:** " else "**${com.example.core.uiLabel("Visual Change Meaning")}:** ") + activeStep.motionDescription,
                                 language = language,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
@@ -1108,7 +1108,7 @@ fun Explanation3DSceneCard(
             if (selectedNode != null) {
                 HorizontalDivider()
                 Text(
-                    text = if (isAr) "فاحص الجزء المحدد" else "Selected Component Inspector",
+                    text = if (isAr) "فاحص الجزء المحدد" else com.example.core.uiLabel("Selected Component Inspector"),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
@@ -1147,7 +1147,7 @@ fun Explanation3DSceneCard(
                         )
                         if (selectedNode.internalDetail.isNotBlank()) {
                             BilingualInlineText(
-                                rawText = (if (isAr) "**التركيب الداخلي:** " else "**Internal Detail:** ") + selectedNode.internalDetail,
+                                rawText = (if (isAr) "**التركيب الداخلي:** " else "**${com.example.core.uiLabel("Internal Detail")}:** ") + selectedNode.internalDetail,
                                 language = language,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary
@@ -1167,7 +1167,7 @@ fun Explanation3DSceneCard(
                                     )
                                 },
                                 label = {
-                                    Text(if (isAr) "تركيز الكاميرا على هذا الجزء" else "Focus Camera on Part")
+                                    Text(if (isAr) "تركيز الكاميرا على هذا الجزء" else com.example.core.uiLabel("Focus Camera on Part"))
                                 },
                                 modifier = Modifier.testTag("focus_camera_on_node_chip")
                             )
@@ -1185,7 +1185,7 @@ fun Explanation3DSceneCard(
                                     val prompt = if (isAr) {
                                         "اشرح لي الجزء \"${selectedNode.label}\" من نموذج \"${scene.sceneTitle}\" بأسلوب مبسّط مع مثال عملي وربطه بالتركيب الداخلي: ${selectedNode.explanation.take(240)}"
                                     } else {
-                                        "Explain the component \"${selectedNode.label}\" from the 3D model \"${scene.sceneTitle}\" clearly with a real-world analogy and functional role: ${selectedNode.explanation.take(240)}"
+                                        "${com.example.core.uiLabel("Explain the component")} \"${selectedNode.label}\" ${com.example.core.uiLabel("from the 3D model")} \"${scene.sceneTitle}\" ${com.example.core.uiLabel("clearly with a real-world analogy and functional role")}: ${selectedNode.explanation.take(240)}"
                                     }
                                     onAskTutorAboutPart(prompt)
                                 },
@@ -1202,7 +1202,7 @@ fun Explanation3DSceneCard(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (isAr) "اسأل المدرس الذكي عن هذا الجزء" else "Ask Smart Tutor about this part",
+                                    text = if (isAr) "اسأل المدرس الذكي عن هذا الجزء" else com.example.core.uiLabel("Ask Smart Tutor about this part"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

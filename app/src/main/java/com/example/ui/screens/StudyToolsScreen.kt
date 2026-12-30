@@ -144,7 +144,7 @@ fun StudyToolsScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (isAr) "أدوات التقييم والمراجعة" else "ASSESSMENT & REVIEW",
+                        text = if (isAr) "أدوات التقييم والمراجعة" else com.example.core.uiLabel("ASSESSMENT & REVIEW"),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.secondary
@@ -168,7 +168,7 @@ fun StudyToolsScreen(
                             color = MaterialTheme.colorScheme.secondary
                         )
                         Text(
-                            text = if (isAr) "مستحقة" else "Due",
+                            text = if (isAr) "مستحقة" else com.example.core.uiLabel("Due"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -181,7 +181,7 @@ fun StudyToolsScreen(
                             color = if (totalWeakTopicsCount > 0) semantic.warning else MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = if (isAr) "نقاط ضعف" else "Weak",
+                            text = if (isAr) "نقاط ضعف" else com.example.core.uiLabel("Weak"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -534,14 +534,14 @@ private fun TimedExamLabPane(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = if (language == AppLanguage.AR) "امتحان شامل بالدفعات (حتى 100 سؤال)" else "Extended Batched Exam (up to 100 Q)",
+                                        text = if (language == AppLanguage.AR) "امتحان شامل بالدفعات (حتى 100 سؤال)" else "${com.example.core.uiLabel("Extended Batched Exam (up to 100 Q", language)})",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (savedBatchedExamsCount > 0) {
                                         ScholarStatusBadge(
-                                            label = if (language == AppLanguage.AR) "محفوظ: $savedBatchedExamsCount" else "Saved: $savedBatchedExamsCount",
+                                            label = if (language == AppLanguage.AR) "محفوظ: $savedBatchedExamsCount" else "${com.example.core.uiLabel("Saved", language)}: $savedBatchedExamsCount",
                                             tone = ScholarBadgeTone.SUCCESS
                                         )
                                     }
@@ -553,7 +553,7 @@ private fun TimedExamLabPane(
                                     .heightIn(min = 48.dp)
                                     .testTag("tools_launch_batched_exam_button")
                             ) {
-                                Text(if (language == AppLanguage.AR) "فتح" else "Open")
+                                Text(if (language == AppLanguage.AR) "فتح" else com.example.core.uiLabel("Open", language))
                             }
                         }
                     }

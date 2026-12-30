@@ -124,7 +124,7 @@ class BackupUploader(
                         state = BackupState.UPLOADING,
                         fraction = baseFraction,
                         messageAr = "جارٍ رفع الملف (${index + 1}/$totalUploadAssets): ${asset.fileName}",
-                        messageEn = "Uploading file (${index + 1}/$totalUploadAssets): ${asset.fileName}"
+                        messageEn = "${com.example.core.uiLabel("Uploading file")} (${index + 1}/$totalUploadAssets): ${asset.fileName}"
                     )
                 )
                 val targetFolderId = folderIds.folderIdForCategory(asset.category)
@@ -249,7 +249,7 @@ class BackupUploader(
             BackupRunResult(
                 success = false,
                 errorMessageAr = "فشل النسخ الاحتياطي ($detail). تم الحفاظ على آخر نسخة احتياطية صالحة دون تغيير.",
-                errorMessageEn = "Backup failed ($detail). Your previous valid backup remains untouched."
+                errorMessageEn = "${com.example.core.uiLabel("Backup failed")} ($detail). ${com.example.core.uiLabel("Your previous valid backup remains untouched")}."
             )
         } finally {
             stagingDir.deleteRecursively()

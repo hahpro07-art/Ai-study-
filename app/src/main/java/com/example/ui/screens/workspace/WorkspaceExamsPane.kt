@@ -110,7 +110,7 @@ fun WorkspaceExamsPane(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = selectedPdf?.displayName ?: if (isArabic) "لا يوجد ملف محدد" else "No file selected",
+                            text = selectedPdf?.displayName ?: if (isArabic) "لا يوجد ملف محدد" else com.example.core.uiLabel("No file selected"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -120,7 +120,7 @@ fun WorkspaceExamsPane(
                         if (selectedPdf != null) {
                             val pages = selectedPdf.pageCount.coerceAtLeast(1)
                             Text(
-                                text = if (isArabic) "$subjectTitle · $pages صفحة" else "$subjectTitle · $pages pages",
+                                text = if (isArabic) "$subjectTitle · $pages صفحة" else "$subjectTitle · $pages ${com.example.core.uiLabel("pages")}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -135,7 +135,7 @@ fun WorkspaceExamsPane(
                             .testTag("workspace_exams_file_context_button")
                     ) {
                         Text(
-                            text = if (isArabic) "تغيير الملف" else "Change file",
+                            text = if (isArabic) "تغيير الملف" else com.example.core.uiLabel("Change file"),
                             maxLines = 1
                         )
                     }
@@ -177,13 +177,13 @@ fun WorkspaceExamsPane(
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = if (isArabic) "الاختبارات" else "Exams",
+                                text = if (isArabic) "الاختبارات" else com.example.core.uiLabel("Exams"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isArabic) "تدرّب وتابع اختبارات هذه المادة مباشرة من مساحة العمل." else "Practice and track timed exams for this subject directly in the workspace.",
+                                text = if (isArabic) "تدرّب وتابع اختبارات هذه المادة مباشرة من مساحة العمل." else "${com.example.core.uiLabel("Practice and track timed exams for this subject directly in the workspace")}.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -203,7 +203,7 @@ fun WorkspaceExamsPane(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (isArabic) "بدء اختبار" else "Start Exam",
+                            text = if (isArabic) "بدء اختبار" else com.example.core.uiLabel("Start Exam"),
                             modifier = Modifier.padding(start = 6.dp),
                             fontWeight = FontWeight.SemiBold
                         )
@@ -216,7 +216,7 @@ fun WorkspaceExamsPane(
         if (savedSessions.isNotEmpty()) {
             item(key = "exams_saved_header") {
                 Text(
-                    text = if (isArabic) "الاختبارات المحفوظة" else "Saved Exams",
+                    text = if (isArabic) "الاختبارات المحفوظة" else com.example.core.uiLabel("Saved Exams"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -234,10 +234,10 @@ fun WorkspaceExamsPane(
                         val pct = if (session.questions.isNotEmpty()) (session.scoreCorrect * 100) / session.questions.size else 0
                         "Completed • ${session.scoreCorrect}/${session.questions.size} ($pct%)"
                     }
-                    genStatus == ExamGenerationStatus.GENERATING -> if (isArabic) "جارٍ التوليد..." else "Generating..."
-                    genStatus == ExamGenerationStatus.SOURCE_MISSING -> if (isArabic) "المصدر مفقود" else "Source missing"
-                    genStatus == ExamGenerationStatus.PAUSED_RETRYABLE -> if (isArabic) "متوقف مؤقتاً" else "Paused • Retry"
-                    else -> if (isArabic) "قيد التقدم" else "In progress"
+                    genStatus == ExamGenerationStatus.GENERATING -> if (isArabic) "جارٍ التوليد..." else "${com.example.core.uiLabel("Generating")}..."
+                    genStatus == ExamGenerationStatus.SOURCE_MISSING -> if (isArabic) "المصدر مفقود" else com.example.core.uiLabel("Source missing")
+                    genStatus == ExamGenerationStatus.PAUSED_RETRYABLE -> if (isArabic) "متوقف مؤقتاً" else com.example.core.uiLabel("Paused • Retry")
+                    else -> if (isArabic) "قيد التقدم" else com.example.core.uiLabel("In progress")
                 }
 
                 Surface(
@@ -278,7 +278,7 @@ fun WorkspaceExamsPane(
                                     )
                                 }
                                 Text(
-                                    text = "$statusLabel · ${if (isArabic) "مجاب" else "Answered"}: ${session.answeredCount}/${bp.totalTargetQuestions}",
+                                    text = "$statusLabel · ${if (isArabic) "مجاب" else com.example.core.uiLabel("Answered")}: ${session.answeredCount}/${bp.totalTargetQuestions}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -291,9 +291,9 @@ fun WorkspaceExamsPane(
                             ) {
                                 Text(
                                     text = if (session.isSubmitted) {
-                                        if (isArabic) "مراجعة" else "Review"
+                                        if (isArabic) "مراجعة" else com.example.core.uiLabel("Review")
                                     } else {
-                                        if (isArabic) "استئناف" else "Resume"
+                                        if (isArabic) "استئناف" else com.example.core.uiLabel("Resume")
                                     },
                                     maxLines = 1
                                 )
@@ -322,7 +322,7 @@ fun WorkspaceExamsPane(
                                 )
                                 Text(
                                     text = bp.lastGenerationError.ifBlank {
-                                        if (isArabic) "ملف المصدر الأصلي غير متاح حالياً." else "Original source file is unavailable."
+                                        if (isArabic) "ملف المصدر الأصلي غير متاح حالياً." else "${com.example.core.uiLabel("Original source file is unavailable")}."
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.scholarColors.warning,
@@ -348,7 +348,7 @@ fun WorkspaceExamsPane(
                                     ) {
                                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (isArabic) "إعادة التوليد" else "Regenerate")
+                                        Text(if (isArabic) "إعادة التوليد" else com.example.core.uiLabel("Regenerate"))
                                     }
                                 }
                                 if (onDeleteSavedExam != null) {
@@ -360,13 +360,13 @@ fun WorkspaceExamsPane(
                                     ) {
                                         Icon(
                                             Icons.Rounded.DeleteOutline,
-                                            contentDescription = if (isArabic) "حذف" else "Delete",
+                                            contentDescription = if (isArabic) "حذف" else com.example.core.uiLabel("Delete"),
                                             tint = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            if (isArabic) "حذف" else "Delete",
+                                            if (isArabic) "حذف" else com.example.core.uiLabel("Delete"),
                                             color = MaterialTheme.colorScheme.error
                                         )
                                     }
@@ -391,7 +391,7 @@ fun WorkspaceExamsPane(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (isArabic) "النتائج الأخيرة" else "Recent Results",
+                    text = if (isArabic) "النتائج الأخيرة" else com.example.core.uiLabel("Recent Results"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -408,7 +408,7 @@ fun WorkspaceExamsPane(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isArabic) "لا توجد نتائج اختبارات مكتملة بعد." else "No completed exam results yet.",
+                        text = if (isArabic) "لا توجد نتائج اختبارات مكتملة بعد." else "${com.example.core.uiLabel("No completed exam results yet")}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(ScholarSpacing.md)
@@ -466,11 +466,11 @@ fun WorkspaceExamsPane(
     pendingDeleteId?.let { examId ->
         AlertDialog(
             onDismissRequest = { pendingDeleteId = null },
-            title = { Text(if (isArabic) "حذف الامتحان؟" else "Delete Exam?") },
+            title = { Text(if (isArabic) "حذف الامتحان؟" else "${com.example.core.uiLabel("Delete Exam")}?") },
             text = {
                 Text(
                     if (isArabic) "سيتم حذف هذا الامتحان المحفوظ وإجاباته نهائياً من هذه المادة."
-                    else "This saved exam and its answers will be permanently deleted from this subject."
+                    else "${com.example.core.uiLabel("This saved exam and its answers will be permanently deleted from this subject")}."
                 )
             },
             confirmButton = {
@@ -483,7 +483,7 @@ fun WorkspaceExamsPane(
                         .heightIn(min = 48.dp)
                         .testTag("workspace_exams_delete_confirm")
                 ) {
-                    Text(if (isArabic) "حذف" else "Delete")
+                    Text(if (isArabic) "حذف" else com.example.core.uiLabel("Delete"))
                 }
             },
             dismissButton = {
@@ -491,7 +491,7 @@ fun WorkspaceExamsPane(
                     onClick = { pendingDeleteId = null },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(if (isArabic) "إلغاء" else "Cancel")
+                    Text(if (isArabic) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )

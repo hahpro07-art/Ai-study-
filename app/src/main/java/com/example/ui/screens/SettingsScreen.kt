@@ -600,16 +600,16 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
                 if (value.isNotEmpty()) {
                     if (value.length !in 10..512 || value.any { it.isWhitespace() || it in ",;" } ||
                         com.example.core.SecureLocalKeyCipher.isEncrypted(value)) {
-                        notice = if (ar) "أدخل مفتاحًا واحدًا صالحًا" else "Enter one valid key"
+                        notice = if (ar) "أدخل مفتاحًا واحدًا صالحًا" else com.example.core.uiLabel("Enter one valid key")
                         return@launch
                     }
                     val test = com.example.data.ai.GeminiDirectRestClient.testApiKey(value)
                     if (test.isFailure) {
                         val code = (test.exceptionOrNull() as? com.example.data.ai.GeminiApiHttpException)?.statusCode
                         notice = when (code) {
-                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحيات Gemini" else "Check your key and Gemini permissions"
-                            429 -> if (ar) "بلغت حد الاستخدام. حاول لاحقًا" else "Rate limit reached. Try later"
-                            else -> if (ar) "تعذّر التحقق. افحص الاتصال وحاول مجددًا" else "Could not verify. Check your connection and retry"
+                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحيات Gemini" else com.example.core.uiLabel("Check your key and Gemini permissions")
+                            429 -> if (ar) "بلغت حد الاستخدام. حاول لاحقًا" else com.example.core.uiLabel("Rate limit reached. Try later")
+                            else -> if (ar) "تعذّر التحقق. افحص الاتصال وحاول مجددًا" else com.example.core.uiLabel("Could not verify. Check your connection and retry")
                         }
                         return@launch
                     }
@@ -621,7 +621,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = if (ar) "تعذّر حفظ التغيير بأمان" else "Could not save securely"
+                notice = if (ar) "تعذّر حفظ التغيير بأمان" else com.example.core.uiLabel("Could not save securely")
             } finally { busy = false }
         }
     }
@@ -638,36 +638,36 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .48f),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
                 ) {
-                    Text(if (active) (if (ar) "المفتاح الشخصي مفعّل" else "Personal key active")
-                        else (if (ar) "حاليًا تستخدم Firebase AI Logic" else "Currently using Firebase AI Logic"),
+                    Text(if (active) (if (ar) "المفتاح الشخصي مفعّل" else com.example.core.uiLabel("Personal key active"))
+                        else (if (ar) "حاليًا تستخدم Firebase AI Logic" else com.example.core.uiLabel("Currently using Firebase AI Logic")),
                         modifier = Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.labelLarge)
                 }
                 androidx.compose.material3.OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                     value = draft, onValueChange = { draft = it.take(513) }, singleLine = true, enabled = !busy,
-                    label = { Text(if (ar) "ألصق مفتاحك هنا" else "Paste your key") },
+                    label = { Text(if (ar) "ألصق مفتاحك هنا" else com.example.core.uiLabel("Paste your key")) },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                         keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
                     )
                 )
                 Text(if (ar) "محفوظ على هذا الجهاز فقط. تُحسب الطلبات على مفتاحك." else
-                    "Stored on this device only. Requests use your key’s quota.", style = MaterialTheme.typography.bodySmall)
+                    "${com.example.core.uiLabel("Stored on this device only. Requests use your key’s quota")}.", style = MaterialTheme.typography.bodySmall)
                 if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
                 if (active) androidx.compose.material3.TextButton(enabled = !busy, onClick = { applyKey("") }) {
-                    Text(if (ar) "حذف المفتاح والعودة إلى Firebase" else "Remove key and use Firebase")
+                    Text(if (ar) "حذف المفتاح والعودة إلى Firebase" else com.example.core.uiLabel("Remove key and use Firebase"))
                 }
             }
         },
         confirmButton = {
             androidx.compose.material3.Button(modifier = Modifier.fillMaxWidth(), enabled = draft.isNotBlank() && !busy, onClick = { applyKey(draft.trim()) }) {
                 if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text(if (ar) "تحقق وحفظ" else "Verify & save")
+                else Text(if (ar) "تحقق وحفظ" else com.example.core.uiLabel("Verify & save"))
             }
         },
         dismissButton = { androidx.compose.material3.TextButton(enabled = !busy, onClick = { open = false }) {
-            Text(if (ar) "إلغاء" else "Cancel")
+            Text(if (ar) "إلغاء" else com.example.core.uiLabel("Cancel"))
         } }
     )
 }

@@ -218,7 +218,7 @@ class BackupRestorer(
                             state = BackupState.RESTORING,
                             fraction = frac,
                             messageAr = "جارٍ استعادة الملف (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}",
-                            messageEn = "Restoring file (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}"
+                            messageEn = "${com.example.core.uiLabel("Restoring file")} (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}"
                         )
                     )
                     val stagedFile = File(stagedAssetsDir, "${idx}_${asset.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}")

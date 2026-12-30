@@ -75,7 +75,7 @@ fun HomeRecentDocumentsShelf(
         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
     ) {
         ScholarSectionHeader(
-            title = if (isAr) "أحدث المستندات" else "Recent Materials",
+            title = if (isAr) "أحدث المستندات" else com.example.core.uiLabel("Recent Materials"),
             icon = Icons.Rounded.History,
             countBadge = "${recentDocuments.size}",
             trailing = {
@@ -86,7 +86,7 @@ fun HomeRecentDocumentsShelf(
                         .testTag("home_view_all_materials_button")
                 ) {
                     Text(
-                        text = if (isAr) "عرض الكل" else "All Files",
+                        text = if (isAr) "عرض الكل" else com.example.core.uiLabel("All Files"),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -176,7 +176,7 @@ fun HomeRecentDocumentsShelf(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (isAr) "ص ${doc.lastReadPage} / $pageTotal" else "p. ${doc.lastReadPage} / $pageTotal",
+                                    text = if (isAr) "ص ${doc.lastReadPage} / $pageTotal" else "${com.example.core.uiLabel("Page")} ${doc.lastReadPage} / $pageTotal",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -222,7 +222,7 @@ fun HomeQuickDiscoveryStrip(
     ) {
         if (!isTablet) {
             ScholarSectionHeader(
-                title = if (isAr) "الوصول السريع للأدوات" else "Quick Study Tools",
+                title = if (isAr) "الوصول السريع للأدوات" else com.example.core.uiLabel("Quick Study Tools"),
                 icon = Icons.Rounded.AutoAwesome
             )
             ScholarGroupedContainer {
@@ -296,7 +296,7 @@ fun HomeQuickDiscoveryStrip(
                             )
                         }
                         Text(
-                            text = if (isAr) "مختبر الاختبارات والمراجعة" else "Exam & Flashcard Lab",
+                            text = if (isAr) "مختبر الاختبارات والمراجعة" else com.example.core.uiLabel("Exam & Flashcard Lab"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,

@@ -143,7 +143,7 @@ fun PdfPageNavigatorSheet(
             // Sheet Title
             Column {
                 Text(
-                    text = if (isAr) "التنقل بين الصفحات" else "Page Navigator",
+                    text = if (isAr) "التنقل بين الصفحات" else com.example.core.uiLabel("Page Navigator"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -168,7 +168,7 @@ fun PdfPageNavigatorSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isAr) "زرتها مؤخراً:" else "Recent:",
+                        text = if (isAr) "زرتها مؤخراً:" else "${com.example.core.uiLabel("Recent")}:",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -189,7 +189,7 @@ fun PdfPageNavigatorSheet(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = if (isAr) "ص $page" else "p.$page",
+                                    text = if (isAr) "ص $page" else "${com.example.core.uiLabel("Page")} $page",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -224,7 +224,7 @@ fun PdfPageNavigatorSheet(
                                 }
                             },
                             singleLine = true,
-                            label = { Text(if (isAr) "صفحة" else "Page") },
+                            label = { Text(if (isAr) "صفحة" else com.example.core.uiLabel("Page")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier
                                 .width(92.dp)
@@ -239,14 +239,14 @@ fun PdfPageNavigatorSheet(
                                         if (res.wasClamped) {
                                             onInvalidPageInput(
                                                 if (isAr) "تم الانتقال إلى آخر صفحة ($safeTotal)"
-                                                else "Clamped to last page ($safeTotal)"
+                                                else "${com.example.core.uiLabel("Clamped to last page")} ($safeTotal)"
                                             )
                                         }
                                     }
                                     PdfPageJumpParser.Result.Invalid -> {
                                         onInvalidPageInput(
                                             if (isAr) "أدخل رقم صفحة بين 1 و $safeTotal"
-                                            else "Enter a page between 1 and $safeTotal"
+                                            else "${com.example.core.uiLabel("Enter a page between 1 and")} $safeTotal"
                                         )
                                     }
                                 }
@@ -256,7 +256,7 @@ fun PdfPageNavigatorSheet(
                                 .heightIn(min = 48.dp)
                                 .testTag("pdf_nav_jump_confirm_button")
                         ) {
-                            Text(if (isAr) "انتقال" else "Go")
+                            Text(if (isAr) "انتقال" else com.example.core.uiLabel("Go"))
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -289,16 +289,16 @@ fun PdfPageNavigatorSheet(
 
             // Segmented Tabs (hide Outline if no extracted text pages exist)
             val tabs = buildList {
-                add(Triple(PageNavigatorTab.THUMBNAILS, if (isAr) "الصفحات" else "Pages", Icons.Rounded.GridView))
+                add(Triple(PageNavigatorTab.THUMBNAILS, if (isAr) "الصفحات" else com.example.core.uiLabel("Pages"), Icons.Rounded.GridView))
                 add(
                     Triple(
                         PageNavigatorTab.ANNOTATIONS,
-                        if (isAr) "الملاحظات (${annotationsByPage.size})" else "Marks (${annotationsByPage.size})",
+                        if (isAr) "الملاحظات (${annotationsByPage.size})" else "${com.example.core.uiLabel("Marks")} (${annotationsByPage.size})",
                         Icons.Rounded.Bookmark
                     )
                 )
                 if (textPages.isNotEmpty()) {
-                    add(Triple(PageNavigatorTab.OUTLINE, if (isAr) "فهرس النص" else "Text Index", Icons.AutoMirrored.Rounded.Notes))
+                    add(Triple(PageNavigatorTab.OUTLINE, if (isAr) "فهرس النص" else com.example.core.uiLabel("Text Index"), Icons.AutoMirrored.Rounded.Notes))
                 }
             }
 
@@ -402,7 +402,7 @@ fun PdfPageNavigatorSheet(
                                 text = if (isAr) {
                                     "لا توجد ملاحظات أو تظليلات محفوظة بعد. استخدم القلم أو التحديد لإضافة علاماتك."
                                 } else {
-                                    "No annotations or sticky notes saved yet. Use the pen or text selection to mark pages."
+                                    "${com.example.core.uiLabel("No annotations or sticky notes saved yet. Use the pen or text selection to mark pages")}."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -486,7 +486,7 @@ fun PdfPageNavigatorSheet(
                         if (pdfOutline.isNotEmpty()) {
                             item(key = "pdf_embedded_outline_header") {
                                 Text(
-                                    text = if (isAr) "فهرس المستند الأصلي (${pdfOutline.size})" else "Document Outline (${pdfOutline.size})",
+                                    text = if (isAr) "فهرس المستند الأصلي (${pdfOutline.size})" else "${com.example.core.uiLabel("Document Outline")} (${pdfOutline.size})",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.secondary,
@@ -534,7 +534,7 @@ fun PdfPageNavigatorSheet(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
-                                            text = if (isAr) "ص ${entry.pageNumber}" else "p.${entry.pageNumber}",
+                                            text = if (isAr) "ص ${entry.pageNumber}" else "${com.example.core.uiLabel("Page")} ${entry.pageNumber}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -546,7 +546,7 @@ fun PdfPageNavigatorSheet(
                                 item(key = "pdf_text_index_divider") {
                                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                     Text(
-                                        text = if (isAr) "فهرس الصفحات النصية" else "Page Text Index",
+                                        text = if (isAr) "فهرس الصفحات النصية" else com.example.core.uiLabel("Page Text Index"),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -600,7 +600,7 @@ fun PdfPageNavigatorSheet(
                                     }
                                     Text(
                                         text = firstLine.ifBlank {
-                                            if (isAr) "صفحة ${pageEntity.pageNumber}" else "Page ${pageEntity.pageNumber}"
+                                            if (isAr) "صفحة ${pageEntity.pageNumber}" else "${com.example.core.uiLabel("Page")} ${pageEntity.pageNumber}"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -684,7 +684,7 @@ private fun PdfPageThumbnailTile(
                 if (bmp != null) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = if (isAr) "معاينة صفحة $pageNumber" else "Page $pageNumber thumbnail",
+                        contentDescription = if (isAr) "معاينة صفحة $pageNumber" else "${com.example.core.uiLabel("Page")} $pageNumber ${com.example.core.uiLabel("thumbnail")}",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )

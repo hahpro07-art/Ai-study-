@@ -660,16 +660,16 @@ fun MaterialsLibraryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
-                                    contentDescription = if (isAr) "إظهار القائمة" else "Show sidebar",
+                                    contentDescription = if (isAr) "إظهار القائمة" else com.example.core.uiLabel("Show sidebar"),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             val headerTitle = when (filterMode) {
-                                LibraryFilterMode.UNFILED -> if (isAr) "غير موزع" else "Unfiled"
+                                LibraryFilterMode.UNFILED -> if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled")
                                 LibraryFilterMode.ALL_DOCUMENTS -> strings.navMaterials
-                                LibraryFilterMode.TRASH -> if (isAr) "سلة المحذوفات" else "Trash"
+                                LibraryFilterMode.TRASH -> if (isAr) "سلة المحذوفات" else com.example.core.uiLabel("Trash")
                                 LibraryFilterMode.FOLDER -> activeSubjectFolder?.title ?: strings.navMaterials
                             }
                             Text(
@@ -690,7 +690,7 @@ fun MaterialsLibraryScreen(
                             Box {
                                 KnowraMenu(open, { open = false }) {
                                     KnowraMenuItem(
-                                        text = { Text(if (isAr) "استكمال الدراسة" else "Resume study") },
+                                        text = { Text(if (isAr) "استكمال الدراسة" else com.example.core.uiLabel("Resume study")) },
                                         leadingIcon = { Icon(Icons.Rounded.School, null) },
                                         onClick = {
                                             open = false
@@ -700,17 +700,17 @@ fun MaterialsLibraryScreen(
                                         }
                                     )
                                     if (onOpenSubjectTools != null) KnowraMenuItem(
-                                        text = { Text(if (isAr) "أدوات المادة" else "Subject tools") },
+                                        text = { Text(if (isAr) "أدوات المادة" else com.example.core.uiLabel("Subject tools")) },
                                         leadingIcon = { Icon(Icons.Rounded.Settings, null) },
                                         onClick = { open = false; onOpenSubjectTools(subject) }
                                     )
                                     KnowraMenuItem(
-                                        text = { Text(if (isAr) "تعديل المادة" else "Edit subject") },
+                                        text = { Text(if (isAr) "تعديل المادة" else com.example.core.uiLabel("Edit subject")) },
                                         leadingIcon = { Icon(ReaderIcons.PencilLine, null) },
                                         onClick = { open = false; onEditFolder(subject) }
                                     )
                                     KnowraMenuItem(
-                                        text = { Text(if (isAr) "حذف المادة" else "Delete subject", color = MaterialTheme.colorScheme.error) },
+                                        text = { Text(if (isAr) "حذف المادة" else com.example.core.uiLabel("Delete subject"), color = MaterialTheme.colorScheme.error) },
                                         leadingIcon = { Icon(ReaderIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
                                         onClick = { open = false; folderToConfirmDelete = subject }
                                     )
@@ -757,7 +757,7 @@ fun MaterialsLibraryScreen(
                                 Icon(ReaderIcons.Trash, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isAr) "إفراغ السلة" else "Empty Trash",
+                                    text = if (isAr) "إفراغ السلة" else com.example.core.uiLabel("Empty Trash"),
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
@@ -782,9 +782,9 @@ fun MaterialsLibraryScreen(
                                     ReaderIcons.Grid2x2
                                 },
                                 contentDescription = if (layoutMode == LibraryLayoutMode.GRID) {
-                                    if (isAr) "عرض كقائمة" else "List view"
+                                    if (isAr) "عرض كقائمة" else com.example.core.uiLabel("List view")
                                 } else {
-                                    if (isAr) "عرض كشبكة" else "Grid view"
+                                    if (isAr) "عرض كشبكة" else com.example.core.uiLabel("Grid view")
                                 }
                             )
                         }
@@ -802,7 +802,7 @@ fun MaterialsLibraryScreen(
                                 Icon(ReaderIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = addTurn.value })
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isAr) "إضافة" else "Add",
+                                    text = if (isAr) "إضافة" else com.example.core.uiLabel("Add"),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -893,7 +893,7 @@ fun MaterialsLibraryScreen(
                                 searchQuery = next
                                 onGlobalSearchQueryChanged(next)
                             },
-                            placeholder = if (isAr) "ابحث في الملفات ومحتوى الصفحات..." else "Search files & page contents...",
+                            placeholder = if (isAr) "ابحث في الملفات ومحتوى الصفحات..." else "${com.example.core.uiLabel("Search files & page contents")}...",
                             clearContentDescription = strings.cancel,
                             testTag = "library_search_input",
                             modifier = Modifier.weight(1f)
@@ -911,7 +911,7 @@ fun MaterialsLibraryScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isAr) "ترتيب" else "Sort", style = MaterialTheme.typography.labelMedium,
+                                text = if (isAr) "ترتيب" else com.example.core.uiLabel("Sort"), style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1
                             )
                         }
@@ -937,14 +937,14 @@ fun MaterialsLibraryScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (isAr) "نتائج البحث داخل الصفحات" else "Matches Inside Pages",
+                                        text = if (isAr) "نتائج البحث داخل الصفحات" else com.example.core.uiLabel("Matches Inside Pages"),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     if (isGlobalSearching) {
                                         Text(
-                                            text = if (isAr) "جارٍ البحث..." else "Searching...",
+                                            text = if (isAr) "جارٍ البحث..." else "${com.example.core.uiLabel("Searching")}...",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1002,9 +1002,9 @@ fun MaterialsLibraryScreen(
                             ) {
                                 LibraryDocSortOrder.entries.forEach { option ->
                                     val label = when (option) {
-                                        LibraryDocSortOrder.RECENT -> if (isAr) "الأحدث" else "Recent"
-                                        LibraryDocSortOrder.NAME -> if (isAr) "الاسم" else "Name"
-                                        LibraryDocSortOrder.PAGES -> if (isAr) "الصفحات" else "Pages"
+                                        LibraryDocSortOrder.RECENT -> if (isAr) "الأحدث" else com.example.core.uiLabel("Recent")
+                                        LibraryDocSortOrder.NAME -> if (isAr) "الاسم" else com.example.core.uiLabel("Name")
+                                        LibraryDocSortOrder.PAGES -> if (isAr) "الصفحات" else com.example.core.uiLabel("Pages")
                                     }
                                     FilterChip(
                                         selected = sortOrder == option,
@@ -1118,7 +1118,7 @@ fun MaterialsLibraryScreen(
                         ) {
                             items(visibleDocs, key = { it.id }) { doc ->
                                 val folder = subjectsById[doc.subjectId]
-                                val folderName = folder?.title ?: if (isAr) "غير موزع" else "Unfiled"
+                                val folderName = folder?.title ?: if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled")
                                 val folderAccent = if (folder != null) {
                                     subjectFolderColor(folder.colorIndex)
                                 } else {
@@ -1178,7 +1178,7 @@ fun MaterialsLibraryScreen(
                         ) {
                             items(visibleDocs, key = { it.id }) { doc ->
                                 val folder = subjectsById[doc.subjectId]
-                                val folderName = folder?.title ?: if (isAr) "غير موزع" else "Unfiled"
+                                val folderName = folder?.title ?: if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled")
                                 val folderAccent = if (folder != null) {
                                     subjectFolderColor(folder.colorIndex)
                                 } else {
@@ -1410,7 +1410,7 @@ fun MaterialsLibraryScreen(
             onDismissRequest = { semesterFolderToConfirmDelete = null },
             title = {
                 Text(
-                    text = if (isAr) "حذف المجلد «${folder.name}»؟" else "Delete folder \"${folder.name}\"?",
+                    text = if (isAr) "حذف المجلد «${folder.name}»؟" else "${com.example.core.uiLabel("Delete folder")} \"${folder.name}\"?",
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -1419,7 +1419,7 @@ fun MaterialsLibraryScreen(
                     text = if (isAr) {
                         "سيتم حذف المجلد الرئيسي فقط، وستبقى جميع المواد وملفاتها محفوظة خارج المجلد."
                     } else {
-                        "Only the parent folder will be removed. All subjects and their files will remain intact."
+                        "${com.example.core.uiLabel("Only the parent folder will be removed. All subjects and their files will remain intact")}."
                     }
                 )
             },
@@ -1470,7 +1470,7 @@ private fun MoveDocumentToSubjectDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "نقل الملف إلى مادة" else "Move Document to Subject",
+                text = if (isAr) "نقل الملف إلى مادة" else com.example.core.uiLabel("Move Document to Subject"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -1520,7 +1520,7 @@ private fun MoveDocumentToSubjectDialog(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = if (isAr) "غير موزع" else "Unfiled",
+                                    text = if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                     modifier = Modifier.weight(1f)

@@ -52,7 +52,7 @@ internal fun StudySession.launchBackgroundIdeaPrefetch(
                         prefetchStatusLabel = if (isAr) {
                             "الأستاذ يحضّر الفكرة ${idea.ideaIndex + 1} (${idea.title}) في الخلفية..."
                         } else {
-                            "Professor is preparing Idea ${idea.ideaIndex + 1} (${idea.title}) in background..."
+                            "${com.example.core.uiLabel("Professor is preparing Idea")} ${idea.ideaIndex + 1} (${idea.title}) ${com.example.core.uiLabel("in background")}..."
                         }
                     )
                 }
@@ -113,7 +113,7 @@ internal fun StudySession.launchBackgroundIdeaPrefetch(
                     isPrefetchingNextIdea = false,
                     preparationPlan = st.preparationPlan.copy(currentlyPreparingIdeaTitle = ""),
                     prefetchStatusLabel = if (allReady) {
-                        if (isAr) "جميع أفكار الدرس جاهزة للشرح الفوري" else "All lesson ideas are prepared and ready"
+                        if (isAr) "جميع أفكار الدرس جاهزة للشرح الفوري" else com.example.core.uiLabel("All lesson ideas are prepared and ready")
                     } else ""
                 )
             }
@@ -215,7 +215,7 @@ private fun StudySession.prepareSingleIdeaOnDemand(ideaIndex: Int, autoSpeak: Bo
                 showLessonOutlineSheet = false,
                 isApplyingProfessorAction = true,
                 tutorExpression = TutorExpression.THINKING,
-                prefetchStatusLabel = if (isAr) "الأستاذ يجهّز هذه الفكرة الآن..." else "Professor is preparing this idea now..."
+                prefetchStatusLabel = if (isAr) "الأستاذ يجهّز هذه الفكرة الآن..." else "${com.example.core.uiLabel("Professor is preparing this idea now")}..."
             )
         }
         try {
@@ -318,13 +318,13 @@ internal fun StudySession.goToNextIdeaBoard(forceAdvance: Boolean = false) {
                 if (remainingSegs > 0) {
                     add(
                         if (isAr) "تبقّى $remainingSegs فقرة شرح صوتي لم تُكتمل بعد"
-                        else "$remainingSegs spoken explanation segment(s) remaining"
+                        else "$remainingSegs ${com.example.core.uiLabel("spoken explanation segment(s) remaining")}"
                     )
                 }
                 if (!audit.visualDrawn) {
                     add(
                         if (isAr) "لم يكتمل رسم المخطط التوضيحي على اللوح بعد"
-                        else "Whiteboard diagram drawing has not completed yet"
+                        else com.example.core.uiLabel("Whiteboard diagram drawing has not completed yet")
                     )
                 }
             }.distinct()
@@ -573,19 +573,19 @@ internal fun StudySession.runProfessorControlAction(action: ProfessorControlActi
         val prompt = when (action) {
             ProfessorControlAction.RE_EXPLAIN_CURRENT ->
                 if (lang == AppLanguage.AR) "أعد شرح النقطة الحالية بأسلوب أوضح ومختلف دون إعادة الدرس من البداية."
-                else "Re-explain the current point in a clearer way without restarting the lesson."
+                else "${com.example.core.uiLabel("Re-explain the current point in a clearer way without restarting the lesson", lang)}."
             ProfessorControlAction.EXTRA_EXAMPLE ->
                 if (lang == AppLanguage.AR) "أعطني مثالاً تطبيقياً إضافياً على هذه الفكرة."
-                else "Give me an extra worked example for this idea."
+                else "${com.example.core.uiLabel("Give me an extra worked example for this idea", lang)}."
             ProfessorControlAction.SIMPLIFY_IDEA ->
                 if (lang == AppLanguage.AR) "بسّط هذه الفكرة بمستوى سهل جداً وتشبيه واضح."
-                else "Simplify this idea with beginner-friendly language and a clear analogy."
+                else "${com.example.core.uiLabel("Simplify this idea with beginner-friendly language and a clear analogy", lang)}."
             ProfessorControlAction.MORE_DETAIL ->
                 if (lang == AppLanguage.AR) "اشرح هذه الفكرة بتفصيل أكاديمي أعمق."
-                else "Explain this idea in deeper academic detail."
+                else "${com.example.core.uiLabel("Explain this idea in deeper academic detail", lang)}."
             ProfessorControlAction.SUMMARIZE_IDEA ->
                 if (lang == AppLanguage.AR) "لخّص هذه الفكرة في نقاط مركزة."
-                else "Summarize this idea into concise key takeaways."
+                else "${com.example.core.uiLabel("Summarize this idea into concise key takeaways", lang)}."
             else -> ""
         }
         if (prompt.isNotBlank()) requestNextAutonomousTurn(studentInput = prompt, isInterrupt = true)
@@ -601,7 +601,7 @@ internal fun StudySession.runProfessorControlAction(action: ProfessorControlActi
             cur.copy(
                 isApplyingProfessorAction = true,
                 tutorExpression = TutorExpression.THINKING,
-                prefetchStatusLabel = if (isAr) "الأستاذ يجهّز استجابة مخصّصة لطلبك..." else "Professor is preparing your targeted explanation..."
+                prefetchStatusLabel = if (isAr) "الأستاذ يجهّز استجابة مخصّصة لطلبك..." else "${com.example.core.uiLabel("Professor is preparing your targeted explanation")}..."
             )
         }
         try {

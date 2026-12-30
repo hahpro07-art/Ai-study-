@@ -99,7 +99,7 @@ fun KnowraOnboardingDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = if (isAr) "أيقونة نُورَا" else "Knowra icon",
+                            contentDescription = if (isAr) "أيقونة نُورَا" else com.example.core.uiLabel("Knowra icon"),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier
                                 .padding(12.dp)
@@ -108,7 +108,7 @@ fun KnowraOnboardingDialog(
                     }
                     Column {
                         Text(
-                            text = if (isAr) "مرحبًا بك في Knowra" else "Welcome to Knowra",
+                            text = if (isAr) "مرحبًا بك في Knowra" else com.example.core.uiLabel("Welcome to Knowra"),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -117,7 +117,7 @@ fun KnowraOnboardingDialog(
                             text = if (isAr) {
                                 "رفيقك الدراسي الذكي للملفات والملاحظات والاختبارات"
                             } else {
-                                "Your academic workspace for PDFs, notes, and exams"
+                                com.example.core.uiLabel("Your academic workspace for PDFs, notes, and exams")
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -139,29 +139,29 @@ fun KnowraOnboardingDialog(
                     ) {
                         OnboardingBenefitRow(
                             icon = Icons.AutoMirrored.Rounded.MenuBook,
-                            title = if (isAr) "مكتبة مستقلة ومواد منظمة" else "Organized Subjects & Standalone PDFs",
+                            title = if (isAr) "مكتبة مستقلة ومواد منظمة" else com.example.core.uiLabel("Organized Subjects & Standalone PDFs"),
                             subtitle = if (isAr) {
                                 "اقرأ PDF و Word و PowerPoint و Excel مع أدوات القلم والتحديد."
                             } else {
-                                "Read PDF, Word, PowerPoint, and Excel with ink annotation tools."
+                                "${com.example.core.uiLabel("Read PDF, Word, PowerPoint, and Excel with ink annotation tools")}."
                             }
                         )
                         OnboardingBenefitRow(
                             icon = Icons.Rounded.CloudDone,
-                            title = if (isAr) "مزامنة سحابية اختيارية" else "Optional Google Cloud Sync",
+                            title = if (isAr) "مزامنة سحابية اختيارية" else com.example.core.uiLabel("Optional Google Cloud Sync"),
                             subtitle = if (isAr) {
                                 "سجّل الدخول بحساب Google لحفظ التقدم والنسخ الاحتياطي عبر الأجهزة."
                             } else {
-                                "Sign in with Google to sync progress and backups across devices."
+                                "${com.example.core.uiLabel("Sign in with Google to sync progress and backups across devices")}."
                             }
                         )
                         OnboardingBenefitRow(
                             icon = Icons.Rounded.OfflinePin,
-                            title = if (isAr) "يعمل فورًا بدون إنترنت" else "Works Immediately Offline",
+                            title = if (isAr) "يعمل فورًا بدون إنترنت" else com.example.core.uiLabel("Works Immediately Offline"),
                             subtitle = if (isAr) {
                                 "تبقى ملفاتك وملاحظاتك محفوظة محليًا على جهازك بأمان."
                             } else {
-                                "Your files and notes stay stored safely on your device."
+                                "${com.example.core.uiLabel("Your files and notes stay stored safely on your device")}."
                             }
                         )
                     }
@@ -185,7 +185,7 @@ fun KnowraOnboardingDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isAr) "تسجيل الدخول بحساب Google" else "Sign in with Google",
+                            text = if (isAr) "تسجيل الدخول بحساب Google" else com.example.core.uiLabel("Sign in with Google"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -206,7 +206,7 @@ fun KnowraOnboardingDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isAr) "المتابعة بدون حساب (وضع محلي)" else "Continue Offline",
+                            text = if (isAr) "المتابعة بدون حساب (وضع محلي)" else com.example.core.uiLabel("Continue Offline"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )

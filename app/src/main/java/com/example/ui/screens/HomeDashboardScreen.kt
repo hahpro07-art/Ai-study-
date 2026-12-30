@@ -323,7 +323,7 @@ fun HomeDashboardScreen(
                                             searchQuery = it
                                             onGlobalSearchQueryChanged(it)
                                         },
-                                        placeholder = if (isAr) "ابحث في المواد والملفات..." else "Search subjects & files...",
+                                        placeholder = if (isAr) "ابحث في المواد والملفات..." else "${com.example.core.uiLabel("Search subjects & files")}...",
                                         testTag = "search_subjects_input",
                                         modifier = Modifier.weight(1f)
                                     )
@@ -404,7 +404,7 @@ fun HomeDashboardScreen(
                                             searchQuery = it
                                             onGlobalSearchQueryChanged(it)
                                         },
-                                        placeholder = if (isAr) "ابحث في المواد وجميع الملفات المفهرسة..." else "Search subjects & all indexed files...",
+                                        placeholder = if (isAr) "ابحث في المواد وجميع الملفات المفهرسة..." else "${com.example.core.uiLabel("Search subjects & all indexed files")}...",
                                         testTag = "search_subjects_input"
                                     )
                                 }
@@ -438,7 +438,7 @@ fun HomeDashboardScreen(
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text(
-                                                text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else "Cross-Subject Unified Results",
+                                                text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else com.example.core.uiLabel("Cross-Subject Unified Results"),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -463,7 +463,7 @@ fun HomeDashboardScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
-                                                    contentDescription = if (isArSearch) "مسح البحث" else "Clear search",
+                                                    contentDescription = if (isArSearch) "مسح البحث" else com.example.core.uiLabel("Clear search"),
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -472,7 +472,7 @@ fun HomeDashboardScreen(
                                     if (globalSearchResults?.hasMixedSubjects == true) {
                                         Text(
                                             text = if (isArSearch) "تنبيه: النتائج التالية مأخوذة من مواد مختلفة وموسومة بمصدر كل نتيجة."
-                                            else "Note: Results span multiple subjects; each item lists its exact source.",
+                                            else "${com.example.core.uiLabel("Note: Results span multiple subjects; each item lists its exact source")}.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.scholarColors.warning
                                         )
@@ -480,7 +480,7 @@ fun HomeDashboardScreen(
                                     val hits = globalSearchResults?.items.orEmpty()
                                     if (!isGlobalSearching && hits.isEmpty()) {
                                         Text(
-                                            text = if (isArSearch) "لا توجد مقاطع مطابقة في الملفات المفهرسة." else "No matching excerpts in indexed files.",
+                                            text = if (isArSearch) "لا توجد مقاطع مطابقة في الملفات المفهرسة." else "${com.example.core.uiLabel("No matching excerpts in indexed files")}.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

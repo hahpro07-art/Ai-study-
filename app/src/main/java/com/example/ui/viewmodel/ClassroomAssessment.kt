@@ -65,10 +65,10 @@ internal fun StudySession.submitInBoardQuestionAnswer(boardId: String, questionI
     if (localGrade != null) {
         val feedback = if (localGrade) {
             if (isAr) "أحسنت! إجابة صحيحة تماماً. ${question.explanation}"
-            else "Excellent! That is completely correct. ${question.explanation}"
+            else "${com.example.core.uiLabel("Excellent! That is completely correct")}. ${question.explanation}"
         } else {
             if (isAr) "محاولة جيدة، لكن الإجابة الأدق هي: ${question.correctAnswer}. ${question.explanation}"
-            else "Good attempt! The accurate answer is: ${question.correctAnswer}. ${question.explanation}"
+            else "${com.example.core.uiLabel("Good attempt! The accurate answer is")}: ${question.correctAnswer}. ${question.explanation}"
         }
         applyInBoardQuestionEvaluation(subjectId, questionId, cleaned, localGrade, feedback)
         return
@@ -98,7 +98,7 @@ internal fun StudySession.submitInBoardQuestionAnswer(boardId: String, questionI
             val fallbackFeedback = if (isAr) {
                 "الإجابة المرجعية: ${question.correctAnswer}. ${question.explanation}"
             } else {
-                "Reference answer: ${question.correctAnswer}. ${question.explanation}"
+                "${com.example.core.uiLabel("Reference answer")}: ${question.correctAnswer}. ${question.explanation}"
             }
             applyInBoardQuestionEvaluation(subjectId, questionId, cleaned, false, fallbackFeedback)
         } finally {
@@ -192,7 +192,7 @@ internal fun StudySession.generateInBoardMultiQuiz() {
             if (questions.isEmpty()) {
                 throw IllegalStateException(
                     if (lang == AppLanguage.AR) "لم يتم توليد أسئلة اختبار صالحة."
-                    else "No valid quiz questions were generated."
+                    else "${com.example.core.uiLabel("No valid quiz questions were generated", lang)}."
                 )
             }
             _autonomousTutorState.update { cur ->
@@ -261,10 +261,10 @@ internal fun StudySession.submitInBoardQuizAnswer(questionId: String, studentAns
     if (localGrade != null) {
         val feedback = if (localGrade) {
             if (isAr) "إجابة ممتازة وصحيحة! ${question.explanation}"
-            else "Great job, that is correct! ${question.explanation}"
+            else "${com.example.core.uiLabel("Great job, that is correct")}! ${question.explanation}"
         } else {
             if (isAr) "الإجابة الصحيحة هي: ${question.correctAnswer}. ${question.explanation}"
-            else "Correct answer: ${question.correctAnswer}. ${question.explanation}"
+            else "${com.example.core.uiLabel("Correct answer")}: ${question.correctAnswer}. ${question.explanation}"
         }
         applyQuizQuestionEvaluation(subjectId, questionId, cleaned, localGrade, feedback)
         return

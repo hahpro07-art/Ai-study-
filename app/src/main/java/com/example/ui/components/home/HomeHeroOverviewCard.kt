@@ -59,25 +59,25 @@ fun HomeAcademicGreetingHeader(
     val isAr = language == AppLanguage.AR
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val greeting = when {
-        hour < 12 -> if (isAr) "صباح الخير" else "Good morning"
-        hour < 17 -> if (isAr) "طاب يومك" else "Good afternoon"
-        else -> if (isAr) "مساء الخير" else "Good evening"
+        hour < 12 -> if (isAr) "صباح الخير" else com.example.core.uiLabel("Good morning")
+        hour < 17 -> if (isAr) "طاب يومك" else com.example.core.uiLabel("Good afternoon")
+        else -> if (isAr) "مساء الخير" else com.example.core.uiLabel("Good evening")
     }
     val contextualLine = when {
         subjectCount == 0 -> if (isAr) {
             "أنشئ مادتك الأولى للبدء."
         } else {
-            "Create your first subject to begin."
+            "${com.example.core.uiLabel("Create your first subject to begin")}."
         }
         dueFlashcardsCount > 0 -> if (isAr) {
             "$dueFlashcardsCount بطاقة مستحقة اليوم."
         } else {
-            "$dueFlashcardsCount flashcards due today."
+            "$dueFlashcardsCount ${com.example.core.uiLabel("flashcards due today")}."
         }
         else -> if (isAr) {
             "تابع من حيث توقفت."
         } else {
-            "Pick up where you left off."
+            "${com.example.core.uiLabel("Pick up where you left off")}."
         }
     }
 
@@ -86,7 +86,7 @@ fun HomeAcademicGreetingHeader(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
-            text = if (isAr) "مساحة الدراسة" else "STUDY WORKSPACE",
+            text = if (isAr) "مساحة الدراسة" else com.example.core.uiLabel("STUDY WORKSPACE"),
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.secondary
@@ -147,7 +147,7 @@ fun HomePrimaryFocusCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isAr) "نظرة عامة على التقدّم" else "ACADEMIC PROGRESS",
+                            text = if (isAr) "نظرة عامة على التقدّم" else com.example.core.uiLabel("ACADEMIC PROGRESS"),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.secondary
@@ -158,11 +158,11 @@ fun HomePrimaryFocusCard(
                         ) {
                             HomeInlineStat(label = strings.subjects, value = "$subjectCount")
                             HomeInlineStat(
-                                label = if (isAr) "الملفات" else "Materials",
+                                label = if (isAr) "الملفات" else com.example.core.uiLabel("Materials"),
                                 value = "$totalFiles"
                             )
                             HomeInlineStat(
-                                label = if (isAr) "الإتقان" else "Mastery",
+                                label = if (isAr) "الإتقان" else com.example.core.uiLabel("Mastery"),
                                 value = "$overallProgress%",
                                 highlight = true
                             )
@@ -274,7 +274,7 @@ fun HomePrimaryFocusCard(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "متابعة الدراسة" else "Continue",
+                                text = if (isAr) "متابعة الدراسة" else com.example.core.uiLabel("Continue"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -298,7 +298,7 @@ fun HomePrimaryFocusCard(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "إضافة ملف" else "Add Material",
+                                text = if (isAr) "إضافة ملف" else com.example.core.uiLabel("Add Material"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,

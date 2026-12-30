@@ -320,7 +320,7 @@ private fun HomeworkSolutionCard(
                         ) {
                             Icon(
                                 imageVector = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = if (isAr) "نسخ الحل" else "Copy solution",
+                                contentDescription = if (isAr) "نسخ الحل" else com.example.core.uiLabel("Copy solution"),
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
@@ -592,15 +592,15 @@ internal fun formatHomeworkSolutionForClipboard(
     solution: HomeworkSolutionData,
     isArabic: Boolean
 ): String = buildString {
-    appendLine(if (isArabic) "المسألة:" else "Problem:")
+    appendLine(if (isArabic) "المسألة:" else "${com.example.core.uiLabel("Problem")}:")
     appendLine(solution.recognizedProblem.trim())
     if (solution.keyFormula.isNotBlank()) {
         appendLine()
-        appendLine(if (isArabic) "القانون الأساسي: ${solution.keyFormula}" else "Key Formula: ${solution.keyFormula}")
+        appendLine(if (isArabic) "القانون الأساسي: ${solution.keyFormula}" else "${com.example.core.uiLabel("Key Formula")}: ${solution.keyFormula}")
     }
     if (solution.steps.isNotEmpty()) {
         appendLine()
-        appendLine(if (isArabic) "خطوات الحل:" else "Steps:")
+        appendLine(if (isArabic) "خطوات الحل:" else "${com.example.core.uiLabel("Steps")}:")
         solution.steps.forEach { step ->
             appendLine("${step.stepNumber}. ${step.title}")
             if (step.equation.isNotBlank()) appendLine("   ${step.equation}")
@@ -609,6 +609,6 @@ internal fun formatHomeworkSolutionForClipboard(
     }
     if (solution.finalAnswer.isNotBlank()) {
         appendLine()
-        appendLine(if (isArabic) "الإجابة النهائية: ${solution.finalAnswer}" else "Final Answer: ${solution.finalAnswer}")
+        appendLine(if (isArabic) "الإجابة النهائية: ${solution.finalAnswer}" else "${com.example.core.uiLabel("Final Answer")}: ${solution.finalAnswer}")
     }
 }.trim()

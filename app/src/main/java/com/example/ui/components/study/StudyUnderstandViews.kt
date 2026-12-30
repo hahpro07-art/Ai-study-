@@ -81,7 +81,7 @@ fun LazyListScope.renderFocusedProseStudyItems(
                     )
                     Text(
                         text = if (isAr) "هذا الشرح المحفوظ مسبقاً مبتور أو غير مكتمل."
-                        else "This previously saved explanation appears incomplete.",
+                        else "${com.example.core.uiLabel("This previously saved explanation appears incomplete")}.",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f)
@@ -94,7 +94,7 @@ fun LazyListScope.renderFocusedProseStudyItems(
                                 .testTag("regenerate_incomplete_artifact_button")
                         ) {
                             Text(
-                                text = if (isAr) "إعادة التوليد الكامل" else "Regenerate Full",
+                                text = if (isAr) "إعادة التوليد الكامل" else com.example.core.uiLabel("Regenerate Full"),
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -119,7 +119,7 @@ fun LazyListScope.renderFocusedProseStudyItems(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text(
-                        text = if (isAr) "جارٍ تنسيق الشرح الأكاديمي..." else "Formatting academic explanation...",
+                        text = if (isAr) "جارٍ تنسيق الشرح الأكاديمي..." else "${com.example.core.uiLabel("Formatting academic explanation")}...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -224,7 +224,7 @@ fun LazyListScope.renderFocusedProseStudyItems(
                                 )
                                 Text(
                                     text = if (isAr) "اختبر استيعابك لهذه المراجعة فوراً"
-                                    else "Ready to test recall on this review?",
+                                    else "${com.example.core.uiLabel("Ready to test recall on this review")}?",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )

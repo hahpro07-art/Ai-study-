@@ -344,7 +344,7 @@ fun KnowledgeBasePane(
                     val savedNextPage = documentIntelligenceState.explanationsForDocument(activeExp.documentId)
                         .firstOrNull { it.workflowType == "PAGE" && it.pageNumber == nextPage && it.fullMarkdown.isNotBlank() }
                     QuadNextNav(
-                        nextTitle = if (isAr) "الصفحة $nextPage" else "Page $nextPage",
+                        nextTitle = if (isAr) "الصفحة $nextPage" else "${com.example.core.uiLabel("Page")} $nextPage",
                         hasSaved = savedNextPage != null,
                         currentPos = activeExp.pageNumber,
                         totalCount = totalPages,
@@ -597,7 +597,7 @@ fun KnowledgeBasePane(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "المواضيع" else "Topics",
+                        text = if (isAr) "المواضيع" else com.example.core.uiLabel("Topics"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -608,7 +608,7 @@ fun KnowledgeBasePane(
                         text = if (isAr) {
                             "${scopedFiles.size} ملف · $totalTopicsCount موضوع"
                         } else {
-                            "${scopedFiles.size} files · $totalTopicsCount topics"
+                            "${scopedFiles.size} ${com.example.core.uiLabel("files")} · $totalTopicsCount ${com.example.core.uiLabel("topics")}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

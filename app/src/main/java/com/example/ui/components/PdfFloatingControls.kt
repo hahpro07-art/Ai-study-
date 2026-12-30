@@ -158,7 +158,7 @@ fun PdfHeaderPageJumpBox(
                 if (result.wasClamped) {
                     onInvalidPageInput(
                         if (isAr) "تم الانتقال إلى آخر صفحة ($safeTotal)"
-                        else "Clamped to last page ($safeTotal)"
+                        else "${com.example.core.uiLabel("Clamped to last page")} ($safeTotal)"
                     )
                 }
             }
@@ -167,7 +167,7 @@ fun PdfHeaderPageJumpBox(
                 focusManager.clearFocus()
                 onInvalidPageInput(
                     if (isAr) "أدخل رقم صفحة بين 1 و $safeTotal"
-                    else "Enter a page between 1 and $safeTotal"
+                    else "${com.example.core.uiLabel("Enter a page between 1 and")} $safeTotal"
                 )
             }
         }
@@ -265,7 +265,7 @@ fun PdfHeaderPageJumpBox(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Check,
-                            contentDescription = if (isAr) "انتقل للصفحة" else "Go to page",
+                            contentDescription = if (isAr) "انتقل للصفحة" else com.example.core.uiLabel("Go to page"),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(13.dp)
                         )

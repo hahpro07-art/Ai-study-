@@ -137,7 +137,7 @@ fun CreationPlusDropdownMenu(
         DropdownMenuItem(
             text = {
                 Text(
-                        text = if (isAr) "ملاحظة سريعة" else "Quick Note",
+                        text = if (isAr) "ملاحظة سريعة" else com.example.core.uiLabel("Quick Note"),
                         fontWeight = FontWeight.SemiBold
                     )
             },
@@ -153,7 +153,7 @@ fun CreationPlusDropdownMenu(
         DropdownMenuItem(
             text = {
                 Text(
-                        text = if (isAr) "سبورة جديدة" else "Whiteboard",
+                        text = if (isAr) "سبورة جديدة" else com.example.core.uiLabel("Whiteboard"),
                         fontWeight = FontWeight.SemiBold
                     )
             },
@@ -169,7 +169,7 @@ fun CreationPlusDropdownMenu(
         DropdownMenuItem(
             text = {
                 Text(
-                        text = if (isAr) "دفتر ملاحظات جديد" else "New Notebook",
+                        text = if (isAr) "دفتر ملاحظات جديد" else com.example.core.uiLabel("New Notebook"),
                         fontWeight = FontWeight.SemiBold
                     )
             },
@@ -187,7 +187,7 @@ fun CreationPlusDropdownMenu(
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = if (isAr) "مجلد مادة جديد" else "New Subject Folder",
+                        text = if (isAr) "مجلد مادة جديد" else com.example.core.uiLabel("New Subject Folder"),
                         fontWeight = FontWeight.Medium
                     )
                 },
@@ -203,7 +203,7 @@ fun CreationPlusDropdownMenu(
         DropdownMenuItem(
             text = {
                 Text(
-                    text = if (isAr) "استيراد صور كـ PDF" else "Import Images as PDF",
+                    text = if (isAr) "استيراد صور كـ PDF" else com.example.core.uiLabel("Import Images as PDF"),
                     fontWeight = FontWeight.Medium
                 )
             },
@@ -217,7 +217,7 @@ fun CreationPlusDropdownMenu(
         DropdownMenuItem(
             text = {
                 Text(
-                    text = if (isAr) "استيراد ملف PDF" else "Import PDF Document",
+                    text = if (isAr) "استيراد ملف PDF" else com.example.core.uiLabel("Import PDF Document"),
                     fontWeight = FontWeight.Medium
                 )
             },
@@ -233,7 +233,7 @@ fun CreationPlusDropdownMenu(
         DropdownMenuItem(
             text = {
                 Text(
-                        text = if (isAr) "استيراد مستند أو كتاب" else "Import Office or EPUB",
+                        text = if (isAr) "استيراد مستند أو كتاب" else com.example.core.uiLabel("Import Office or EPUB"),
                         fontWeight = FontWeight.Medium
                     )
             },
@@ -279,9 +279,9 @@ fun NewNotebookCreatorDialog(
 ) {
     val isAr = language == AppLanguage.AR
     val defaultTitle = if (isWhiteboard) {
-        if (isAr) "سبورة جديدة" else "New Whiteboard"
+        if (isAr) "سبورة جديدة" else com.example.core.uiLabel("New Whiteboard")
     } else {
-        if (isAr) "دفتر ملاحظات جديد" else "New Notebook"
+        if (isAr) "دفتر ملاحظات جديد" else com.example.core.uiLabel("New Notebook")
     }
     var title by rememberSaveable { mutableStateOf(defaultTitle) }
     var selectedTemplate by rememberSaveable {
@@ -323,9 +323,9 @@ fun NewNotebookCreatorDialog(
                     Text(
                         modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                         text = if (isWhiteboard) {
-                            if (isAr) "سبورة جديدة" else "New Whiteboard"
+                            if (isAr) "سبورة جديدة" else com.example.core.uiLabel("New Whiteboard")
                         } else {
-                            if (isAr) "دفتر جديد" else "New notebook"
+                            if (isAr) "دفتر جديد" else com.example.core.uiLabel("New notebook")
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
@@ -336,7 +336,7 @@ fun NewNotebookCreatorDialog(
                     ) {
                         Icon(
                             ReaderIcons.X,
-                            contentDescription = if (isAr) "إغلاق" else "Close"
+                            contentDescription = if (isAr) "إغلاق" else com.example.core.uiLabel("Close")
                         )
                     }
                 }
@@ -348,17 +348,17 @@ fun NewNotebookCreatorDialog(
                             .readerEntrance(selectedTemplate to selectedPaperColor).testTag("notebook_live_preview"))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = title, onValueChange = { title = it },
-                            label = { Text(if (isAr) "اسم المستند" else "Document title") },
+                            label = { Text(if (isAr) "اسم المستند" else com.example.core.uiLabel("Document title")) },
                             singleLine = true, shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("notebook_title_input"))
                         val format = if (isWhiteboard) "1280 × 820" else "A4"
-                        val pattern = if (isAr) selectedTemplate.titleAr else selectedTemplate.titleEn
+                        val pattern = if (isAr) selectedTemplate.titleAr else com.example.core.uiLabel(selectedTemplate.titleEn)
                         Text("$format  ·  $pattern", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 androidx.compose.material3.HorizontalDivider()
-                Text(if (isAr) "نمط الصفحة" else "Page template", style = MaterialTheme.typography.titleSmall)
+                Text(if (isAr) "نمط الصفحة" else com.example.core.uiLabel("Page template"), style = MaterialTheme.typography.titleSmall)
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val cell = ((maxWidth - 48.dp) / 5).coerceIn(92.dp, 138.dp)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -371,7 +371,7 @@ fun NewNotebookCreatorDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PaperSample(template, selectedPaperColor, isWhiteboard, Modifier.fillMaxWidth(), chosen)
-                                Text(if (isAr) template.titleAr else template.titleEn,
+                                Text(if (isAr) template.titleAr else com.example.core.uiLabel(template.titleEn),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (chosen) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,9 +381,9 @@ fun NewNotebookCreatorDialog(
                     }
                 }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val paperName = if (isAr) selectedPaperColor.titleAr else selectedPaperColor.titleEn
+                    val paperName = if (isAr) selectedPaperColor.titleAr else com.example.core.uiLabel(selectedPaperColor.titleEn)
                     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                        Text(if (isAr) "لون الورق  ·  $paperName" else "Paper  ·  $paperName",
+                        Text(if (isAr) "لون الورق  ·  $paperName" else "${com.example.core.uiLabel("Paper")}  ·  $paperName",
                             style = MaterialTheme.typography.labelLarge)
                     }
                     NotebookPaperColor.entries.forEach { paper ->
@@ -395,7 +395,7 @@ fun NewNotebookCreatorDialog(
                                 border = BorderStroke(if (chosen) 2.dp else 1.dp,
                                     if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(ReaderIcons.Check, if (isAr) paper.titleAr else paper.titleEn,
+                                    Icon(ReaderIcons.Check, if (isAr) paper.titleAr else com.example.core.uiLabel(paper.titleEn),
                                         Modifier.size(18.dp), tint = when {
                                             !chosen -> Color.Transparent
                                             paper == NotebookPaperColor.SOFT_DARK -> Color.White
@@ -415,7 +415,7 @@ fun NewNotebookCreatorDialog(
                     ) {
                         Text(
                             modifier = Modifier.weight(1f),
-                            text = if (isAr) "عدد الصفحات" else "Pages",
+                            text = if (isAr) "عدد الصفحات" else com.example.core.uiLabel("Pages"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -467,7 +467,7 @@ fun NewNotebookCreatorDialog(
                             .weight(1f)
                             .heightIn(min = ScholarSizes.minTouchTarget)
                     ) {
-                        Text(if (isAr) "إلغاء" else "Cancel")
+                        Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                     }
                     Button(
                         onClick = {
@@ -487,7 +487,7 @@ fun NewNotebookCreatorDialog(
                     ) {
                         Icon(if (isWhiteboard) ReaderIcons.Presentation else ReaderIcons.NotebookPen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إنشاء وفتح الآن" else "Create & Open")
+                        Text(if (isAr) "إنشاء وفتح الآن" else com.example.core.uiLabel("Create & Open"))
                     }
                 }
             }
@@ -517,7 +517,7 @@ fun QuickNoteSubjectDestinationDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "اختر المادة للملاحظة السريعة" else "Choose Subject for Quick Note",
+                text = if (isAr) "اختر المادة للملاحظة السريعة" else com.example.core.uiLabel("Choose Subject for Quick Note"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -537,7 +537,7 @@ fun QuickNoteSubjectDestinationDialog(
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("quick_note_confirm_subject_button")
             ) {
-                Text(if (isAr) "إنشاء وفتح" else "Create & Open")
+                Text(if (isAr) "إنشاء وفتح" else com.example.core.uiLabel("Create & Open"))
             }
         },
         dismissButton = {
@@ -545,7 +545,7 @@ fun QuickNoteSubjectDestinationDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
             ) {
-                Text(if (isAr) "إلغاء" else "Cancel")
+                Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
             }
         }
     )
@@ -570,7 +570,7 @@ fun RenameDocumentDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "إعادة تسمية المستند" else "Rename Document",
+                text = if (isAr) "إعادة تسمية المستند" else com.example.core.uiLabel("Rename Document"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -580,7 +580,7 @@ fun RenameDocumentDialog(
                 supportingText = { Text(initialTitle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 value = titleText,
                 onValueChange = { titleText = it },
-                label = { Text(if (isAr) "الاسم الجديد" else "New Title") },
+                label = { Text(if (isAr) "الاسم الجديد" else com.example.core.uiLabel("New Title")) },
                 singleLine = true,
                 shape = RoundedCornerShape(ScholarRadius.md),
                 modifier = Modifier
@@ -626,7 +626,7 @@ fun ConfirmPermanentDeleteDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "حذف نهائي؟" else "Delete Permanently?",
+                text = if (isAr) "حذف نهائي؟" else "${com.example.core.uiLabel("Delete Permanently")}?",
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.error
             )
@@ -636,7 +636,7 @@ fun ConfirmPermanentDeleteDialog(
                 text = if (isAr) {
                     "سيتم حذف «$documentTitle» وجميع شروحه وملحقاته المحلية نهائياً ولا يمكن التراجع عن ذلك."
                 } else {
-                    "\"$documentTitle\" and its local annotations/cache will be permanently removed and cannot be undone."
+                    "\"$documentTitle\" ${com.example.core.uiLabel("and its local annotations/cache will be permanently removed and cannot be undone")}."
                 },
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -648,7 +648,7 @@ fun ConfirmPermanentDeleteDialog(
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("library_confirm_permanent_delete")
             ) {
-                Text(if (isAr) "حذف نهائي" else "Delete")
+                Text(if (isAr) "حذف نهائي" else com.example.core.uiLabel("Delete"))
             }
         },
         dismissButton = {
@@ -675,7 +675,7 @@ fun ConfirmEmptyTrashDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "إفراغ سلة المحذوفات؟" else "Empty Trash?",
+                text = if (isAr) "إفراغ سلة المحذوفات؟" else "${com.example.core.uiLabel("Empty Trash")}?",
                 fontWeight = FontWeight.Bold
             )
         },
@@ -684,7 +684,7 @@ fun ConfirmEmptyTrashDialog(
                 text = if (isAr) {
                     "سيتم حذف جميع الملفات الموجودة في السلة ($trashedCount ملف) بشكل نهائي وتحرير مساحتها."
                 } else {
-                    "All $trashedCount item(s) currently in Trash will be permanently deleted to free device storage."
+                    "${com.example.core.uiLabel("All")} $trashedCount ${com.example.core.uiLabel("item(s) currently in Trash will be permanently deleted to free device storage")}."
                 }
             )
         },
@@ -695,7 +695,7 @@ fun ConfirmEmptyTrashDialog(
                     .heightIn(min = ScholarSizes.minTouchTarget)
                     .testTag("library_confirm_empty_trash")
             ) {
-                Text(if (isAr) "إفراغ السلة" else "Empty Trash")
+                Text(if (isAr) "إفراغ السلة" else com.example.core.uiLabel("Empty Trash"))
             }
         },
         dismissButton = {

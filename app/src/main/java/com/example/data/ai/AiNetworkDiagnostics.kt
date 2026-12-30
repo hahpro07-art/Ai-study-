@@ -349,58 +349,58 @@ object AiErrorDiagnostics {
     ): Pair<String, String> = when (category) {
         AiNetworkErrorCategory.HTTP_400_INVALID_REQUEST ->
             "رفض $providerAr صيغة الطلب (HTTP 400). قد يكون أحد المعاملات أو المرفقات غير مدعوم لهذا النموذج." to
-                "$providerEn rejected the request format (HTTP 400). A parameter or attachment may be unsupported for this model."
+                "$providerEn ${com.example.core.uiLabel("rejected the request format (HTTP 400). A parameter or attachment may be unsupported for this model")}."
         AiNetworkErrorCategory.HTTP_401_AUTH_FAILURE ->
             "فشل التحقق من مفتاح API الخاص بـ $providerAr (HTTP 401). تأكد من صحة المفتاح في إعدادات محرك الذكاء الاصطناعي." to
-                "Authentication failed for $providerEn (HTTP 401). Please check your API key in AI Engine settings."
+                "${com.example.core.uiLabel("Authentication failed for")} $providerEn (${com.example.core.uiLabel("HTTP 401). Please check your API key in AI Engine settings")}."
         AiNetworkErrorCategory.HTTP_403_PERMISSION_DENIED ->
             "لا يملك مفتاح $providerAr صلاحية الوصول إلى هذا النموذج أو الميزة (HTTP 403)." to
-                "Your $providerEn API key does not have permission to access this model or endpoint (HTTP 403)."
+                "${com.example.core.uiLabel("Your")} $providerEn ${com.example.core.uiLabel("API key does not have permission to access this model or endpoint (HTTP 403")})."
         AiNetworkErrorCategory.HTTP_404_NOT_FOUND ->
             "النموذج أو نقطة الاتصال غير متوفرة حالياً لدى $providerAr (HTTP 404). جرّب نموذجاً آخر." to
-                "The requested model or endpoint was not found on $providerEn (HTTP 404). Try switching models."
+                "${com.example.core.uiLabel("The requested model or endpoint was not found on")} $providerEn (${com.example.core.uiLabel("HTTP 404). Try switching models")}."
         AiNetworkErrorCategory.HTTP_408_REQUEST_TIMEOUT ->
             "انتهت مهلة الاتصال بخادم $providerAr (HTTP 408). جرّب مرة أخرى أو اختر نموذجاً أسرع." to
-                "The request to $providerEn timed out (HTTP 408). Please retry or choose a faster model."
+                "${com.example.core.uiLabel("The request to")} $providerEn ${com.example.core.uiLabel("timed out (HTTP 408). Please retry or choose a faster model")}."
         AiNetworkErrorCategory.HTTP_413_PAYLOAD_TOO_LARGE ->
             "حجم الطلب أو الملف المرفق أكبر من الحد المسموح به لدى $providerAr (HTTP 413). قلّل عدد الصفحات أو حجم الملف." to
-                "The request or attachment exceeds $providerEn's maximum payload size (HTTP 413). Reduce pages or file size."
+                "${com.example.core.uiLabel("The request or attachment exceeds")} $providerEn'${com.example.core.uiLabel("s maximum payload size (HTTP 413). Reduce pages or file size")}."
         AiNetworkErrorCategory.HTTP_429_RATE_LIMIT ->
             "تم بلوغ حد الطلبات أو الحصة المجانية لدى $providerAr (HTTP 429). انتظر قليلاً أو بدّل النموذج/المزوّد." to
-                "Rate limit or quota reached on $providerEn (HTTP 429). Wait briefly or switch model/provider."
+                "${com.example.core.uiLabel("Rate limit or quota reached on")} $providerEn (${com.example.core.uiLabel("HTTP 429). Wait briefly or switch model/provider")}."
         AiNetworkErrorCategory.HTTP_500_INTERNAL_SERVER_ERROR ->
             "حدث خطأ داخلي مؤقت في خوادم $providerAr (HTTP 500). أعد المحاولة بعد لحظات أو بدّل النموذج." to
-                "$providerEn encountered a temporary internal server error (HTTP 500). Retry shortly or switch models."
+                "$providerEn ${com.example.core.uiLabel("encountered a temporary internal server error (HTTP 500). Retry shortly or switch models")}."
         AiNetworkErrorCategory.HTTP_502_BAD_GATEWAY ->
             "تعذّر الاتصال عبر البوابة الوسيطة لـ $providerAr (HTTP 502). أعد المحاولة." to
-                "$providerEn returned a temporary Bad Gateway error (HTTP 502). Please retry."
+                "$providerEn ${com.example.core.uiLabel("returned a temporary Bad Gateway error (HTTP 502). Please retry")}."
         AiNetworkErrorCategory.HTTP_503_SERVICE_UNAVAILABLE ->
             "خوادم $providerAr مشغولة مؤقتاً بسبب الضغط العالي (HTTP 503). أعد المحاولة أو بدّل النموذج." to
-                "$providerEn servers are temporarily overloaded (HTTP 503). Retry or switch to another model."
+                "$providerEn ${com.example.core.uiLabel("servers are temporarily overloaded (HTTP 503). Retry or switch to another model")}."
         AiNetworkErrorCategory.HTTP_504_GATEWAY_TIMEOUT ->
             "انتهت مهلة البوابة لدى $providerAr (HTTP 504). أعد المحاولة الآن." to
-                "$providerEn gateway timed out (HTTP 504). Please retry."
+                "$providerEn ${com.example.core.uiLabel("gateway timed out (HTTP 504). Please retry")}."
         AiNetworkErrorCategory.STREAMING_INTERRUPTED ->
             "انقطع البث المباشر للرد أثناء التوليد. تم الاحتفاظ بالجزء الذي وصل إن وُجد." to
                 "The live response stream was interrupted mid-generation. Any received partial text has been preserved."
         AiNetworkErrorCategory.EMPTY_RESPONSE_BLOCKED ->
             "حجب فلتر الأمان في $providerAr هذه الاستجابة مؤقتاً. جرّب نموذجاً آخر أو أعد صياغة الطلب." to
-                "$providerEn safety filters blocked this response. Try another model or rephrase."
+                "$providerEn ${com.example.core.uiLabel("safety filters blocked this response. Try another model or rephrase")}."
         AiNetworkErrorCategory.EMPTY_RESPONSE_THOUGHT_ONLY ->
             "استهلك $providerAr حد التوكنات في التفكير الداخلي دون إخراج نص ظاهر. أعد المحاولة أو بدّل النموذج." to
-                "$providerEn exhausted output tokens on internal reasoning without visible text. Retry or switch models."
+                "$providerEn ${com.example.core.uiLabel("exhausted output tokens on internal reasoning without visible text. Retry or switch models")}."
         AiNetworkErrorCategory.EMPTY_RESPONSE_NO_CONTENT ->
             "أعاد $providerAr استجابة بدون محتوى نصي ظاهر. أعد المحاولة أو جرّب نموذجاً آخر." to
-                "$providerEn returned a response with no visible text content. Retry or switch models."
+                "$providerEn ${com.example.core.uiLabel("returned a response with no visible text content. Retry or switch models")}."
         AiNetworkErrorCategory.INVALID_JSON_RESPONSE ->
             "أعاد $providerAr استجابة غير صالحة أو غير مكتملة التنسيق. أعد المحاولة." to
-                "$providerEn returned a malformed or invalid JSON response. Please try again."
+                "$providerEn ${com.example.core.uiLabel("returned a malformed or invalid JSON response. Please try again")}."
         AiNetworkErrorCategory.NETWORK_UNAVAILABLE ->
             "تعذّر الاتصال بالإنترنت أو الوصول إلى خادم $providerAr. تحقق من الشبكة ثم أعد المحاولة." to
-                "Network unavailable — could not reach $providerEn servers. Check your connection and retry."
+                "${com.example.core.uiLabel("Network unavailable — could not reach")} $providerEn ${com.example.core.uiLabel("servers. Check your connection and retry")}."
         AiNetworkErrorCategory.UNKNOWN_PROVIDER_ERROR ->
             "حدث خطأ غير متوقع أثناء الاتصال بـ $providerAr. يرجى المحاولة مرة أخرى." to
-                "An unexpected error occurred while communicating with $providerEn. Please try again."
+                "${com.example.core.uiLabel("An unexpected error occurred while communicating with")} $providerEn. ${com.example.core.uiLabel("Please try again")}."
     }
 }
 

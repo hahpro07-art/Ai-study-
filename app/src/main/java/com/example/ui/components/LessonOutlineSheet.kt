@@ -157,13 +157,13 @@ fun LessonOutlineSheet(
                     }
                     Column {
                         Text(
-                            text = if (isAr) "مخطط الشرح التفاعلي" else "Interactive Lesson Outline",
+                            text = if (isAr) "مخطط الشرح التفاعلي" else com.example.core.uiLabel("Interactive Lesson Outline"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = plan.lessonTitle.ifBlank {
-                                if (isAr) "اضغط على أي فكرة للانتقال الفوري إليها" else "Tap any idea to jump immediately"
+                                if (isAr) "اضغط على أي فكرة للانتقال الفوري إليها" else com.example.core.uiLabel("Tap any idea to jump immediately")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -178,7 +178,7 @@ fun LessonOutlineSheet(
                 ) {
                     Icon(
                         Icons.Rounded.Close,
-                        contentDescription = if (isAr) "إغلاق المخطط" else "Close outline"
+                        contentDescription = if (isAr) "إغلاق المخطط" else com.example.core.uiLabel("Close outline")
                     )
                 }
             }
@@ -207,7 +207,7 @@ fun LessonOutlineSheet(
                             text = if (isAr) {
                                 "التقدم في الدرس: $progressPercent% ($explainedCount/$totalIdeas أفكار مشروحة)"
                             } else {
-                                "Lesson Progress: $progressPercent% ($explainedCount/$totalIdeas ideas explained)"
+                                "${com.example.core.uiLabel("Lesson Progress")}: $progressPercent% ($explainedCount/$totalIdeas ${com.example.core.uiLabel("ideas explained")})"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
@@ -277,7 +277,7 @@ fun LessonOutlineSheet(
                 ) {
                     Text(
                         text = if (isAr) "لم يُبنَ مخطط الأفكار التفصيلي بعد لهذا الدرس."
-                        else "Detailed idea outline has not been prepared for this lesson yet.",
+                        else "${com.example.core.uiLabel("Detailed idea outline has not been prepared for this lesson yet")}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -290,7 +290,7 @@ fun LessonOutlineSheet(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isAr) "تحضير مخطط الدرس والألواح الآن" else "Prepare Lesson Outline & Boards")
+                        Text(if (isAr) "تحضير مخطط الدرس والألواح الآن" else com.example.core.uiLabel("Prepare Lesson Outline & Boards"))
                     }
                 }
             } else {
@@ -388,8 +388,8 @@ fun LessonOutlineSheet(
                                                 else MaterialTheme.colorScheme.onSecondaryContainer
                                             )
                                             Text(
-                                                text = if (isActive) (if (isAr) "الحالية" else "Active")
-                                                else (if (isAr) "انتقل" else "Jump"),
+                                                text = if (isActive) (if (isAr) "الحالية" else com.example.core.uiLabel("Active"))
+                                                else (if (isAr) "انتقل" else com.example.core.uiLabel("Jump")),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isActive) MaterialTheme.colorScheme.onPrimary
@@ -429,13 +429,13 @@ fun LessonOutlineSheet(
                                     )
                                     if (totalReq > 0) {
                                         OutlineTinyPill(
-                                            label = if (isAr) "تغطية النقاط: $coveredReq/$totalReq" else "Points: $coveredReq/$totalReq",
+                                            label = if (isAr) "تغطية النقاط: $coveredReq/$totalReq" else "${com.example.core.uiLabel("Points")}: $coveredReq/$totalReq",
                                             highlight = coveredReq >= totalReq && totalReq > 0
                                         )
                                     }
                                     if (questionsCount > 0) {
                                         OutlineTinyPill(
-                                            label = if (isAr) "$questionsCount أسئلة" else "$questionsCount Qs",
+                                            label = if (isAr) "$questionsCount أسئلة" else "$questionsCount ${com.example.core.uiLabel("Qs")}",
                                             highlight = false
                                         )
                                     }

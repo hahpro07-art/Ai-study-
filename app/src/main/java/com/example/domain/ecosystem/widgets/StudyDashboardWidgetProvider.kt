@@ -51,31 +51,31 @@ class StudyDashboardWidgetProvider : AppWidgetProvider() {
             )
             views.setTextViewText(
                 R.id.widget_header_label,
-                if (isAr) "متابعة المذاكرة" else "CONTINUE LEARNING"
+                if (isAr) "متابعة المذاكرة" else com.example.core.uiLabel("CONTINUE LEARNING", snapshot.language)
             )
             if (snapshot.hasLastDocument) {
                 views.setTextViewText(R.id.widget_doc_title, snapshot.lastDocTitle)
-                val subject = snapshot.lastSubjectTitle.ifBlank { if (isAr) "غير موزع" else "Unfiled" }
+                val subject = snapshot.lastSubjectTitle.ifBlank { if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled", snapshot.language) }
                 views.setTextViewText(
                     R.id.widget_subject_page,
                     if (isAr) "$subject • ص ${snapshot.lastDocPage} من ${snapshot.lastDocTotalPages}"
-                    else "$subject • Page ${snapshot.lastDocPage} of ${snapshot.lastDocTotalPages}"
+                    else "$subject • ${com.example.core.uiLabel("Page", snapshot.language)} ${snapshot.lastDocPage} ${com.example.core.uiLabel("of", snapshot.language)} ${snapshot.lastDocTotalPages}"
                 )
                 views.setTextViewText(R.id.widget_progress_badge, "${snapshot.readingProgressPercent}%")
                 views.setProgressBar(R.id.widget_progress_bar, 100, snapshot.readingProgressPercent, false)
-                views.setTextViewText(R.id.widget_continue_button, if (isAr) "متابعة" else "Continue")
+                views.setTextViewText(R.id.widget_continue_button, if (isAr) "متابعة" else com.example.core.uiLabel("Continue", snapshot.language))
             } else {
                 views.setTextViewText(
                     R.id.widget_doc_title,
-                    if (isAr) "لا يوجد مستند مفتوح بعد" else "No document opened yet"
+                    if (isAr) "لا يوجد مستند مفتوح بعد" else com.example.core.uiLabel("No document opened yet", snapshot.language)
                 )
                 views.setTextViewText(
                     R.id.widget_subject_page,
-                    if (isAr) "أضف ملف PDF أو Word أو PPTX للبدء" else "Open Materials to start reading"
+                    if (isAr) "أضف ملف PDF أو Word أو PPTX للبدء" else com.example.core.uiLabel("Open Materials to start reading", snapshot.language)
                 )
                 views.setTextViewText(R.id.widget_progress_badge, "0%")
                 views.setProgressBar(R.id.widget_progress_bar, 100, 0, false)
-                views.setTextViewText(R.id.widget_continue_button, if (isAr) "فتح المواد" else "Open Materials")
+                views.setTextViewText(R.id.widget_continue_button, if (isAr) "فتح المواد" else com.example.core.uiLabel("Open Materials", snapshot.language))
             }
 
             val dest = if (snapshot.hasLastDocument) {

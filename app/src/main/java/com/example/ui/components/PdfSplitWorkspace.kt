@@ -119,13 +119,13 @@ fun PdfSplitWorkspace(
         Box(Modifier.size(1.dp)) {
             KnowraMenu(open, { open = false }) {
                 KnowraMenuItem(
-                    text = { Text(if (isRtl) "تبديل مكان الملف والمساعد" else "Swap document and AI") },
+                    text = { Text(if (isRtl) "تبديل مكان الملف والمساعد" else com.example.core.uiLabel("Swap document and AI")) },
                     leadingIcon = { Icon(ReaderIcons.ArrowRightLeft, null, Modifier.rotate(if (portrait) 90f else 0f)) },
                     modifier = Modifier.testTag("swap_reader_panels"),
                     onClick = { open = false; swapped = !swapped }
                 )
                 KnowraMenuItem(
-                    text = { Text(if (isRtl) "تقسيم بالتساوي" else "Equal split") },
+                    text = { Text(if (isRtl) "تقسيم بالتساوي" else com.example.core.uiLabel("Equal split")) },
                     leadingIcon = { Icon(ReaderIcons.Grid2x2, null) },
                     modifier = Modifier.testTag("balance_reader_panels"),
                     onClick = {
@@ -219,17 +219,17 @@ fun PdfSplitWorkspace(
                     ) {
                         SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT,
-                            label = if (isArBar) "مقسمة" else "Split",
+                            label = if (isArBar) "مقسمة" else com.example.core.uiLabel("Split"),
                             icon = Icons.Default.VerticalSplit,
-                            contentDesc = if (isArBar) "استعادة الشاشة المقسمة" else "Restore split view",
+                            contentDesc = if (isArBar) "استعادة الشاشة المقسمة" else com.example.core.uiLabel("Restore split view"),
                             tag = "split_mode_restore_button",
                             onClick = { onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT) }
                         )
                         SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF,
-                            label = if (isArBar) "المستند فقط" else "PDF Only",
+                            label = if (isArBar) "المستند فقط" else com.example.core.uiLabel("PDF Only"),
                             icon = Icons.Default.PictureAsPdf,
-                            contentDesc = if (isArBar) "تكبير لوحة المستند" else "Maximize PDF panel",
+                            contentDesc = if (isArBar) "تكبير لوحة المستند" else com.example.core.uiLabel("Maximize PDF panel"),
                             tag = "split_mode_maximize_pdf_button",
                             onClick = {
                                 onSplitDisplayModeChange(
@@ -243,9 +243,9 @@ fun PdfSplitWorkspace(
                         )
                         SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
-                            label = if (isArBar) "المساعد فقط" else "AI Only",
+                            label = if (isArBar) "المساعد فقط" else com.example.core.uiLabel("AI Only"),
                             icon = Icons.Default.AutoAwesome,
-                            contentDesc = if (isArBar) "تكبير لوحة المساعد الذكي" else "Maximize AI panel",
+                            contentDesc = if (isArBar) "تكبير لوحة المساعد الذكي" else com.example.core.uiLabel("Maximize AI panel"),
                             tag = "split_mode_maximize_ai_button",
                             onClick = {
                                 onSplitDisplayModeChange(
@@ -283,7 +283,7 @@ fun PdfSplitWorkspace(
                                 ) {
                                     Icon(
                                         imageVector = ReaderIcons.Minimize,
-                                        contentDescription = if (isArBar) "إعادة ضبط التقسيم 50/50" else "Reset split 50/50",
+                                        contentDescription = if (isArBar) "إعادة ضبط التقسيم 50/50" else com.example.core.uiLabel("Reset split 50/50"),
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
@@ -296,7 +296,7 @@ fun PdfSplitWorkspace(
                         ) {
                             Icon(
                                 imageVector = ReaderIcons.Minimize,
-                                contentDescription = if (isArBar) "العودة للشاشة المقسمة" else "Return to split view",
+                                contentDescription = if (isArBar) "العودة للشاشة المقسمة" else com.example.core.uiLabel("Return to split view"),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -419,7 +419,7 @@ fun PdfSplitWorkspace(
                                         )
                                 )
                                 DividerGrip(vertical = true, active = isDraggingDivider || open,
-                                    label = if (isRtl) "تبديل اللوحتين أو ضبط التقسيم" else "Swap or balance panes")
+                                    label = if (isRtl) "تبديل اللوحتين أو ضبط التقسيم" else com.example.core.uiLabel("Swap or balance panes"))
                             }
 
                             // AI ASSISTANT PANEL
@@ -517,7 +517,7 @@ fun PdfSplitWorkspace(
                                         )
                                 )
                                 DividerGrip(vertical = false, active = isDraggingDivider || open,
-                                    label = if (isRtl) "تبديل اللوحتين أو ضبط التقسيم" else "Swap or balance panes")
+                                    label = if (isRtl) "تبديل اللوحتين أو ضبط التقسيم" else com.example.core.uiLabel("Swap or balance panes"))
                             }
 
                             Box(

@@ -161,7 +161,7 @@ fun HomeSubjectCard(
                         ) {
                             Icon(
                                 Icons.Rounded.MoreVert,
-                                contentDescription = if (strings.dashboard == "لوحة التحكم") "خيارات" else "Options",
+                                contentDescription = if (strings.dashboard == "لوحة التحكم") "خيارات" else com.example.core.uiLabel("Options"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -361,7 +361,7 @@ fun HomeRecentActivityCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (showAll) (if (isAr) "أقل" else "Less") else (if (isAr) "عرض الكل" else "All"),
+                            text = if (showAll) (if (isAr) "أقل" else com.example.core.uiLabel("Less")) else (if (isAr) "عرض الكل" else com.example.core.uiLabel("All")),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary

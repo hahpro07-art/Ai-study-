@@ -331,7 +331,7 @@ fun DragDropFloatingSubjectDock(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (isAr) "اسحب وأفلت على المادة المستهدفة" else "Drop onto target subject",
+                        text = if (isAr) "اسحب وأفلت على المادة المستهدفة" else com.example.core.uiLabel("Drop onto target subject"),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -380,7 +380,7 @@ fun DragDropFloatingSubjectDock(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (isAr) "غير موزع" else "Unfiled",
+                                text = if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (isUnfiledHovered) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isUnfiledHovered) MaterialTheme.colorScheme.onPrimary
@@ -456,7 +456,7 @@ fun DragDropFloatingGhostCard(
     val hoveredId = dragState.hoveredTargetId
     val hoveredLabel = when (hoveredId) {
         null -> null
-        UNFILED_SUBJECT_ID -> if (isAr) "غير موزع" else "Unfiled"
+        UNFILED_SUBJECT_ID -> if (isAr) "غير موزع" else com.example.core.uiLabel("Unfiled")
         else -> subjectsById[hoveredId]?.title
     }
     var overlayOriginInRoot by remember { mutableStateOf<Offset?>(null) }
@@ -538,7 +538,7 @@ fun DragDropFloatingGhostCard(
                                 )
                                 Spacer(Modifier.width(2.dp))
                                 Text(
-                                    text = if (isAr) "إفلات في: $hoveredLabel" else "Drop in: $hoveredLabel",
+                                    text = if (isAr) "إفلات في: $hoveredLabel" else "${com.example.core.uiLabel("Drop in")}: $hoveredLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -566,7 +566,7 @@ fun DragDropFloatingSubjectGhostCard(
     val hoveredId = dragState.hoveredFolderTargetId
     val hoveredLabel = when (hoveredId) {
         null -> null
-        SemesterFolder.ROOT_DROP_TARGET_ID -> if (isAr) "خارج المجلدات" else "Outside folders"
+        SemesterFolder.ROOT_DROP_TARGET_ID -> if (isAr) "خارج المجلدات" else com.example.core.uiLabel("Outside folders")
         else -> foldersById[hoveredId]?.name
     }
     var overlayOriginInRoot by remember { mutableStateOf<Offset?>(null) }
@@ -646,7 +646,7 @@ fun DragDropFloatingSubjectGhostCard(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = if (isAr) "إفلات في: $hoveredLabel" else "Drop in: $hoveredLabel",
+                                    text = if (isAr) "إفلات في: $hoveredLabel" else "${com.example.core.uiLabel("Drop in")}: $hoveredLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -656,7 +656,7 @@ fun DragDropFloatingSubjectGhostCard(
                             }
                         } else {
                             Text(
-                                text = if (isAr) "اسحب لإفلات المادة داخل مجلد" else "Drag onto a folder",
+                                text = if (isAr) "اسحب لإفلات المادة داخل مجلد" else com.example.core.uiLabel("Drag onto a folder"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

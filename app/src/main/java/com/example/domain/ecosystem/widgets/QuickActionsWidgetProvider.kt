@@ -49,12 +49,12 @@ class QuickActionsWidgetProvider : AppWidgetProvider() {
                 "setLayoutDirection",
                 if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             )
-            views.setTextViewText(R.id.widget_header_label, if (isAr) "إجراءات سريعة" else "QUICK STUDY ACTIONS")
-            views.setTextViewText(R.id.widget_btn_solver, if (isAr) "حل سؤال" else "Solve\nQuestion")
-            views.setTextViewText(R.id.widget_btn_materials, if (isAr) "المواد" else "Open\nMaterials")
-            views.setTextViewText(R.id.widget_btn_professor, if (isAr) "الأستاذ الذكي" else "AI\nProfessor")
-            views.setTextViewText(R.id.widget_btn_exam, if (isAr) "اختبار" else "Start\nExam")
-            views.setTextViewText(R.id.widget_btn_flashcards, if (isAr) "البطاقات" else "Review\nCards")
+            views.setTextViewText(R.id.widget_header_label, if (isAr) "إجراءات سريعة" else com.example.core.uiLabel("QUICK STUDY ACTIONS", snapshot.language))
+            views.setTextViewText(R.id.widget_btn_solver, if (isAr) "حل سؤال" else "${com.example.core.uiLabel("Solve", snapshot.language)}\n${com.example.core.uiLabel("Question", snapshot.language)}")
+            views.setTextViewText(R.id.widget_btn_materials, if (isAr) "المواد" else "${com.example.core.uiLabel("Open", snapshot.language)}\n${com.example.core.uiLabel("Materials", snapshot.language)}")
+            views.setTextViewText(R.id.widget_btn_professor, if (isAr) "الأستاذ الذكي" else "AI\n${com.example.core.uiLabel("Professor", snapshot.language)}")
+            views.setTextViewText(R.id.widget_btn_exam, if (isAr) "اختبار" else "${com.example.core.uiLabel("Start", snapshot.language)}\n${com.example.core.uiLabel("Exam", snapshot.language)}")
+            views.setTextViewText(R.id.widget_btn_flashcards, if (isAr) "البطاقات" else "${com.example.core.uiLabel("Review", snapshot.language)}\n${com.example.core.uiLabel("Cards", snapshot.language)}")
 
             fun pending(codeOffset: Int, target: String, subjectId: String = ""): PendingIntent =
                 PendingIntent.getActivity(

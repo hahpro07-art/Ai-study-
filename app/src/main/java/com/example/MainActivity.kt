@@ -736,6 +736,7 @@ private fun StudyCompanionRoot() {
         ThemePreference.LIGHT -> false
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
     }
+    androidx.compose.runtime.SideEffect { com.example.core.UiLocaleState.set(prefs.language) }
     val layoutDirection = if (prefs.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     val auth = remember { runCatching { Firebase.auth }.getOrNull() }
@@ -1054,7 +1055,7 @@ private fun StudyAppShell(
         AlertDialog(
             onDismissRequest = {},
             title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
-                "استعادة بيانات الحساب" else "Restoring account") },
+                "استعادة بيانات الحساب" else com.example.core.uiLabel("Restoring account", prefs.language)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     androidx.compose.material3.LinearProgressIndicator(
@@ -1076,10 +1077,10 @@ private fun StudyAppShell(
         AlertDialog(
             onDismissRequest = { dismissedRestoreError = true },
             title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
-                "لم تكتمل الاستعادة" else "Restore incomplete") },
+                "لم تكتمل الاستعادة" else com.example.core.uiLabel("Restore incomplete", prefs.language)) },
             text = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
                 "النسخ الاحتياطي متوقف لحماية ملفاتك السابقة. يمكنك المحاولة مجدداً." else
-                "Backups are paused to protect your existing files. You can retry restoration.") },
+                "${com.example.core.uiLabel("Backups are paused to protect your existing files. You can retry restoration", prefs.language)}.") },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     dismissedRestoreError = true
@@ -1089,10 +1090,10 @@ private fun StudyAppShell(
                             else -> Unit
                         }
                     }
-                }) { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "إعادة المحاولة" else "Retry") }
+                }) { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "إعادة المحاولة" else com.example.core.uiLabel("Retry", prefs.language)) }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { dismissedRestoreError = true }) {
-                androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "لاحقاً" else "Later")
+                androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "لاحقاً" else com.example.core.uiLabel("Later", prefs.language))
             } }
         )
     }
@@ -1347,7 +1348,7 @@ private fun StudyAppShell(
             }
             val standaloneTitle = standaloneFile?.displayName?.removeSuffix(".pdf")?.removeSuffix(".PDF")?.trim()
                 ?.takeIf { it.isNotEmpty() }
-                ?: if (prefs.language == com.example.core.AppLanguage.AR) "ملف مستقل" else "Standalone File"
+                ?: if (prefs.language == com.example.core.AppLanguage.AR) "ملف مستقل" else com.example.core.uiLabel("Standalone File", prefs.language)
             StudySubject(
                 id = com.example.data.local.UNFILED_SUBJECT_ID,
                 title = standaloneTitle
@@ -1596,7 +1597,7 @@ private fun StudyAppShell(
                         displayName = originalName?.substringBeforeLast('.')?.plus("_annotated.pdf") ?: exportedFile.name
                     )
                     if (!success) android.widget.Toast.makeText(context,
-                        if (prefs.language == com.example.core.AppLanguage.AR) "تعذرت مشاركة الملف" else "Could not share the file",
+                        if (prefs.language == com.example.core.AppLanguage.AR) "تعذرت مشاركة الملف" else com.example.core.uiLabel("Could not share the file", prefs.language),
                         android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
@@ -2175,7 +2176,7 @@ private fun StudyAppShell(
                             )
                         }
                         Text(
-                            text = if (isArTools) "الاختبارات والمراجعة — ${targetSubject.title}" else "Exams & Review — ${targetSubject.title}",
+                            text = if (isArTools) "الاختبارات والمراجعة — ${targetSubject.title}" else "${com.example.core.uiLabel("Exams & Review")} — ${targetSubject.title}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,

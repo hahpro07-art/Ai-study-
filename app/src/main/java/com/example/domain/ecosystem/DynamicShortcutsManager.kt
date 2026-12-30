@@ -38,9 +38,9 @@ object DynamicShortcutsManager {
             if (snapshot.hasLastDocument) {
                 add(
                     ShortcutInfo.Builder(context, "dyn_continue_last_doc")
-                        .setShortLabel(if (isAr) "متابعة القراءة" else "Continue Doc")
+                        .setShortLabel(if (isAr) "متابعة القراءة" else com.example.core.uiLabel("Continue Doc", snapshot.language))
                         .setLongLabel(snapshot.lastDocTitle.take(28).ifBlank {
-                            if (isAr) "متابعة آخر مستند" else "Continue Last Document"
+                            if (isAr) "متابعة آخر مستند" else com.example.core.uiLabel("Continue Last Document", snapshot.language)
                         })
                         .setIcon(icon)
                         .setRank(0)
@@ -66,11 +66,11 @@ object DynamicShortcutsManager {
                         when {
                             snapshot.flashcardsDueToday + snapshot.flashcardsOverdue > 0 ->
                                 if (isAr) "مراجعة (${snapshot.flashcardsDueToday + snapshot.flashcardsOverdue})"
-                                else "Review (${snapshot.flashcardsDueToday + snapshot.flashcardsOverdue})"
-                            else -> if (isAr) "مراجعة البطاقات" else "Flashcards"
+                                else "${com.example.core.uiLabel("Review", snapshot.language)} (${snapshot.flashcardsDueToday + snapshot.flashcardsOverdue})"
+                            else -> if (isAr) "مراجعة البطاقات" else com.example.core.uiLabel("Flashcards", snapshot.language)
                         }
                     )
-                    .setLongLabel(if (isAr) "مراجعة البطاقات بنظام SM-2" else "Review SM-2 Flashcards")
+                    .setLongLabel(if (isAr) "مراجعة البطاقات بنظام SM-2" else com.example.core.uiLabel("Review SM-2 Flashcards", snapshot.language))
                     .setIcon(icon)
                     .setRank(1)
                     .setIntent(
@@ -88,8 +88,8 @@ object DynamicShortcutsManager {
 
             add(
                 ShortcutInfo.Builder(context, "dyn_resume_professor")
-                    .setShortLabel(if (isAr) "الأستاذ الذكي" else "AI Professor")
-                    .setLongLabel(if (isAr) "استئناف الأستاذ الذكي" else "Resume AI Professor")
+                    .setShortLabel(if (isAr) "الأستاذ الذكي" else com.example.core.uiLabel("AI Professor", snapshot.language))
+                    .setLongLabel(if (isAr) "استئناف الأستاذ الذكي" else com.example.core.uiLabel("Resume AI Professor", snapshot.language))
                     .setIcon(icon)
                     .setRank(2)
                     .setIntent(
@@ -109,10 +109,10 @@ object DynamicShortcutsManager {
                 add(
                     ShortcutInfo.Builder(context, "dyn_recent_subject")
                         .setShortLabel(snapshot.recentSubjectTitle.take(16).ifBlank {
-                            if (isAr) "آخر مادة" else "Recent Subject"
+                            if (isAr) "آخر مادة" else com.example.core.uiLabel("Recent Subject", snapshot.language)
                         })
                         .setLongLabel(snapshot.recentSubjectTitle.take(30).ifBlank {
-                            if (isAr) "فتح آخر مادة" else "Open Recent Subject"
+                            if (isAr) "فتح آخر مادة" else com.example.core.uiLabel("Open Recent Subject", snapshot.language)
                         })
                         .setIcon(icon)
                         .setRank(3)
@@ -132,8 +132,8 @@ object DynamicShortcutsManager {
 
             add(
                 ShortcutInfo.Builder(context, "dyn_recent_session")
-                    .setShortLabel(if (isAr) "جلسة سريعة" else "Study Session")
-                    .setLongLabel(if (isAr) "بدء جلسة مذاكرة حديثة" else "Start Recent Study Session")
+                    .setShortLabel(if (isAr) "جلسة سريعة" else com.example.core.uiLabel("Study Session", snapshot.language))
+                    .setLongLabel(if (isAr) "بدء جلسة مذاكرة حديثة" else com.example.core.uiLabel("Start Recent Study Session", snapshot.language))
                     .setIcon(icon)
                     .setRank(4)
                     .setIntent(

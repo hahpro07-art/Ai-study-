@@ -280,7 +280,7 @@ function wpsScrollToBlock(blockIdx) {
             sb.append("</div>")
             sb.append("""<div class="wps-ftr">""")
             sb.append("""<span>${escapeHtml(footerText)}</span>""")
-            val pageLabel = if (isAr) "صفحة $pageNum / $totalPages" else "Page $pageNum / $totalPages"
+            val pageLabel = if (isAr) "صفحة $pageNum / $totalPages" else "${com.example.core.uiLabel("Page")} $pageNum / $totalPages"
             sb.append("""<span class="wps-page-badge">$pageLabel</span>""")
             sb.append("""</div></section>""")
         }
@@ -490,7 +490,7 @@ function wpsScrollToBlock(blockIdx) {
         presentation.slides.forEach { slide ->
             val slideTitle = slide.inferredTitle
             val label = buildString {
-                append(if (isAr) "شريحة ${slide.slideNumber} / ${presentation.slides.size}" else "Slide ${slide.slideNumber} / ${presentation.slides.size}")
+                append(if (isAr) "شريحة ${slide.slideNumber} / ${presentation.slides.size}" else "${com.example.core.uiLabel("Slide")} ${slide.slideNumber} / ${presentation.slides.size}")
                 if (slideTitle.isNotBlank()) append(" • ").append(escapeHtml(slideTitle))
             }
             slidesHtml.append("""<div class="wps-slide-wrap" id="wps-slide-${slide.slideNumber}" data-slide="${slide.slideNumber}">""")
@@ -529,7 +529,7 @@ function wpsScrollToBlock(blockIdx) {
             slidesHtml.append("""</div></div>""")
 
             if (slide.speakerNotes.isNotBlank()) {
-                val notesTitle = if (isAr) "ملاحظات المحاضر" else "Speaker Notes"
+                val notesTitle = if (isAr) "ملاحظات المحاضر" else com.example.core.uiLabel("Speaker Notes")
                 slidesHtml.append(
                     """<details class="wps-notes"><summary>$notesTitle</summary><div class="wps-notes-body">${escapeHtml(slide.speakerNotes).replace("\n", "<br/>")}</div></details>"""
                 )
@@ -889,10 +889,10 @@ function wpsScrollToSlide(slideNum) {
     }
 
     private fun renderPptxChartCardHtml(chart: PptxSlideElement.Chart, boxPos: String, isAr: Boolean): String {
-        val defaultTitle = if (isAr) "مخطط بياني" else "Chart"
+        val defaultTitle = if (isAr) "مخطط بياني" else com.example.core.uiLabel("Chart")
         val chartHeading = escapeHtml(chart.title.ifBlank { chart.seriesName.ifBlank { defaultTitle } })
         if (chart.values.isEmpty()) {
-            val emptyLabel = if (isAr) "لا توجد بيانات رقمية معروضة" else "No numeric chart series"
+            val emptyLabel = if (isAr) "لا توجد بيانات رقمية معروضة" else com.example.core.uiLabel("No numeric chart series")
             return """
 <div style="${boxPos}background:#FFFFFF;border:1px solid #CBD5E1;border-radius:8px;padding:10px;display:flex;flex-direction:column;justify-content:space-between;">
   <div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:6px;">$chartHeading</div>

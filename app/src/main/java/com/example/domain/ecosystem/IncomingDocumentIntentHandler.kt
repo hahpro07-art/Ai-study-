@@ -27,18 +27,18 @@ sealed class IncomingValidationIssue {
     data class Unknown(val message: String) : IncomingValidationIssue()
 
     fun userMessage(isAr: Boolean): String = when (this) {
-        MissingDocument -> if (isAr) "تعذر العثور على الملف أو تم نقله/حذفه." else "File could not be found or was moved/deleted."
-        RevokedPermission -> if (isAr) "تم رفض أو إلغاء صلاحية قراءة الملف." else "Permission to read this file was revoked or denied."
-        CorruptedFile -> if (isAr) "الملف تالف أو لا يمكن قراءته بشكل صحيح." else "The file appears corrupted or unreadable."
-        PasswordProtected -> if (isAr) "هذا الملف محمي بكلمة مرور ولا يمكن فتحه حالياً." else "This PDF is password-protected and cannot be opened yet."
-        UnsupportedFormat -> if (isAr) "صيغة الملف غير مدعومة." else "This file format is not supported."
+        MissingDocument -> if (isAr) "تعذر العثور على الملف أو تم نقله/حذفه." else "${com.example.core.uiLabel("File could not be found or was moved/deleted")}."
+        RevokedPermission -> if (isAr) "تم رفض أو إلغاء صلاحية قراءة الملف." else "${com.example.core.uiLabel("Permission to read this file was revoked or denied")}."
+        CorruptedFile -> if (isAr) "الملف تالف أو لا يمكن قراءته بشكل صحيح." else "${com.example.core.uiLabel("The file appears corrupted or unreadable")}."
+        PasswordProtected -> if (isAr) "هذا الملف محمي بكلمة مرور ولا يمكن فتحه حالياً." else "${com.example.core.uiLabel("This PDF is password-protected and cannot be opened yet")}."
+        UnsupportedFormat -> if (isAr) "صيغة الملف غير مدعومة." else "${com.example.core.uiLabel("This file format is not supported")}."
         is TooLarge -> {
             val mb = sizeBytes / (1024.0 * 1024.0)
             if (isAr) String.format(Locale.US, "حجم الملف كبير جداً (%.1f MB). الحد الأقصى المسموح 120 MB.", mb)
             else String.format(Locale.US, "File is too large (%.1f MB). Maximum allowed size is 120 MB.", mb)
         }
         is Unknown -> message.ifBlank {
-            if (isAr) "حدث خطأ غير متوقع أثناء فتح الملف." else "An unexpected error occurred while opening the file."
+            if (isAr) "حدث خطأ غير متوقع أثناء فتح الملف." else "${com.example.core.uiLabel("An unexpected error occurred while opening the file")}."
         }
     }
 }

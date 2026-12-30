@@ -142,7 +142,7 @@ internal fun SidebarParentFolderRow(
         ) {
             Icon(
                 imageVector = if (isExpanded || isSubjectDropHovered) ReaderIcons.FolderOpen else ReaderIcons.Folder,
-                contentDescription = if (isAr) "مجلد رئيسي" else "Parent folder",
+                contentDescription = if (isAr) "مجلد رئيسي" else com.example.core.uiLabel("Parent folder"),
                 tint = if (isSubjectDropHovered) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -159,7 +159,7 @@ internal fun SidebarParentFolderRow(
                 )
                 if (isSubjectDropHovered) {
                     Text(
-                        text = if (isAr) "أفلت لإضافة المادة هنا" else "Drop to add subject",
+                        text = if (isAr) "أفلت لإضافة المادة هنا" else com.example.core.uiLabel("Drop to add subject"),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -170,9 +170,9 @@ internal fun SidebarParentFolderRow(
             Icon(
                 imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = if (isExpanded) {
-                    if (isAr) "طي المجلد" else "Collapse folder"
+                    if (isAr) "طي المجلد" else com.example.core.uiLabel("Collapse folder")
                 } else {
-                    if (isAr) "توسيع المجلد" else "Expand folder"
+                    if (isAr) "توسيع المجلد" else com.example.core.uiLabel("Expand folder")
                 },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -186,7 +186,7 @@ internal fun SidebarParentFolderRow(
                 ) {
                     if (onCreateSubjectInside != null) {
                         DropdownMenuItem(
-                            text = { Text(if (isAr) "إضافة مادة داخل المجلد" else "New subject in folder") },
+                            text = { Text(if (isAr) "إضافة مادة داخل المجلد" else com.example.core.uiLabel("New subject in folder")) },
                             leadingIcon = { Icon(ReaderIcons.Plus, contentDescription = null) },
                             onClick = {
                                 showMenu = false
@@ -196,7 +196,7 @@ internal fun SidebarParentFolderRow(
                     }
                     if (onEditFolder != null) {
                         DropdownMenuItem(
-                            text = { Text(if (isAr) "إدارة المجلد والمواد" else "Manage folder") },
+                            text = { Text(if (isAr) "إدارة المجلد والمواد" else com.example.core.uiLabel("Manage folder")) },
                             leadingIcon = { Icon(ReaderIcons.PencilLine, contentDescription = null) },
                             onClick = {
                                 showMenu = false
@@ -208,7 +208,7 @@ internal fun SidebarParentFolderRow(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = if (isAr) "حذف المجلد فقط" else "Delete folder only",
+                                    text = if (isAr) "حذف المجلد فقط" else com.example.core.uiLabel("Delete folder only"),
                                     color = MaterialTheme.colorScheme.error
                                 )
                             },
@@ -365,7 +365,7 @@ internal fun SidebarSubjectItemRow(
                         onDismissRequest = { showMenu = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text(if (isAr) "فتح مساحة الدراسة" else "Open Study Workspace") },
+                            text = { Text(if (isAr) "فتح مساحة الدراسة" else com.example.core.uiLabel("Open Study Workspace")) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null) },
                             onClick = {
                                 showMenu = false
@@ -374,7 +374,7 @@ internal fun SidebarSubjectItemRow(
                         )
                         if (canMoveToFolder && onMoveToFolder != null) {
                             DropdownMenuItem(
-                                text = { Text(if (isAr) "نقل إلى مجلد" else "Move to folder") },
+                                text = { Text(if (isAr) "نقل إلى مجلد" else com.example.core.uiLabel("Move to folder")) },
                                 leadingIcon = { Icon(ReaderIcons.FolderInput, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
@@ -384,7 +384,7 @@ internal fun SidebarSubjectItemRow(
                         }
                         if (isNestedInFolder && onRemoveFromFolder != null) {
                             DropdownMenuItem(
-                                text = { Text(if (isAr) "إخراج من المجلد" else "Remove from folder") },
+                                text = { Text(if (isAr) "إخراج من المجلد" else com.example.core.uiLabel("Remove from folder")) },
                                 leadingIcon = { Icon(Icons.Rounded.FolderOff, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
@@ -457,9 +457,9 @@ internal fun SidebarEmptyFolderHint(
     ) {
         Text(
             text = if (isDropHovered) {
-                if (isAr) "أفلت لإضافة المادة هنا" else "Release to add here"
+                if (isAr) "أفلت لإضافة المادة هنا" else com.example.core.uiLabel("Release to add here")
             } else {
-                if (isAr) "اسحب أي مادة وأفلتها هنا" else "Drag a subject here"
+                if (isAr) "اسحب أي مادة وأفلتها هنا" else com.example.core.uiLabel("Drag a subject here")
             },
             style = MaterialTheme.typography.labelSmall,
             color = if (isDropHovered) MaterialTheme.colorScheme.primary
@@ -506,12 +506,12 @@ internal fun SidebarRootSubjectsHeader(
         Text(
             text = if (isDraggingNestedSubject) {
                 if (isHovered) {
-                    if (isAr) "أفلت لإخراج المادة من المجلد" else "Release to move outside folders"
+                    if (isAr) "أفلت لإخراج المادة من المجلد" else com.example.core.uiLabel("Release to move outside folders")
                 } else {
-                    if (isAr) "اسحب هنا لإخراجها من المجلد" else "Drop here to unassign"
+                    if (isAr) "اسحب هنا لإخراجها من المجلد" else com.example.core.uiLabel("Drop here to unassign")
                 }
             } else {
-                if (isAr) "مواد خارج المجلدات" else "Subjects"
+                if (isAr) "مواد خارج المجلدات" else com.example.core.uiLabel("Subjects")
             },
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
@@ -540,7 +540,7 @@ internal fun MoveSubjectToFolderDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "نقل المادة إلى مجلد" else "Move Subject to Folder",
+                text = if (isAr) "نقل المادة إلى مجلد" else com.example.core.uiLabel("Move Subject to Folder"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -590,7 +590,7 @@ internal fun MoveSubjectToFolderDialog(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = if (isAr) "خارج المجلدات" else "Outside folders",
+                                    text = if (isAr) "خارج المجلدات" else com.example.core.uiLabel("Outside folders"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                     modifier = Modifier.weight(1f)

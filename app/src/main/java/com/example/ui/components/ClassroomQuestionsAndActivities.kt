@@ -131,7 +131,7 @@ fun BusyTimeActivityCard(
                     }
                     Column {
                         Text(
-                            text = if (isAr) "نشاط تعليمي سريع من الدرس" else "Quick Grounded Lesson Activity",
+                            text = if (isAr) "نشاط تعليمي سريع من الدرس" else com.example.core.uiLabel("Quick Grounded Lesson Activity"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -154,7 +154,7 @@ fun BusyTimeActivityCard(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.NavigateBefore,
-                            contentDescription = if (isAr) "النشاط السابق" else "Previous activity"
+                            contentDescription = if (isAr) "النشاط السابق" else com.example.core.uiLabel("Previous activity")
                         )
                     }
                     Text(
@@ -170,7 +170,7 @@ fun BusyTimeActivityCard(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.NavigateNext,
-                            contentDescription = if (isAr) "النشاط التالي" else "Next activity"
+                            contentDescription = if (isAr) "النشاط التالي" else com.example.core.uiLabel("Next activity")
                         )
                     }
                 }
@@ -236,9 +236,9 @@ fun BusyTimeActivityCard(
                                 val right = chosenOption.trim().equals(expected.trim(), ignoreCase = true)
                                 Text(
                                     text = if (right) {
-                                        if (isAr) "إجابة صحيحة! أحسنت." else "Correct! Well done."
+                                        if (isAr) "إجابة صحيحة! أحسنت." else "${com.example.core.uiLabel("Correct! Well done")}."
                                     } else {
-                                        if (isAr) "الإجابة الصحيحة: $expected" else "Correct answer: $expected"
+                                        if (isAr) "الإجابة الصحيحة: $expected" else "${com.example.core.uiLabel("Correct answer")}: $expected"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (right) SuccessGreen else ErrorCoral,
@@ -263,8 +263,8 @@ fun BusyTimeActivityCard(
                                 Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    if (revealed) (if (isAr) "إخفاء الترتيب الصحيح" else "Hide correct order")
-                                    else (if (isAr) "عرض الترتيب الصحيح" else "Show correct order")
+                                    if (revealed) (if (isAr) "إخفاء الترتيب الصحيح" else com.example.core.uiLabel("Hide correct order"))
+                                    else (if (isAr) "عرض الترتيب الصحيح" else com.example.core.uiLabel("Show correct order"))
                                 )
                             }
                             AnimatedVisibility(visible = revealed) {
@@ -285,8 +285,8 @@ fun BusyTimeActivityCard(
                                 Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    if (revealed) (if (isAr) "إخفاء الإجابة" else "Hide answer")
-                                    else (if (isAr) "اقلب البطاقة / أظهر الإجابة" else "Flip card / Reveal answer")
+                                    if (revealed) (if (isAr) "إخفاء الإجابة" else com.example.core.uiLabel("Hide answer"))
+                                    else (if (isAr) "اقلب البطاقة / أظهر الإجابة" else com.example.core.uiLabel("Flip card / Reveal answer"))
                                 )
                             }
                             AnimatedVisibility(visible = revealed) {
@@ -333,13 +333,13 @@ fun InBoardQuestionCard(
     }
 
     val typeLabel = when (question.type) {
-        InBoardQuestionType.MCQ -> if (isAr) "اختيار من متعدد" else "Multiple Choice"
-        InBoardQuestionType.TRUE_FALSE -> if (isAr) "صح / خطأ" else "True / False"
-        InBoardQuestionType.FILL_BLANK -> if (isAr) "أكمل الفراغ" else "Fill in the Blank"
-        InBoardQuestionType.SHORT_ANSWER -> if (isAr) "إجابة قصيرة" else "Short Answer"
-        InBoardQuestionType.COMPREHENSION -> if (isAr) "سؤال فهم" else "Comprehension"
-        InBoardQuestionType.APPLICATION -> if (isAr) "سؤال تطبيق" else "Application"
-        InBoardQuestionType.CONCEPT_LINK -> if (isAr) "ربط المفاهيم" else "Concept Link"
+        InBoardQuestionType.MCQ -> if (isAr) "اختيار من متعدد" else com.example.core.uiLabel("Multiple Choice")
+        InBoardQuestionType.TRUE_FALSE -> if (isAr) "صح / خطأ" else com.example.core.uiLabel("True / False")
+        InBoardQuestionType.FILL_BLANK -> if (isAr) "أكمل الفراغ" else com.example.core.uiLabel("Fill in the Blank")
+        InBoardQuestionType.SHORT_ANSWER -> if (isAr) "إجابة قصيرة" else com.example.core.uiLabel("Short Answer")
+        InBoardQuestionType.COMPREHENSION -> if (isAr) "سؤال فهم" else com.example.core.uiLabel("Comprehension")
+        InBoardQuestionType.APPLICATION -> if (isAr) "سؤال تطبيق" else com.example.core.uiLabel("Application")
+        InBoardQuestionType.CONCEPT_LINK -> if (isAr) "ربط المفاهيم" else com.example.core.uiLabel("Concept Link")
     }
 
     val effectiveOptions = when (question.type) {
@@ -400,8 +400,8 @@ fun InBoardQuestionCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (question.isCorrect) (if (isAr) "صحيحة" else "Correct")
-                            else (if (isAr) "تحتاج مراجعة" else "Needs review"),
+                            text = if (question.isCorrect) (if (isAr) "صحيحة" else com.example.core.uiLabel("Correct"))
+                            else (if (isAr) "تحتاج مراجعة" else com.example.core.uiLabel("Needs review")),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (question.isCorrect) SuccessGreen else ErrorCoral
@@ -462,7 +462,7 @@ fun InBoardQuestionCard(
                     onValueChange = { if (!question.isSubmitted) draftAnswer = it },
                     enabled = !question.isSubmitted && !isEvaluating,
                     label = {
-                        Text(if (isAr) "اكتب إجابتك هنا..." else "Write your answer here...")
+                        Text(if (isAr) "اكتب إجابتك هنا..." else "${com.example.core.uiLabel("Write your answer here")}...")
                     },
                     minLines = if (question.type == InBoardQuestionType.FILL_BLANK) 1 else 2,
                     modifier = Modifier
@@ -512,7 +512,7 @@ fun InBoardQuestionCard(
                         ) {
                             Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "تلميح" else "Hint")
+                            Text(if (isAr) "تلميح" else com.example.core.uiLabel("Hint"))
                         }
                     }
                     Button(
@@ -529,9 +529,9 @@ fun InBoardQuestionCard(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isAr) "الأستاذ يقيّم إجابتك..." else "Professor evaluating...")
+                            Text(if (isAr) "الأستاذ يقيّم إجابتك..." else "${com.example.core.uiLabel("Professor evaluating")}...")
                         } else {
-                            Text(if (isAr) "تحقق من الإجابة" else "Check Answer")
+                            Text(if (isAr) "تحقق من الإجابة" else com.example.core.uiLabel("Check Answer"))
                         }
                     }
                 } else {
@@ -541,7 +541,7 @@ fun InBoardQuestionCard(
                     ) {
                         Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isAr) "إعادة المحاولة" else "Retry")
+                        Text(if (isAr) "إعادة المحاولة" else com.example.core.uiLabel("Retry"))
                     }
                     if (onReviewRelatedIdea != null && question.conceptIndex >= 0) {
                         FilledTonalButton(
@@ -550,7 +550,7 @@ fun InBoardQuestionCard(
                         ) {
                             Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "راجع الفكرة #${question.conceptIndex + 1}" else "Review Idea #${question.conceptIndex + 1}")
+                            Text(if (isAr) "راجع الفكرة #${question.conceptIndex + 1}" else "${com.example.core.uiLabel("Review Idea")} #${question.conceptIndex + 1}")
                         }
                     }
                 }
@@ -569,7 +569,7 @@ fun InBoardQuestionCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (isAr) "تقييم الأستاذ:" else "Professor Feedback:",
+                            text = if (isAr) "تقييم الأستاذ:" else "${com.example.core.uiLabel("Professor Feedback")}:",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (question.isCorrect == true) SuccessGreen else ErrorCoral
@@ -637,7 +637,7 @@ private fun StrictMcqQuizQuestionCard(
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = if (isAr) "سؤال #$questionNumber • اختيار من متعدد (MCQ)" else "Q#$questionNumber • Multiple Choice (MCQ)",
+                        text = if (isAr) "سؤال #$questionNumber • اختيار من متعدد (MCQ)" else "Q#$questionNumber • ${com.example.core.uiLabel("Multiple Choice (MCQ")})",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -656,8 +656,8 @@ private fun StrictMcqQuizQuestionCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (question.isCorrect) (if (isAr) "إجابة صحيحة" else "Correct")
-                            else (if (isAr) "إجابة خاطئة" else "Incorrect"),
+                            text = if (question.isCorrect) (if (isAr) "إجابة صحيحة" else com.example.core.uiLabel("Correct"))
+                            else (if (isAr) "إجابة خاطئة" else com.example.core.uiLabel("Incorrect")),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (question.isCorrect) SuccessGreen else ErrorCoral
@@ -795,7 +795,7 @@ private fun StrictMcqQuizQuestionCard(
                         ) {
                             Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "تلميح" else "Hint")
+                            Text(if (isAr) "تلميح" else com.example.core.uiLabel("Hint"))
                         }
                     }
                     Button(
@@ -808,7 +808,7 @@ private fun StrictMcqQuizQuestionCard(
                     ) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "تأكيد الإجابة" else "Confirm Answer", fontWeight = FontWeight.Bold)
+                        Text(if (isAr) "تأكيد الإجابة" else com.example.core.uiLabel("Confirm Answer"), fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
@@ -826,7 +826,7 @@ private fun StrictMcqQuizQuestionCard(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = if (isAr) "تفسير الإجابة:" else "Answer Explanation:",
+                                text = if (isAr) "تفسير الإجابة:" else "${com.example.core.uiLabel("Answer Explanation")}:",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (question.isCorrect == true) SuccessGreen else ErrorCoral
@@ -845,7 +845,7 @@ private fun StrictMcqQuizQuestionCard(
                     ) {
                         Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isAr) "راجع الفكرة #${question.conceptIndex + 1} على السبورة" else "Review Idea #${question.conceptIndex + 1}")
+                        Text(if (isAr) "راجع الفكرة #${question.conceptIndex + 1} على السبورة" else "${com.example.core.uiLabel("Review Idea")} #${question.conceptIndex + 1}")
                     }
                 }
             }
@@ -895,13 +895,13 @@ fun InBoardMultiQuizPane(
                         Icon(Icons.Rounded.Quiz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column {
                             Text(
-                                text = if (isAr) "اختبار متعدد الأسئلة (اختيار من متعدد فقط - MCQ)" else "Multi-Question Quiz (Strict MCQ Only)",
+                                text = if (isAr) "اختبار متعدد الأسئلة (اختيار من متعدد فقط - MCQ)" else "${com.example.core.uiLabel("Multi-Question Quiz (Strict MCQ Only")})",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (isAr) "4 خيارات واضحة لكل سؤال • إجابة واحدة صحيحة • تصحيح فوري وشرح مفصّل"
-                                else "4 clear options per question • 1 exact answer • instant grading & explanations",
+                                else com.example.core.uiLabel("4 clear options per question • 1 exact answer • instant grading & explanations"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -914,7 +914,7 @@ fun InBoardMultiQuizPane(
 
                     // Question count chips (supports 10+ questions cleanly!)
                     Text(
-                        text = if (isAr) "عدد أسئلة الاختبار:" else "Number of MCQ Questions:",
+                        text = if (isAr) "عدد أسئلة الاختبار:" else "${com.example.core.uiLabel("Number of MCQ Questions")}:",
                         style = MaterialTheme.typography.labelLarge
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -924,7 +924,7 @@ fun InBoardMultiQuizPane(
                                 onClick = {
                                     actions.onUpdateQuizConfig(cnt, currentDifficulty, quizState.selectedIdeaIndices.toList())
                                 },
-                                label = { Text(if (isAr) "$cnt أسئلة" else "$cnt Qs") },
+                                label = { Text(if (isAr) "$cnt أسئلة" else "$cnt ${com.example.core.uiLabel("Qs")}") },
                                 modifier = Modifier.testTag("quiz_cfg_count_$cnt")
                             )
                         }
@@ -932,15 +932,15 @@ fun InBoardMultiQuizPane(
 
                     // Difficulty chips
                     Text(
-                        text = if (isAr) "مستوى الصعوبة:" else "Difficulty Level:",
+                        text = if (isAr) "مستوى الصعوبة:" else "${com.example.core.uiLabel("Difficulty Level")}:",
                         style = MaterialTheme.typography.labelLarge
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ExamDifficulty.entries.forEach { diff ->
                             val label = when (diff) {
-                                ExamDifficulty.EASY -> if (isAr) "سهل" else "Easy"
-                                ExamDifficulty.MEDIUM -> if (isAr) "متوسط" else "Medium"
-                                ExamDifficulty.HARD -> if (isAr) "متقدم" else "Hard"
+                                ExamDifficulty.EASY -> if (isAr) "سهل" else com.example.core.uiLabel("Easy")
+                                ExamDifficulty.MEDIUM -> if (isAr) "متوسط" else com.example.core.uiLabel("Medium")
+                                ExamDifficulty.HARD -> if (isAr) "متقدم" else com.example.core.uiLabel("Hard")
                             }
                             FilterChip(
                                 selected = currentDifficulty == diff,
@@ -956,7 +956,7 @@ fun InBoardMultiQuizPane(
                     // Ideas filter
                     if (plan.mainIdeas.isNotEmpty()) {
                         Text(
-                            text = if (isAr) "نطاق الأفكار المشمولة (اتركه فارغاً ليشمل كل الدرس):" else "Covered Ideas (leave empty for full lesson):",
+                            text = if (isAr) "نطاق الأفكار المشمولة (اتركه فارغاً ليشمل كل الدرس):" else "${com.example.core.uiLabel("Covered Ideas (leave empty for full lesson")}):",
                             style = MaterialTheme.typography.labelLarge
                         )
                         FlowRow(
@@ -1004,11 +1004,11 @@ fun InBoardMultiQuizPane(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isAr) "جاري توليد ${quizState.selectedQuestionCount} سؤال MCQ من المادة..." else "Generating ${quizState.selectedQuestionCount} grounded MCQs...")
+                            Text(if (isAr) "جاري توليد ${quizState.selectedQuestionCount} سؤال MCQ من المادة..." else "${com.example.core.uiLabel("Generating")} ${quizState.selectedQuestionCount} ${com.example.core.uiLabel("grounded MCQs")}...")
                         } else {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isAr) "بدء اختبار الاختيار من متعدد (${quizState.selectedQuestionCount} أسئلة)" else "Start MCQ Quiz (${quizState.selectedQuestionCount} Qs)")
+                            Text(if (isAr) "بدء اختبار الاختيار من متعدد (${quizState.selectedQuestionCount} أسئلة)" else "${com.example.core.uiLabel("Start MCQ Quiz")} (${quizState.selectedQuestionCount} ${com.example.core.uiLabel("Qs")})")
                         }
                     }
                 }
@@ -1038,7 +1038,7 @@ fun InBoardMultiQuizPane(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = if (isAr) "النتيجة النهائية: $correct / $total ($pct%)" else "Final Score: $correct / $total ($pct%)",
+                        text = if (isAr) "النتيجة النهائية: $correct / $total ($pct%)" else "${com.example.core.uiLabel("Final Score")}: $correct / $total ($pct%)",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (pct >= 70) SuccessGreen else MaterialTheme.colorScheme.primary
@@ -1053,7 +1053,7 @@ fun InBoardMultiQuizPane(
 
                     if (weakIdeaIndices.isNotEmpty()) {
                         Text(
-                            text = if (isAr) "نقاط الضعف التي يُنصح بمراجعتها وإعادة اختبارها:" else "Weak ideas to review & retest:",
+                            text = if (isAr) "نقاط الضعف التي يُنصح بمراجعتها وإعادة اختبارها:" else "${com.example.core.uiLabel("Weak ideas to review & retest")}:",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -1063,11 +1063,11 @@ fun InBoardMultiQuizPane(
                         ) {
                             weakIdeaIndices.forEach { ideaIdx ->
                                 val ideaTitle = plan.mainIdeas.firstOrNull { it.ideaIndex == ideaIdx }?.title
-                                    ?: (if (isAr) "الفكرة ${ideaIdx + 1}" else "Idea ${ideaIdx + 1}")
+                                    ?: (if (isAr) "الفكرة ${ideaIdx + 1}" else "${com.example.core.uiLabel("Idea")} ${ideaIdx + 1}")
                                 AssistChip(
                                     onClick = { actions.onJumpToOutlineIdea(ideaIdx) },
                                     leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text(if (isAr) "راجع: $ideaTitle" else "Review: $ideaTitle") },
+                                    label = { Text(if (isAr) "راجع: $ideaTitle" else "${com.example.core.uiLabel("Review")}: $ideaTitle") },
                                     modifier = Modifier.testTag("quiz_weak_idea_$ideaIdx")
                                 )
                             }
@@ -1083,13 +1083,13 @@ fun InBoardMultiQuizPane(
                             Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "إعادة اختبار الأفكار التي أخطأت فيها" else "Retest Weak Ideas",
+                                text = if (isAr) "إعادة اختبار الأفكار التي أخطأت فيها" else com.example.core.uiLabel("Retest Weak Ideas"),
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     } else {
                         Text(
-                            text = if (isAr) "أداء ممتاز! أتقنت جميع الأفكار المختبرة بدون أخطاء." else "Outstanding mastery across all tested ideas!",
+                            text = if (isAr) "أداء ممتاز! أتقنت جميع الأفكار المختبرة بدون أخطاء." else "${com.example.core.uiLabel("Outstanding mastery across all tested ideas")}!",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SuccessGreen,
                             fontWeight = FontWeight.SemiBold
@@ -1099,7 +1099,7 @@ fun InBoardMultiQuizPane(
                     HorizontalDivider()
 
                     Text(
-                        text = if (isAr) "مراجعة تفصيلية لجميع الأسئلة والتفسيرات:" else "Detailed Review & Explanations:",
+                        text = if (isAr) "مراجعة تفصيلية لجميع الأسئلة والتفسيرات:" else "${com.example.core.uiLabel("Detailed Review & Explanations")}:",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -1123,13 +1123,13 @@ fun InBoardMultiQuizPane(
                                 )
                                 if (q.studentAnswer.isNotBlank()) {
                                     Text(
-                                        text = if (isAr) "إجابتك: ${q.studentAnswer}" else "Your answer: ${q.studentAnswer}",
+                                        text = if (isAr) "إجابتك: ${q.studentAnswer}" else "${com.example.core.uiLabel("Your answer")}: ${q.studentAnswer}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (ok) SuccessGreen else ErrorCoral
                                     )
                                 }
                                 Text(
-                                    text = if (isAr) "الإجابة الصحيحة: ${q.correctAnswer}" else "Correct answer: ${q.correctAnswer}",
+                                    text = if (isAr) "الإجابة الصحيحة: ${q.correctAnswer}" else "${com.example.core.uiLabel("Correct answer")}: ${q.correctAnswer}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SuccessGreen,
                                     fontWeight = FontWeight.Bold
@@ -1155,7 +1155,7 @@ fun InBoardMultiQuizPane(
                     ) {
                         Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إنشاء اختبار MCQ جديد" else "Create New MCQ Quiz")
+                        Text(if (isAr) "إنشاء اختبار MCQ جديد" else com.example.core.uiLabel("Create New MCQ Quiz"))
                     }
                 }
             }
@@ -1171,12 +1171,12 @@ fun InBoardMultiQuizPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isAr) "السؤال ${idx + 1} من ${quizState.questions.size}" else "Question ${idx + 1} of ${quizState.questions.size}",
+                    text = if (isAr) "السؤال ${idx + 1} من ${quizState.questions.size}" else "${com.example.core.uiLabel("Question")} ${idx + 1} ${com.example.core.uiLabel("of")} ${quizState.questions.size}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (isAr) "تمت الإجابة: ${quizState.answeredCount} من ${quizState.questions.size}" else "Answered: ${quizState.answeredCount}/${quizState.questions.size}",
+                    text = if (isAr) "تمت الإجابة: ${quizState.answeredCount} من ${quizState.questions.size}" else "${com.example.core.uiLabel("Answered")}: ${quizState.answeredCount}/${quizState.questions.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
@@ -1238,7 +1238,7 @@ fun InBoardMultiQuizPane(
                         .testTag("quiz_prev_q_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(if (isAr) "السابق" else "Previous")
+                    Text(if (isAr) "السابق" else com.example.core.uiLabel("Previous"))
                 }
 
                 if (idx < quizState.questions.lastIndex) {
@@ -1248,7 +1248,7 @@ fun InBoardMultiQuizPane(
                             .heightIn(min = 48.dp)
                             .testTag("quiz_next_q_button")
                     ) {
-                        Text(if (isAr) "السؤال التالي" else "Next Question")
+                        Text(if (isAr) "السؤال التالي" else com.example.core.uiLabel("Next Question"))
                         Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 } else {
@@ -1260,7 +1260,7 @@ fun InBoardMultiQuizPane(
                     ) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إنهاء وعرض التقرير" else "Finish & Report")
+                        Text(if (isAr) "إنهاء وعرض التقرير" else com.example.core.uiLabel("Finish & Report"))
                     }
                 }
             }

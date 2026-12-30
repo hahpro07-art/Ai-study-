@@ -88,7 +88,7 @@ fun WorkspacePhoneAssistantHeader(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = if (isAr) "رجوع" else "Back",
+                    contentDescription = if (isAr) "رجوع" else com.example.core.uiLabel("Back"),
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
@@ -118,7 +118,7 @@ fun WorkspacePhoneAssistantHeader(
                 ) {
                     val subtitle = remember(selectedPdf?.id, selectedPdf?.displayName, selectedPdf?.pageCount, pdfFiles.size, isAr) {
                         when {
-                            selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else "Open or import a file"
+                            selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else com.example.core.uiLabel("Open or import a file")
                             else -> {
                                 val pages = selectedPdf.pageCount.coerceAtLeast(1)
                                 val pageSuffix = if (isAr) "$pages ص" else "$pages p"
@@ -161,7 +161,7 @@ fun WorkspacePhoneAssistantHeader(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
-                                contentDescription = if (isAr) "إنشاء أو استيراد" else "Create or import",
+                                contentDescription = if (isAr) "إنشاء أو استيراد" else com.example.core.uiLabel("Create or import"),
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -212,9 +212,9 @@ fun WorkspaceActionMenu(
                     text = {
                         Text(
                             if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
-                                if (isArabic) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                                if (isArabic) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ ${com.example.core.uiLabel("Split View")} ($pdfPct% / ${100 - pdfPct}%)"
                             } else {
-                                if (isArabic) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + Assistant)"
+                                if (isArabic) "عرض مقسّم (مستند + مساعد)" else "${com.example.core.uiLabel("Split View (Doc + Assistant")})"
                             }
                         )
                     },
@@ -229,9 +229,9 @@ fun WorkspaceActionMenu(
                     text = {
                         Text(
                             if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                                if (isArabic) "✓ تركيز على المستند" else "✓ Focus on Document"
+                                if (isArabic) "✓ تركيز على المستند" else "✓ ${com.example.core.uiLabel("Focus on Document")}"
                             } else {
-                                if (isArabic) "تركيز على المستند" else "Focus on Document"
+                                if (isArabic) "تركيز على المستند" else com.example.core.uiLabel("Focus on Document")
                             }
                         )
                     },
@@ -246,9 +246,9 @@ fun WorkspaceActionMenu(
                     text = {
                         Text(
                             if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
-                                if (isArabic) "✓ تركيز على المساعد" else "✓ Focus on Assistant"
+                                if (isArabic) "✓ تركيز على المساعد" else "✓ ${com.example.core.uiLabel("Focus on Assistant")}"
                             } else {
-                                if (isArabic) "تركيز على المساعد" else "Focus on Assistant"
+                                if (isArabic) "تركيز على المساعد" else com.example.core.uiLabel("Focus on Assistant")
                             }
                         )
                     },
@@ -265,7 +265,7 @@ fun WorkspaceActionMenu(
             if ((section == null || section == ReaderSection.FILE) && showFilesActionInMenu && onToggleFilesDrawer != null) {
                 DropdownMenuItem(
                     text = {
-                        Text(if (isArabic) "ملفات المادة" else "Subject files")
+                        Text(if (isArabic) "ملفات المادة" else com.example.core.uiLabel("Subject files"))
                     },
                     leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = {

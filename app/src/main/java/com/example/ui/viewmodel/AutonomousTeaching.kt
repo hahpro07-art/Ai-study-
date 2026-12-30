@@ -244,7 +244,7 @@ internal fun StudySession.requestNextAutonomousTurn(
                 isGeneratingTurn = false,
                 teachingState = AutonomousTeachingState.ERROR,
                 errorMessage = if (isAr) "لا يوجد اتصال بالإنترنت لتشغيل الدرس التفاعلي."
-                else "No internet connection for interactive lesson generation."
+                else "${com.example.core.uiLabel("No internet connection for interactive lesson generation")}."
             )
         }
         return
@@ -273,9 +273,9 @@ internal fun StudySession.requestNextAutonomousTurn(
                     currentStage = MaterialPipelineStage.LESSON_GENERATION,
                     progressFraction = 0.92f,
                     statusDetail = if (hasAnswer) {
-                        if (isAr) "الأستاذ يحلل إجابتك علمياً ويجهز التغذية الراجعة على السبورة..." else "Professor is semantically evaluating your answer..."
+                        if (isAr) "الأستاذ يحلل إجابتك علمياً ويجهز التغذية الراجعة على السبورة..." else "${com.example.core.uiLabel("Professor is semantically evaluating your answer")}..."
                     } else {
-                        if (isAr) "جاري تحضير خطوة الشرح والسبورة: ${activeTopic.topicTitle}..." else "Generating lesson turn for ${activeTopic.topicTitle}..."
+                        if (isAr) "جاري تحضير خطوة الشرح والسبورة: ${activeTopic.topicTitle}..." else "${com.example.core.uiLabel("Generating lesson turn for")} ${activeTopic.topicTitle}..."
                     },
                     isRunning = true,
                     failedStage = null,
@@ -340,7 +340,7 @@ internal fun StudySession.requestNextAutonomousTurn(
             if (turn.segments.isEmpty() && turn.boardOperations.isEmpty()) {
                 throw IllegalStateException(
                     if (isAr) "أعاد النموذج استجابة فارغة دون شرح أو رسوم سبورة."
-                    else "AI Tutor returned an empty turn without spoken segments or board items."
+                    else "${com.example.core.uiLabel("AI Tutor returned an empty turn without spoken segments or board items")}."
                 )
             }
 
@@ -360,7 +360,7 @@ internal fun StudySession.requestNextAutonomousTurn(
                         currentStage = MaterialPipelineStage.PROFESSOR_TEACHING_MODE,
                         completedStages = MaterialPipelineStage.entries.toSet(),
                         progressFraction = 1f,
-                        statusDetail = if (isAr) "الأستاذ يشرح الآن على السبورة الذكية" else "Professor teaching mode active",
+                        statusDetail = if (isAr) "الأستاذ يشرح الآن على السبورة الذكية" else com.example.core.uiLabel("Professor teaching mode active"),
                         isRunning = false,
                         failedStage = null,
                         failureReason = null,
@@ -769,7 +769,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
             it.copy(
                 isGeneratingTurn = false,
                 errorMessage = if (isAr) "لا يوجد اتصال بالإنترنت لتحضير اللوح التفاعلي."
-                else "No internet connection to prepare interactive boards."
+                else "${com.example.core.uiLabel("No internet connection to prepare interactive boards")}."
             )
         }
         return
@@ -798,7 +798,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
                     lessonTitle = topicTitle,
                     stage = PreparationStage.ANALYZING_MATERIAL
                 ),
-                prefetchStatusLabel = if (isAr) "المرحلة 1/3: تحليل محتوى الدرس بالكامل..." else "Phase 1/3: Analyzing full lesson content..."
+                prefetchStatusLabel = if (isAr) "المرحلة 1/3: تحليل محتوى الدرس بالكامل..." else "${com.example.core.uiLabel("Phase 1/3: Analyzing full lesson content")}..."
             )
         }
 
@@ -812,7 +812,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
             if (topicChunks.isEmpty()) {
                 throw IllegalStateException(
                     if (isAr) "لا يوجد نص مستخرج بعد. ارفع ملفاً دراسياً أو حلّل المادة أولاً."
-                    else "No extracted text available yet. Upload a study file or analyze material first."
+                    else "${com.example.core.uiLabel("No extracted text available yet. Upload a study file or analyze material first")}."
                 )
             }
 
@@ -820,7 +820,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
             _autonomousTutorState.update { st ->
                 st.copy(
                     preparationPlan = st.preparationPlan.copy(stage = PreparationStage.BUILDING_STRUCTURE),
-                    prefetchStatusLabel = if (isAr) "المرحلة 2/3: بناء مخطط الأفكار والألواح المتعددة..." else "Phase 2/3: Building lesson outline & multi-boards..."
+                    prefetchStatusLabel = if (isAr) "المرحلة 2/3: بناء مخطط الأفكار والألواح المتعددة..." else "${com.example.core.uiLabel("Phase 2/3: Building lesson outline & multi-boards")}..."
                 )
             }
             val (blueprintPlan, starterQuestions) = aiService.autonomousTutorClient.generateLessonBlueprint(
@@ -850,7 +850,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
                     activeBoardId = LessonPreparationEngine.BOARD_ID_INTRO,
                     busyActivities = initialBusy,
                     currentHeadline = blueprintPlan.lessonTitle,
-                    prefetchStatusLabel = if (isAr) "المرحلة 3/3: تحضير الفكرة الأولى بعمق للبدء بالشرح..." else "Phase 3/3: Deeply preparing Idea #1..."
+                    prefetchStatusLabel = if (isAr) "المرحلة 3/3: تحضير الفكرة الأولى بعمق للبدء بالشرح..." else "${com.example.core.uiLabel("Phase 3/3: Deeply preparing Idea #1")}..."
                 )
             }
             persistAutonomousSession(subjectId)
@@ -913,7 +913,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
                     busyActivities = refreshedBusy,
                     errorMessage = null,
                     prefetchStatusLabel = if (updatedPlan.mainIdeas.size > 1) {
-                        if (isAr) "الأستاذ يحضّر الفكرة التالية في الخلفية..." else "Professor is preparing the next idea in the background..."
+                        if (isAr) "الأستاذ يحضّر الفكرة التالية في الخلفية..." else "${com.example.core.uiLabel("Professor is preparing the next idea in the background")}..."
                     } else ""
                 )
             }

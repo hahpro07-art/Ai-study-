@@ -211,7 +211,7 @@ fun LibraryDocumentGridCard(
     val sizeLabel = formatLibraryStorageBytes(doc.fileSizeBytes, isAr)
     val dateLabel = formatShortDocDate(doc.addedAtMillis)
     val progressLabel = if (!isTrashMode && doc.pageCount > 1 && doc.lastReadPage > 1) {
-        if (isAr) "ص ${doc.lastReadPage}/${doc.pageCount}" else "p.${doc.lastReadPage}/${doc.pageCount}"
+        if (isAr) "ص ${doc.lastReadPage}/${doc.pageCount}" else "${com.example.core.uiLabel("Page")} ${doc.lastReadPage}/${doc.pageCount}"
     } else null
 
     Card(
@@ -335,7 +335,7 @@ fun LibraryDocumentGridCard(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = if (isAr) "خيارات المستند" else "Document options",
+                                        contentDescription = if (isAr) "خيارات المستند" else com.example.core.uiLabel("Document options"),
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -347,7 +347,7 @@ fun LibraryDocumentGridCard(
                             onDismissRequest = { showOverflow = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(if (isAr) "فتح المستند" else "Open Document") },
+                                text = { Text(if (isAr) "فتح المستند" else com.example.core.uiLabel("Open Document")) },
                                 leadingIcon = { Icon(kindMeta.icon, contentDescription = null) },
                                 onClick = {
                                     showOverflow = false
@@ -364,7 +364,7 @@ fun LibraryDocumentGridCard(
                             )
                             if (onMoveToSubject != null) {
                                 DropdownMenuItem(
-                                    text = { Text(if (isAr) "نقل إلى مادة..." else "Move to Subject...") },
+                                    text = { Text(if (isAr) "نقل إلى مادة..." else "${com.example.core.uiLabel("Move to Subject")}...") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
                                     onClick = {
                                         showOverflow = false
@@ -375,7 +375,7 @@ fun LibraryDocumentGridCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (isAr) "نقل إلى السلة" else "Move to Trash",
+                                        text = if (isAr) "نقل إلى السلة" else com.example.core.uiLabel("Move to Trash"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 },
@@ -458,7 +458,7 @@ fun LibraryDocumentGridCard(
                             Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isAr) "استعادة" else "Restore",
+                                text = if (isAr) "استعادة" else com.example.core.uiLabel("Restore"),
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1
                             )
@@ -469,7 +469,7 @@ fun LibraryDocumentGridCard(
                         ) {
                             Icon(
                                 Icons.Rounded.DeleteForever,
-                                contentDescription = if (isAr) "حذف نهائي" else "Delete permanently",
+                                contentDescription = if (isAr) "حذف نهائي" else com.example.core.uiLabel("Delete permanently"),
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
@@ -641,7 +641,7 @@ fun LibraryDocumentListRow(
                     ) {
                         Icon(
                             Icons.Rounded.RestoreFromTrash,
-                            contentDescription = if (isAr) "استعادة" else "Restore",
+                            contentDescription = if (isAr) "استعادة" else com.example.core.uiLabel("Restore"),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -651,7 +651,7 @@ fun LibraryDocumentListRow(
                     ) {
                         Icon(
                             Icons.Rounded.DeleteForever,
-                            contentDescription = if (isAr) "حذف نهائي" else "Delete permanently",
+                            contentDescription = if (isAr) "حذف نهائي" else com.example.core.uiLabel("Delete permanently"),
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
@@ -666,7 +666,7 @@ fun LibraryDocumentListRow(
                     ) {
                         Icon(
                             Icons.Rounded.MoreVert,
-                            contentDescription = if (isAr) "خيارات المستند" else "Document options"
+                            contentDescription = if (isAr) "خيارات المستند" else com.example.core.uiLabel("Document options")
                         )
                     }
                     DropdownMenu(
@@ -674,7 +674,7 @@ fun LibraryDocumentListRow(
                         onDismissRequest = { showOverflow = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text(if (isAr) "فتح المستند" else "Open Document") },
+                            text = { Text(if (isAr) "فتح المستند" else com.example.core.uiLabel("Open Document")) },
                             leadingIcon = { Icon(kindMeta.icon, contentDescription = null) },
                             onClick = {
                                 showOverflow = false
@@ -691,7 +691,7 @@ fun LibraryDocumentListRow(
                         )
                         if (onMoveToSubject != null) {
                             DropdownMenuItem(
-                                text = { Text(if (isAr) "نقل إلى مادة..." else "Move to Subject...") },
+                                text = { Text(if (isAr) "نقل إلى مادة..." else "${com.example.core.uiLabel("Move to Subject")}...") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
                                 onClick = {
                                     showOverflow = false
@@ -702,7 +702,7 @@ fun LibraryDocumentListRow(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = if (isAr) "نقل إلى السلة" else "Move to Trash",
+                                    text = if (isAr) "نقل إلى السلة" else com.example.core.uiLabel("Move to Trash"),
                                     color = MaterialTheme.colorScheme.error
                                 )
                             },
@@ -751,47 +751,47 @@ fun MaterialsEmptyState(
     when (reason) {
         LibraryEmptyReason.EMPTY_UNFILED -> {
             icon = Icons.Rounded.Inbox
-            title = if (isAr) "لا توجد ملفات غير موزعة" else "No unfiled documents"
+            title = if (isAr) "لا توجد ملفات غير موزعة" else com.example.core.uiLabel("No unfiled documents")
             subtitle = if (isAr) {
                 "استورد أي ملف PDF سريع هنا ثم وزّعه لاحقاً على المادة الدراسية المناسبة."
             } else {
-                "Import standalone PDFs here anytime, then move them into a subject whenever you're ready."
+                "${com.example.core.uiLabel("Import standalone PDFs here anytime, then move them into a subject whenever you're ready")}."
             }
         }
         LibraryEmptyReason.EMPTY_TRASH -> {
             icon = Icons.Rounded.DeleteOutline
-            title = if (isAr) "سلة المحذوفات فارغة" else "Trash is empty"
+            title = if (isAr) "سلة المحذوفات فارغة" else com.example.core.uiLabel("Trash is empty")
             subtitle = if (isAr) {
                 "عندما تنقل أي ملف إلى السلة، يمكنك استعادته أو حذفه نهائياً من هنا."
             } else {
-                "Files you move to Trash will appear here so you can restore or delete them permanently."
+                "${com.example.core.uiLabel("Files you move to Trash will appear here so you can restore or delete them permanently")}."
             }
         }
         LibraryEmptyReason.NO_SEARCH_OR_FILTER_MATCH -> {
             icon = Icons.Rounded.SearchOff
-            title = if (isAr) "لا توجد نتائج مطابقة" else "No matching materials"
+            title = if (isAr) "لا توجد نتائج مطابقة" else com.example.core.uiLabel("No matching materials")
             subtitle = if (isAr) {
                 "جرّب كلمات بحث مختلفة."
             } else {
-                "Try a different search term."
+                "${com.example.core.uiLabel("Try a different search term")}."
             }
         }
         LibraryEmptyReason.EMPTY_FOLDER -> {
             icon = Icons.Rounded.FolderOff
-            title = if (isAr) "المجلد «${folderTitle.orEmpty()}» فارغ" else "No files in \"${folderTitle.orEmpty()}\""
+            title = if (isAr) "المجلد «${folderTitle.orEmpty()}» فارغ" else "${com.example.core.uiLabel("No files in")} \"${folderTitle.orEmpty()}\""
             subtitle = if (isAr) {
                 "استورد ملف PDF أو مستند Word/EPUB أو أنشئ دفتراً وابدأ الدراسة."
             } else {
-                "Import a PDF, Office/EPUB document, or create a notebook in this subject."
+                "${com.example.core.uiLabel("Import a PDF, Office/EPUB document, or create a notebook in this subject")}."
             }
         }
         LibraryEmptyReason.EMPTY_LIBRARY -> {
             icon = Icons.Rounded.UploadFile
-            title = if (isAr) "لا توجد مستندات بعد" else "No study materials yet"
+            title = if (isAr) "لا توجد مستندات بعد" else com.example.core.uiLabel("No study materials yet")
             subtitle = if (isAr) {
                 "استورد ملفات PDF والكتب والصور أو أنشئ ملاحظات وسبورات منظمة حسب المواد."
             } else {
-                "Import PDFs, books, slides, and photos—or create organized notebooks and whiteboards."
+                "${com.example.core.uiLabel("Import PDFs, books, slides, and photos—or create organized notebooks and whiteboards")}."
             }
         }
     }
@@ -853,7 +853,7 @@ fun MaterialsEmptyState(
                         ) {
                             Icon(Icons.Rounded.FilterAltOff, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "مسح الفلاتر والبحث" else "Clear Search & Filters")
+                            Text(if (isAr) "مسح الفلاتر والبحث" else com.example.core.uiLabel("Clear Search & Filters"))
                         }
                     }
                     LibraryEmptyReason.EMPTY_UNFILED,
@@ -872,7 +872,7 @@ fun MaterialsEmptyState(
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isAr) "استيراد PDF" else "Import PDF",
+                                    text = if (isAr) "استيراد PDF" else com.example.core.uiLabel("Import PDF"),
                                     maxLines = 1
                                 )
                             }
@@ -883,7 +883,7 @@ fun MaterialsEmptyState(
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (isAr) "إنشاء" else "Create", maxLines = 1)
+                                Text(if (isAr) "إنشاء" else com.example.core.uiLabel("Create"), maxLines = 1)
                             }
                         }
                     }

@@ -98,7 +98,7 @@ internal fun XlsxSpreadsheetViewer(
     if (sheets.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (isAr) "لا توجد أوراق بيانات في هذا الملف." else "No sheets found in this workbook.",
+                text = if (isAr) "لا توجد أوراق بيانات في هذا الملف." else "${com.example.core.uiLabel("No sheets found in this workbook")}.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -228,7 +228,7 @@ internal fun XlsxSpreadsheetViewer(
                         )
                     }
                     val inspectorText = when {
-                        selectedCell == null -> if (isAr) "اضغط على أي خلية" else "Tap any cell"
+                        selectedCell == null -> if (isAr) "اضغط على أي خلية" else com.example.core.uiLabel("Tap any cell")
                         selectedCell.isFormula && selectedCell.formulaText.isNotBlank() -> {
                             val fx = if (selectedCell.formulaText.startsWith("=")) selectedCell.formulaText else "=${selectedCell.formulaText}"
                             "$fx  →  ${selectedCell.displayText}"
@@ -251,7 +251,7 @@ internal fun XlsxSpreadsheetViewer(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = if (isAr) "نسخ الخلية" else "Copy cell",
+                                contentDescription = if (isAr) "نسخ الخلية" else com.example.core.uiLabel("Copy cell"),
                                 modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -261,7 +261,7 @@ internal fun XlsxSpreadsheetViewer(
                         onClick = { showSearch = !showSearch },
                         modifier = Modifier.testTag("xlsx_search_toggle_button")
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث في الجدول" else "Search sheet", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث في الجدول" else com.example.core.uiLabel("Search sheet"), modifier = Modifier.size(18.dp))
                     }
                     if (onToggleFullscreen != null) {
                         IconButton(
@@ -270,7 +270,7 @@ internal fun XlsxSpreadsheetViewer(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Fullscreen,
-                                contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                contentDescription = if (isAr) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen"),
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -282,7 +282,7 @@ internal fun XlsxSpreadsheetViewer(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = if (isAr) "المزيد من الخيارات" else "More options",
+                                contentDescription = if (isAr) "المزيد من الخيارات" else com.example.core.uiLabel("More options"),
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -295,7 +295,7 @@ internal fun XlsxSpreadsheetViewer(
                                     showMoreMenu = false
                                 }
                             DropdownMenuItem(
-                                text = { Text(if (isAr) "تكبير الجدول (+15%)" else "Zoom in (+15%)") },
+                                text = { Text(if (isAr) "تكبير الجدول (+15%)" else "${com.example.core.uiLabel("Zoom in (+15")}%)") },
                                 leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 enabled = zoomScale < 1.63f,
                                 onClick = {
@@ -304,7 +304,7 @@ internal fun XlsxSpreadsheetViewer(
                                 modifier = Modifier.testTag("xlsx_zoom_in_button")
                             )
                             DropdownMenuItem(
-                                text = { Text(if (isAr) "تصغير الجدول (-15%)" else "Zoom out (-15%)") },
+                                text = { Text(if (isAr) "تصغير الجدول (-15%)" else "${com.example.core.uiLabel("Zoom out (-15")}%)") },
                                 leadingIcon = { Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 enabled = zoomScale > 0.77f,
                                 onClick = {
@@ -315,7 +315,7 @@ internal fun XlsxSpreadsheetViewer(
                             if (onOpenExternally != null) {
                                 HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text(if (isAr) "فتح بتطبيق خارجي" else "Open in external app") },
+                                    text = { Text(if (isAr) "فتح بتطبيق خارجي" else com.example.core.uiLabel("Open in external app")) },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -346,11 +346,11 @@ internal fun XlsxSpreadsheetViewer(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            placeholder = { Text(if (isAr) "ابحث في هذه الورقة..." else "Search active sheet...") },
+                            placeholder = { Text(if (isAr) "ابحث في هذه الورقة..." else "${com.example.core.uiLabel("Search active sheet")}...") },
                             trailingIcon = if (searchQuery.isNotEmpty()) {
                                 {
                                     IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else com.example.core.uiLabel("Clear"))
                                     }
                                 }
                             } else null,
@@ -385,7 +385,7 @@ internal fun XlsxSpreadsheetViewer(
                                 },
                                 enabled = total > 0
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "السابق" else "Previous match")
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "السابق" else com.example.core.uiLabel("Previous match"))
                             }
                             IconButton(
                                 onClick = {
@@ -401,7 +401,7 @@ internal fun XlsxSpreadsheetViewer(
                                 },
                                 enabled = total > 0
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "التالي" else "Next match")
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "التالي" else com.example.core.uiLabel("Next match"))
                             }
                         }
                     }
@@ -418,7 +418,7 @@ internal fun XlsxSpreadsheetViewer(
                     text = if (isAr) {
                         "تم عرض أول ${sheet.rowCount} صفاً و${sheet.colCount} عموداً للحفاظ على السرعة. افتح الملف بتطبيق خارجي لكامل الجدول."
                     } else {
-                        "Showing first ${sheet.rowCount} rows × ${sheet.colCount} columns for smooth scrolling. Open externally for full workbook."
+                        "${com.example.core.uiLabel("Showing first")} ${sheet.rowCount} ${com.example.core.uiLabel("rows")} × ${sheet.colCount} ${com.example.core.uiLabel("columns for smooth scrolling. Open externally for full workbook")}."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,

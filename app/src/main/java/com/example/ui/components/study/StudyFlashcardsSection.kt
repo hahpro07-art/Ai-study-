@@ -156,7 +156,7 @@ fun InteractiveFlashcardDeck(
                         onClick = { activeFilter = FlashcardFilter.ALL; sessionCompleted = false },
                         label = {
                             Text(
-                                text = if (isAr) "الكل (${cards.size})" else "All (${cards.size})",
+                                text = if (isAr) "الكل (${cards.size})" else "${com.example.core.uiLabel("All")} (${cards.size})",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         },
@@ -167,7 +167,7 @@ fun InteractiveFlashcardDeck(
                         onClick = { activeFilter = FlashcardFilter.NEEDS_REVIEW; sessionCompleted = false },
                         label = {
                             Text(
-                                text = if (isAr) "تحتاج مراجعة ($unmasteredTotal)" else "Needs Review ($unmasteredTotal)",
+                                text = if (isAr) "تحتاج مراجعة ($unmasteredTotal)" else "${com.example.core.uiLabel("Needs Review")} ($unmasteredTotal)",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         },
@@ -178,7 +178,7 @@ fun InteractiveFlashcardDeck(
                         onClick = { activeFilter = FlashcardFilter.MASTERED; sessionCompleted = false },
                         label = {
                             Text(
-                                text = if (isAr) "متقنة ($masteredTotal)" else "Mastered ($masteredTotal)",
+                                text = if (isAr) "متقنة ($masteredTotal)" else "${com.example.core.uiLabel("Mastered")} ($masteredTotal)",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         },
@@ -213,13 +213,13 @@ fun InteractiveFlashcardDeck(
                         text = when {
                             activeFilter == FlashcardFilter.NEEDS_REVIEW && filteredCards.isEmpty() ->
                                 if (isAr) "أحسنت! أتقنت جميع البطاقات في هذه المجموعة"
-                                else "All caught up! Every card is mastered"
+                                else com.example.core.uiLabel("All caught up! Every card is mastered")
                             activeFilter == FlashcardFilter.MASTERED && filteredCards.isEmpty() ->
                                 if (isAr) "لا توجد بطاقات متقنة بعد — ابدأ المراجعة الآن"
-                                else "No mastered cards yet — start reviewing!"
+                                else "${com.example.core.uiLabel("No mastered cards yet — start reviewing")}!"
                             else ->
                                 if (isAr) "انتهت جولة المراجعة!"
-                                else "Deck review complete!"
+                                else "${com.example.core.uiLabel("Deck review complete")}!"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -244,7 +244,7 @@ fun InteractiveFlashcardDeck(
                                 },
                                 modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                             ) {
-                                Text(if (isAr) "مراجعة المتبقية ($unmasteredTotal)" else "Review Remaining ($unmasteredTotal)")
+                                Text(if (isAr) "مراجعة المتبقية ($unmasteredTotal)" else "${com.example.core.uiLabel("Review Remaining")} ($unmasteredTotal)")
                             }
                         }
                         Button(
@@ -257,7 +257,7 @@ fun InteractiveFlashcardDeck(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "إعادة عرض الكل" else "Review All")
+                            Text(if (isAr) "إعادة عرض الكل" else com.example.core.uiLabel("Review All"))
                         }
                     }
                 }
@@ -305,9 +305,9 @@ fun InteractiveFlashcardDeck(
                     ) {
                         Text(
                             text = if (flipped) {
-                                if (isAr) "الإجابة" else "ANSWER"
+                                if (isAr) "الإجابة" else com.example.core.uiLabel("Answer")
                             } else {
-                                if (isAr) "السؤال" else "PROMPT"
+                                if (isAr) "السؤال" else com.example.core.uiLabel("Question")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
@@ -327,7 +327,7 @@ fun InteractiveFlashcardDeck(
                                 color = semantic.successContainer
                             ) {
                                 Text(
-                                    text = if (isAr) "متقنة" else "Mastered",
+                                    text = if (isAr) "متقنة" else com.example.core.uiLabel("Mastered"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = semantic.onSuccessContainer,
@@ -458,7 +458,7 @@ fun InteractiveFlashcardDeck(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
-                Text(if (isAr) "السابق" else "Previous")
+                Text(if (isAr) "السابق" else com.example.core.uiLabel("Previous"))
             }
 
             Text(
@@ -474,7 +474,7 @@ fun InteractiveFlashcardDeck(
                 shape = RoundedCornerShape(ScholarRadius.md),
                 modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
             ) {
-                Text(if (isAr) "التالي" else "Next")
+                Text(if (isAr) "التالي" else com.example.core.uiLabel("Next"))
                 Spacer(Modifier.width(4.dp))
                 Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null)
             }

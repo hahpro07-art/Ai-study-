@@ -88,7 +88,7 @@ fun AiSourceDot(
     val a11yDescription = if (language == AppLanguage.AR) {
         "مرجع المصدر: ${anchor.documentName} صفحة ${anchor.pageNumber}"
     } else {
-        "Source reference: ${anchor.documentName} page ${anchor.pageNumber}"
+        "${com.example.core.uiLabel("Source reference", language)}: ${anchor.documentName} ${com.example.core.uiLabel("page", language)} ${anchor.pageNumber}"
     }
 
     Box(
@@ -122,7 +122,7 @@ fun AiSourceDot(
                 )
                 val badgeText = when {
                     indexBadge != null -> "$indexBadge·${anchor.pageNumber}"
-                    else -> if (language == AppLanguage.AR) "ص ${anchor.pageNumber}" else "p.${anchor.pageNumber}"
+                    else -> if (language == AppLanguage.AR) "ص ${anchor.pageNumber}" else "${com.example.core.uiLabel("Page")} ${anchor.pageNumber}"
                 }
                 Text(
                     text = badgeText,
@@ -225,14 +225,14 @@ private fun AiSourcePreviewDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = anchor.documentName.ifBlank { if (isAr) "مستند PDF" else "PDF Document" },
+                            text = anchor.documentName.ifBlank { if (isAr) "مستند PDF" else com.example.core.uiLabel("PDF Document") },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isAr) "صفحة ${anchor.pageNumber}" else "Page ${anchor.pageNumber}",
+                            text = if (isAr) "صفحة ${anchor.pageNumber}" else "${com.example.core.uiLabel("Page")} ${anchor.pageNumber}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
@@ -273,7 +273,7 @@ private fun AiSourcePreviewDialog(
                 if (quoteText.isNotEmpty()) {
                     HorizontalDivider()
                     Text(
-                        text = if (isAr) "الاقتباس من المستند الأصلي:" else "Verified Quote from Source PDF:",
+                        text = if (isAr) "الاقتباس من المستند الأصلي:" else "${com.example.core.uiLabel("Verified Quote from Source PDF")}:",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold
@@ -300,7 +300,7 @@ private fun AiSourcePreviewDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text(if (isAr) "إغلاق" else "Close")
+                        Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
@@ -313,7 +313,7 @@ private fun AiSourcePreviewDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "انتقال للموضع في PDF" else "Locate in PDF")
+                        Text(if (isAr) "انتقال للموضع في PDF" else com.example.core.uiLabel("Locate in PDF"))
                     }
                 }
             }

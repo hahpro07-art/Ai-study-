@@ -138,9 +138,9 @@ fun StudySessionDock(
         else pdfFiles.firstOrNull { it.id == scopeFileId }?.displayName ?: strings.allFilesUnified
     }
     val topicBadgeText = when (selectedStudyTopicIds.size) {
-        0 -> if (isAr) "الملف بالكامل" else "Entire PDF"
-        1 -> if (isAr) "موضوع واحد" else "1 topic"
-        else -> if (isAr) "${selectedStudyTopicIds.size} مواضيع" else "${selectedStudyTopicIds.size} topics"
+        0 -> if (isAr) "الملف بالكامل" else com.example.core.uiLabel("Entire PDF")
+        1 -> if (isAr) "موضوع واحد" else com.example.core.uiLabel("1 topic")
+        else -> if (isAr) "${selectedStudyTopicIds.size} مواضيع" else "${selectedStudyTopicIds.size} ${com.example.core.uiLabel("topics")}"
     }
     val hasConfigurableExtras = pdfFiles.size > 1 ||
         (supportsWholeDocScope && scopeFileId != null) ||
@@ -185,7 +185,7 @@ fun StudySessionDock(
                                 color = MaterialTheme.scholarColors.successContainer
                             ) {
                                 Text(
-                                    text = if (isAr) "محفوظ" else "Saved",
+                                    text = if (isAr) "محفوظ" else com.example.core.uiLabel("Saved"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.scholarColors.onSuccessContainer,
@@ -327,12 +327,12 @@ fun StudySessionDock(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Tune,
-                                        contentDescription = if (isAr) "خيارات التوليد" else "Session options",
+                                        contentDescription = if (isAr) "خيارات التوليد" else com.example.core.uiLabel("Session options"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = if (isAr) "خيارات" else "Options",
+                                        text = if (isAr) "خيارات" else com.example.core.uiLabel("Options"),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
@@ -369,7 +369,7 @@ fun StudySessionDock(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (isGenerating) {
-                                if (isAr) "جارٍ..." else "Working..."
+                                if (isAr) "جارٍ..." else "${com.example.core.uiLabel("Working")}..."
                             } else {
                                 strings.regenerate
                             },
@@ -445,7 +445,7 @@ fun StudySessionDock(
                                 onClick = onClearStudyTopicSelection,
                                 label = {
                                     Text(
-                                        if (isAr) "الملف بالكامل" else "Entire PDF",
+                                        if (isAr) "الملف بالكامل" else com.example.core.uiLabel("Entire PDF"),
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 },

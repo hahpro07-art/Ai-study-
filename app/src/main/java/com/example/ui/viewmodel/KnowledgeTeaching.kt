@@ -69,7 +69,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
             it.copy(
                 indexingError = if (lang == AppLanguage.AR)
                     "بناء خريطة المعرفة الكاملة يتطلب اتصالاً بالإنترنت."
-                else "Building the complete Document Knowledge Map requires an active internet connection."
+                else "${com.example.core.uiLabel("Building the complete Document Knowledge Map requires an active internet connection", lang)}."
             )
         }
         return
@@ -85,7 +85,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                     it.copy(
                         indexingError = if (lang == AppLanguage.AR)
                             "يرجى رفع ملف PDF واحد على الأقل لبناء خريطة المعرفة."
-                        else "Please upload at least one PDF file to build its Knowledge Map."
+                        else "${com.example.core.uiLabel("Please upload at least one PDF file to build its Knowledge Map", lang)}."
                     )
                 }
                 return@launch
@@ -132,7 +132,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                 totalBatches = 0,
                 phaseLabel = if (lang == AppLanguage.AR)
                     "جارٍ فحص صفحات المستند واستخراج البنية..."
-                else "Inspecting document pages & structure...",
+                else "${com.example.core.uiLabel("Inspecting document pages & structure", lang)}...",
                 fraction = 0.05f
             )
         )
@@ -154,7 +154,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                         indexingProgress = null,
                         indexingError = if (lang == AppLanguage.AR)
                             "يرجى رفع ملف PDF واحد على الأقل لبناء خريطة المعرفة."
-                        else "Please upload at least one PDF file to build its Knowledge Map."
+                        else "${com.example.core.uiLabel("Please upload at least one PDF file to build its Knowledge Map", lang)}."
                     )
                 }
                 return@launch
@@ -199,7 +199,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                                             phaseLabel = if (lang == AppLanguage.AR)
                                                 "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount} (متبقي ${(totalPending - inWave).coerceAtLeast(0)} صفحة)..."
                                             else
-                                                "Vision OCR page $pageNum of ${pdf.pageCount} (${(totalPending - inWave).coerceAtLeast(0)} pages left)...",
+                                                "${com.example.core.uiLabel("Vision OCR page", lang)} $pageNum ${com.example.core.uiLabel("of", lang)} ${pdf.pageCount} (${(totalPending - inWave).coerceAtLeast(0)} ${com.example.core.uiLabel("pages left", lang)})...",
                                             fraction = approxFrac
                                         )
                                     )
@@ -266,7 +266,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                             val detail = if (lang == AppLanguage.AR)
                                 "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
                             else
-                                "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
+                                "${com.example.core.uiLabel("Built complete Knowledge Map for", lang)} ${pdf.displayName} (${result.topics.size} ${com.example.core.uiLabel("topics & concepts", lang)})"
                             runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
                         }
                     }
@@ -275,7 +275,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                     terminalNotice = if (lang == AppLanguage.AR) {
                         "جاري معالجة الملف حالياً بالفعل."
                     } else {
-                        "This document is already being processed."
+                        "${com.example.core.uiLabel("This document is already being processed", lang)}."
                     }
                 }
             }
@@ -289,7 +289,7 @@ internal fun StudySession.buildOrResumeDocumentKnowledgeMap(
                     indexingProgress = null,
                     indexingError = if (lang == AppLanguage.AR)
                         "تم إيقاف الفهرسة مؤقتاً — تم حفظ آخر دفعة والصفحات المقروءة ويمكنك الاستئناف في أي وقت."
-                    else "Indexing paused — progress was saved and you can resume anytime."
+                    else "${com.example.core.uiLabel("Indexing paused — progress was saved and you can resume anytime", lang)}."
                 )
             }
             throw e
@@ -455,7 +455,7 @@ internal fun StudySession.teachTopicInExtremeDetail(
                 totalSections = 1,
                 statusLabel = if (lang == AppLanguage.AR)
                     "جارٍ تجميع كل مقاطع الموضوع من كامل المستند..."
-                else "Assembling all topic sections across the document..."
+                else "${com.example.core.uiLabel("Assembling all topic sections across the document", lang)}..."
             )
         )
     }
@@ -465,7 +465,7 @@ internal fun StudySession.teachTopicInExtremeDetail(
             val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
                 ?: allFiles.firstOrNull()
                 ?: throw IllegalStateException(
-                    if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "No PDF file selected."
+                    if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "${com.example.core.uiLabel("No PDF file selected", lang)}."
                 )
             val allPages = localDao.getPagesForSubject(subjectId)
             val filePages = allPages.filter { it.pdfFileId == targetFile.id }
@@ -554,7 +554,7 @@ internal fun StudySession.teachAllTopicsInFileDeeply(
                         teachingError = if (lang == AppLanguage.AR) {
                             "لا توجد مواضيع مستخرجة لهذا الملف بعد. اضغط «بناء خريطة المعرفة» أولاً."
                         } else {
-                            "No extracted topics found yet. Build the Knowledge Map first."
+                            "${com.example.core.uiLabel("No extracted topics found yet. Build the Knowledge Map first", lang)}."
                         }
                     )
                 }
@@ -667,7 +667,7 @@ internal fun StudySession.teachAllTopicsInFileDeeply(
                             statusLabel = if (lang == AppLanguage.AR) {
                                 "موضوع ${idx + 1}/${pendingTopics.size}: ${topic.title}"
                             } else {
-                                "Topic ${idx + 1}/${pendingTopics.size}: ${topic.title}"
+                                "${com.example.core.uiLabel("Topic", lang)} ${idx + 1}/${pendingTopics.size}: ${topic.title}"
                             }
                         )
                     )
@@ -774,12 +774,12 @@ internal fun StudySession.explainPageCompletely(
             isTeachingTopic = true,
             teachingError = null,
             teachingProgress = com.example.domain.intelligence.DeepTeachingProgress(
-                topicTitle = if (lang == AppLanguage.AR) "صفحة $pageNumber" else "Page $pageNumber",
+                topicTitle = if (lang == AppLanguage.AR) "صفحة $pageNumber" else "${com.example.core.uiLabel("Page", lang)} $pageNumber",
                 currentSection = 1,
                 totalSections = 1,
                 statusLabel = if (lang == AppLanguage.AR)
                     "جارٍ قراءة الصفحة $pageNumber ومخططاتها وتوليد الشرح الكامل..."
-                else "Reading page $pageNumber & diagrams to generate complete explanation..."
+                else "${com.example.core.uiLabel("Reading page", lang)} $pageNumber & ${com.example.core.uiLabel("diagrams to generate complete explanation", lang)}..."
             )
         )
     }
@@ -789,7 +789,7 @@ internal fun StudySession.explainPageCompletely(
             val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.selectedPdfFileId) }
                 ?: allFiles.firstOrNull()
                 ?: throw IllegalStateException(
-                    if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "No PDF file selected."
+                    if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "${com.example.core.uiLabel("No PDF file selected", lang)}."
                 )
             val safePage = pageNumber.coerceIn(1, targetFile.pageCount.coerceAtLeast(1))
             val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }

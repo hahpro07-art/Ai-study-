@@ -23,7 +23,7 @@ object OfficeExternalOpener {
         if (!file.exists()) {
             Toast.makeText(
                 context,
-                if (isAr) "الملف غير متوفر على الجهاز." else "File is missing on device.",
+                if (isAr) "الملف غير متوفر على الجهاز." else "${com.example.core.uiLabel("File is missing on device")}.",
                 Toast.LENGTH_SHORT
             ).show()
             return false
@@ -51,7 +51,7 @@ object OfficeExternalOpener {
             }
             val chooser = Intent.createChooser(
                 viewIntent,
-                if (isAr) "فتح بواسطة..." else "Open with..."
+                if (isAr) "فتح بواسطة..." else "${com.example.core.uiLabel("Open with")}..."
             ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -60,14 +60,14 @@ object OfficeExternalOpener {
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(
                 context,
-                if (isAr) "لا يوجد تطبيق خارجي يدعم فتح هذا الملف." else "No external app found to open this file.",
+                if (isAr) "لا يوجد تطبيق خارجي يدعم فتح هذا الملف." else "${com.example.core.uiLabel("No external app found to open this file")}.",
                 Toast.LENGTH_SHORT
             ).show()
             false
         } catch (_: Exception) {
             Toast.makeText(
                 context,
-                if (isAr) "تعذّر فتح الملف بتطبيق خارجي." else "Unable to open file externally.",
+                if (isAr) "تعذّر فتح الملف بتطبيق خارجي." else "${com.example.core.uiLabel("Unable to open file externally")}.",
                 Toast.LENGTH_SHORT
             ).show()
             false

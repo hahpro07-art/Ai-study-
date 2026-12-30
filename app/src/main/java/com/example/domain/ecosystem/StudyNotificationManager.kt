@@ -40,43 +40,43 @@ object StudyNotificationManager {
         val channels = listOf(
             NotificationChannel(
                 CHANNEL_FLASHCARDS,
-                if (isAr) "مراجعة البطاقات (SM-2)" else "Flashcard Reviews",
+                if (isAr) "مراجعة البطاقات (SM-2)" else com.example.core.uiLabel("Flashcard Reviews", language),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = if (isAr) "تذكيرات البطاقات المستحقة والمتأخرة"
-                else "Due and overdue SM-2 flashcard review reminders."
+                else "${com.example.core.uiLabel("Due and overdue SM-2 flashcard review reminders", language)}."
             },
             NotificationChannel(
                 CHANNEL_STUDY_SESSIONS,
-                if (isAr) "جلسات المذاكرة والملخص اليومي" else "Study Sessions & Daily Summary",
+                if (isAr) "جلسات المذاكرة والملخص اليومي" else com.example.core.uiLabel("Study Sessions & Daily Summary", language),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = if (isAr) "تذكيرات المذاكرة واستئناف الجلسات والملخص اليومي"
-                else "Scheduled study reminders, session resumes, and daily summaries."
+                else "${com.example.core.uiLabel("Scheduled study reminders, session resumes, and daily summaries", language)}."
             },
             NotificationChannel(
                 CHANNEL_EXAMS,
-                if (isAr) "تذكيرات الاختبارات" else "Exam Reminders",
+                if (isAr) "تذكيرات الاختبارات" else com.example.core.uiLabel("Exam Reminders", language),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = if (isAr) "تنبيهات الاختبارات القادمة والمواعيد المجدولة"
-                else "Upcoming exam schedules and preparation alerts."
+                else "${com.example.core.uiLabel("Upcoming exam schedules and preparation alerts", language)}."
             },
             NotificationChannel(
                 CHANNEL_AI_PROCESSING,
-                if (isAr) "معالجة المستندات بالذكاء الاصطناعي" else "AI Document Processing",
+                if (isAr) "معالجة المستندات بالذكاء الاصطناعي" else com.example.core.uiLabel("AI Document Processing", language),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = if (isAr) "حالة معالجة الملفات واكتمال المهام الطويلة"
-                else "Long-running document ingestion, completion, and retry alerts."
+                else "${com.example.core.uiLabel("Long-running document ingestion, completion, and retry alerts", language)}."
             },
             NotificationChannel(
                 CHANNEL_PROFESSOR_PLAYBACK,
-                if (isAr) "تشغيل الأستاذ الذكي" else "AI Professor Playback",
+                if (isAr) "تشغيل الأستاذ الذكي" else com.example.core.uiLabel("AI Professor Playback", language),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = if (isAr) "أدوات التحكم في صوت الأستاذ الذكي بالخلفية"
-                else "Ongoing playback controls for AI Professor lessons."
+                else "${com.example.core.uiLabel("Ongoing playback controls for AI Professor lessons", language)}."
                 setShowBadge(false)
             }
         )
@@ -127,14 +127,14 @@ object StudyNotificationManager {
         val isAr = language == AppLanguage.AR
 
         val title = if (overdueCount > 0) {
-            if (isAr) "لديك $overdueCount بطاقة متأخرة للمراجعة" else "$overdueCount Overdue Flashcards"
+            if (isAr) "لديك $overdueCount بطاقة متأخرة للمراجعة" else "$overdueCount ${com.example.core.uiLabel("Overdue Flashcards", language)}"
         } else {
-            if (isAr) "حان وقت مراجعة $dueCount بطاقة اليوم" else "$dueCount Flashcards Due Today"
+            if (isAr) "حان وقت مراجعة $dueCount بطاقة اليوم" else "$dueCount ${com.example.core.uiLabel("Flashcards Due Today", language)}"
         }
         val body = if (isAr) {
             "مستحقة: $dueCount • متأخرة: $overdueCount — اضغط لبدء جلسة المراجعة بنظام SM-2."
         } else {
-            "Due: $dueCount • Overdue: $overdueCount — tap to start your SM-2 review."
+            "${com.example.core.uiLabel("Due", language)}: $dueCount • ${com.example.core.uiLabel("Overdue", language)}: $overdueCount — ${com.example.core.uiLabel("tap to start your SM-2 review", language)}."
         }
 
         val openPending = PendingIntent.getActivity(
@@ -160,7 +160,7 @@ object StudyNotificationManager {
             .setAutoCancel(true)
             .addAction(
                 0,
-                if (isAr) "ابدأ المراجعة" else "Start Review",
+                if (isAr) "ابدأ المراجعة" else com.example.core.uiLabel("Start Review", language),
                 openPending
             )
             .build()
@@ -187,16 +187,16 @@ object StudyNotificationManager {
         val isAr = language == AppLanguage.AR
 
         val title = if (lastDocTitle.isNotBlank()) {
-            if (isAr) "استأنف مذاكرتك" else "Resume Your Study Session"
+            if (isAr) "استأنف مذاكرتك" else com.example.core.uiLabel("Resume Your Study Session", language)
         } else {
-            if (isAr) "وقت جلسة المذاكرة اليومية" else "Time for Your Study Session"
+            if (isAr) "وقت جلسة المذاكرة اليومية" else com.example.core.uiLabel("Time for Your Study Session", language)
         }
         val body = if (lastDocTitle.isNotBlank()) {
             if (isAr) "تابع «$lastDocTitle» من صفحة $lastPage"
-            else "Continue \"$lastDocTitle\" from page $lastPage"
+            else "${com.example.core.uiLabel("Continue", language)} \"$lastDocTitle\" ${com.example.core.uiLabel("from page", language)} $lastPage"
         } else {
             if (isAr) "افتح موادك الدراسية وابدأ جلسة مركّزة."
-            else "Open your materials to start a focused session."
+            else "${com.example.core.uiLabel("Open your materials to start a focused session", language)}."
         }
 
         val dest = if (lastDocId.isNotBlank()) {
@@ -227,7 +227,7 @@ object StudyNotificationManager {
             .setContentText(body)
             .setContentIntent(openPending)
             .setAutoCancel(true)
-            .addAction(0, if (isAr) "متابعة" else "Resume", openPending)
+            .addAction(0, if (isAr) "متابعة" else com.example.core.uiLabel("Resume", language), openPending)
             .build()
 
         runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_STUDY_SESSION, notification) }
@@ -250,7 +250,7 @@ object StudyNotificationManager {
         ensureChannels(context, language)
         val isAr = language == AppLanguage.AR
 
-        val title = if (isAr) "ملخص مذاكرتك اليومي" else "Daily Study Summary"
+        val title = if (isAr) "ملخص مذاكرتك اليومي" else com.example.core.uiLabel("Daily Study Summary", language)
         val body = buildString {
             if (isAr) {
                 append("راجعت $reviewedToday بطاقة اليوم • $weeklySessions جلسات هذا الأسبوع.")
@@ -303,7 +303,7 @@ object StudyNotificationManager {
         val isAr = language == AppLanguage.AR
         val safeHours = hoursRemaining.coerceAtLeast(0L)
 
-        val title = if (isAr) "اختبار قريب: ${exam.title}" else "Upcoming Exam: ${exam.title}"
+        val title = if (isAr) "اختبار قريب: ${exam.title}" else "${com.example.core.uiLabel("Upcoming Exam", language)}: ${exam.title}"
         val body = if (isAr) {
             val subjectPart = exam.subjectName.takeIf { it.isNotBlank() }?.let { "$it • " }.orEmpty()
             "${subjectPart}متبقي حوالي $safeHours ساعة — اضغط للاستعداد."
@@ -334,7 +334,7 @@ object StudyNotificationManager {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openPending)
             .setAutoCancel(true)
-            .addAction(0, if (isAr) "ابدأ التحضير" else "Prepare Now", openPending)
+            .addAction(0, if (isAr) "ابدأ التحضير" else com.example.core.uiLabel("Prepare Now", language), openPending)
             .build()
 
         runCatching { NotificationManagerCompat.from(context).notify(notifId, notification) }
@@ -392,7 +392,7 @@ object StudyNotificationManager {
                 retryIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, if (isAr) "إعادة المحاولة" else "Retry", retryPending)
+            builder.addAction(0, if (isAr) "إعادة المحاولة" else com.example.core.uiLabel("Retry", language), retryPending)
         }
 
         runCatching { NotificationManagerCompat.from(context).notify(notifId, builder.build()) }

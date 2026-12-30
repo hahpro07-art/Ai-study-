@@ -207,7 +207,7 @@ fun ClassroomBoardWorkspace(
             },
             title = {
                 Text(
-                    text = if (isAr) "لم يكتمل شرح الفكرة الحالية بعد" else "Current Idea Not Yet Completed",
+                    text = if (isAr) "لم يكتمل شرح الفكرة الحالية بعد" else com.example.core.uiLabel("Current Idea Not Yet Completed"),
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -217,7 +217,7 @@ fun ClassroomBoardWorkspace(
                         text = if (isAr) {
                             "لضمان فهم كامل ومتسلسل، لم يُكمل الأستاذ بعد النقاط التالية في هذه الفكرة:"
                         } else {
-                            "To guarantee complete understanding, the professor has not finished these points yet:"
+                            "${com.example.core.uiLabel("To guarantee complete understanding, the professor has not finished these points yet")}:"
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -235,7 +235,7 @@ fun ClassroomBoardWorkspace(
                     onClick = { actions.onCompleteRemainingPoints() },
                     modifier = Modifier.testTag("guard_complete_remaining_button")
                 ) {
-                    Text(if (isAr) "أكمل النقاط المتبقية" else "Complete Remaining Points")
+                    Text(if (isAr) "أكمل النقاط المتبقية" else com.example.core.uiLabel("Complete Remaining Points"))
                 }
             },
             dismissButton = {
@@ -243,7 +243,7 @@ fun ClassroomBoardWorkspace(
                     onClick = { actions.onConfirmForceNextIdea() },
                     modifier = Modifier.testTag("guard_force_next_idea_button")
                 ) {
-                    Text(if (isAr) "انتقال يدوي على أي حال" else "Move Anyway")
+                    Text(if (isAr) "انتقال يدوي على أي حال" else com.example.core.uiLabel("Move Anyway"))
                 }
             }
         )
@@ -310,20 +310,20 @@ private fun ClassroomBoardCore(
     // Live truthful professor status label
     val professorStateLabel = when {
         state.isGeneratingTurn || state.isApplyingProfessorAction ->
-            if (isAr) "يفكر ويجهّز الشرح..." else "Thinking & preparing..."
+            if (isAr) "يفكر ويجهّز الشرح..." else "${com.example.core.uiLabel("Thinking & preparing")}..."
         state.isPrefetchingNextIdea && !presentation.isSpeaking ->
-            if (isAr) "يجهّز الفكرة التالية..." else "Preparing next idea..."
+            if (isAr) "يجهّز الفكرة التالية..." else "${com.example.core.uiLabel("Preparing next idea")}..."
         presentation.isListening ->
-            if (isAr) "يستمع لإجابتك..." else "Listening to you..."
+            if (isAr) "يستمع لإجابتك..." else "${com.example.core.uiLabel("Listening to you")}..."
         presentation.isSpeaking ->
-            if (isAr) "يشرح ويرسم الآن" else "Explaining & drawing"
+            if (isAr) "يشرح ويرسم الآن" else com.example.core.uiLabel("Explaining & drawing")
         playbackState == AudioPlaybackState.PAUSED ->
-            if (isAr) "متوقف مؤقتاً" else "Paused"
+            if (isAr) "متوقف مؤقتاً" else com.example.core.uiLabel("Paused")
         activeBoard?.kind == ClassroomBoardKind.PRACTICE_QA || activeBoard?.kind == ClassroomBoardKind.QUIZ ||
             state.teachingState == AutonomousTeachingState.LISTENING ->
-            if (isAr) "يطرح سؤالاً وينتظر إجابتك" else "Asking & awaiting answer"
+            if (isAr) "يطرح سؤالاً وينتظر إجابتك" else com.example.core.uiLabel("Asking & awaiting answer")
         else ->
-            if (isAr) "جاهز للشرح" else "Ready to teach"
+            if (isAr) "جاهز للشرح" else com.example.core.uiLabel("Ready to teach")
     }
 
     val stageBody: @Composable () -> Unit = {
@@ -367,7 +367,7 @@ private fun ClassroomBoardCore(
                                 )
                                 Text(
                                     text = activeBoard?.title ?: state.preparationPlan.lessonTitle.ifBlank {
-                                        state.activeTopic?.topicTitle ?: (if (isAr) "الفصل الافتراضي" else "Virtual Classroom")
+                                        state.activeTopic?.topicTitle ?: (if (isAr) "الفصل الافتراضي" else com.example.core.uiLabel("Virtual Classroom"))
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = ClassroomInkPrimary,
@@ -397,7 +397,7 @@ private fun ClassroomBoardCore(
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                        contentDescription = if (isAr) "مخطط الشرح" else "Lesson Outline",
+                                        contentDescription = if (isAr) "مخطط الشرح" else com.example.core.uiLabel("Lesson Outline"),
                                         tint = ClassroomInkPrimary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -408,7 +408,7 @@ private fun ClassroomBoardCore(
                                 ) {
                                     Icon(
                                         Icons.Rounded.GraphicEq,
-                                        contentDescription = if (isAr) "اختيار صوت الأستاذ المحلي" else "Select Offline Voice",
+                                        contentDescription = if (isAr) "اختيار صوت الأستاذ المحلي" else com.example.core.uiLabel("Select Offline Voice"),
                                         tint = ClassroomAccentGold,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -419,7 +419,7 @@ private fun ClassroomBoardCore(
                                 ) {
                                     Icon(
                                         Icons.Rounded.SwapHoriz,
-                                        contentDescription = if (isAr) "تبديل جهة الأستاذ (يمين/يسار)" else "Flip Professor Left/Right",
+                                        contentDescription = if (isAr) "تبديل جهة الأستاذ (يمين/يسار)" else com.example.core.uiLabel("Flip Professor Left/Right"),
                                         tint = ClassroomInkPrimary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -431,9 +431,9 @@ private fun ClassroomBoardCore(
                                     Icon(
                                         imageVector = if (state.showProfessorInBoard) Icons.Rounded.PersonOff else Icons.Rounded.Person,
                                         contentDescription = if (state.showProfessorInBoard) {
-                                            if (isAr) "إخفاء الأستاذ وتوسيع اللوح 100%" else "Hide Professor (100% board)"
+                                            if (isAr) "إخفاء الأستاذ وتوسيع اللوح 100%" else "${com.example.core.uiLabel("Hide Professor (100% board")})"
                                         } else {
-                                            if (isAr) "إظهار الأستاذ على طرف اللوح" else "Show Professor"
+                                            if (isAr) "إظهار الأستاذ على طرف اللوح" else com.example.core.uiLabel("Show Professor")
                                         },
                                         tint = ClassroomInkPrimary,
                                         modifier = Modifier.size(20.dp)
@@ -445,7 +445,7 @@ private fun ClassroomBoardCore(
                                 ) {
                                     Icon(
                                         ReaderIcons.Minimize,
-                                        contentDescription = if (isAr) "خروج من ملء الشاشة" else "Exit Fullscreen",
+                                        contentDescription = if (isAr) "خروج من ملء الشاشة" else com.example.core.uiLabel("Exit Fullscreen"),
                                         tint = ClassroomInkPrimary,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -485,7 +485,7 @@ private fun ClassroomBoardCore(
                                 )
                                 Text(
                                     text = state.preparationPlan.lessonTitle.ifBlank {
-                                        state.activeTopic?.topicTitle ?: (if (isAr) "الفصل الافتراضي واللوح الذكي" else "Virtual Classroom & Smartboard")
+                                        state.activeTopic?.topicTitle ?: (if (isAr) "الفصل الافتراضي واللوح الذكي" else com.example.core.uiLabel("Virtual Classroom & Smartboard"))
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
@@ -498,7 +498,7 @@ private fun ClassroomBoardCore(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = if (isAr) "التقدم: ${state.lessonProgressPercent}%" else "Progress: ${state.lessonProgressPercent}%",
+                                    text = if (isAr) "التقدم: ${state.lessonProgressPercent}%" else "${com.example.core.uiLabel("Progress")}: ${state.lessonProgressPercent}%",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold
@@ -525,7 +525,7 @@ private fun ClassroomBoardCore(
                             ) {
                                 Icon(
                                     Icons.Rounded.GraphicEq,
-                                    contentDescription = if (isAr) "أصوات الأستاذ المحلية" else "Offline Professor Voices"
+                                    contentDescription = if (isAr) "أصوات الأستاذ المحلية" else com.example.core.uiLabel("Offline Professor Voices")
                                 )
                             }
                             FilledTonalIconButton(
@@ -534,7 +534,7 @@ private fun ClassroomBoardCore(
                             ) {
                                 Icon(
                                     Icons.Rounded.SwapHoriz,
-                                    contentDescription = if (isAr) "تبديل جهة الأستاذ" else "Flip Professor Side"
+                                    contentDescription = if (isAr) "تبديل جهة الأستاذ" else com.example.core.uiLabel("Flip Professor Side")
                                 )
                             }
                             FilledTonalIconButton(
@@ -544,9 +544,9 @@ private fun ClassroomBoardCore(
                                 Icon(
                                     imageVector = if (state.showProfessorInBoard) Icons.Rounded.PersonOff else Icons.Rounded.Person,
                                     contentDescription = if (state.showProfessorInBoard) {
-                                        if (isAr) "إخفاء الأستاذ وتوسيع اللوح" else "Hide Professor"
+                                        if (isAr) "إخفاء الأستاذ وتوسيع اللوح" else com.example.core.uiLabel("Hide Professor")
                                     } else {
-                                        if (isAr) "إظهار الأستاذ" else "Show Professor"
+                                        if (isAr) "إظهار الأستاذ" else com.example.core.uiLabel("Show Professor")
                                     }
                                 )
                             }
@@ -569,7 +569,7 @@ private fun ClassroomBoardCore(
                             Icon(ReaderIcons.Maximize, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "دخول الفصل الافتراضي بملء الشاشة" else "Enter Fullscreen Virtual Classroom",
+                                text = if (isAr) "دخول الفصل الافتراضي بملء الشاشة" else com.example.core.uiLabel("Enter Fullscreen Virtual Classroom"),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -588,7 +588,7 @@ private fun ClassroomBoardCore(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "مخطط الشرح" else "Outline")
+                            Text(if (isAr) "مخطط الشرح" else com.example.core.uiLabel("Outline"))
                         }
                     }
 
@@ -777,11 +777,11 @@ private fun IdeaStatusPill(
     darkSurface: Boolean
 ) {
     val label = when (status) {
-        IdeaTeachingStatus.NOT_STARTED -> if (isAr) "لم تبدأ" else "Not Started"
-        IdeaTeachingStatus.PREPARING -> if (isAr) "تحضير..." else "Preparing"
-        IdeaTeachingStatus.READY -> if (isAr) "جاهزة" else "Ready"
-        IdeaTeachingStatus.TEACHING -> if (isAr) "قيد الشرح" else "Teaching"
-        IdeaTeachingStatus.COMPLETED -> if (isAr) "مكتملة ✓" else "Completed ✓"
+        IdeaTeachingStatus.NOT_STARTED -> if (isAr) "لم تبدأ" else com.example.core.uiLabel("Not Started")
+        IdeaTeachingStatus.PREPARING -> if (isAr) "تحضير..." else com.example.core.uiLabel("Preparing")
+        IdeaTeachingStatus.READY -> if (isAr) "جاهزة" else com.example.core.uiLabel("Ready")
+        IdeaTeachingStatus.TEACHING -> if (isAr) "قيد الشرح" else com.example.core.uiLabel("Teaching")
+        IdeaTeachingStatus.COMPLETED -> if (isAr) "مكتملة ✓" else "${com.example.core.uiLabel("Completed")} ✓"
     }
     val tint = when (status) {
         IdeaTeachingStatus.COMPLETED -> SuccessGreen
@@ -863,7 +863,7 @@ private fun ClassroomBoardTabStrip(
                     val shortLabel = when (board.kind) {
                         ClassroomBoardKind.CONCEPT ->
                             if (isAr) "الفكرة ${board.conceptIndex + 1}: ${board.title.take(18)}"
-                            else "Idea ${board.conceptIndex + 1}: ${board.title.take(18)}"
+                            else "${com.example.core.uiLabel("Idea")} ${board.conceptIndex + 1}: ${board.title.take(18)}"
                         else -> board.title
                     }
                     Text(shortLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -942,7 +942,7 @@ private fun EmbeddedProfessorBay(
                     ) {
                         Icon(
                             Icons.Rounded.SwapHoriz,
-                            contentDescription = if (isAr) "تبديل جهة الأستاذ" else "Flip Side",
+                            contentDescription = if (isAr) "تبديل جهة الأستاذ" else com.example.core.uiLabel("Flip Side"),
                             tint = com.example.ui.theme.ScholarClassroomPalette.iconMuted,
                             modifier = Modifier.size(16.dp)
                         )
@@ -952,7 +952,7 @@ private fun EmbeddedProfessorBay(
                     ) {
                         Icon(
                             Icons.Rounded.PersonOff,
-                            contentDescription = if (isAr) "إخفاء الأستاذ" else "Hide Professor",
+                            contentDescription = if (isAr) "إخفاء الأستاذ" else com.example.core.uiLabel("Hide Professor"),
                             tint = com.example.ui.theme.ScholarClassroomPalette.iconMuted,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1098,7 +1098,7 @@ private fun SmartboardStageArea(
                         )
                         Text(
                             text = if (isAr) "الأستاذ يجهّز الشرح ويكتب على السبورة تلقائياً..."
-                            else "Professor is preparing and writing on the chalkboard automatically...",
+                            else "${com.example.core.uiLabel("Professor is preparing and writing on the chalkboard automatically")}...",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
@@ -1120,7 +1120,7 @@ private fun SmartboardStageArea(
                             modifier = Modifier.size(38.dp)
                         )
                         Text(
-                            text = if (isAr) "السبورة جاهزة — ابدأ الشرح التلقائي هنا" else "Chalkboard Ready — Start Automatic Explanation",
+                            text = if (isAr) "السبورة جاهزة — ابدأ الشرح التلقائي هنا" else com.example.core.uiLabel("Chalkboard Ready — Start Automatic Explanation"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
@@ -1130,7 +1130,7 @@ private fun SmartboardStageArea(
                             text = if (isAr) {
                                 "سيبدأ الأستاذ مباشرة بالكتابة والشرح ورسم المعادلات والمخططات هنا خطوة بخطوة مع الصوت."
                             } else {
-                                "The professor will write equations, draw diagrams, and explain step-by-step right here with synchronized voice."
+                                "${com.example.core.uiLabel("The professor will write equations, draw diagrams, and explain step-by-step right here with synchronized voice")}."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
@@ -1142,7 +1142,7 @@ private fun SmartboardStageArea(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "بدء الشرح والكتابة على السبورة" else "Start Teaching on Chalkboard")
+                            Text(if (isAr) "بدء الشرح والكتابة على السبورة" else com.example.core.uiLabel("Start Teaching on Chalkboard"))
                         }
                     }
                 }
@@ -1226,7 +1226,7 @@ private fun SmartboardStageArea(
                     ) {
                         Text(
                             text = if (isAr) "أسئلة تطبيقية وتدريبية من الدرس (${activeBoard.questions.size})"
-                            else "Lesson Practice Questions (${activeBoard.questions.size})",
+                            else "${com.example.core.uiLabel("Lesson Practice Questions")} (${activeBoard.questions.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = stageTitleColor
@@ -1235,13 +1235,13 @@ private fun SmartboardStageArea(
                             onClick = { actions.onProfessorControlAction(ProfessorControlAction.RETURN_TO_EXPLANATION, "") },
                             modifier = Modifier.testTag("return_to_explanation_button")
                         ) {
-                            Text(if (isAr) "العودة للشرح" else "Back to Lesson")
+                            Text(if (isAr) "العودة للشرح" else com.example.core.uiLabel("Back to Lesson"))
                         }
                     }
                     if (activeBoard.questions.isEmpty()) {
                         Text(
                             text = if (isAr) "ستظهر الأسئلة التطبيقية هنا تلقائياً مع تحضير أفكار الدرس."
-                            else "Practice questions will appear here automatically as ideas are prepared.",
+                            else "${com.example.core.uiLabel("Practice questions will appear here automatically as ideas are prepared")}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = stageSubColor
                         )
@@ -1335,7 +1335,7 @@ private fun SmartboardStageArea(
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = if (isAr) "النقاط الأساسية في هذه اللوحة" else "Key Takeaways",
+                                    text = if (isAr) "النقاط الأساسية في هذه اللوحة" else com.example.core.uiLabel("Key Takeaways"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isFullscreen) ClassroomAccentGold else MaterialTheme.colorScheme.primary
@@ -1355,7 +1355,7 @@ private fun SmartboardStageArea(
                     if (activeBoard.definitions.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = if (isAr) "المفاهيم والتعريفات المهمة" else "Key Definitions",
+                                text = if (isAr) "المفاهيم والتعريفات المهمة" else com.example.core.uiLabel("Key Definitions"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isFullscreen) Color(0xFF4DD0E1) else MaterialTheme.colorScheme.secondary
@@ -1388,7 +1388,7 @@ private fun SmartboardStageArea(
                     if (activeBoard.examples.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = if (isAr) "أمثلة تطبيقية مشروحة" else "Worked Examples",
+                                text = if (isAr) "أمثلة تطبيقية مشروحة" else com.example.core.uiLabel("Worked Examples"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isFullscreen) ClassroomAccentGold else MaterialTheme.colorScheme.tertiary
@@ -1415,7 +1415,7 @@ private fun SmartboardStageArea(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = if (isAr) "فقرات الشرح المتزامنة مع الرسم (اضغط على أي فقرة للبدء منها)"
-                                else "Drawing-Synchronized Spoken Segments (tap any segment to play)",
+                                else "${com.example.core.uiLabel("Drawing-Synchronized Spoken Segments (tap any segment to play")})",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = stageTitleColor
@@ -1483,7 +1483,7 @@ private fun SmartboardStageArea(
                     if (activeBoard.questions.isNotEmpty()) {
                         HorizontalDivider(color = if (isFullscreen) ClassroomToolbarBorder else MaterialTheme.colorScheme.outlineVariant)
                         Text(
-                            text = if (isAr) "تحقق من فهمك لهذه الفكرة" else "Check Your Understanding",
+                            text = if (isAr) "تحقق من فهمك لهذه الفكرة" else com.example.core.uiLabel("Check Your Understanding"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = stageTitleColor
@@ -1610,7 +1610,7 @@ private fun LiveChalkboardWritingStage(
                 }
                 if (segments.isNotEmpty()) {
                     Text(
-                        text = if (isAr) "الخطوة ${safeIdx + 1} من ${segments.size}" else "Step ${safeIdx + 1} of ${segments.size}",
+                        text = if (isAr) "الخطوة ${safeIdx + 1} من ${segments.size}" else "${com.example.core.uiLabel("Step")} ${safeIdx + 1} ${com.example.core.uiLabel("of")} ${segments.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = ClassroomInkMuted,
                         fontWeight = FontWeight.SemiBold
@@ -1743,7 +1743,7 @@ private fun LiveChalkboardWritingStage(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = if (isAr) "سؤال الأستاذ لك:" else "Professor's Check Question:",
+                                text = if (isAr) "سؤال الأستاذ لك:" else "${com.example.core.uiLabel("Professor's Check Question")}:",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ClassroomAccentGold,
                                 fontWeight = FontWeight.Bold
@@ -1845,7 +1845,7 @@ private fun ProfessorControlDeck(
                     modifier = Modifier.testTag("ctrl_prev_idea")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(if (isAr) "السابقة" else "Prev")
+                    Text(if (isAr) "السابقة" else com.example.core.uiLabel("Prev"))
                 }
 
                 Button(
@@ -1862,9 +1862,9 @@ private fun ProfessorControlDeck(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = when {
-                            isSpeaking -> if (isAr) "إيقاف مؤقت" else "Pause"
-                            playbackState == AudioPlaybackState.PAUSED -> if (isAr) "استكمال الشرح" else "Resume"
-                            else -> if (isAr) "بدء الشرح والرسم" else "Play & Draw"
+                            isSpeaking -> if (isAr) "إيقاف مؤقت" else com.example.core.uiLabel("Pause")
+                            playbackState == AudioPlaybackState.PAUSED -> if (isAr) "استكمال الشرح" else com.example.core.uiLabel("Resume")
+                            else -> if (isAr) "بدء الشرح والرسم" else com.example.core.uiLabel("Play & Draw")
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1879,7 +1879,7 @@ private fun ProfessorControlDeck(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("ctrl_next_idea")
                 ) {
-                    Text(if (isAr) "التالية" else "Next")
+                    Text(if (isAr) "التالية" else com.example.core.uiLabel("Next"))
                     Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
@@ -1891,7 +1891,7 @@ private fun ProfessorControlDeck(
                     enabled = !busyAction && hasActiveBoard,
                     colors = chipColors,
                     leadingIcon = { Icon(Icons.Rounded.Brush, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (isAr) "إعادة رسم المخطط" else "Redraw Diagram") },
+                    label = { Text(if (isAr) "إعادة رسم المخطط" else com.example.core.uiLabel("Redraw Diagram")) },
                     modifier = Modifier.testTag("ctrl_redraw_diagram")
                 )
                 AssistChip(
@@ -1899,7 +1899,7 @@ private fun ProfessorControlDeck(
                     enabled = !busyAction,
                     colors = chipColors,
                     leadingIcon = { Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (isAr) "أعد هذه النقطة" else "Re-explain") },
+                    label = { Text(if (isAr) "أعد هذه النقطة" else com.example.core.uiLabel("Re-explain")) },
                     modifier = Modifier.testTag("ctrl_reexplain_point")
                 )
                 AssistChip(
@@ -1907,7 +1907,7 @@ private fun ProfessorControlDeck(
                     enabled = !busyAction,
                     colors = chipColors,
                     leadingIcon = { Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (isAr) "مثال إضافي" else "Example") },
+                    label = { Text(if (isAr) "مثال إضافي" else com.example.core.uiLabel("Example")) },
                     modifier = Modifier.testTag("ctrl_extra_example")
                 )
                 AssistChip(
@@ -1915,7 +1915,7 @@ private fun ProfessorControlDeck(
                     enabled = !busyAction,
                     colors = chipColors,
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ShortText, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (isAr) "تبسيط" else "Simplify") },
+                    label = { Text(if (isAr) "تبسيط" else com.example.core.uiLabel("Simplify")) },
                     modifier = Modifier.testTag("ctrl_simplify_idea")
                 )
                 AssistChip(
@@ -1923,7 +1923,7 @@ private fun ProfessorControlDeck(
                     enabled = !busyAction,
                     colors = chipColors,
                     leadingIcon = { Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (isAr) "تعمّق أكثر" else "More Detail") },
+                    label = { Text(if (isAr) "تعمّق أكثر" else com.example.core.uiLabel("More Detail")) },
                     modifier = Modifier.testTag("ctrl_more_detail")
                 )
                 AssistChip(
@@ -1931,7 +1931,7 @@ private fun ProfessorControlDeck(
                     enabled = !busyAction,
                     colors = chipColors,
                     leadingIcon = { Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (isAr) "تلخيص" else "Summarize") },
+                    label = { Text(if (isAr) "تلخيص" else com.example.core.uiLabel("Summarize")) },
                     modifier = Modifier.testTag("ctrl_summarize_idea")
                 )
                 if (isOnQuestionBoard) {
@@ -1939,7 +1939,7 @@ private fun ProfessorControlDeck(
                         onClick = { actions.onProfessorControlAction(ProfessorControlAction.RETURN_TO_EXPLANATION, currentSegmentText) },
                         colors = chipColors,
                         leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (isAr) "العودة للشرح" else "Back to Lesson") },
+                        label = { Text(if (isAr) "العودة للشرح" else com.example.core.uiLabel("Back to Lesson")) },
                         modifier = Modifier.testTag("ctrl_return_to_explanation")
                     )
                 } else {
@@ -1948,7 +1948,7 @@ private fun ProfessorControlDeck(
                         enabled = state.classroomBoards.isNotEmpty(),
                         colors = chipColors,
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (isAr) "الأسئلة" else "Questions") },
+                        label = { Text(if (isAr) "الأسئلة" else com.example.core.uiLabel("Questions")) },
                         modifier = Modifier.testTag("ctrl_jump_questions")
                     )
                 }

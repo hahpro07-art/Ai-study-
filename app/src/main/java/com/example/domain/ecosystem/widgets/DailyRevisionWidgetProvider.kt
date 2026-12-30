@@ -49,23 +49,23 @@ class DailyRevisionWidgetProvider : AppWidgetProvider() {
                 "setLayoutDirection",
                 if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             )
-            views.setTextViewText(R.id.widget_header_label, if (isAr) "المراجعة اليومية • SM-2" else "DAILY REVISION • SM-2")
+            views.setTextViewText(R.id.widget_header_label, if (isAr) "المراجعة اليومية • SM-2" else com.example.core.uiLabel("DAILY REVISION • SM-2", snapshot.language))
             views.setTextViewText(R.id.widget_due_count, snapshot.flashcardsDueToday.toString())
-            views.setTextViewText(R.id.widget_due_label, if (isAr) "مستحقة اليوم" else "Due today")
+            views.setTextViewText(R.id.widget_due_label, if (isAr) "مستحقة اليوم" else com.example.core.uiLabel("Due today", snapshot.language))
             views.setTextViewText(R.id.widget_overdue_count, snapshot.flashcardsOverdue.toString())
-            views.setTextViewText(R.id.widget_overdue_label, if (isAr) "متأخرة" else "Overdue")
+            views.setTextViewText(R.id.widget_overdue_label, if (isAr) "متأخرة" else com.example.core.uiLabel("Overdue", snapshot.language))
             views.setTextViewText(
                 R.id.widget_completed_summary,
                 if (snapshot.flashcardsTotal == 0) {
-                    if (isAr) "لا توجد بطاقات بعد" else "No flashcards created yet"
+                    if (isAr) "لا توجد بطاقات بعد" else com.example.core.uiLabel("No flashcards created yet", snapshot.language)
                 } else if (isAr) {
                     "تمت مراجعة ${snapshot.flashcardsReviewedToday} اليوم • التقدم ${snapshot.revisionProgressPercent}%"
                 } else {
-                    "Reviewed ${snapshot.flashcardsReviewedToday} today • ${snapshot.revisionProgressPercent}% done"
+                    "${com.example.core.uiLabel("Reviewed", snapshot.language)} ${snapshot.flashcardsReviewedToday} ${com.example.core.uiLabel("today", snapshot.language)} • ${snapshot.revisionProgressPercent}% ${com.example.core.uiLabel("done", snapshot.language)}"
                 }
             )
             views.setProgressBar(R.id.widget_progress_bar, 100, snapshot.revisionProgressPercent, false)
-            views.setTextViewText(R.id.widget_review_button, if (isAr) "ابدأ المراجعة" else "Start Review")
+            views.setTextViewText(R.id.widget_review_button, if (isAr) "ابدأ المراجعة" else com.example.core.uiLabel("Start Review", snapshot.language))
 
             val pending = PendingIntent.getActivity(
                 context,

@@ -179,7 +179,7 @@ fun WorkspaceStudyModeSelector(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (isAr) "الكل (11)" else "All (11)",
+                        text = if (isAr) "الكل (11)" else "${com.example.core.uiLabel("All (11")})",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -187,7 +187,7 @@ fun WorkspaceStudyModeSelector(
                     )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (isAr) "عرض جميع أوضاع الدراسة" else "Show all study modes",
+                        contentDescription = if (isAr) "عرض جميع أوضاع الدراسة" else com.example.core.uiLabel("Show all study modes"),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(14.dp)
                     )
@@ -273,14 +273,14 @@ fun WorkspaceStudyModeSelector(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (isAr) "مركز الدراسة — جميع الأدوات" else "Study Hub — All Tools",
+                            text = if (isAr) "مركز الدراسة — جميع الأدوات" else com.example.core.uiLabel("Study Hub — All Tools"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = if (isAr) "اختر الأداة المناسبة للفهم أو التصوّر أو التدريب. النقطة الخضراء تعني وجود محتوى محفوظ."
-                            else "Pick a tool to understand, visualize, or practice. Green badges show saved work.",
+                            else "${com.example.core.uiLabel("Pick a tool to understand, visualize, or practice. Green badges show saved work")}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -352,7 +352,7 @@ fun WorkspaceStudyModeSelector(
                                                         color = MaterialTheme.scholarColors.successContainer
                                                     ) {
                                                         Text(
-                                                            text = if (isAr) "محفوظ" else "Saved",
+                                                            text = if (isAr) "محفوظ" else com.example.core.uiLabel("Saved"),
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = FontWeight.SemiBold,
                                                             color = MaterialTheme.scholarColors.onSuccessContainer,

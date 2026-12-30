@@ -80,7 +80,7 @@ fun PdfViewerSheetsHost(
             title = {
                 Text(
                     if (isAr) "مسح شروح الصفحة $currentPageNumber؟"
-                    else "Clear page $currentPageNumber annotations?"
+                    else "${com.example.core.uiLabel("Clear page")} $currentPageNumber ${com.example.core.uiLabel("annotations")}?"
                 )
             },
             text = {
@@ -108,12 +108,12 @@ fun PdfViewerSheetsHost(
                     ),
                     modifier = Modifier.testTag("confirm_clear_page_annotations_button")
                 ) {
-                    Text(if (isAr) "مسح الصفحة" else "Clear Page")
+                    Text(if (isAr) "مسح الصفحة" else com.example.core.uiLabel("Clear Page"))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = onDismissClearPageConfirmDialog) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -125,7 +125,7 @@ fun PdfViewerSheetsHost(
             title = {
                 Text(
                     if (isAr) "شرح جزء محدد من الصفحة $currentPageNumber"
-                    else "Explain a snippet from page $currentPageNumber"
+                    else "${com.example.core.uiLabel("Explain a snippet from page")} $currentPageNumber"
                 )
             },
             text = {
@@ -134,7 +134,7 @@ fun PdfViewerSheetsHost(
                         text = if (isAr) {
                             "اكتب أو الصق الجملة أو المعادلة أو المفهوم الذي تريد شرحه بالتفصيل:"
                         } else {
-                            "Type or paste the sentence, equation, or concept you want explained in detail:"
+                            "${com.example.core.uiLabel("Type or paste the sentence, equation, or concept you want explained in detail")}:"
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -142,7 +142,7 @@ fun PdfViewerSheetsHost(
                         value = selectedTextSnippet,
                         onValueChange = onSnippetChange,
                         placeholder = {
-                            Text(if (isAr) "مثال: القانون الثاني لنيوتن أو الفقرة الثانية..." else "e.g., Newton's second law or paragraph 2...")
+                            Text(if (isAr) "مثال: القانون الثاني لنيوتن أو الفقرة الثانية..." else "${com.example.core.uiLabel("e.g., Newton's second law or paragraph 2")}...")
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -162,12 +162,12 @@ fun PdfViewerSheetsHost(
                     enabled = selectedTextSnippet.isNotBlank(),
                     modifier = Modifier.testTag("confirm_explain_snippet_button")
                 ) {
-                    Text(if (isAr) "اطلب الشرح الآن" else "Explain Now")
+                    Text(if (isAr) "اطلب الشرح الآن" else com.example.core.uiLabel("Explain Now"))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = onDismissSnippetDialog) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -240,7 +240,7 @@ fun PdfViewerSheetsHost(
                 liveDrawingState.commitStrokeOptimistically(stickyAnn)
                 onAddAnnotation(stickyAnn)
                 onDismissStickyNoteDialog()
-                onShowToast(if (isAr) "تمت إضافة الملاحظة اللاصقة" else "Sticky note pinned")
+                onShowToast(if (isAr) "تمت إضافة الملاحظة اللاصقة" else com.example.core.uiLabel("Sticky note pinned"))
             },
             onDismiss = onDismissStickyNoteDialog
         )

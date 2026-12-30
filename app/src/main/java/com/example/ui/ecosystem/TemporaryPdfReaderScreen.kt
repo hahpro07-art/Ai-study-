@@ -116,7 +116,7 @@ fun TemporaryPdfReaderScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = if (isAr) "إغلاق" else "Close"
+                                contentDescription = if (isAr) "إغلاق" else com.example.core.uiLabel("Close")
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -130,10 +130,10 @@ fun TemporaryPdfReaderScreen(
                             Text(
                                 text = if (fileMeta.duplicateKnownPage != null && fileMeta.duplicateKnownPage > 1) {
                                     if (isAr) "عرض مؤقت • تم استعادة ص ${fileMeta.duplicateKnownPage}"
-                                    else "Temporary view • Restored p.${fileMeta.duplicateKnownPage}"
+                                    else "${com.example.core.uiLabel("Temporary view • Restored p")}.${fileMeta.duplicateKnownPage}"
                                 } else {
                                     if (isAr) "عرض مؤقت • ${syntheticEntity.pageCount} صفحة"
-                                    else "Temporary view • ${syntheticEntity.pageCount} pages"
+                                    else "${com.example.core.uiLabel("Temporary view")} • ${syntheticEntity.pageCount} ${com.example.core.uiLabel("pages")}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -146,7 +146,7 @@ fun TemporaryPdfReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Share,
-                                    contentDescription = if (isAr) "مشاركة" else "Share"
+                                    contentDescription = if (isAr) "مشاركة" else com.example.core.uiLabel("Share")
                                 )
                             }
                             IconButton(
@@ -155,7 +155,7 @@ fun TemporaryPdfReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Print,
-                                    contentDescription = if (isAr) "طباعة" else "Print"
+                                    contentDescription = if (isAr) "طباعة" else com.example.core.uiLabel("Print")
                                 )
                             }
                         }
@@ -170,7 +170,7 @@ fun TemporaryPdfReaderScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isAr) "مفتوح بشكل مؤقت من تطبيق خارجي" else "Opened temporarily from another app",
+                                text = if (isAr) "مفتوح بشكل مؤقت من تطبيق خارجي" else com.example.core.uiLabel("Opened temporarily from another app"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.weight(1f)
@@ -184,7 +184,7 @@ fun TemporaryPdfReaderScreen(
                             ) {
                                 Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isAr) "استيراد للمواد" else "Import")
+                                Text(if (isAr) "استيراد للمواد" else com.example.core.uiLabel("Import"))
                             }
                         }
                     }
@@ -203,7 +203,7 @@ fun TemporaryPdfReaderScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (isAr) "تعذر تحميل الملف المؤقت" else "Could not load temporary PDF",
+                        text = if (isAr) "تعذر تحميل الملف المؤقت" else com.example.core.uiLabel("Could not load temporary PDF"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -213,7 +213,7 @@ fun TemporaryPdfReaderScreen(
                             .padding(top = 12.dp)
                             .heightIn(min = 48.dp)
                     ) {
-                        Text(if (isAr) "رجوع" else "Back")
+                        Text(if (isAr) "رجوع" else com.example.core.uiLabel("Back"))
                     }
                 }
             } else {

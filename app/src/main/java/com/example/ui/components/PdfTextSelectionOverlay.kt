@@ -554,7 +554,7 @@ fun PdfSelectionActionToolbar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = if (isAr) "إلغاء التحديد" else "Clear selection",
+                        contentDescription = if (isAr) "إلغاء التحديد" else com.example.core.uiLabel("Clear selection"),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -570,70 +570,70 @@ fun PdfSelectionActionToolbar(
             ) {
                 SelectionActionChip(
                     icon = Icons.Default.ContentCopy,
-                    label = if (isAr) "نسخ" else "Copy",
+                    label = if (isAr) "نسخ" else com.example.core.uiLabel("Copy"),
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onCopy,
                     testTag = "pdf_sel_copy"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.Highlight,
-                    label = if (isAr) "تظليل" else "Highlight",
+                    label = if (isAr) "تظليل" else com.example.core.uiLabel("Highlight"),
                     tint = Color(0xFFD97706),
                     onClick = onHighlight,
                     testTag = "pdf_sel_highlight"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.FormatUnderlined,
-                    label = if (isAr) "تسطير" else "Underline",
+                    label = if (isAr) "تسطير" else com.example.core.uiLabel("Underline"),
                     tint = Color(0xFFD81B60),
                     onClick = onUnderline,
                     testTag = "pdf_sel_underline"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.FormatStrikethrough,
-                    label = if (isAr) "شطب" else "Strike",
+                    label = if (isAr) "شطب" else com.example.core.uiLabel("Strike"),
                     tint = MaterialTheme.colorScheme.error,
                     onClick = onStrikethrough,
                     testTag = "pdf_sel_strike"
                 )
                 SelectionActionChip(
                     icon = Icons.AutoMirrored.Filled.StickyNote2,
-                    label = if (isAr) "ملاحظة لاصقة" else "Sticky Note",
+                    label = if (isAr) "ملاحظة لاصقة" else com.example.core.uiLabel("Sticky Note"),
                     tint = MaterialTheme.colorScheme.tertiary,
                     onClick = onCreateStickyNote,
                     testTag = "pdf_sel_sticky_note"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.Translate,
-                    label = if (isAr) "ترجمة" else "Translate",
+                    label = if (isAr) "ترجمة" else com.example.core.uiLabel("Translate"),
                     tint = MaterialTheme.colorScheme.secondary,
                     onClick = { onAiAction(PdfSelectionAiAction.TRANSLATE) },
                     testTag = "pdf_sel_translate"
                 )
                 SelectionActionChip(
                     icon = Icons.AutoMirrored.Filled.MenuBook,
-                    label = if (isAr) "تعريف" else "Define",
+                    label = if (isAr) "تعريف" else com.example.core.uiLabel("Define"),
                     tint = MaterialTheme.colorScheme.tertiary,
                     onClick = { onAiAction(PdfSelectionAiAction.DEFINE) },
                     testTag = "pdf_sel_define"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.Psychology,
-                    label = if (isAr) "شرح" else "Explain",
+                    label = if (isAr) "شرح" else com.example.core.uiLabel("Explain"),
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = { onAiAction(PdfSelectionAiAction.EXPLAIN) },
                     testTag = "pdf_sel_explain"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.AutoAwesome,
-                    label = if (isAr) "مقارنة" else "Compare",
+                    label = if (isAr) "مقارنة" else com.example.core.uiLabel("Compare"),
                     tint = MaterialTheme.colorScheme.secondary,
                     onClick = { (onCompareSelected ?: onAskAiTutor).invoke() },
                     testTag = "pdf_sel_compare"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.AutoAwesome,
-                    label = if (isAr) "اسأل AI" else "Ask AI",
+                    label = if (isAr) "اسأل AI" else com.example.core.uiLabel("Ask AI"),
                     tint = MaterialTheme.colorScheme.primary,
                     emphasized = true,
                     onClick = onAskAiTutor,
@@ -641,14 +641,14 @@ fun PdfSelectionActionToolbar(
                 )
                 SelectionActionChip(
                     icon = Icons.Default.Search,
-                    label = if (isAr) "بحث" else "Search",
+                    label = if (isAr) "بحث" else com.example.core.uiLabel("Search"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onSearchInDocument,
                     testTag = "pdf_sel_search"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.BookmarkAdd,
-                    label = if (isAr) "استخراج" else "Extract",
+                    label = if (isAr) "استخراج" else com.example.core.uiLabel("Extract"),
                     tint = MaterialTheme.colorScheme.secondary,
                     onClick = onExtractToNotes,
                     testTag = "pdf_sel_extract"
@@ -773,7 +773,7 @@ fun PdfSelectionAiResultCard(
                 ) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = if (isAr) "إغلاق" else "Close",
+                        contentDescription = if (isAr) "إغلاق" else com.example.core.uiLabel("Close"),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -808,7 +808,7 @@ fun PdfSelectionAiResultCard(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Text(
-                                text = if (isAr) "جارٍ التحليل الفوري بالذكاء الاصطناعي..." else "Analyzing with Knowra...",
+                                text = if (isAr) "جارٍ التحليل الفوري بالذكاء الاصطناعي..." else "${com.example.core.uiLabel("Analyzing with Knowra")}...",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -839,16 +839,16 @@ fun PdfSelectionAiResultCard(
                     TextButton(onClick = onCopyResult) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isAr) "نسخ" else "Copy", style = MaterialTheme.typography.labelSmall)
+                        Text(if (isAr) "نسخ" else com.example.core.uiLabel("Copy"), style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(onClick = onSaveAsStickyNote) {
                         Icon(Icons.AutoMirrored.Filled.StickyNote2, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isAr) "حفظ كملاحظة لاصقة" else "Pin as Sticky Note", style = MaterialTheme.typography.labelSmall)
+                        Text(if (isAr) "حفظ كملاحظة لاصقة" else com.example.core.uiLabel("Pin as Sticky Note"), style = MaterialTheme.typography.labelSmall)
                     }
                     Spacer(Modifier.weight(1f))
                     OutlinedButton(onClick = onAskFollowUp) {
-                        Text(if (isAr) "متابعة في المحادثة" else "Continue in Tutor", style = MaterialTheme.typography.labelSmall)
+                        Text(if (isAr) "متابعة في المحادثة" else com.example.core.uiLabel("Continue in Tutor"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -885,11 +885,11 @@ fun PdfAnnotationEditorDialog(
     }
 
     val typeTitle = when {
-        annotation.isStickyNote -> if (isAr) "ملاحظة لاصقة" else "Sticky Note"
-        annotation.textOverlay.isNotBlank() -> if (isAr) "ملاحظة نصية" else "Text Note"
-        annotation.isStrikethroughMarkup -> if (isAr) "خط شطب النص" else "Strikethrough"
-        annotation.isUnderlineMarkup -> if (isAr) "تسطير النص" else "Underline"
-        else -> if (isAr) "تظليل النص" else "Text Highlight"
+        annotation.isStickyNote -> if (isAr) "ملاحظة لاصقة" else com.example.core.uiLabel("Sticky Note")
+        annotation.textOverlay.isNotBlank() -> if (isAr) "ملاحظة نصية" else com.example.core.uiLabel("Text Note")
+        annotation.isStrikethroughMarkup -> if (isAr) "خط شطب النص" else com.example.core.uiLabel("Strikethrough")
+        annotation.isUnderlineMarkup -> if (isAr) "تسطير النص" else com.example.core.uiLabel("Underline")
+        else -> if (isAr) "تظليل النص" else com.example.core.uiLabel("Text Highlight")
     }
 
     AlertDialog(
@@ -922,7 +922,7 @@ fun PdfAnnotationEditorDialog(
                     OutlinedTextField(
                         value = noteTitle,
                         onValueChange = { noteTitle = it },
-                        label = { Text(if (isAr) "عنوان الملاحظة (اختياري)" else "Title (optional)") },
+                        label = { Text(if (isAr) "عنوان الملاحظة (اختياري)" else "${com.example.core.uiLabel("Title (optional")})") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -933,7 +933,7 @@ fun PdfAnnotationEditorDialog(
                     onValueChange = { noteBody = it },
                     label = {
                         Text(
-                            if (isAr) "محتوى الملاحظة / التعليق" else "Note / Comment"
+                            if (isAr) "محتوى الملاحظة / التعليق" else com.example.core.uiLabel("Note / Comment")
                         )
                     },
                     modifier = Modifier
@@ -942,7 +942,7 @@ fun PdfAnnotationEditorDialog(
                 )
 
                 Text(
-                    text = if (isAr) "اللون:" else "Color:",
+                    text = if (isAr) "اللون:" else "${com.example.core.uiLabel("Color")}:",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -989,7 +989,7 @@ fun PdfAnnotationEditorDialog(
                 },
                 modifier = Modifier.testTag("pdf_annotation_editor_save")
             ) {
-                Text(if (isAr) "حفظ التعديل" else "Save")
+                Text(if (isAr) "حفظ التعديل" else com.example.core.uiLabel("Save"))
             }
         },
         dismissButton = {
@@ -1001,10 +1001,10 @@ fun PdfAnnotationEditorDialog(
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "حذف" else "Delete")
+                    Text(if (isAr) "حذف" else com.example.core.uiLabel("Delete"))
                 }
                 OutlinedButton(onClick = onDismiss) {
-                    Text(if (isAr) "إغلاق" else "Close")
+                    Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
                 }
             }
         }
@@ -1033,7 +1033,7 @@ fun PdfCreateStickyNoteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isAr) "ملاحظة لاصقة على الصفحة $pageNumber" else "Sticky Note • Page $pageNumber") },
+        title = { Text(if (isAr) "ملاحظة لاصقة على الصفحة $pageNumber" else "${com.example.core.uiLabel("Sticky Note • Page")} $pageNumber") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (anchoredQuote.isNotBlank()) {
@@ -1053,14 +1053,14 @@ fun PdfCreateStickyNoteDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text(if (isAr) "العنوان (اختياري)" else "Title (optional)") },
+                    label = { Text(if (isAr) "العنوان (اختياري)" else "${com.example.core.uiLabel("Title (optional")})") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text(if (isAr) "نص الملاحظة" else "Note text") },
+                    label = { Text(if (isAr) "نص الملاحظة" else com.example.core.uiLabel("Note text")) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 90.dp)
@@ -1096,12 +1096,12 @@ fun PdfCreateStickyNoteDialog(
                 enabled = body.isNotBlank() || anchoredQuote.isNotBlank(),
                 modifier = Modifier.testTag("pdf_sticky_note_confirm")
             ) {
-                Text(if (isAr) "تثبيت الملاحظة" else "Pin Note")
+                Text(if (isAr) "تثبيت الملاحظة" else com.example.core.uiLabel("Pin Note"))
             }
         },
         dismissButton = {
             OutlinedButton(onClick = onDismiss) {
-                Text(if (isAr) "إلغاء" else "Cancel")
+                Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
             }
         }
     )
@@ -1146,7 +1146,7 @@ fun PdfInDocumentSearchDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "بحث داخل $documentName" else "Search in $documentName",
+                text = if (isAr) "بحث داخل $documentName" else "${com.example.core.uiLabel("Search in")} $documentName",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1161,7 +1161,7 @@ fun PdfInDocumentSearchDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text(if (isAr) "ابحث عن كلمة أو مصطلح..." else "Search keyword or phrase...") },
+                    label = { Text(if (isAr) "ابحث عن كلمة أو مصطلح..." else "${com.example.core.uiLabel("Search keyword or phrase")}...") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1170,11 +1170,11 @@ fun PdfInDocumentSearchDialog(
 
                 Text(
                     text = if (query.trim().length < 2) {
-                        if (isAr) "اكتب حرفين على الأقل للبحث." else "Enter at least 2 characters."
+                        if (isAr) "اكتب حرفين على الأقل للبحث." else "${com.example.core.uiLabel("Enter at least 2 characters")}."
                     } else if (matches.isEmpty()) {
-                        if (isAr) "لا توجد نتائج مطابقة في الصفحات المستخرجة." else "No matches found in indexed pages."
+                        if (isAr) "لا توجد نتائج مطابقة في الصفحات المستخرجة." else "${com.example.core.uiLabel("No matches found in indexed pages")}."
                     } else {
-                        if (isAr) "النتائج المطابقة: ${matches.size}" else "Matches found: ${matches.size}"
+                        if (isAr) "النتائج المطابقة: ${matches.size}" else "${com.example.core.uiLabel("Matches found")}: ${matches.size}"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1202,7 +1202,7 @@ fun PdfInDocumentSearchDialog(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
-                                    text = if (isAr) "صفحة $pageNum" else "Page $pageNum",
+                                    text = if (isAr) "صفحة $pageNum" else "${com.example.core.uiLabel("Page")} $pageNum",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
@@ -1221,7 +1221,7 @@ fun PdfInDocumentSearchDialog(
         },
         confirmButton = {
             OutlinedButton(onClick = onDismiss) {
-                Text(if (isAr) "إغلاق" else "Close")
+                Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
             }
         }
     )

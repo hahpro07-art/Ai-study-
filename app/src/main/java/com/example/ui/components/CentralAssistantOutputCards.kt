@@ -242,7 +242,7 @@ fun CentralAssistantDynamicOutputCard(
                 resolved.forEach { seen.add(it.pageNumber to it.fileName.lowercase()) }
                 val unresolved = fullExtractedRefs.mapNotNull { ref ->
                     val page = ref.pageNumber ?: return@mapNotNull null
-                    val file = ref.fileName.ifBlank { if (isArabic) "المصدر" else "Source" }
+                    val file = ref.fileName.ifBlank { if (isArabic) "المصدر" else com.example.core.uiLabel("Source") }
                     val matchesResolved = resolved.any {
                         it.pageNumber == page && (ref.fileName.isBlank() || it.fileName.equals(file, ignoreCase = true))
                     }
@@ -467,7 +467,7 @@ private fun EquationsListBlock(equations: List<StructuredEquationItem>, isArabic
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = if (isArabic) "المعادلات وتعريف الرموز" else "Equations & Symbols",
+                text = if (isArabic) "المعادلات وتعريف الرموز" else com.example.core.uiLabel("Equations & Symbols"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -496,7 +496,7 @@ private fun EquationsListBlock(equations: List<StructuredEquationItem>, isArabic
                     if (eq.units.isNotBlank() || eq.sourcePage != null) {
                         Text(
                             text = listOfNotNull(
-                                eq.units.takeIf { it.isNotBlank() }?.let { if (isArabic) "الوحدة: $it" else "Units: $it" },
+                                eq.units.takeIf { it.isNotBlank() }?.let { if (isArabic) "الوحدة: $it" else "${com.example.core.uiLabel("Units")}: $it" },
                                 eq.sourcePage?.let { "p.$it" }
                             ).joinToString(" • "),
                             style = MaterialTheme.typography.labelSmall,
@@ -531,7 +531,7 @@ private fun QaListBlock(
                     Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (isArabic) "حفظ الكل كبطاقات (${items.size})" else "Save all as flashcards (${items.size})"
+                        if (isArabic) "حفظ الكل كبطاقات (${items.size})" else "${com.example.core.uiLabel("Save all as flashcards")} (${items.size})"
                     )
                 }
             }
@@ -576,7 +576,7 @@ private fun QaListBlock(
                             ) {
                                 Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isArabic) "حفظ كبطاقة مراجعة" else "Save as Flashcard")
+                                Text(if (isArabic) "حفظ كبطاقة مراجعة" else com.example.core.uiLabel("Save as Flashcard"))
                             }
                         }
                     }

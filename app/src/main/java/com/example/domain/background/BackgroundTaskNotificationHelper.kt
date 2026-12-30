@@ -139,9 +139,9 @@ object BackgroundTaskNotificationHelper {
         val clampedPct = progressPercent.coerceIn(0, 100)
         val safeTitle = title.trim().ifBlank { "KNOWRA" }.take(80)
         val safeStage = stageText.trim().ifBlank {
-            if (language == AppLanguage.AR) "جارٍ المعالجة في الخلفية..." else "Processing in background..."
+            if (language == AppLanguage.AR) "جارٍ المعالجة في الخلفية..." else "${com.example.core.uiLabel("Processing in background", language)}..."
         }.take(140)
-        val cancelLabel = if (language == AppLanguage.AR) "إيقاف آمن" else "Safe Cancel"
+        val cancelLabel = if (language == AppLanguage.AR) "إيقاف آمن" else com.example.core.uiLabel("Safe Cancel", language)
 
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -171,26 +171,26 @@ object BackgroundTaskNotificationHelper {
         val isCompletedWithWarnings = task.status == BackgroundTaskStatus.COMPLETED_WITH_WARNINGS
         val isCancelled = task.status == BackgroundTaskStatus.CANCELLED
         val title = when {
-            isCompleted -> if (language == AppLanguage.AR) "اكتملت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "Completed: ${task.titleEn.ifBlank { task.titleAr }}"
-            isCompletedWithWarnings -> if (language == AppLanguage.AR) "مكتملة مع تحذيرات: ${task.titleAr.ifBlank { task.titleEn }}" else "Completed with warnings: ${task.titleEn.ifBlank { task.titleAr }}"
-            isCancelled -> if (language == AppLanguage.AR) "تم إيقاف المهمة مع حفظ التقدم" else "Task paused — progress saved"
-            else -> if (language == AppLanguage.AR) "توقفت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "Task stopped: ${task.titleEn.ifBlank { task.titleAr }}"
+            isCompleted -> if (language == AppLanguage.AR) "اكتملت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "${com.example.core.uiLabel("Completed", language)}: ${task.titleEn.ifBlank { task.titleAr }}"
+            isCompletedWithWarnings -> if (language == AppLanguage.AR) "مكتملة مع تحذيرات: ${task.titleAr.ifBlank { task.titleEn }}" else "${com.example.core.uiLabel("Completed with warnings", language)}: ${task.titleEn.ifBlank { task.titleAr }}"
+            isCancelled -> if (language == AppLanguage.AR) "تم إيقاف المهمة مع حفظ التقدم" else com.example.core.uiLabel("Task paused — progress saved", language)
+            else -> if (language == AppLanguage.AR) "توقفت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "${com.example.core.uiLabel("Task stopped", language)}: ${task.titleEn.ifBlank { task.titleAr }}"
         }.take(85)
 
         val body = when {
             isCompleted -> task.currentStage.ifBlank {
-                if (language == AppLanguage.AR) "اضغط لفتح النتيجة مباشرة داخل KNOWRA." else "Tap to open the saved result in KNOWRA."
+                if (language == AppLanguage.AR) "اضغط لفتح النتيجة مباشرة داخل KNOWRA." else "${com.example.core.uiLabel("Tap to open the saved result in KNOWRA", language)}."
             }
             isCompletedWithWarnings -> task.currentStage.ifBlank {
-                if (language == AppLanguage.AR) "الأجزاء الجاهزة متاحة للبحث؛ بعض الصفحات تحتاج مراجعة أو استئناف." else "Ready pages are searchable; some pages need review or resume."
+                if (language == AppLanguage.AR) "الأجزاء الجاهزة متاحة للبحث؛ بعض الصفحات تحتاج مراجعة أو استئناف." else "${com.example.core.uiLabel("Ready pages are searchable; some pages need review or resume", language)}."
             }
             isCancelled -> if (language == AppLanguage.AR) {
                 "تم حفظ الصفحات والدفعات المكتملة. افتح المستند للمتابعة."
             } else {
-                "Completed pages and checkpoints are saved. Open the document to continue."
+                "${com.example.core.uiLabel("Completed pages and checkpoints are saved. Open the document to continue", language)}."
             }
             else -> task.errorMessage.ifBlank {
-                if (language == AppLanguage.AR) "افتح المستند للمتابعة أو إعادة المحاولة." else "Open the document to continue or try again."
+                if (language == AppLanguage.AR) "افتح المستند للمتابعة أو إعادة المحاولة." else "${com.example.core.uiLabel("Open the document to continue or try again", language)}."
             }
         }.take(180)
 

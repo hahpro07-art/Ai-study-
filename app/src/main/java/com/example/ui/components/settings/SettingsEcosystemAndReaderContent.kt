@@ -47,9 +47,9 @@ fun SettingsEcosystemAndReaderContent(
     }
     ScholarGroupedContainer(modifier = modifier.testTag("settings_notifications_card")) {
         EcoToggleRow(
-            title = if (isAr) "الإشعارات" else "Notifications",
-            subtitle = if (!allowed) (if (isAr) "تحتاج إذن الجهاز" else "Permission required")
-                else if (isAr) "تذكيرات الدراسة" else "Study reminders",
+            title = if (isAr) "الإشعارات" else com.example.core.uiLabel("Notifications"),
+            subtitle = if (!allowed) (if (isAr) "تحتاج إذن الجهاز" else com.example.core.uiLabel("Permission required"))
+                else if (isAr) "تذكيرات الدراسة" else com.example.core.uiLabel("Study reminders"),
             checked = notificationPrefs.examRemindersEnabled && allowed,
             onCheckedChange = { enabled ->
                 if (enabled && !allowed) onRequestNotificationPermission()

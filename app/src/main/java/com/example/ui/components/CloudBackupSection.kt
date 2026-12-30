@@ -146,16 +146,16 @@ fun CloudBackupSection(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = if (isAr) "حساب Google" else "Google Account",
+                            text = if (isAr) "حساب Google" else com.example.core.uiLabel("Google Account"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     StatusBadgePill(
                         label = if (backupUiState.isSignedIn) {
-                            if (isAr) "متصل" else "Signed In"
+                            if (isAr) "متصل" else com.example.core.uiLabel("Signed In")
                         } else {
-                            if (isAr) "محلي" else "Local"
+                            if (isAr) "محلي" else com.example.core.uiLabel("Local")
                         },
                         isPositive = backupUiState.isSignedIn
                     )
@@ -208,7 +208,7 @@ fun CloudBackupSection(
                         text = if (isAr) {
                             "سجّل الدخول بحساب Google فقط لحفظ هويتك وتفعيل النسخ الاحتياطي الكامل والاستعادة عبر Google Drive."
                         } else {
-                            "Sign in exclusively with Google to maintain your identity and enable complete Google Drive backup & restore."
+                            "${com.example.core.uiLabel("Sign in exclusively with Google to maintain your identity and enable complete Google Drive backup & restore")}."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -237,7 +237,7 @@ fun CloudBackupSection(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (isAr) "تم اكتشاف تبديل حساب Google" else "Different Google Account Detected",
+                                    text = if (isAr) "تم اكتشاف تبديل حساب Google" else com.example.core.uiLabel("Different Google Account Detected"),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -247,7 +247,7 @@ fun CloudBackupSection(
                                 text = if (isAr) {
                                     "توجد بيانات محلية من حساب سابق على هذا الجهاز. لمنع اختلاط البيانات، أوقفنا النسخ التلقائي حتى تختار ربط البيانات المحلية بالحساب الجديد (${notice.newAccountEmail}) أو استعادة نسخة هذا الحساب من Google Drive."
                                 } else {
-                                    "Local study data on this device belonged to a previous account. Auto-backup is paused to prevent cross-account leakage until you either claim local data for ${notice.newAccountEmail} or restore this account's Drive backup."
+                                    "${com.example.core.uiLabel("Local study data on this device belonged to a previous account. Auto-backup is paused to prevent cross-account leakage until you either claim local data for")} ${notice.newAccountEmail} ${com.example.core.uiLabel("or restore this account's Drive backup")}."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -265,7 +265,7 @@ fun CloudBackupSection(
                                         .testTag("settings_claim_local_data_button")
                                 ) {
                                     Text(
-                                        text = if (isAr) "ربط البيانات المحلية" else "Keep & Claim Local",
+                                        text = if (isAr) "ربط البيانات المحلية" else com.example.core.uiLabel("Keep & Claim Local"),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -274,7 +274,7 @@ fun CloudBackupSection(
                                     onClick = onDismissAccountSwitchNotice,
                                     modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                                 ) {
-                                    Text(if (isAr) "لاحقاً" else "Later")
+                                    Text(if (isAr) "لاحقاً" else com.example.core.uiLabel("Later"))
                                 }
                             }
                         }
@@ -336,9 +336,9 @@ fun CloudBackupSection(
                     }
                     StatusBadgePill(
                         label = when {
-                            backupUiState.googleDriveNeedsReauth -> if (isAr) "إعادة ربط" else "Reconnect"
-                            backupUiState.googleDriveConnected -> if (isAr) "متصل" else "Connected"
-                            else -> if (isAr) "غير متصل" else "Not Connected"
+                            backupUiState.googleDriveNeedsReauth -> if (isAr) "إعادة ربط" else com.example.core.uiLabel("Reconnect")
+                            backupUiState.googleDriveConnected -> if (isAr) "متصل" else com.example.core.uiLabel("Connected")
+                            else -> if (isAr) "غير متصل" else com.example.core.uiLabel("Not Connected")
                         },
                         isPositive = backupUiState.googleDriveConnected && !backupUiState.googleDriveNeedsReauth,
                         isWarning = backupUiState.googleDriveNeedsReauth
@@ -359,7 +359,7 @@ fun CloudBackupSection(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = if (isAr) "آخر نسخة احتياطية: $formattedTime" else "Last backup: $formattedTime",
+                                text = if (isAr) "آخر نسخة احتياطية: $formattedTime" else "${com.example.core.uiLabel("Last backup")}: $formattedTime",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -367,7 +367,7 @@ fun CloudBackupSection(
                                 text = if (isAr) {
                                     "الحجم الإجمالي: $formattedSize • المستندات: ${backupUiState.lastBackupDocumentCount}"
                                 } else {
-                                    "Total size: $formattedSize • Documents: ${backupUiState.lastBackupDocumentCount}"
+                                    "${com.example.core.uiLabel("Total size")}: $formattedSize • ${com.example.core.uiLabel("Documents")}: ${backupUiState.lastBackupDocumentCount}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = MonoFontFamily,
@@ -380,7 +380,7 @@ fun CloudBackupSection(
                         text = if (isAr) {
                             "يحفظ تلقائياً جميع المواد وملفات PDF والتعليقات والمحادثات والاختبارات والبطاقات والسبورة في حسابك الشخصي على Google Drive (بدون مشاركة مفاتيح API أو كلمات المرور)."
                         } else {
-                            "Backs up all subjects, PDFs, annotations, conversations, quizzes, flashcards, and smartboards to your personal Google Drive (API keys and credentials are strictly excluded)."
+                            "${com.example.core.uiLabel("Backs up all subjects, PDFs, annotations, conversations, quizzes, flashcards, and smartboards to your personal Google Drive (API keys and credentials are strictly excluded")})."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -395,14 +395,14 @@ fun CloudBackupSection(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = if (isAr) backupUiState.progress.messageAr else backupUiState.progress.messageEn,
+                            text = if (isAr) backupUiState.progress.messageAr else com.example.core.uiLabel(backupUiState.progress.messageEn),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                 } else if (backupUiState.progress.state == BackupState.SUCCESS && backupUiState.progress.messageEn.isNotBlank()) {
                     Text(
-                        text = if (isAr) backupUiState.progress.messageAr else backupUiState.progress.messageEn,
+                        text = if (isAr) backupUiState.progress.messageAr else com.example.core.uiLabel(backupUiState.progress.messageEn),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.scholarColors.success,
                         fontWeight = FontWeight.SemiBold
@@ -438,13 +438,13 @@ fun CloudBackupSection(
 
                 if (backupUiState.initialRestorePending && !backupUiState.googleDriveNeedsReauth) {
                     Button(onClick = onConnectGoogleDrive, enabled = !isBusy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (isAr) "إتمام استعادة حسابك" else "Complete account restore")
+                        Text(if (isAr) "إتمام استعادة حسابك" else com.example.core.uiLabel("Complete account restore"))
                     }
                     Text(if (isAr) "النسخ متوقف حتى تكتمل الاستعادة حمايةً لملفاتك."
-                        else "Backups are paused until restoration is complete to protect your files.",
+                        else "${com.example.core.uiLabel("Backups are paused until restoration is complete to protect your files")}.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { onRefreshBackupHistory(); showHistoryDialog = true }, enabled = !isBusy) {
-                        Text(if (isAr) "النسخ المتاحة" else "Available snapshots")
+                        Text(if (isAr) "النسخ المتاحة" else com.example.core.uiLabel("Available snapshots"))
                     }
                 } else if (!backupUiState.googleDriveConnected || backupUiState.googleDriveNeedsReauth) {
                     Button(
@@ -466,9 +466,9 @@ fun CloudBackupSection(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when {
-                                !backupUiState.isSignedIn -> if (isAr) "سجّل الدخول بـ Google أولاً" else "Sign In with Google First"
-                                backupUiState.googleDriveNeedsReauth -> if (isAr) "إعادة ربط Google Drive" else "Reconnect Google Drive"
-                                else -> if (isAr) "ربط Google Drive للنسخ الاحتياطي" else "Connect Google Drive"
+                                !backupUiState.isSignedIn -> if (isAr) "سجّل الدخول بـ Google أولاً" else com.example.core.uiLabel("Sign In with Google First")
+                                backupUiState.googleDriveNeedsReauth -> if (isAr) "إعادة ربط Google Drive" else com.example.core.uiLabel("Reconnect Google Drive")
+                                else -> if (isAr) "ربط Google Drive للنسخ الاحتياطي" else com.example.core.uiLabel("Connect Google Drive")
                             }
                         )
                     }
@@ -490,7 +490,7 @@ fun CloudBackupSection(
                             Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "نسخ الآن" else "Backup Now",
+                                text = if (isAr) "نسخ الآن" else com.example.core.uiLabel("Backup Now"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -510,7 +510,7 @@ fun CloudBackupSection(
                             Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "إدارة النسخ" else "Backups",
+                                text = if (isAr) "إدارة النسخ" else com.example.core.uiLabel("Backups"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -518,8 +518,8 @@ fun CloudBackupSection(
                     }
                     TextButton(onClick = { showDriveOptions = !showDriveOptions },
                         modifier = Modifier.testTag("backup_options")) {
-                        Text(if (showDriveOptions) (if (isAr) "إخفاء الخيارات" else "Hide options")
-                            else (if (isAr) "الجدولة والاتصال" else "Schedule and connection"))
+                        Text(if (showDriveOptions) (if (isAr) "إخفاء الخيارات" else com.example.core.uiLabel("Hide options"))
+                            else (if (isAr) "الجدولة والاتصال" else com.example.core.uiLabel("Schedule and connection")))
                     }
                     if (showDriveOptions) {
                         // Auto-Backup & Wi-Fi Only Switches
@@ -536,12 +536,12 @@ fun CloudBackupSection(
                                 Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Column {
                                     Text(
-                                        text = if (isAr) "النسخ الاحتياطي التلقائي" else "Automatic Backup",
+                                        text = if (isAr) "النسخ الاحتياطي التلقائي" else com.example.core.uiLabel("Automatic Backup"),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (isAr) "رفع التغييرات الجديدة تلقائياً بالخلفية" else "Automatically sync incremental changes in background",
+                                        text = if (isAr) "رفع التغييرات الجديدة تلقائياً بالخلفية" else com.example.core.uiLabel("Automatically sync incremental changes in background"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -568,12 +568,12 @@ fun CloudBackupSection(
                                     Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Column {
                                         Text(
-                                            text = if (isAr) "عبر Wi-Fi فقط" else "Wi-Fi Only",
+                                            text = if (isAr) "عبر Wi-Fi فقط" else com.example.core.uiLabel("Wi-Fi Only"),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = if (isAr) "توفير بيانات الجوال عند رفع ملفات PDF" else "Avoid mobile data charges for large PDF uploads",
+                                            text = if (isAr) "توفير بيانات الجوال عند رفع ملفات PDF" else com.example.core.uiLabel("Avoid mobile data charges for large PDF uploads"),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -589,7 +589,7 @@ fun CloudBackupSection(
                             // Frequency Selector Chips
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = if (isAr) "تكرار النسخ الاحتياطي" else "Backup Frequency",
+                                    text = if (isAr) "تكرار النسخ الاحتياطي" else com.example.core.uiLabel("Backup Frequency"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -617,7 +617,7 @@ fun CloudBackupSection(
                             onClick = { showDisconnectDriveConfirm = true },
                             enabled = !isBusy,
                             modifier = Modifier.testTag("settings_disconnect_drive_button")
-                        ) { Text(if (isAr) "فصل Drive" else "Disconnect Drive") }
+                        ) { Text(if (isAr) "فصل Drive" else com.example.core.uiLabel("Disconnect Drive")) }
                     }
                 }
             }
@@ -626,7 +626,7 @@ fun CloudBackupSection(
         if (backupUiState.oneDriveConnected) {
             TextButton(onClick = onDisconnectOneDrive, enabled = !isBusy,
                 modifier = Modifier.testTag("settings_disconnect_onedrive_button")) {
-                Text(if (isAr) "فصل OneDrive" else "Disconnect OneDrive")
+                Text(if (isAr) "فصل OneDrive" else com.example.core.uiLabel("Disconnect OneDrive"))
             }
         }
     }
@@ -664,13 +664,13 @@ fun CloudBackupSection(
     if (showDisconnectDriveConfirm) {
         AlertDialog(
             onDismissRequest = { showDisconnectDriveConfirm = false },
-            title = { Text(if (isAr) "فصل Google Drive؟" else "Disconnect Google Drive?") },
+            title = { Text(if (isAr) "فصل Google Drive؟" else "${com.example.core.uiLabel("Disconnect Google Drive")}?") },
             text = {
                 Text(
                     if (isAr) {
                         "سيتم إيقاف النسخ الاحتياطي التلقائي وفصل صلاحية Google Drive. لن تُحذف بياناتك المحلية ولا النسخ الاحتياطية المحفوظة مسبقاً في Google Drive."
                     } else {
-                        "Automatic cloud backups will stop. Your local study data and existing backup files in Google Drive will NOT be deleted."
+                        "${com.example.core.uiLabel("Automatic cloud backups will stop. Your local study data and existing backup files in Google Drive will NOT be deleted")}."
                     }
                 )
             },
@@ -681,12 +681,12 @@ fun CloudBackupSection(
                         onDisconnectGoogleDrive()
                     }
                 ) {
-                    Text(if (isAr) "فصل" else "Disconnect")
+                    Text(if (isAr) "فصل" else com.example.core.uiLabel("Disconnect"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDisconnectDriveConfirm = false }) {
-                    Text(if (isAr) "إلغاء" else "Cancel")
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
                 }
             }
         )
@@ -711,7 +711,7 @@ private fun RestoreBackupDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "استعادة نسخة احتياطية من Google Drive" else "Restore Backup from Google Drive",
+                text = if (isAr) "استعادة نسخة احتياطية من Google Drive" else com.example.core.uiLabel("Restore Backup from Google Drive"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -728,14 +728,14 @@ private fun RestoreBackupDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text(if (isAr) "جارٍ فحص النسخ الاحتياطية..." else "Checking cloud snapshots...")
+                        Text(if (isAr) "جارٍ فحص النسخ الاحتياطية..." else "${com.example.core.uiLabel("Checking cloud snapshots")}...")
                     }
                 } else if (snapshots.isEmpty()) {
                     Text(
                         text = if (isAr) {
                             "النسخة لم تعد متاحة. ارجع إلى السجل."
                         } else {
-                            "Backup unavailable. Return to history."
+                            "${com.example.core.uiLabel("Backup unavailable. Return to history")}."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -748,7 +748,7 @@ private fun RestoreBackupDialog(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     Text(
-                        text = if (isAr) "استراتيجية التعامل مع البيانات الحالية:" else "Conflict resolution strategy:",
+                        text = if (isAr) "استراتيجية التعامل مع البيانات الحالية:" else "${com.example.core.uiLabel("Conflict resolution strategy")}:",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -789,7 +789,7 @@ private fun RestoreBackupDialog(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = if (isAr) "ملخص المراجعة قبل الاستعادة:" else "Pre-restore Review:",
+                                    text = if (isAr) "ملخص المراجعة قبل الاستعادة:" else "${com.example.core.uiLabel("Pre-restore Review")}:",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -797,7 +797,7 @@ private fun RestoreBackupDialog(
                                     text = if (isAr) {
                                         "سيتم استعادة الملفات الثنائية الأصلية (PDF/DOCX/PPTX/XLSX) والتحقق من SHA-256 وترويسة الملفات مع تراجع تلقائي عند أي خطأ."
                                     } else {
-                                        "Restores original binary files (PDF/DOCX/PPTX/XLSX) with SHA-256 + magic-byte checks and automatic rollback on failure."
+                                        "${com.example.core.uiLabel("Restores original binary files (PDF/DOCX/PPTX/XLSX) with SHA-256 + magic-byte checks and automatic rollback on failure")}."
                                     },
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -806,7 +806,7 @@ private fun RestoreBackupDialog(
                                         text = if (isAr) {
                                             "تنبيه: سيؤدي خيار الاستبدال الكامل إلى استبدال بياناتك المحلية الحالية بهذه النسخة (${snap.documentCount} ملف)."
                                         } else {
-                                            "Warning: Full Replace overwrites current local records with this snapshot (${snap.documentCount} files)."
+                                            "${com.example.core.uiLabel("Warning: Full Replace overwrites current local records with this snapshot")} (${snap.documentCount} ${com.example.core.uiLabel("files")})."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
@@ -825,17 +825,17 @@ private fun RestoreBackupDialog(
                     onClick = { onConfirmRestore(selectedSnapshot, selectedStrategy) },
                     modifier = Modifier.testTag("confirm_restore_snapshot_button")
                 ) {
-                    Text(if (isAr) "بدء الاستعادة الآمنة" else "Start Verified Restore")
+                    Text(if (isAr) "بدء الاستعادة الآمنة" else com.example.core.uiLabel("Start Verified Restore"))
                 }
             } else {
                 TextButton(onClick = onRefresh) {
-                    Text(if (isAr) "تحديث" else "Refresh")
+                    Text(if (isAr) "تحديث" else com.example.core.uiLabel("Refresh"))
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (isAr) "إغلاق" else "Close")
+                Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
             }
         }
     )
@@ -863,11 +863,11 @@ internal fun BackupHistoryDialog(
         var name by remember(entry.snapshotId) { mutableStateOf(entry.label) }
         AlertDialog(
             onDismissRequest = { if (!busy) editing = null },
-            title = { Text(if (deleting) (if (isAr) "حذف النسخة القديمة؟" else "Delete older backup?")
-                else (if (isAr) "تسمية النسخة" else "Rename backup")) },
+            title = { Text(if (deleting) (if (isAr) "حذف النسخة القديمة؟" else "${com.example.core.uiLabel("Delete older backup")}?")
+                else (if (isAr) "تسمية النسخة" else com.example.core.uiLabel("Rename backup"))) },
             text = {
                 if (deleting) Text(entry.label + " " + formatBackupTimestamp(entry.createdAtMillis) +
-                    if (isAr) " — لا يمكن التراجع عن الحذف من Drive." else " — Deletion from Drive cannot be undone.")
+                    if (isAr) " — لا يمكن التراجع عن الحذف من Drive." else " — ${com.example.core.uiLabel("Deletion from Drive cannot be undone")}.")
                 else androidx.compose.material3.OutlinedTextField(
                     value = name, onValueChange = { name = it.take(80) }, singleLine = true
                 )
@@ -880,20 +880,20 @@ internal fun BackupHistoryDialog(
                         editing = null
                         if (!ok) android.widget.Toast.makeText(context,
                             if (isAr) "تعذر إتمام العملية. حدّث السجل وتحقق من Drive."
-                            else "Could not complete the change. Refresh history and check Drive.",
+                            else "${com.example.core.uiLabel("Could not complete the change. Refresh history and check Drive")}.",
                             android.widget.Toast.LENGTH_LONG).show()
                     }
-                }) { Text(if (deleting) (if (isAr) "حذف" else "Delete") else (if (isAr) "حفظ" else "Save")) }
+                }) { Text(if (deleting) (if (isAr) "حذف" else com.example.core.uiLabel("Delete")) else (if (isAr) "حفظ" else com.example.core.uiLabel("Save"))) }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { editing = null }) {
-                Text(if (isAr) "إلغاء" else "Cancel")
+                Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
             } }
         )
         return
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isAr) "إدارة النسخ · آخر ٣ نسخ" else "Backups · Latest 3", fontWeight = FontWeight.Bold) },
+        title = { Text(if (isAr) "إدارة النسخ · آخر ٣ نسخ" else com.example.core.uiLabel("Backups · Latest 3"), fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -907,23 +907,23 @@ internal fun BackupHistoryDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text(if (isAr) "جارٍ التحميل..." else "Loading history...")
+                        Text(if (isAr) "جارٍ التحميل..." else "${com.example.core.uiLabel("Loading history")}...")
                     }
                 } else if (snapshots.isEmpty()) {
                     Text(
-                        text = if (isAr) "لا توجد نسخ احتياطية محفوظة بعد." else "No cloud snapshots recorded yet.",
+                        text = if (isAr) "لا توجد نسخ احتياطية محفوظة بعد." else "${com.example.core.uiLabel("No cloud snapshots recorded yet")}.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
                     if (snapshots.size > 3 || query.isNotEmpty()) {
                         androidx.compose.material3.OutlinedTextField(
                             value = query, onValueChange = { query = it }, singleLine = true,
-                            placeholder = { Text(if (isAr) "الاسم أو التاريخ" else "Name or date") },
+                            placeholder = { Text(if (isAr) "الاسم أو التاريخ" else com.example.core.uiLabel("Name or date")) },
                             modifier = Modifier.testTag("backup_search")
                         )
                     }
                     val matches = snapshots.filter { it.matchesBackupQuery(query) }
-                    if (matches.isEmpty()) Text(if (isAr) "لا توجد نتائج" else "No matches")
+                    if (matches.isEmpty()) Text(if (isAr) "لا توجد نتائج" else com.example.core.uiLabel("No matches"))
                     matches.forEach { snap ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -938,20 +938,20 @@ internal fun BackupHistoryDialog(
                                 val date = formatBackupTimestamp(snap.createdAtMillis)
                                 Text(snap.label.ifBlank { date }, fontWeight = FontWeight.Bold)
                                 if (snap.label.isNotBlank()) Text(date, style = MaterialTheme.typography.bodySmall)
-                                val status = if (latest) (if (isAr) "الأحدث • " else "Latest • ") else ""
+                                val status = if (latest) (if (isAr) "الأحدث • " else "${com.example.core.uiLabel("Latest")} • ") else ""
                                 Text(status + formatBytesHuman(snap.totalBackupBytes) +
-                                    if (isAr) " • ${snap.documentCount} ملف" else " • ${snap.documentCount} files",
+                                    if (isAr) " • ${snap.documentCount} ملف" else " • ${snap.documentCount} ${com.example.core.uiLabel("files")}",
                                     style = MaterialTheme.typography.bodySmall)
                                 FlowRow {
                                     TextButton(enabled = !busyElsewhere, onClick = { onReview(snap) },
                                         modifier = Modifier.testTag("backup_restore_${snap.snapshotId}")) {
-                                        Text(if (isAr) "استعادة" else "Restore")
+                                        Text(if (isAr) "استعادة" else com.example.core.uiLabel("Restore"))
                                     }
                                     TextButton(enabled = !busyElsewhere, onClick = { deleting = false; editing = snap }) {
-                                        Text(if (isAr) "تسمية" else "Rename")
+                                        Text(if (isAr) "تسمية" else com.example.core.uiLabel("Rename"))
                                     }
                                     if (!latest) TextButton(enabled = !busyElsewhere, onClick = { deleting = true; editing = snap }) {
-                                        Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error)
+                                        Text(if (isAr) "حذف" else com.example.core.uiLabel("Delete"), color = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -961,10 +961,10 @@ internal fun BackupHistoryDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onRefresh) { Text(if (isAr) "تحديث" else "Refresh") }
+            TextButton(onClick = onRefresh) { Text(if (isAr) "تحديث" else com.example.core.uiLabel("Refresh")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (isAr) "إغلاق" else "Close") }
+            TextButton(onClick = onDismiss) { Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close")) }
         }
     )
 }
@@ -998,16 +998,16 @@ private fun StatusBadgePill(
 }
 
 private fun frequencyLabel(freq: BackupFrequency, isAr: Boolean): String = when (freq) {
-    BackupFrequency.ON_CHANGES -> if (isAr) "عند التغيير" else "On Changes"
-    BackupFrequency.DAILY -> if (isAr) "يومياً" else "Daily"
-    BackupFrequency.WEEKLY -> if (isAr) "أسبوعياً" else "Weekly"
-    BackupFrequency.MANUAL_ONLY -> if (isAr) "يدوي فقط" else "Manual"
+    BackupFrequency.ON_CHANGES -> if (isAr) "عند التغيير" else com.example.core.uiLabel("On Changes")
+    BackupFrequency.DAILY -> if (isAr) "يومياً" else com.example.core.uiLabel("Daily")
+    BackupFrequency.WEEKLY -> if (isAr) "أسبوعياً" else com.example.core.uiLabel("Weekly")
+    BackupFrequency.MANUAL_ONLY -> if (isAr) "يدوي فقط" else com.example.core.uiLabel("Manual")
 }
 
 private fun strategyLabel(strategy: ConflictResolutionStrategy, isAr: Boolean): String = when (strategy) {
-    ConflictResolutionStrategy.KEEP_NEWER -> if (isAr) "دمج والاحتفاظ بالأحدث (موصى به)" else "Merge & Keep Newer (Recommended)"
-    ConflictResolutionStrategy.REPLACE_LOCAL -> if (isAr) "استبدال جميع البيانات المحلية بالنسخة" else "Replace Local Data Completely"
-    ConflictResolutionStrategy.SKIP_EXISTING -> if (isAr) "إضافة المفقود فقط وتجاهل الموجود محلياً" else "Add Missing Items Only (Skip Existing)"
+    ConflictResolutionStrategy.KEEP_NEWER -> if (isAr) "دمج والاحتفاظ بالأحدث (موصى به)" else "${com.example.core.uiLabel("Merge & Keep Newer (Recommended")})"
+    ConflictResolutionStrategy.REPLACE_LOCAL -> if (isAr) "استبدال جميع البيانات المحلية بالنسخة" else com.example.core.uiLabel("Replace Local Data Completely")
+    ConflictResolutionStrategy.SKIP_EXISTING -> if (isAr) "إضافة المفقود فقط وتجاهل الموجود محلياً" else "${com.example.core.uiLabel("Add Missing Items Only (Skip Existing")})"
 }
 
 private fun formatBackupTimestamp(millis: Long): String = runCatching {

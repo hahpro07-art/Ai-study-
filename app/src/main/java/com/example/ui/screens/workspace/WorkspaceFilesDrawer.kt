@@ -378,14 +378,14 @@ private fun WorkspaceFilesListContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isAr) "ملفات المادة" else "Subject files",
+                        text = if (isAr) "ملفات المادة" else com.example.core.uiLabel("Subject files"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     if (orderedFiles.size > 1) {
                         Text(
-                            text = if (isAr) "اسحب المقبض لإعادة الترتيب" else "Drag handle to reorder",
+                            text = if (isAr) "اسحب المقبض لإعادة الترتيب" else com.example.core.uiLabel("Drag handle to reorder"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -401,7 +401,7 @@ private fun WorkspaceFilesListContent(
                 ) {
                     Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text(if (isAr) "إضافة" else "Add", style = MaterialTheme.typography.labelMedium)
+                    Text(if (isAr) "إضافة" else com.example.core.uiLabel("Add"), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -414,7 +414,7 @@ private fun WorkspaceFilesListContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isAr) "لا توجد ملفات بعد. اضغط إضافة لاستيراد PDF أو مستند." else "No files yet. Tap Add to import a PDF or document.",
+                        text = if (isAr) "لا توجد ملفات بعد. اضغط إضافة لاستيراد PDF أو مستند." else "${com.example.core.uiLabel("No files yet. Tap Add to import a PDF or document")}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(14.dp)
@@ -512,7 +512,7 @@ private fun WorkspaceFileRowItem(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = if (isArabic) "اسحب لإعادة الترتيب" else "Drag to reorder",
+                            contentDescription = if (isArabic) "اسحب لإعادة الترتيب" else com.example.core.uiLabel("Drag to reorder"),
                             tint = if (isDragging) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
@@ -545,7 +545,7 @@ private fun WorkspaceFileRowItem(
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(
                         com.example.ui.components.ReaderIcons.Ellipsis,
-                        contentDescription = if (isArabic) "خيارات الملف" else "File options",
+                        contentDescription = if (isArabic) "خيارات الملف" else com.example.core.uiLabel("File options"),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -554,7 +554,7 @@ private fun WorkspaceFileRowItem(
                     onDismissRequest = { menuOpen = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text(if (isArabic) "فتح الملف" else "Open file") },
+                        text = { Text(if (isArabic) "فتح الملف" else com.example.core.uiLabel("Open file")) },
                         leadingIcon = { Icon(com.example.ui.components.ReaderIcons.BookOpen, null) },
                         onClick = { menuOpen = false; onClick() }
                     )

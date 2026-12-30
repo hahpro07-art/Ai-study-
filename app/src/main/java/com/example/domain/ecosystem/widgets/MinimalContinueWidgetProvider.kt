@@ -54,7 +54,7 @@ class MinimalContinueWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(
                     R.id.widget_minimal_position,
                     if (isAr) "ص ${snapshot.lastDocPage}/${snapshot.lastDocTotalPages} • ${snapshot.readingProgressPercent}%"
-                    else "Page ${snapshot.lastDocPage}/${snapshot.lastDocTotalPages} • ${snapshot.readingProgressPercent}%"
+                    else "${com.example.core.uiLabel("Page", snapshot.language)} ${snapshot.lastDocPage}/${snapshot.lastDocTotalPages} • ${snapshot.readingProgressPercent}%"
                 )
             } else {
                 views.setTextViewText(
@@ -63,10 +63,10 @@ class MinimalContinueWidgetProvider : AppWidgetProvider() {
                 )
                 views.setTextViewText(
                     R.id.widget_minimal_position,
-                    if (isAr) "اضغط لفتح موادك" else "Tap to open materials"
+                    if (isAr) "اضغط لفتح موادك" else com.example.core.uiLabel("Tap to open materials", snapshot.language)
                 )
             }
-            views.setTextViewText(R.id.widget_minimal_resume_btn, if (isAr) "استئناف" else "Resume")
+            views.setTextViewText(R.id.widget_minimal_resume_btn, if (isAr) "استئناف" else com.example.core.uiLabel("Resume", snapshot.language))
 
             val dest = if (snapshot.hasLastDocument) {
                 StudyDeepLinkContract.DeepLinkDestination(

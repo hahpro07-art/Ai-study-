@@ -46,7 +46,7 @@ jobs:
           packages: ''
           log-accepted-android-sdk-licenses: false
       - run: sdkmanager --install "platforms;android-36.1" "build-tools;36.0.0"
-      - run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - name: Check exported Room schema
         run: |
           git diff --exit-code -- app/schemas

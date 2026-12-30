@@ -106,7 +106,7 @@ fun AddPagesToKnowledgeBaseDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "إضافة صفحات إلى المواضيع" else "Add Pages to Topics",
+                text = if (isAr) "إضافة صفحات إلى المواضيع" else com.example.core.uiLabel("Add Pages to Topics"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -116,7 +116,7 @@ fun AddPagesToKnowledgeBaseDialog(
                     text = if (isAr) {
                         "تتم فهرسة الصفحات المحددة فقط ودمجها تزايدياً في المواضيع الحالية لملف «$documentName» دون حذف أو إعادة بناء أي صفحات مفهرسة سابقاً."
                     } else {
-                        "Only the selected pages will be extracted, OCR-checked if needed, and merged incrementally into the existing Topics for \"$documentName\" without deleting or rebuilding existing pages."
+                        "${com.example.core.uiLabel("Only the selected pages will be extracted, OCR-checked if needed, and merged incrementally into the existing Topics for")} \"$documentName\" ${com.example.core.uiLabel("without deleting or rebuilding existing pages")}."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -129,7 +129,7 @@ fun AddPagesToKnowledgeBaseDialog(
                         label = {
                             Text(
                                 if (isAr) "الصفحة الحالية فقط (صفحة $safeCurrent)"
-                                else "Current page only (Page $safeCurrent)"
+                                else "${com.example.core.uiLabel("Current page only (Page")} $safeCurrent)"
                             )
                         },
                         modifier = Modifier
@@ -146,7 +146,7 @@ fun AddPagesToKnowledgeBaseDialog(
                                     if (missingPages.size > 6) "..." else ""
                                 Text(
                                     if (isAr) "كل الصفحات الناقصة (${missingPages.size} صفحة: $preview)"
-                                    else "All missing pages (${missingPages.size}: $preview)"
+                                    else "${com.example.core.uiLabel("All missing pages")} (${missingPages.size}: $preview)"
                                 )
                             },
                             modifier = Modifier
@@ -161,7 +161,7 @@ fun AddPagesToKnowledgeBaseDialog(
                         label = {
                             Text(
                                 if (isAr) "نطاق صفحات مخصص (مثال: 36-38 أو 12, 36)"
-                                else "Custom page range (e.g., 36-38 or 12, 36)"
+                                else "${com.example.core.uiLabel("Custom page range (e.g., 36-38 or 12, 36")})"
                             )
                         },
                         modifier = Modifier
@@ -175,7 +175,7 @@ fun AddPagesToKnowledgeBaseDialog(
                         value = customRangeText,
                         onValueChange = { customRangeText = it },
                         singleLine = true,
-                        label = { Text(if (isAr) "أرقام الصفحات (1 - $safeTotal)" else "Page numbers (1 - $safeTotal)") },
+                        label = { Text(if (isAr) "أرقام الصفحات (1 - $safeTotal)" else "${com.example.core.uiLabel("Page numbers (1")} - $safeTotal)") },
                         placeholder = { Text("36-38") },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -197,7 +197,7 @@ fun AddPagesToKnowledgeBaseDialog(
                         text = if (isAr) {
                             "توليد شرح تعليمي مفصّل للصفحة الأولى المضافة بعد الفهرسة"
                         } else {
-                            "Also generate detailed educational explanation for the first added page"
+                            com.example.core.uiLabel("Also generate detailed educational explanation for the first added page")
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -209,12 +209,12 @@ fun AddPagesToKnowledgeBaseDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val summary = if (resolvedPages.isEmpty()) {
-                        if (isAr) "أدخل رقم صفحة صالح بين 1 و $safeTotal" else "Enter valid page numbers between 1 and $safeTotal"
+                        if (isAr) "أدخل رقم صفحة صالح بين 1 و $safeTotal" else "${com.example.core.uiLabel("Enter valid page numbers between 1 and")} $safeTotal"
                     } else {
                         val preview = resolvedPages.take(10).joinToString(", ") +
                             if (resolvedPages.size > 10) " (+${resolvedPages.size - 10})" else ""
                         if (isAr) "سيتم معالجة ${resolvedPages.size} صفحة تزايدياً في الخلفية: $preview"
-                        else "Will incrementally index ${resolvedPages.size} page(s) in background: $preview"
+                        else "${com.example.core.uiLabel("Will incrementally index")} ${resolvedPages.size} ${com.example.core.uiLabel("page(s) in background")}: $preview"
                     }
                     Text(
                         text = summary,
@@ -232,12 +232,12 @@ fun AddPagesToKnowledgeBaseDialog(
                 enabled = resolvedPages.isNotEmpty(),
                 modifier = Modifier.testTag("kb_add_confirm_button")
             ) {
-                Text(if (isAr) "إضافة الآن" else "Add Now")
+                Text(if (isAr) "إضافة الآن" else com.example.core.uiLabel("Add Now"))
             }
         },
         dismissButton = {
             OutlinedButton(onClick = onDismiss) {
-                Text(if (isAr) "إلغاء" else "Cancel")
+                Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel"))
             }
         }
     )

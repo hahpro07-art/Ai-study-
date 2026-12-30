@@ -214,7 +214,7 @@ fun SubjectWorkspaceScreen(
         val prompt = if (isArabic) {
             "اشرح هذا الجزء المحدد من الصفحة ${workspace.currentPageNumber} بالتفصيل مع التوضيح:"
         } else {
-            "Explain this selected excerpt from page ${workspace.currentPageNumber} in detail:"
+            "${com.example.core.uiLabel("Explain this selected excerpt from page")} ${workspace.currentPageNumber} ${com.example.core.uiLabel("in detail")}:"
         }
         tutorActions.onSendTutorQuestion(prompt)
     }

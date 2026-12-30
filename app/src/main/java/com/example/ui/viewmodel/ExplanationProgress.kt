@@ -22,7 +22,7 @@ internal fun StudySession.groupTopics(request: com.example.data.local.TopicGroup
         } catch (error: Exception) {
             _docIntelControl.update { it.copy(teachingError = if (preferences.value.language == AppLanguage.AR)
                 "تعذّر دمج المواضيع. تحقق من الاتصال وحدّث القائمة ثم حاول مجددًا."
-                else "Could not group topics. Check your connection and refresh the list.") }
+                else "${com.example.core.uiLabel("Could not group topics. Check your connection and refresh the list")}.") }
         }
     }
 }
@@ -42,7 +42,7 @@ internal fun StudySession.removeTopic(request: com.example.data.local.TopicRemov
         } catch (error: Exception) {
             _docIntelControl.update { it.copy(teachingError = if (preferences.value.language == AppLanguage.AR)
                 "تعذّر إتمام الحذف. تحقّق من الاتصال وافتح أحدث نسخة ثم حاول مجدداً."
-                else "Could not complete deletion. Check your connection and reopen the latest version.") }
+                else "${com.example.core.uiLabel("Could not complete deletion. Check your connection and reopen the latest version")}.") }
         }
     }
 }
@@ -251,7 +251,7 @@ internal fun StudySession.addPagesIncrementallyToKnowledgeBase(
             it.copy(
                 statusBannerMessage = if (lang == AppLanguage.AR)
                     "إضافة الصفحات إلى المواضيع تتطلب اتصالاً بالإنترنت."
-                else "Adding pages to the Topics requires an internet connection."
+                else "${com.example.core.uiLabel("Adding pages to the Topics requires an internet connection", lang)}."
             )
         }
         return
@@ -297,7 +297,7 @@ internal fun StudySession.addPagesIncrementallyToKnowledgeBase(
                 it.copy(
                     statusBannerMessage = if (lang == AppLanguage.AR)
                         "تمت جدولة إضافة الصفحات ($rangeLabel) تزايدياً في الخلفية — لن تُحذف أي بيانات سابقة."
-                    else "Scheduled incremental KB addition for page(s) $rangeLabel in background."
+                    else "${com.example.core.uiLabel("Scheduled incremental KB addition for page(s", lang)}) $rangeLabel ${com.example.core.uiLabel("in background", lang)}."
                 )
             }
         }
@@ -369,7 +369,7 @@ internal fun StudySession.generateOrOpenDocumentSummary(
                     teachingError = if (lang == AppLanguage.AR) {
                         "إنشاء أو تحديث ملخص الملف يتطلب اتصالاً بالإنترنت."
                     } else {
-                        "Generating or updating the Document Summary requires an internet connection."
+                        "${com.example.core.uiLabel("Generating or updating the Document Summary requires an internet connection", lang)}."
                     }
                 )
             }
@@ -425,7 +425,7 @@ internal fun StudySession.generateOrOpenDocumentSummary(
                         topicTitle = com.example.domain.intelligence.DocumentSummaryEngine.defaultSummaryTitle(lang),
                         currentSection = 1,
                         totalSections = 1,
-                        statusLabel = if (lang == AppLanguage.AR) "جارٍ إنشاء ملخص الملف..." else "Generating Document Summary..."
+                        statusLabel = if (lang == AppLanguage.AR) "جارٍ إنشاء ملخص الملف..." else "${com.example.core.uiLabel("Generating Document Summary", lang)}..."
                     )
                 )
             }

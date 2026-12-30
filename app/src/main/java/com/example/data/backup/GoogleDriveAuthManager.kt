@@ -102,7 +102,7 @@ object GoogleDriveAuthManager {
             val msg = e.localizedMessage.orEmpty().take(160)
             DriveAuthOutcome.Failed(
                 errorMessageAr = "تعذّر ربط Google Drive ($msg). تأكد من تفعيل Google Drive API ومطابقة بصمة SHA-1.",
-                errorMessageEn = "Failed to authorize Google Drive ($msg). Verify Google Drive API is enabled and SHA-1 matches."
+                errorMessageEn = "${com.example.core.uiLabel("Failed to authorize Google Drive")} ($msg). ${com.example.core.uiLabel("Verify Google Drive API is enabled and SHA-1 matches")}."
             )
         }
     }

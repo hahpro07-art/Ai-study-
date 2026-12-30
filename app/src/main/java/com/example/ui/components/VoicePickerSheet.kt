@@ -130,7 +130,7 @@ fun VoicePickerSheet(
                         }
                         Column {
                             Text(
-                                text = if (isAr) "أصوات الأستاذ (محرك الجهاز)" else "Professor Voice Studio",
+                                text = if (isAr) "أصوات الأستاذ (محرك الجهاز)" else com.example.core.uiLabel("Professor Voice Studio"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -149,7 +149,7 @@ fun VoicePickerSheet(
                             .size(ScholarSizes.minTouchTarget)
                             .testTag("close_voice_picker_button")
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Close")
+                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
                     }
                 }
             }
@@ -172,7 +172,7 @@ fun VoicePickerSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isAr) "سرعة النطق" else "Speech Speed",
+                                text = if (isAr) "سرعة النطق" else com.example.core.uiLabel("Speech Speed"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -197,7 +197,7 @@ fun VoicePickerSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isAr) "نبرة صوت النظام (Android TTS)" else "System TTS Pitch",
+                                text = if (isAr) "نبرة صوت النظام (Android TTS)" else com.example.core.uiLabel("System TTS Pitch"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -224,7 +224,7 @@ fun VoicePickerSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ScholarHairlineDivider()
                     Text(
-                        text = if (isAr) "أصوات النظام المثبتة على الجهاز" else "Installed System Android TTS Voices",
+                        text = if (isAr) "أصوات النظام المثبتة على الجهاز" else com.example.core.uiLabel("Installed System Android TTS Voices"),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -241,7 +241,7 @@ fun VoicePickerSheet(
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (isAr) "إعادة فحص المحركات" else "Re-scan Engines",
+                                if (isAr) "إعادة فحص المحركات" else com.example.core.uiLabel("Re-scan Engines"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -255,7 +255,7 @@ fun VoicePickerSheet(
                             Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (isAr) "إعدادات الصوت بالجهاز" else "Device TTS Settings",
+                                if (isAr) "إعدادات الصوت بالجهاز" else com.example.core.uiLabel("Device TTS Settings"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -303,7 +303,7 @@ fun VoicePickerSheet(
                             text = if (isAr) {
                                 "لا توجد حزم أصوات مثبتة حالياً — يمكنك تثبيت حزمة الصوت من إعدادات الصوت بالجهاز."
                             } else {
-                                "No system voices detected — install a voice pack from Device TTS Settings."
+                                "${com.example.core.uiLabel("No system voices detected — install a voice pack from Device TTS Settings")}."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -356,7 +356,7 @@ fun VoicePickerSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${voice.genderHint} • ${voice.localeTag} • ${if (isAr) "الجودة" else "Quality"} ${voice.qualityScore}/100",
+                                    text = "${voice.genderHint} • ${voice.localeTag} • ${if (isAr) "الجودة" else com.example.core.uiLabel("Quality")} ${voice.qualityScore}/100",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -367,7 +367,7 @@ fun VoicePickerSheet(
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(3.dp))
-                                Text(if (isAr) "جرّب" else "Test", style = MaterialTheme.typography.labelSmall)
+                                Text(if (isAr) "جرّب" else com.example.core.uiLabel("Test"), style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }

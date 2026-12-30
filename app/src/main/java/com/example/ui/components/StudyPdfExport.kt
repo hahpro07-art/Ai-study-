@@ -41,7 +41,7 @@ internal class StudyExportModel : ViewModel() {
                     check(item.body.isNotBlank())
                     checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { item.write(it) }
                 }
-                Toast.makeText(context, if (ar) "تم حفظ ملف PDF" else "PDF saved", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (ar) "تم حفظ ملف PDF" else com.example.core.uiLabel("PDF saved"), Toast.LENGTH_SHORT).show()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -54,7 +54,7 @@ internal class StudyExportModel : ViewModel() {
 }
 
 private fun exportError(context: Context, ar: Boolean) {
-    Toast.makeText(context, if (ar) "تعذر حفظ الملف. حاول مجددًا." else "Could not save PDF. Try again.", Toast.LENGTH_LONG).show()
+    Toast.makeText(context, if (ar) "تعذر حفظ الملف. حاول مجددًا." else "${com.example.core.uiLabel("Could not save PDF. Try again")}.", Toast.LENGTH_LONG).show()
 }
 
 internal class StudyExportAction(val enabled: Boolean, val launch: (() -> StudyTextPdf) -> Unit)

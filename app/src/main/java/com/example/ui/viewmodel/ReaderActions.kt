@@ -612,7 +612,7 @@ internal fun StudySession.runDocumentSelectionAiAction(
                 it.copy(
                     isRunningSelectionAi = false,
                     selectionAiResult = result.ifBlank {
-                        if (lang == AppLanguage.AR) "لم يرجع الذكاء الاصطناعي نتيجة نصية." else "No text response returned."
+                        if (lang == AppLanguage.AR) "لم يرجع الذكاء الاصطناعي نتيجة نصية." else "${com.example.core.uiLabel("No text response returned", lang)}."
                     },
                     selectionAiError = null
                 )
@@ -645,7 +645,7 @@ internal fun StudySession.saveExtractedSelectionNote(
     val noteTitle = if (lang == AppLanguage.AR) {
         "مقتطف • $documentName (ص $pageNumber)"
     } else {
-        "Excerpt • $documentName (p.$pageNumber)"
+        "${com.example.core.uiLabel("Excerpt", lang)} • $documentName (p.$pageNumber)"
     }
     addDocumentMemoryNote(
         title = noteTitle,
@@ -658,7 +658,7 @@ internal fun StudySession.saveExtractedSelectionNote(
             statusBannerMessage = if (lang == AppLanguage.AR) {
                 "تم حفظ المقتطف في ملاحظات المستند (ص $pageNumber)."
             } else {
-                "Saved excerpt to document notes (p.$pageNumber)."
+                "${com.example.core.uiLabel("Saved excerpt to document notes (p", lang)}.$pageNumber)."
             }
         )
     }
@@ -819,7 +819,7 @@ internal fun StudySession.exportCurrentAnnotatedPdf(onExportedFileReady: (File) 
                     statusBannerMessage = if (lang == AppLanguage.AR) {
                         "تعذّر تصدير ملف PDF مع الشروح: ${err.localizedMessage.orEmpty()}"
                     } else {
-                        "Could not export annotated PDF: ${err.localizedMessage.orEmpty()}"
+                        "${com.example.core.uiLabel("Could not export annotated PDF", lang)}: ${err.localizedMessage.orEmpty()}"
                     }
                 )
             }

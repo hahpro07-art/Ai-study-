@@ -294,16 +294,16 @@ fun InteractiveKnowledgeMapSection(
         val duplicate = normalized.isNotBlank() && state.topicsForDocument(activeDocId).any { it.normalizedTitle == normalized }
         AlertDialog(
             onDismissRequest = { grouping = false },
-            title = { Text(if (isAr) "دمج المواضيع" else "Group topics") },
+            title = { Text(if (isAr) "دمج المواضيع" else com.example.core.uiLabel("Group topics")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (isAr) "اختر موضوعين أو أكثر. ستبقى شروحاتها محفوظة، ويمكنك طلب شرح واحد للعنوان الجديد."
-                         else "Select at least two topics. Existing lessons stay available. Open the new title for a combined lesson.")
+                         else "${com.example.core.uiLabel("Select at least two topics. Existing lessons stay available. Open the new title for a combined lesson")}.")
                     OutlinedTextField(
                         value = name, onValueChange = { name = it.take(120) }, singleLine = true,
-                        label = { Text(if (isAr) "العنوان الجامع" else "Group title") }, isError = duplicate
+                        label = { Text(if (isAr) "العنوان الجامع" else com.example.core.uiLabel("Group title")) }, isError = duplicate
                     )
-                    if (duplicate) Text(if (isAr) "هذا العنوان مستخدم" else "Title already in use",
+                    if (duplicate) Text(if (isAr) "هذا العنوان مستخدم" else com.example.core.uiLabel("Title already in use"),
                         color = MaterialTheme.colorScheme.error)
                     LazyColumn(Modifier.heightIn(max = 300.dp)) {
                         items(allFileBatchTopics, key = { it.topicId }) { topic ->
@@ -324,10 +324,10 @@ fun InteractiveKnowledgeMapSection(
                     grouping = false
                     searchQuery = ""
                     onGroupTopics(TopicGrouping(name.trim(), selected))
-                }) { Text((if (isAr) "دمج" else "Group") + " (" + selected.size + ")") }
+                }) { Text((if (isAr) "دمج" else com.example.core.uiLabel("Group")) + " (" + selected.size + ")") }
             },
             dismissButton = {
-                TextButton(onClick = { grouping = false }) { Text(if (isAr) "إلغاء" else "Cancel") }
+                TextButton(onClick = { grouping = false }) { Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel")) }
             }
         )
     }
@@ -339,8 +339,8 @@ fun InteractiveKnowledgeMapSection(
             (indexed == null || indexed in activeTopics) &&
             (request.lesson == null || request.lesson in activeDocExplanations)
         val action = if (indexed != null) {
-            if (isAr) "حذف الموضوع" else "Delete topic"
-        } else if (isAr) "حذف الشرح" else "Delete explanation"
+            if (isAr) "حذف الموضوع" else com.example.core.uiLabel("Delete topic")
+        } else if (isAr) "حذف الشرح" else com.example.core.uiLabel("Delete explanation")
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(action) },
@@ -362,7 +362,7 @@ fun InteractiveKnowledgeMapSection(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text(if (isAr) "إلغاء" else "Cancel") }
+                TextButton(onClick = { pendingDelete = null }) { Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel")) }
             }
         )
     }
@@ -419,7 +419,7 @@ fun InteractiveKnowledgeMapSection(
                                     color = MaterialTheme.colorScheme.secondaryContainer
                                 ) {
                                     Text(
-                                        text = if (isAr) "$activeExplainedCount شرح" else "$activeExplainedCount saved",
+                                        text = if (isAr) "$activeExplainedCount شرح" else "$activeExplainedCount ${com.example.core.uiLabel("saved")}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         fontWeight = FontWeight.SemiBold,
@@ -434,7 +434,7 @@ fun InteractiveKnowledgeMapSection(
                             )
                             Icon(
                                 Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = if (isAr) "اختيار ملف آخر" else "Switch file",
+                                contentDescription = if (isAr) "اختيار ملف آخر" else com.example.core.uiLabel("Switch file"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -561,7 +561,7 @@ fun InteractiveKnowledgeMapSection(
                             verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             Text(
-                                text = if (isAr) "ملخص الملف" else "File summary",
+                                text = if (isAr) "ملخص الملف" else com.example.core.uiLabel("File summary"),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -572,10 +572,10 @@ fun InteractiveKnowledgeMapSection(
                                 text = if (activeDocumentSummary != null) {
                                     val count = summaryPages.size.takeIf { it > 0 } ?: activeFile.pageCount
                                     if (isAr) "جاهز ($count ص • v${activeDocumentSummary.versionNumber})"
-                                    else "Ready (${count}p • v${activeDocumentSummary.versionNumber})"
+                                    else "${com.example.core.uiLabel("Ready")} (${count}${com.example.core.uiLabel("p • v")}${activeDocumentSummary.versionNumber})"
                                 } else {
                                     if (isAr) "الأولويات، المقارنات والأسئلة المتوقعة"
-                                    else "Priorities, comparisons & exam Q&A"
+                                    else com.example.core.uiLabel("Priorities, comparisons & exam Q&A")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -591,7 +591,7 @@ fun InteractiveKnowledgeMapSection(
                             ) {
                                 Icon(
                                     Icons.Rounded.Refresh,
-                                    contentDescription = if (isAr) "تحديث ملخص الملف" else "Refresh Document Summary",
+                                    contentDescription = if (isAr) "تحديث ملخص الملف" else com.example.core.uiLabel("Refresh Document Summary"),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -602,7 +602,7 @@ fun InteractiveKnowledgeMapSection(
                                 modifier = Modifier.testTag("open_document_summary_button")
                             ) {
                                 Text(
-                                    text = if (isAr) "فتح" else "Open",
+                                    text = if (isAr) "فتح" else com.example.core.uiLabel("Open"),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -618,7 +618,7 @@ fun InteractiveKnowledgeMapSection(
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isAr) "إنشاء" else "Create",
+                                    text = if (isAr) "إنشاء" else com.example.core.uiLabel("Create"),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -636,7 +636,7 @@ fun InteractiveKnowledgeMapSection(
                         modifier = Modifier.testTag("group_file_topics")) {
                         Icon(Icons.Rounded.AccountTree, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "دمج مواضيع تحت عنوان واحد" else "Group topics under one title")
+                        Text(if (isAr) "دمج مواضيع تحت عنوان واحد" else com.example.core.uiLabel("Group topics under one title"))
                     }
                 }
                 if (hasFiles) {
@@ -646,7 +646,7 @@ fun InteractiveKnowledgeMapSection(
                         placeholder = {
                             Text(
                                 if (isAr) "ابحث في المواضيع"
-                                else "Search topics",
+                                else com.example.core.uiLabel("Search topics"),
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -658,7 +658,7 @@ fun InteractiveKnowledgeMapSection(
                                 IconButton(onClick = { searchQuery = "" }) {
                                     Icon(
                                         Icons.Rounded.Clear,
-                                        contentDescription = if (isAr) "مسح البحث" else "Clear search",
+                                        contentDescription = if (isAr) "مسح البحث" else com.example.core.uiLabel("Clear search"),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -674,12 +674,12 @@ fun InteractiveKnowledgeMapSection(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (searchQuery.isNotBlank()) {
-                            if (isAr) "النتائج (${rootTopics.size})" else "Results (${rootTopics.size})"
-                        } else if (isAr) "العناوين الرئيسية (${rootTopics.size})" else "Main topics (${rootTopics.size})",
+                            if (isAr) "النتائج (${rootTopics.size})" else "${com.example.core.uiLabel("Results")} (${rootTopics.size})"
+                        } else if (isAr) "العناوين الرئيسية (${rootTopics.size})" else "${com.example.core.uiLabel("Main topics")} (${rootTopics.size})",
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall
                     )
                     TextButton(onClick = { toolsOpen = !toolsOpen }, modifier = Modifier.testTag("topic_tools")) {
-                        Text(if (isAr) "أدوات الملف" else "File tools")
+                        Text(if (isAr) "أدوات الملف" else com.example.core.uiLabel("File tools"))
                         Icon(if (toolsOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
                     }
                 }
@@ -697,7 +697,7 @@ fun InteractiveKnowledgeMapSection(
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (isAr) "شرح: ${searchQuery.trim().take(20)}"
-                            else "Explain: ${searchQuery.trim().take(20)}",
+                            else "${com.example.core.uiLabel("Explain")}: ${searchQuery.trim().take(20)}",
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -755,7 +755,7 @@ fun InteractiveKnowledgeMapSection(
                                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(5.dp))
                                         Text(
-                                            text = if (isAr) "إعادة الشرح ($totalTopicsCount)" else "Re-explain ($totalTopicsCount)",
+                                            text = if (isAr) "إعادة الشرح ($totalTopicsCount)" else "${com.example.core.uiLabel("Re-explain")} ($totalTopicsCount)",
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
@@ -772,7 +772,7 @@ fun InteractiveKnowledgeMapSection(
                                     Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = if (isAr) "شرح ص $currentPageNumber" else "Explain p.$currentPageNumber",
+                                        text = if (isAr) "شرح ص $currentPageNumber" else "${com.example.core.uiLabel("Explain p")}.$currentPageNumber",
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                 }
@@ -820,7 +820,7 @@ fun InteractiveKnowledgeMapSection(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                             Text(
-                                text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "Assembling full-document knowledge & generating deep teaching...",
+                                text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "${com.example.core.uiLabel("Assembling full-document knowledge & generating deep teaching")}...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f)
@@ -834,7 +834,7 @@ fun InteractiveKnowledgeMapSection(
                                 Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isAr) "إيقاف" else "Cancel",
+                                    text = if (isAr) "إيقاف" else com.example.core.uiLabel("Cancel"),
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -888,7 +888,7 @@ fun InteractiveKnowledgeMapSection(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isAr) "متابعة آخر موضوع مفتوح" else "Resume Last Opened Topic",
+                                text = if (isAr) "متابعة آخر موضوع مفتوح" else com.example.core.uiLabel("Resume Last Opened Topic"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.secondary
@@ -958,7 +958,7 @@ fun InteractiveKnowledgeMapSection(
                             )
                             Text(
                                 text = if (isAr) "الشروحات المحفوظة (${activeDocExplanations.size})"
-                                else "Saved Explanations (${activeDocExplanations.size})",
+                                else "${com.example.core.uiLabel("Saved Explanations")} (${activeDocExplanations.size})",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
@@ -966,7 +966,7 @@ fun InteractiveKnowledgeMapSection(
                             if (activeDocExplanations.size > 3) {
                                 Icon(
                                     imageVector = if (isExpandedNow) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = if (isAr) "إظهار أو إخفاء الشروحات" else "Toggle saved explanations",
+                                    contentDescription = if (isAr) "إظهار أو إخفاء الشروحات" else com.example.core.uiLabel("Toggle saved explanations"),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1021,10 +1021,10 @@ fun InteractiveKnowledgeMapSection(
                                 ) {
                                     Text(
                                         if (showAllSavedExplanations) {
-                                            if (isAr) "عرض أقل" else "Show less"
+                                            if (isAr) "عرض أقل" else com.example.core.uiLabel("Show less")
                                         } else {
                                             if (isAr) "عرض جميع الشروحات (${activeDocExplanations.size})"
-                                            else "Show all explanations (${activeDocExplanations.size})"
+                                            else "${com.example.core.uiLabel("Show all explanations")} (${activeDocExplanations.size})"
                                         }
                                     )
                                 }
@@ -1057,9 +1057,9 @@ fun InteractiveKnowledgeMapSection(
                         )
                         Text(
                             text = if (searchQuery.isNotBlank()) {
-                                if (isAr) "لا توجد مواضيع مطابقة. جرّب كلمة أخرى." else "No matching topics. Try another keyword."
+                                if (isAr) "لا توجد مواضيع مطابقة. جرّب كلمة أخرى." else "${com.example.core.uiLabel("No matching topics. Try another keyword")}."
                             } else {
-                                if (isAr) "ابدأ بفهرسة الملف لعرض مواضيعه هنا." else "Index this file to see its topics here."
+                                if (isAr) "ابدأ بفهرسة الملف لعرض مواضيعه هنا." else "${com.example.core.uiLabel("Index this file to see its topics here")}."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1127,7 +1127,7 @@ private fun KnowledgeMapHeaderCard(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (isAr) "فهرسة الملف" else "File indexing",
+                        text = if (isAr) "فهرسة الملف" else com.example.core.uiLabel("File indexing"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -1141,21 +1141,21 @@ private fun KnowledgeMapHeaderCard(
                     }
                     val badgeLabel = when {
                         state.isIndexing || status == "IN_PROGRESS" ->
-                            if (isAr) "جارٍ الفهرسة..." else "Indexing..."
+                            if (isAr) "جارٍ الفهرسة..." else "${com.example.core.uiLabel("Indexing")}..."
                         status == "COMPLETED" && pendingOcr == 0 ->
-                            if (isAr) "مفهرس (${activeMap?.totalTopics ?: 0})" else "Indexed (${activeMap?.totalTopics ?: 0})"
+                            if (isAr) "مفهرس (${activeMap?.totalTopics ?: 0})" else "${com.example.core.uiLabel("Indexed")} (${activeMap?.totalTopics ?: 0})"
                         pendingOcr > 0 && totalPages > 0 ->
                             if (isAr) "مقروء $extractedPages/$totalPages • OCR ($pendingOcr)"
-                            else "Read $extractedPages/$totalPages • $pendingOcr OCR"
+                            else "${com.example.core.uiLabel("Read")} $extractedPages/$totalPages • $pendingOcr OCR"
                         status == "PARTIAL" && (activeMap?.totalBatches ?: 0) > 0 ->
                             if (isAr) "جزئي ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
-                            else "Partial ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
+                            else "${com.example.core.uiLabel("Partial")} ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
                         status == "PARTIAL" ->
-                            if (isAr) "بانتظار OCR" else "Awaiting OCR"
+                            if (isAr) "بانتظار OCR" else com.example.core.uiLabel("Awaiting OCR")
                         status == "FAILED" ->
-                            if (isAr) "متوقف (قابل للاستئناف)" else "Paused (Resumable)"
+                            if (isAr) "متوقف (قابل للاستئناف)" else "${com.example.core.uiLabel("Paused (Resumable")})"
                         else ->
-                            if (isAr) "بانتظار الفهرسة" else "Pending"
+                            if (isAr) "بانتظار الفهرسة" else com.example.core.uiLabel("Pending")
                     }
                     Surface(
                         color = statusColor.copy(alpha = 0.14f),
@@ -1182,7 +1182,7 @@ private fun KnowledgeMapHeaderCard(
                         text = if (isAr)
                             "تمت قراءة $extractedPages من $totalPages صفحة — يتبقى $pendingOcr صفحة مصوّرة. اضغط «استئناف OCR والفهرسة» لقراءتها وفهرستها تلقائياً على دفعات."
                         else
-                            "$extractedPages of $totalPages pages extracted — $pendingOcr scanned pages remain. Tap 'Resume OCR & Indexing' to read and index them in resumable waves.",
+                            "$extractedPages ${com.example.core.uiLabel("of")} $totalPages ${com.example.core.uiLabel("pages extracted")} — $pendingOcr ${com.example.core.uiLabel("scanned pages remain. Tap 'Resume OCR & Indexing' to read and index them in resumable waves")}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
@@ -1199,7 +1199,7 @@ private fun KnowledgeMapHeaderCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = prog?.phaseLabel ?: if (isAr) "جارٍ تحليل دفعات المستند..." else "Analyzing document batches...",
+                            text = prog?.phaseLabel ?: if (isAr) "جارٍ تحليل دفعات المستند..." else "${com.example.core.uiLabel("Analyzing document batches")}...",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
@@ -1223,7 +1223,7 @@ private fun KnowledgeMapHeaderCard(
                     ) {
                         Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isAr) "إيقاف مؤقت (حفظ التقدم)" else "Pause (Save Progress)")
+                        Text(if (isAr) "إيقاف مؤقت (حفظ التقدم)" else "${com.example.core.uiLabel("Pause (Save Progress")})")
                     }
                 }
             } else {
@@ -1247,10 +1247,10 @@ private fun KnowledgeMapHeaderCard(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             when {
-                                pendingOcr > 0 -> if (isAr) "استئناف OCR والفهرسة" else "Resume OCR & Indexing"
-                                canResume -> if (isAr) "استئناف الفهرسة" else "Resume Indexing"
-                                activeMap == null -> if (isAr) "بناء خريطة المعرفة الكاملة" else "Build Full Knowledge Map"
-                                else -> if (isAr) "تحديث الخريطة" else "Verify / Update Map"
+                                pendingOcr > 0 -> if (isAr) "استئناف OCR والفهرسة" else com.example.core.uiLabel("Resume OCR & Indexing")
+                                canResume -> if (isAr) "استئناف الفهرسة" else com.example.core.uiLabel("Resume Indexing")
+                                activeMap == null -> if (isAr) "بناء خريطة المعرفة الكاملة" else com.example.core.uiLabel("Build Full Knowledge Map")
+                                else -> if (isAr) "تحديث الخريطة" else com.example.core.uiLabel("Verify / Update Map")
                             }
                         )
                     }
@@ -1263,7 +1263,7 @@ private fun KnowledgeMapHeaderCard(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "إعادة بناء" else "Rebuild")
+                            Text(if (isAr) "إعادة بناء" else com.example.core.uiLabel("Rebuild"))
                         }
                     }
                 }
@@ -1271,11 +1271,11 @@ private fun KnowledgeMapHeaderCard(
             actions()
             var showSourceLegend by remember { mutableStateOf(false) }
             TextButton(modifier = Modifier.tourAnchor(StudyTour.SOURCE, isAr), onClick = { showSourceLegend = !showSourceLegend }) {
-                Text(if (isAr) "معنى رموز المصادر (A–C)" else "Source labels (A–C)")
+                Text(if (isAr) "معنى رموز المصادر (A–C)" else "${com.example.core.uiLabel("Source labels (A–C")})")
             }
             if (showSourceLegend) Text(
                 if (isAr) "A: حقائق من المستند • B: شرح المعلّم • C: إثراء من خارج الملف. لا يوجد تصنيف D معتمد."
-                else "A: document facts • B: AI explanation • C: external context. D is not a defined category.",
+                else "${com.example.core.uiLabel("A: document facts • B: AI explanation • C: external context. D is not a defined category")}.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1301,16 +1301,16 @@ private fun TopicDeleteMenu(
             modifier = Modifier.testTag("topic_delete_menu_$key")
         ) {
             Icon(Icons.Rounded.DeleteOutline,
-                contentDescription = if (isAr) "خيارات حذف $title" else "Delete options for $title",
+                contentDescription = if (isAr) "خيارات حذف $title" else "${com.example.core.uiLabel("Delete options for")} $title",
                 modifier = Modifier.size(19.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (saved != null) DropdownMenuItem(
-                text = { Text(if (isAr) "حذف الشرح فقط" else "Delete explanation only") },
+                text = { Text(if (isAr) "حذف الشرح فقط" else com.example.core.uiLabel("Delete explanation only")) },
                 onClick = { open = false; onRequest(TopicRemoval(null, saved)) }
             )
             if (topic != null) DropdownMenuItem(
-                text = { Text(if (isAr) "حذف الموضوع من الفهرس" else "Delete topic from index",
+                text = { Text(if (isAr) "حذف الموضوع من الفهرس" else com.example.core.uiLabel("Delete topic from index"),
                     color = MaterialTheme.colorScheme.error) },
                 onClick = { open = false; onRequest(TopicRemoval(topic, saved)) }
             )
@@ -1363,7 +1363,7 @@ private fun KnowledgeTopicNodeCard(
             ) {
                 Icon(
                     if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (isAr) "توسيع أو طي الموضوع" else "Expand or collapse topic",
+                    contentDescription = if (isAr) "توسيع أو طي الموضوع" else com.example.core.uiLabel("Expand or collapse topic"),
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1400,7 +1400,7 @@ private fun KnowledgeTopicNodeCard(
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isAr) "فتح" else "Open",
+                            text = if (isAr) "فتح" else com.example.core.uiLabel("Open"),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1416,7 +1416,7 @@ private fun KnowledgeTopicNodeCard(
                         Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isAr) "شرح" else "Explain",
+                            text = if (isAr) "شرح" else com.example.core.uiLabel("Explain"),
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -1437,7 +1437,7 @@ private fun KnowledgeTopicNodeCard(
                             .testTag("topic_page_chip_${topic.topicId}_$p")
                     ) {
                         Text(
-                            text = if (isAr) "ص $p" else "p.$p",
+                            text = if (isAr) "ص $p" else "${com.example.core.uiLabel("Page")} $p",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.SemiBold,
@@ -1480,7 +1480,7 @@ private fun KnowledgeTopicNodeCard(
                     HorizontalDivider()
                     if (definitions.isNotEmpty()) {
                         DetailBulletGroup(
-                            title = if (isAr) "التعريفات الدقيقة" else "Key Definitions",
+                            title = if (isAr) "التعريفات الدقيقة" else com.example.core.uiLabel("Key Definitions"),
                             items = definitions,
                             language = lang
                         )
@@ -1507,35 +1507,35 @@ private fun KnowledgeTopicNodeCard(
                     }
                     if (mechanisms.isNotEmpty()) {
                         DetailBulletGroup(
-                            title = if (isAr) "الآليات والمسارات" else "Mechanisms & Processes",
+                            title = if (isAr) "الآليات والمسارات" else com.example.core.uiLabel("Mechanisms & Processes"),
                             items = mechanisms,
                             language = lang
                         )
                     }
                     if (equations.isNotEmpty()) {
                         DetailBulletGroup(
-                            title = if (isAr) "المعادلات والصيغ" else "Equations & Formulas",
+                            title = if (isAr) "المعادلات والصيغ" else com.example.core.uiLabel("Equations & Formulas"),
                             items = equations,
                             language = lang
                         )
                     }
                     if (tables.isNotEmpty()) {
                         DetailBulletGroup(
-                            title = if (isAr) "الجداول" else "Tables",
+                            title = if (isAr) "الجداول" else com.example.core.uiLabel("Tables"),
                             items = tables,
                             language = lang
                         )
                     }
                     if (figures.isNotEmpty()) {
                         DetailBulletGroup(
-                            title = if (isAr) "الأشكال والرسوم" else "Figures & Diagrams",
+                            title = if (isAr) "الأشكال والرسوم" else com.example.core.uiLabel("Figures & Diagrams"),
                             items = figures,
                             language = lang
                         )
                     }
                     if (clinicalApps.isNotEmpty()) {
                         DetailBulletGroup(
-                            title = if (isAr) "التطبيقات السريرية والعملية" else "Clinical & Practical Applications",
+                            title = if (isAr) "التطبيقات السريرية والعملية" else com.example.core.uiLabel("Clinical & Practical Applications"),
                             items = clinicalApps,
                             language = lang
                         )
@@ -1552,7 +1552,7 @@ private fun KnowledgeTopicNodeCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (isAr) "روابط عبر الفصول:" else "Cross-Chapter Links:",
+                                text = if (isAr) "روابط عبر الفصول:" else "${com.example.core.uiLabel("Cross-Chapter Links")}:",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary,
                                 fontWeight = FontWeight.Bold
@@ -1610,7 +1610,7 @@ private fun KnowledgeTopicNodeCard(
                                                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
                                                     Spacer(Modifier.width(4.dp))
                                                     Text(
-                                                        if (isAr) "تم شرحه" else "Explained",
+                                                        if (isAr) "تم شرحه" else com.example.core.uiLabel("Explained"),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold
                                                     )
@@ -1624,7 +1624,7 @@ private fun KnowledgeTopicNodeCard(
                                                     modifier = Modifier.testTag("teach_subtopic_button_${sub.topicId}")
                                                 ) {
                                                     Text(
-                                                        if (isAr) "شرح عميق" else "Explain",
+                                                        if (isAr) "شرح عميق" else com.example.core.uiLabel("Explain"),
                                                         style = MaterialTheme.typography.labelSmall
                                                     )
                                                 }
@@ -1642,7 +1642,7 @@ private fun KnowledgeTopicNodeCard(
                                                         modifier = Modifier.clickable { onJumpToPage(sp) }
                                                     ) {
                                                         Text(
-                                                            text = if (isAr) "ص $sp" else "p.$sp",
+                                                            text = if (isAr) "ص $sp" else "${com.example.core.uiLabel("Page")} $sp",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                         )

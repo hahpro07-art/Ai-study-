@@ -704,7 +704,7 @@ object StudyErrorFormatter {
         fallbackAr: String,
         fallbackEn: String
     ): String {
-        val base = if (isArabic) fallbackAr else fallbackEn
+        val base = if (isArabic) fallbackAr else com.example.core.uiLabel(fallbackEn)
         val diag = com.example.data.ai.AiErrorDiagnostics.classify(error)
         if (diag.category == com.example.data.ai.AiNetworkErrorCategory.HTTP_413_PAYLOAD_TOO_LARGE ||
             diag.category == com.example.data.ai.AiNetworkErrorCategory.STREAMING_INTERRUPTED ||
@@ -713,7 +713,7 @@ object StudyErrorFormatter {
             diag.category == com.example.data.ai.AiNetworkErrorCategory.EMPTY_RESPONSE_THOUGHT_ONLY ||
             diag.category == com.example.data.ai.AiNetworkErrorCategory.EMPTY_RESPONSE_NO_CONTENT
         ) {
-            val hint = if (isArabic) diag.userMessageAr else diag.userMessageEn
+            val hint = if (isArabic) diag.userMessageAr else com.example.core.uiLabel(diag.userMessageEn)
             return "$base\n$hint"
         }
         return when (classifyError(error, hasCustomApiKey)) {
@@ -721,7 +721,7 @@ object StudyErrorFormatter {
                 val hint = if (isArabic) {
                     "تعذّر التحقق من أمان الجهاز (Firebase App Check). تحقق من الاتصال وخدمات Google، وإذا كان التطبيق مبنياً من GitHub فتأكد من تطابق بصمة التوقيع (SHA-1/SHA-256) ومفتاح recaptcha_site_key في Firebase (أو إعداد FIREBASE_APPCHECK_DEBUG_TOKEN لبناء Debug)."
                 } else {
-                    "Device verification failed (Firebase App Check). Check your connection and Google services. For GitHub-built APKs, verify the signing SHA-1/SHA-256 and recaptcha_site_key match Firebase (or configure FIREBASE_APPCHECK_DEBUG_TOKEN for Debug builds)."
+                    "${com.example.core.uiLabel("Device verification failed (Firebase App Check). Check your connection and Google services. For GitHub-built APKs, verify the signing SHA-1/SHA-256 and recaptcha_site_key match Firebase (or configure FIREBASE_APPCHECK_DEBUG_TOKEN for Debug builds")})."
                 }
                 "$base\n$hint"
             }
@@ -729,7 +729,7 @@ object StudyErrorFormatter {
             StudyErrorCategory.CLOUD_ACCESS_DENIED -> if (isArabic) {
                 "$base\nرفضت الخدمة الطلب. تحقق من تسجيل الدخول وصلاحيات خدمة الذكاء الاصطناعي."
             } else {
-                "$base\nCloud access was denied. Check sign-in and AI service permissions."
+                "$base\n${com.example.core.uiLabel("Cloud access was denied. Check sign-in and AI service permissions")}."
             }
 
             StudyErrorCategory.INVALID_CUSTOM_API_KEY -> {
@@ -737,13 +737,13 @@ object StudyErrorFormatter {
                     if (isArabic) {
                         "مفتاح Vertex Express (AQ.) يتطلب تفعيل واجهة Vertex AI / Agent Platform API (aiplatform.googleapis.com) في مشروع Google Cloud Console، أو يمكنك استبداله بمفتاح Google AI Studio مجاني يبدأ بـ AIza... ليعمل فوراً بدون إعدادات سحابية."
                     } else {
-                        "Your Vertex Express key (AQ.) requires enabling Vertex AI / Agent Platform API (aiplatform.googleapis.com) in Google Cloud Console, or switch to a free Google AI Studio key (AIza...) to work immediately with zero setup."
+                        "${com.example.core.uiLabel("Your Vertex Express key (AQ.) requires enabling Vertex AI / Agent Platform API (aiplatform.googleapis.com) in Google Cloud Console, or switch to a free Google AI Studio key (AIza...) to work immediately with zero setup")}."
                     }
                 } else {
                     if (isArabic) {
                         "مفتاح Gemini API المدخل غير صالح أو لا يملك الصلاحية. تحقّق من المفتاح في «محرك Gemini / مفتاح API» (يُفضّل مفتاح AIza... من Google AI Studio)."
                     } else {
-                        "Your custom Gemini API key appears invalid or lacks permission. Please verify it in \"AI Engine / API Key\" (AIza... Google AI Studio keys are recommended)."
+                        "${com.example.core.uiLabel("Your custom Gemini API key appears invalid or lacks permission. Please verify it in")} \"${com.example.core.uiLabel("AI Engine / API Key")}\" (${com.example.core.uiLabel("AIza... Google AI Studio keys are recommended")})."
                     }
                 }
                 "$base\n$hint"
@@ -753,7 +753,7 @@ object StudyErrorFormatter {
                 val hint = if (isArabic) {
                     "تم تجاوز الحصة المجانية المؤقتة لهذا النموذج. بدّل النموذج إلى «Gemini 3.8 Flash» أو «3.6 Flash» أو «3.5 Flash-Lite» أو أدخل مفتاح AI Studio من «محرك Gemini»."
                 } else {
-                    "Temporary Gemini quota limit reached on this model. Switch to Gemini 3.8 Flash / 3.6 Flash / 3.5 Flash-Lite or add an AI Studio key via AI Engine settings."
+                    "${com.example.core.uiLabel("Temporary Gemini quota limit reached on this model. Switch to Gemini 3.8 Flash / 3.6 Flash / 3.5 Flash-Lite or add an AI Studio key via AI Engine settings")}."
                 }
                 "$base\n$hint"
             }
@@ -762,7 +762,7 @@ object StudyErrorFormatter {
                 val hint = if (isArabic) {
                     "النموذج المطلوب غير متاح حالياً على هذا المفتاح (HTTP 404). سيحوّل التطبيق تلقائياً أو يمكنك اختيار «Gemini 3.8 Flash» أو «Gemini 3.6 Flash»."
                 } else {
-                    "The requested model is currently unavailable on this API key (HTTP 404). The app will cascade automatically, or select Gemini 3.8 Flash / Gemini 3.6 Flash."
+                    "${com.example.core.uiLabel("The requested model is currently unavailable on this API key (HTTP 404). The app will cascade automatically, or select Gemini 3.8 Flash / Gemini 3.6 Flash")}."
                 }
                 "$base\n$hint"
             }
@@ -780,11 +780,11 @@ object StudyErrorFormatter {
             StudyErrorCategory.SERVER_OVERLOAD -> {
                 val diagCode = diag.httpStatusCode
                 val hint = if (diagCode in listOf(500, 502, 504)) {
-                    if (isArabic) diag.userMessageAr else diag.userMessageEn
+                    if (isArabic) diag.userMessageAr else com.example.core.uiLabel(diag.userMessageEn)
                 } else if (isArabic) {
                     "خوادم المزوّد تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.6 Flash» أو «Gemini 3.5 Flash-Lite»."
                 } else {
-                    "AI provider servers are experiencing temporary high demand (HTTP 503). Tap \"Retry\" now or switch to Gemini 3.6 Flash or Gemini 3.5 Flash-Lite."
+                    "${com.example.core.uiLabel("AI provider servers are experiencing temporary high demand (HTTP 503). Tap")} \"${com.example.core.uiLabel("Retry")}\" ${com.example.core.uiLabel("now or switch to Gemini 3.6 Flash or Gemini 3.5 Flash-Lite")}."
                 }
                 "$base\n$hint"
             }
@@ -793,7 +793,7 @@ object StudyErrorFormatter {
                 val hint = if (isArabic) {
                     "انتهت مهلة الاتصال بالخادم لطول المحتوى. حاول مجدداً أو اختر «Gemini 3.5 Flash-Lite» للسرعة."
                 } else {
-                    "The request timed out due to payload size or slow network. Retry or switch to Gemini 3.5 Flash-Lite."
+                    "${com.example.core.uiLabel("The request timed out due to payload size or slow network. Retry or switch to Gemini 3.5 Flash-Lite")}."
                 }
                 "$base\n$hint"
             }
@@ -802,7 +802,7 @@ object StudyErrorFormatter {
                 val hint = if (isArabic) {
                     "تعذّر الوصول إلى خادم Gemini. تأكد من اتصال الإنترنت ثم أعد المحاولة."
                 } else {
-                    "Could not reach Gemini servers. Please check your internet connection and retry."
+                    "${com.example.core.uiLabel("Could not reach Gemini servers. Please check your internet connection and retry")}."
                 }
                 "$base\n$hint"
             }
