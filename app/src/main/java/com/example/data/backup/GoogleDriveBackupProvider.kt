@@ -75,9 +75,8 @@ class GoogleDriveBackupProvider(
                 val smartboardId = ensureFolder("smartboard", parentId = rootId, cachedId = ids.smartboardFolderId)
                 val exportsId = ensureFolder("exports", parentId = rootId, cachedId = ids.exportsFolderId)
 
-                val existingManifestId = ids.manifestFileId.takeIf { it.isNotBlank() && verifyFileExists(it) }
-                    ?: findFileByName(MANIFEST_FILE_NAME, parentId = rootId, isFolder = false)
-                    ?: ""
+                val existingManifestId = findMatchingFileIds(MANIFEST_FILE_NAME, rootId, false)
+                    .also { check(it.size <= 1) { "Ambiguous destination manifest" } }.singleOrNull().orEmpty()
 
                 RemoteFolderIds(
                     rootFolderId = rootId,
@@ -385,59 +384,90 @@ class GoogleDriveBackupProvider(
         }
     }
 
-    /**
-     * Reuses the existing remote folder ID and its contents during the KNOWRA branding migration.
-     * Legacy roots remain discoverable; the folder is renamed in place only when that name is free.
-     */
-    private suspend fun resolveBackupRoot(cachedId: String): String {
-        val roots = (listOf(ROOT_FOLDER_NAME) + LEGACY_ROOT_FOLDER_NAMES)
-            .flatMap { name -> findMatchingFileIds(name, null, true) }
-            .distinct()
-            .toMutableList()
+    internal data class BackupSource(val folders: RemoteFolderIds, val manifest: BackupManifest)
 
-        if (cachedId.isNotBlank() && verifyFileExists(cachedId)) {
-            roots.remove(cachedId)
-            roots.add(0, cachedId)
-        }
+    private suspend fun rootIds(): List<String> =
+        (listOf(ROOT_FOLDER_NAME) + LEGACY_ROOT_FOLDER_NAMES)
+            .flatMap { findMatchingFileIds(it, null, true) }.distinct()
 
-        val selected = roots.firstOrNull { root ->
-            findFileByName(MANIFEST_FILE_NAME, root, false) != null
-        } ?: roots.firstOrNull()
-
-        if (selected == null) return createFolder(ROOT_FOLDER_NAME, null)
-
-        val newNamedRoots = findMatchingFileIds(ROOT_FOLDER_NAME, null, true)
-        val selectedIsLegacy = LEGACY_ROOT_FOLDER_NAMES.any { legacy ->
-            findMatchingFileIds(legacy, null, true).contains(selected)
-        }
-        if (selectedIsLegacy && newNamedRoots.none { it != selected }) {
-            renameFolderInPlace(selected, ROOT_FOLDER_NAME)
-        }
-        return selected
+    private suspend fun metadata(id: String): Map<*, *> = executeWithAuthRetry { token ->
+        val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(id)}?fields=id,name,ownedByMe,trashed,isAppAuthorized,parents,mimeType", "GET", token)
+        try {
+            if (conn.responseCode != 200) throw HttpDriveException(conn.responseCode, readErrorBody(conn))
+            requireNotNull(MiniJsonParser(conn.inputStream.bufferedReader().use { it.readText() }).parseValue() as? Map<*, *>)
+        } finally { conn.disconnect() }
     }
 
-    private suspend fun renameFolderInPlace(folderId: String, newName: String) {
-        val payload = "{\"name\":\"${BackupJsonCodec.escapeJson(newName)}\"}".toByteArray(Charsets.UTF_8)
-        executeWithAuthRetry { token ->
-            val conn = openConnection("$DRIVE_API_BASE/files/${urlEncode(folderId)}?fields=id,name", "PATCH", token)
-            try {
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                conn.setFixedLengthStreamingMode(payload.size)
-                conn.outputStream.use { it.write(payload) }
-                val code = conn.responseCode
-                if (code !in 200..299) throw HttpDriveException(code, readErrorBody(conn))
-            } finally {
-                conn.disconnect()
+    private suspend fun driveEmail(): String = executeWithAuthRetry { token ->
+        val conn = openConnection("$DRIVE_API_BASE/about?fields=user(emailAddress)", "GET", token)
+        try {
+            if (conn.responseCode != 200) throw HttpDriveException(conn.responseCode, readErrorBody(conn))
+            val body = MiniJsonParser(conn.inputStream.bufferedReader().use { it.readText() }).parseValue() as? Map<*, *>
+            ((body?.get("user") as? Map<*, *>)?.get("emailAddress") as? String).orEmpty()
+        } finally { conn.disconnect() }
+    }
+
+    private fun owned(meta: Map<*, *>) = meta["ownedByMe"] == true && meta["trashed"] == false
+
+    /** Read-only discovery across all known roots; never rename or modify a source root. */
+    internal suspend fun discoverSources(): List<BackupSource> {
+        val sources = mutableListOf<BackupSource>()
+        for (root in rootIds()) {
+            if (!owned(metadata(root))) continue
+            for (id in findMatchingFileIds(MANIFEST_FILE_NAME, root, false)) {
+                if (!owned(metadata(id))) continue
+                val folders = RemoteFolderIds(rootFolderId = root, manifestFileId = id)
+                val manifest = requireNotNull(readManifest(folders).getOrThrow())
+                sources += BackupSource(folders, manifest)
             }
         }
+        return sources
+    }
+
+    internal suspend fun verifiedLegacySources(uid: String, email: String, googleVerified: Boolean): List<BackupSource> {
+        if (!googleVerified || email.isBlank()) return emptyList()
+        val actualEmail = driveEmail()
+        check(LegacyBackupPolicy.sameAccount(email, actualEmail)) { "Google Drive account does not match Firebase account" }
+        return discoverSources().filter {
+            LegacyBackupPolicy.canMigrate(uid, email, actualEmail, googleVerified, it.manifest)
+        }
+    }
+
+    /** A manifest is not proof of ownership. Check every referenced download with Drive metadata. */
+    internal suspend fun verifyLegacyFiles(source: BackupSource, snapshot: BackupSnapshotEntry) {
+        LegacyBackupPolicy.validateSnapshot(source.manifest, snapshot)
+        val ids = listOf(source.folders.rootFolderId, source.folders.manifestFileId, snapshot.archiveRemoteFileId) +
+            source.manifest.assetsFor(snapshot.snapshotId).values.map { it.remoteFileId }
+        for (id in ids.distinct()) {
+            check(id.isNotBlank() && owned(metadata(id))) { "Legacy backup contains a file not owned by this Drive account" }
+        }
+    }
+
+    private suspend fun resolveBackupRoot(cachedId: String): String {
+        val uid = requireNotNull(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid)
+        val sources = discoverSources()
+        val current = sources.filter { entry -> entry.manifest.firebaseUid == uid &&
+            sources.count { it.folders.rootFolderId == entry.folders.rootFolderId } == 1 }
+            .sortedByDescending { it.manifest.updatedAtMillis }
+        // A read-only OAuth grant cannot be used to update an old app's files.
+        for (source in current) {
+            if (metadata(source.folders.rootFolderId)["isAppAuthorized"] == true &&
+                metadata(source.folders.manifestFileId)["isAppAuthorized"] == true) return source.folders.rootFolderId
+        }
+        // Only reuse an empty cached destination, never a root bearing a foreign manifest.
+        if (cachedId.isNotBlank() && cachedId in rootIds() && sources.none { it.folders.rootFolderId == cachedId }) {
+            val meta = metadata(cachedId)
+            if (owned(meta) && meta["isAppAuthorized"] == true &&
+                findMatchingFileIds(MANIFEST_FILE_NAME, cachedId, false).isEmpty()) return cachedId
+        }
+        return createFolder(ROOT_FOLDER_NAME, null)
     }
 
     private suspend fun ensureFolder(name: String, parentId: String?, cachedId: String): String {
-        if (cachedId.isNotBlank() && verifyFileExists(cachedId)) {
-            return cachedId
-        }
-        val existingId = findFileByName(name = name, parentId = parentId, isFolder = true)
+        val candidates = findMatchingFileIds(name, parentId, true)
+        if (cachedId.isNotBlank() && cachedId in candidates && owned(metadata(cachedId)) &&
+            metadata(cachedId)["isAppAuthorized"] == true) return cachedId
+        val existingId = candidates.firstOrNull { owned(metadata(it)) && metadata(it)["isAppAuthorized"] == true }
         if (!existingId.isNullOrBlank()) {
             return existingId
         }
@@ -472,21 +502,23 @@ class GoogleDriveBackupProvider(
             " and mimeType != '$FOLDER_MIME'"
         }
         val q = "name = '${escapeQueryValue(name)}'$parentClause$mimeClause and trashed = false"
-        val url = "$DRIVE_API_BASE/files?q=${urlEncode(q)}&fields=files(id,name)&pageSize=100"
+        val url = "$DRIVE_API_BASE/files?q=${urlEncode(q)}&fields=nextPageToken,files(id,name)&pageSize=100"
 
-        return executeWithAuthRetry { token ->
-            val conn = openConnection(url, "GET", token)
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) throw HttpDriveException(code, readErrorBody(conn))
-                val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                val root = requireNotNull(MiniJsonParser(body).parseValue() as? Map<*, *>)
-                val files = requireNotNull(root["files"] as? List<*>)
-                files.mapNotNull { (it as? Map<*, *>)?.get("id") as? String }.filter { it.isNotBlank() }
-            } finally {
-                conn.disconnect()
+        val found = mutableListOf<String>()
+        var page: String? = null
+        do {
+            val result = executeWithAuthRetry { token ->
+                val conn = openConnection(url + (page?.let { "&pageToken=${urlEncode(it)}" } ?: ""), "GET", token)
+                try {
+                    if (conn.responseCode !in 200..299) throw HttpDriveException(conn.responseCode, readErrorBody(conn))
+                    requireNotNull(MiniJsonParser(conn.inputStream.bufferedReader().use { it.readText() }).parseValue() as? Map<*, *>)
+                } finally { conn.disconnect() }
             }
-        }
+            val files = requireNotNull(result["files"] as? List<*>)
+            found += files.mapNotNull { (it as? Map<*, *>)?.get("id") as? String }.filter { it.isNotBlank() }
+            page = result["nextPageToken"] as? String
+        } while (!page.isNullOrBlank())
+        return found
     }
 
     private suspend fun createFolder(name: String, parentId: String?): String {

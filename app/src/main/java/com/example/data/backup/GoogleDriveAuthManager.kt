@@ -24,12 +24,14 @@ sealed interface DriveAuthOutcome {
  * Manages Google Drive authorization strictly SEPARATELY from Google Sign-In authentication.
  *
  * - Uses official Google Play Services `Identity.getAuthorizationClient(context)`.
- * - Requests ONLY the narrowest app-created file scope: `https://www.googleapis.com/auth/drive.file`.
+ * - Requests app-created file write access and read-only discovery for legacy backups: `https://www.googleapis.com/auth/drive.file`.
  * - Access tokens are kept ONLY in volatile process memory (never written to backups, Room, or logs).
  */
 object GoogleDriveAuthManager {
     private const val TAG = "ScholarAI_DriveAuth"
     const val DRIVE_FILE_SCOPE_URI = "https://www.googleapis.com/auth/drive.file"
+    const val DRIVE_READONLY_SCOPE_URI = "https://www.googleapis.com/auth/drive.readonly"
+    private val requiredScopes = listOf(DRIVE_FILE_SCOPE_URI, DRIVE_READONLY_SCOPE_URI)
     private const val TOKEN_SOFT_TTL_MS = 45L * 60L * 1000L // refresh proactively after 45 min
 
     private data class CachedToken(val uid: String, val token: String, val acquiredAt: Long)
@@ -41,7 +43,7 @@ object GoogleDriveAuthManager {
         val email = user.email?.takeIf { it.isNotBlank() } ?: return null
         return user.uid to AuthorizationRequest.builder()
             .setAccount(Account(email, "com.google"))
-            .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE_URI)))
+            .setRequestedScopes(requiredScopes.map(::Scope))
             .build()
     }
 
@@ -61,7 +63,7 @@ object GoogleDriveAuthManager {
     }
 
     /**
-     * Requests Google Drive (`drive.file`) authorization when the user explicitly enables/connects
+     * Requests Google Drive file and read-only authorization when the user explicitly enables/connects
      * Google Drive Backup. Returns [DriveAuthOutcome.NeedsUserConsent] when interactive consent is needed.
      */
     suspend fun requestDriveAuthorization(context: Context): DriveAuthOutcome = withContext(Dispatchers.IO) {
@@ -84,7 +86,7 @@ object GoogleDriveAuthManager {
             }
 
             val token = result.accessToken
-            if (!token.isNullOrBlank()) {
+            if (!token.isNullOrBlank() && result.grantedScopes.containsAll(requiredScopes)) {
                 cached = CachedToken(uid, token, System.currentTimeMillis())
                 AppLogger.i(TAG, "Google Drive drive.file scope authorized successfully.")
                 DriveAuthOutcome.Authorized(token)
@@ -124,7 +126,7 @@ object GoogleDriveAuthManager {
             val result = Identity.getAuthorizationClient(context.applicationContext)
                 .getAuthorizationResultFromIntent(data)
             val token = result.accessToken
-            if (!token.isNullOrBlank()) {
+            if (!token.isNullOrBlank() && result.grantedScopes.containsAll(requiredScopes)) {
                 cached = CachedToken(uid, token, System.currentTimeMillis())
                 AppLogger.i(TAG, "Google Drive interactive consent granted.")
                 DriveAuthOutcome.Authorized(token)
@@ -163,7 +165,7 @@ object GoogleDriveAuthManager {
                 AppLogger.w(TAG, "Silent Drive token refresh requires interactive user re-consent.")
                 return@withContext null
             }
-            val token = result.accessToken?.takeIf { it.isNotBlank() }
+            val token = result.accessToken?.takeIf { it.isNotBlank() && result.grantedScopes.containsAll(requiredScopes) }
             if (token != null) {
                 cached = CachedToken(uid, token, System.currentTimeMillis())
             }

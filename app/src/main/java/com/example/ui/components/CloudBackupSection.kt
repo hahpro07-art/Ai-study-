@@ -387,6 +387,15 @@ fun CloudBackupSection(
                     )
                 }
 
+                if (!backupUiState.googleDriveConnected || backupUiState.googleDriveNeedsReauth) {
+                    Text(
+                        if (isAr) "يتطلب اكتشاف النسخ القديمة إذن قراءة Drive. يقتصر التعديل على ملفات Knowra المصرح بها."
+                        else "Finding older backups requires Drive read access. Writes remain limited to authorized Knowra files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 // Live progress indicator
                 if (isBusy) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -893,7 +902,7 @@ internal fun BackupHistoryDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isAr) "إدارة النسخ · آخر ٣ نسخ" else com.example.core.uiLabel("Backups · Latest 3"), fontWeight = FontWeight.Bold) },
+        title = { Text(if (isAr) "إدارة النسخ الاحتياطية" else com.example.core.uiLabel("Backup history"), fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -947,10 +956,10 @@ internal fun BackupHistoryDialog(
                                         modifier = Modifier.testTag("backup_restore_${snap.snapshotId}")) {
                                         Text(if (isAr) "استعادة" else com.example.core.uiLabel("Restore"))
                                     }
-                                    TextButton(enabled = !busyElsewhere, onClick = { deleting = false; editing = snap }) {
+                                    if (snap.slot != "legacy") TextButton(enabled = !busyElsewhere, onClick = { deleting = false; editing = snap }) {
                                         Text(if (isAr) "تسمية" else com.example.core.uiLabel("Rename"))
                                     }
-                                    if (!latest) TextButton(enabled = !busyElsewhere, onClick = { deleting = true; editing = snap }) {
+                                    if (!latest && snap.slot != "legacy") TextButton(enabled = !busyElsewhere, onClick = { deleting = true; editing = snap }) {
                                         Text(if (isAr) "حذف" else com.example.core.uiLabel("Delete"), color = MaterialTheme.colorScheme.error)
                                     }
                                 }

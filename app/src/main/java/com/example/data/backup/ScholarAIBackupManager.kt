@@ -313,6 +313,18 @@ class ScholarAIBackupManager private constructor(
      * Fail closed: only a successfully read manifest (including proven absence) allows upload.
      * A new device may already have subject names from Firebase yet zero local documents.
      */
+    private suspend fun legacySources(user: FirebaseUser) = googleDriveProvider.verifiedLegacySources(
+        user.uid, user.email.orEmpty(),
+        user.isEmailVerified && user.providerData.any { it.providerId == "google.com" &&
+            LegacyBackupPolicy.sameAccount(user.email.orEmpty(), it.email.orEmpty()) }
+    )
+
+    private fun visibleSnapshots(current: BackupManifest?, legacy: List<GoogleDriveBackupProvider.BackupSource>) =
+        (current?.allAvailableSnapshots().orEmpty() + legacy.flatMap { source ->
+            source.manifest.allAvailableSnapshots().map { it.copy(slot = "legacy", label = "Legacy backup / نسخة قديمة" +
+                it.label.takeIf(String::isNotBlank)?.let { label -> " — $label" }.orEmpty()) }
+        }).distinctBy { it.snapshotId }.sortedByDescending { it.createdAtMillis }
+
     private suspend fun initializeDriveForAccount(user: FirebaseUser) = operationMutex.withLock {
         if (Firebase.auth.currentUser?.uid != user.uid || liveAccountSwitchNotice.value != null) return@withLock
         val prefs = prefsRepo.getPreferencesNow()
@@ -325,7 +337,8 @@ class ScholarAIBackupManager private constructor(
             val manifest = googleDriveProvider.readManifest(folders).getOrThrow()
             check(manifest == null || manifest.firebaseUid == user.uid) { "Backup belongs to a different account" }
             check(Firebase.auth.currentUser?.uid == user.uid)
-            liveSnapshots.value = manifest?.allAvailableSnapshots().orEmpty()
+            val legacy = legacySources(user)
+            liveSnapshots.value = visibleSnapshots(manifest, legacy)
             val localFiles = database.studyLocalDao().getAllPdfFilesForBackup().filterNot { it.isTrashed }
             val presentCount = localFiles.count { file ->
                 val path = BackupCollector.resolveRestoredLocalPath(file.localPath, appContext.filesDir, file.id)
@@ -333,23 +346,33 @@ class ScholarAIBackupManager private constructor(
             }
             val deletedSubjects = prefsRepo.getDeletedSubjectIdsNow()
             val deletedPdfs = prefsRepo.getDeletedPdfIdsNow()
-            val candidate = manifest?.let(BackupInitializationPolicy::preferredSnapshot)
-            val shouldRestore = candidate != null && BackupInitializationPolicy.shouldRestore(
+            val legacySource = if (LegacyBackupPolicy.mayAutoMigrate(manifest) &&
+                deletedSubjects.isEmpty() && deletedPdfs.isEmpty() &&
+                (cb.initialRestoreDoneForUid != user.uid || (presentCount == 0 &&
+                    database.workspaceLocalDao().getAllChatMessagesForBackup().isEmpty()))) {
+                legacy.filter { LegacyBackupPolicy.hasContent(BackupInitializationPolicy.preferredSnapshot(it.manifest)) }
+                    .maxByOrNull { BackupInitializationPolicy.preferredSnapshot(it.manifest)?.createdAtMillis ?: 0L }
+            } else null
+            val restoreManifest = legacySource?.manifest ?: manifest
+            val candidate = restoreManifest?.let(BackupInitializationPolicy::preferredSnapshot)
+            val shouldRestore = legacySource != null || candidate != null && BackupInitializationPolicy.shouldRestore(
                 cb.initialRestoreDoneForUid == user.uid, localFiles.size, presentCount,
                 deletedSubjects.isNotEmpty() || deletedPdfs.isNotEmpty(), candidate
             )
-            if (shouldRestore && candidate != null && manifest != null) {
+            if (shouldRestore && candidate != null && restoreManifest != null) {
                 // Revoke the old initialization marker too, to repair devices affected by older builds.
                 prefsRepo.resetInitialRestoreForUid(user.uid)
                 BackupScheduler.cancelAllScheduledBackups(appContext)
                 liveProgress.value = BackupProgress(BackupState.RESTORING, 0.04f,
                     "جارٍ استعادة بيانات حسابك من Google Drive", "Restoring your account from Google Drive")
+                if (legacySource != null) googleDriveProvider.verifyLegacyFiles(legacySource, candidate)
                 val result = restorer.restoreSnapshot(
-                    provider = googleDriveProvider, manifest = manifest, snapshot = candidate,
+                    provider = googleDriveProvider, manifest = restoreManifest, snapshot = candidate,
                     strategy = ConflictResolutionStrategy.KEEP_NEWER,
                     onProgress = { prog -> liveProgress.value = prog },
-                    folderIds = folders, localDeletedSubjectIds = deletedSubjects, localDeletedPdfIds = deletedPdfs,
-                    isAuthorized = { Firebase.auth.currentUser?.uid == user.uid }
+                    folderIds = legacySource?.folders ?: folders, localDeletedSubjectIds = deletedSubjects, localDeletedPdfIds = deletedPdfs,
+                    isAuthorized = { Firebase.auth.currentUser?.uid == user.uid },
+                    legacyTargetUid = user.uid.takeIf { legacySource != null }
                 )
                 check(BackupInitializationPolicy.restoreVerified(result)) {
                     result.errorMessageEn.ifBlank { "Restore incomplete: missing or corrupted documents" }
@@ -360,7 +383,7 @@ class ScholarAIBackupManager private constructor(
             }
             // A null manifest is safe only after successful, authenticated discovery above.
             prefsRepo.markInitialRestoreDoneForUid(user.uid)
-            val latest = manifest?.latestSnapshot
+            val latest = restoreManifest?.latestSnapshot
             prefsRepo.recordBackupRunStatus(
                 status = if (latest == null) "CONNECTED" else "SUCCESS",
                 timestampMillis = latest?.createdAtMillis,
@@ -371,7 +394,7 @@ class ScholarAIBackupManager private constructor(
             )
             scheduleAfterVerifiedInitialization(user)
             // First-ever backup is safe only when Drive positively has no snapshot and the device has real data.
-            if (latest == null && (presentCount > 0 || database.workspaceLocalDao().getAllChatMessagesForBackup().isNotEmpty())) {
+            if (legacySource != null || latest == null && (presentCount > 0 || database.workspaceLocalDao().getAllChatMessagesForBackup().isNotEmpty())) {
                 val options = prefsRepo.getPreferencesNow().cloudBackup
                 if (options.autoBackupEnabled && BackupFrequency.fromKey(options.frequencyKey) != BackupFrequency.MANUAL_ONLY) {
                     BackupScheduler.enqueueImmediateBackup(appContext, wifiOnly = options.wifiOnly, reason = "initial_connect")
@@ -546,7 +569,7 @@ class ScholarAIBackupManager private constructor(
             persistFolderIds(resolvedFolders)
             val manifest = googleDriveProvider.readManifest(resolvedFolders).getOrThrow()
             check(manifest == null || manifest.firebaseUid == user.uid)
-            val list = manifest?.allAvailableSnapshots().orEmpty()
+            val list = visibleSnapshots(manifest, legacySources(user))
             liveSnapshots.value = list
             if (manifest?.latestSnapshot != null && cb.lastBackupAtMillis == 0L) {
                 val latest = manifest.latestSnapshot
@@ -752,6 +775,12 @@ class ScholarAIBackupManager private constructor(
                     )
                 }
                 val prefs = prefsRepo.getPreferencesNow()
+                if (com.example.data.remote.AccountDeletion.started(appContext, user.uid) ||
+                    (prefs.accountIdentity.localDataOwnerUid.let { it.isNotBlank() && it != user.uid } &&
+                        strategy != ConflictResolutionStrategy.REPLACE_LOCAL)) {
+                    return@withLock RestoreResult(false, errorMessageEn = "Cannot merge another account's local data",
+                        errorMessageAr = "لا يمكن دمج البيانات المحلية لحساب آخر.")
+                }
                 val folderIds = googleDriveProvider.ensureBackupFolderStructure(prefs.cloudBackup.toRemoteFolderIds())
                     .getOrElse { err ->
                         val msg = err.localizedMessage ?: "Google Drive unavailable"
@@ -761,27 +790,42 @@ class ScholarAIBackupManager private constructor(
                             errorMessageEn = "${com.example.core.uiLabel("Could not access Google Drive")}: $msg"
                         )
                     }
-                val manifest = googleDriveProvider.readManifest(folderIds).getOrNull()
-                    ?: return@withLock RestoreResult(
-                        success = false,
-                        errorMessageAr = "لم يتم العثور على فهرس النسخ الاحتياطي (manifest.json) في Google Drive.",
-                        errorMessageEn = "Backup manifest (manifest.json) was not found in Google Drive."
-                    )
-
-                if (manifest.firebaseUid != user.uid) return@withLock RestoreResult(false,
-                    errorMessageAr = "النسخة تتبع حساباً آخر", errorMessageEn = "Backup belongs to another account")
+                val source = try {
+                    val current = googleDriveProvider.readManifest(folderIds).getOrThrow()
+                    check(current == null || current.firebaseUid == user.uid)
+                    val match = current?.allAvailableSnapshots()?.firstOrNull { it.snapshotId == snapshot.snapshotId }
+                    if (current != null && match != null) {
+                        Triple(current, match, null)
+                    } else {
+                        val legacy = legacySources(user).singleOrNull { old ->
+                            old.manifest.allAvailableSnapshots().any { it.snapshotId == snapshot.snapshotId }
+                        } ?: error("Backup is not owned by this account or is unavailable")
+                        val entry = legacy.manifest.allAvailableSnapshots().single { it.snapshotId == snapshot.snapshotId }
+                        googleDriveProvider.verifyLegacyFiles(legacy, entry)
+                        Triple(legacy.manifest, entry, legacy)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@withLock RestoreResult(false, errorMessageEn = e.localizedMessage.orEmpty(),
+                        errorMessageAr = "تعذر التحقق من ملكية النسخة أو سلامتها.")
+                }
+                val (manifest, verifiedSnapshot, legacySource) = source
+                if (Firebase.auth.currentUser?.uid != user.uid) return@withLock RestoreResult(false)
+                persistFolderIds(folderIds)
                 prefsRepo.resetInitialRestoreForUid(user.uid)
                 BackupScheduler.cancelAllScheduledBackups(appContext)
                 val restoreOutcome = restorer.restoreSnapshot(
                     provider = googleDriveProvider,
                     manifest = manifest,
-                    snapshot = snapshot,
+                    snapshot = verifiedSnapshot,
                     strategy = strategy,
                     onProgress = { prog -> liveProgress.value = prog },
-                    folderIds = folderIds,
+                    folderIds = legacySource?.folders ?: folderIds,
                     localDeletedSubjectIds = prefsRepo.getDeletedSubjectIdsNow(),
                     localDeletedPdfIds = prefsRepo.getDeletedPdfIdsNow(),
-                    isAuthorized = { Firebase.auth.currentUser?.uid == user.uid }
+                    isAuthorized = { Firebase.auth.currentUser?.uid == user.uid },
+                    legacyTargetUid = user.uid.takeIf { legacySource != null }
                 )
 
                 if (BackupInitializationPolicy.restoreVerified(restoreOutcome) && Firebase.auth.currentUser?.uid == user.uid) {
@@ -790,6 +834,11 @@ class ScholarAIBackupManager private constructor(
                     liveAccountSwitchNotice.value = null
                     livePendingLocalChanges.value = false
                     scheduleAfterVerifiedInitialization(user)
+                    if (legacySource != null) {
+                        val options = prefsRepo.getPreferencesNow().cloudBackup
+                        if (options.autoBackupEnabled && BackupFrequency.fromKey(options.frequencyKey) != BackupFrequency.MANUAL_ONLY)
+                            BackupScheduler.enqueueImmediateBackup(appContext, wifiOnly = options.wifiOnly, reason = "legacy_restore")
+                    }
                 } else {
                     prefsRepo.recordBackupRunStatus(status = "RESTORE_REQUIRED", errorMessage = restoreOutcome.errorMessageEn)
                     liveProgress.value = BackupProgress(
