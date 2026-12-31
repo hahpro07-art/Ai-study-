@@ -188,3 +188,9 @@ device credentials for locked documents; this remains a UI gate, not encryption.
 Manual Android device validation remains necessary for microphone permission and background
 recording, video decoding, camera, stylus/rotation and page reflow, RTL/LTR controls,
 restoring a backup with media and custom layers, and restoring a prior PDF revision.
+
+Hold recognition reads a single monotonic JVM clock for stroke start, movement,
+preview and commit, so ordinary taps do not depend on an Android framework
+clock stub. The existing exact-dot/optimistic reconciliation regression test
+continues to exercise the default production timing path; draw-and-hold tests
+inject timestamps to verify the unchanged hold threshold deterministically.

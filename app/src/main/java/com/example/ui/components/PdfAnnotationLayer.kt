@@ -135,7 +135,11 @@ class PdfLiveDrawingState {
     var livePageAspectRatio: Float = .707f
     private val HOLD_TIME_MS = 480L
 
-    fun tryHoldShape(nowMs: Long = android.os.SystemClock.uptimeMillis()): Boolean {
+    // All hold timestamps share a monotonic JVM clock, including ordinary pen taps.
+    // Avoid Android framework clock stubs in plain JVM unit tests.
+    private fun inkUptimeMillis(): Long = System.nanoTime() / 1_000_000L
+
+    fun tryHoldShape(nowMs: Long = inkUptimeMillis()): Boolean {
         if (!holdSnapActive || holdAttempted || heldShapePreview != null ||
             nowMs - lastMotionAtMs < HOLD_TIME_MS || inProgressPoints.size < 4) return false
         holdAttempted = true
@@ -624,7 +628,7 @@ class PdfLiveDrawingState {
     fun startStroke(meta: PdfPageAnnotation, firstPoint: NormalizedStrokePoint,
                     holdShapeEnabled: Boolean = false,
                     pageAspectRatio: Float = .707f,
-                    nowMs: Long = android.os.SystemClock.uptimeMillis()) {
+                    nowMs: Long = inkUptimeMillis()) {
         resetHoldShape()
         holdSnapActive = holdShapeEnabled && meta.tool in PdfAnnotationTool.PEN_FAMILY
         lastMotionAtMs = nowMs
@@ -644,7 +648,7 @@ class PdfLiveDrawingState {
         point: NormalizedStrokePoint,
         minDistanceNorm: Float = 0.00075f,
         stabilization: Float = 0f,
-        nowMs: Long = android.os.SystemClock.uptimeMillis()
+        nowMs: Long = inkUptimeMillis()
     ) {
         val meta = inProgressStrokeMeta
         latestRawInkPoint = point
@@ -705,7 +709,7 @@ class PdfLiveDrawingState {
         commitOptimistically: Boolean = true,
         beautificationSettings: HandwritingBeautificationSettings = HandwritingBeautificationSettings(),
         recentPageAnnotations: List<PdfPageAnnotation> = emptyList(),
-        nowMs: Long = android.os.SystemClock.uptimeMillis()
+        nowMs: Long = inkUptimeMillis()
     ): PdfPageAnnotation? {
         tryHoldShape(nowMs)
         val meta = inProgressStrokeMeta
