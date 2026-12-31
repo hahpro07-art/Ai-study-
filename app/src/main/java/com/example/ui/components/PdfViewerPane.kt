@@ -457,7 +457,9 @@ fun PdfViewerPane(
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
     val placement = remember(selectedFile?.id) { ObjectPlacement() }
     val latestFileId by rememberUpdatedState(selectedFile?.id)
-    var pickerFileId by remember { mutableStateOf<String?>(null) }
+    var pickerFileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showImageSource by rememberSaveable { mutableStateOf(false) }
+    var pendingCaptureName by rememberSaveable { mutableStateOf<String?>(null) }
     fun preparePlacement() {
         ui.showTextOverlay = false
         ui.showToolSettingsPopover = false
@@ -467,23 +469,79 @@ fun PdfViewerPane(
         liveDrawingState.cancelAllActive()
         placement.reset()
     }
+    fun importPlacementImage(uri: android.net.Uri, temporaryFile: java.io.File? = null) {
+        val file = selectedFile
+        if (file == null || pickerFileId != file.id) {
+            if (temporaryFile != null) coroutineScope.launch(Dispatchers.IO) { temporaryFile.delete() }
+            return
+        }
+        coroutineScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    com.example.domain.pdf.readAnnotationImage(context, uri)?.let { (bytes, aspect) ->
+                        com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, 1, bytes, aspect) to aspect
+                    }
+                }
+                if (latestFileId != file.id || placement.active) return@launch
+                if (result != null) {
+                    preparePlacement()
+                    placement.aspect = result.second
+                    placement.pending = result.first
+                } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else com.example.core.uiLabel("Could not read image"), android.widget.Toast.LENGTH_SHORT).show()
+            } finally {
+                if (temporaryFile != null) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { temporaryFile.delete() }
+            }
+        }
+    }
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        val file = selectedFile
-        if (uri != null && file != null && pickerFileId == file.id) coroutineScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                com.example.domain.pdf.readAnnotationImage(context, uri)?.let { (bytes, aspect) ->
-                    com.example.domain.pdf.createInlineImageAnnotation(file.subjectId, file.id, 1, bytes, aspect) to aspect
-                }
-            }
-            if (latestFileId != file.id || placement.active) return@launch
-            if (result != null) {
-                preparePlacement()
-                placement.aspect = result.second
-                placement.pending = result.first
-            } else android.widget.Toast.makeText(context, if (isAr) "تعذر قراءة الصورة" else com.example.core.uiLabel("Could not read image"), android.widget.Toast.LENGTH_SHORT).show()
+    ) { uri -> if (uri != null) importPlacementImage(uri) }
+
+    val cameraCapture = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCaptureName?.let { name -> java.io.File(context.cacheDir, "camera_captures/$name") }
+        pendingCaptureName = null
+        if (file != null) {
+            if (success) {
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                importPlacementImage(uri, file)
+            } else coroutineScope.launch(Dispatchers.IO) { file.delete() }
         }
+    }
+    fun launchPlacementCamera() {
+        if (latestFileId == null || pickerFileId != latestFileId) return
+        coroutineScope.launch {
+            var captureFile: java.io.File? = null
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val directory = java.io.File(context.cacheDir, "camera_captures").apply { mkdirs() }
+                    java.io.File.createTempFile("reader_", ".jpg", directory)
+                }
+                captureFile = file
+                if (pickerFileId != latestFileId) {
+                    withContext(Dispatchers.IO) { file.delete() }
+                    return@launch
+                }
+                pendingCaptureName = file.name
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                cameraCapture.launch(uri)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { captureFile?.delete() }
+                pendingCaptureName = null
+                throw e
+            } catch (_: Exception) {
+                withContext(Dispatchers.IO) { captureFile?.delete() }
+                pendingCaptureName = null
+                android.widget.Toast.makeText(context, if (isAr) "تعذر فتح الكاميرا" else com.example.core.uiLabel("Could not open camera", language), android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val cameraPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchPlacementCamera()
+        else android.widget.Toast.makeText(context, if (isAr) "يلزم إذن الكاميرا لالتقاط صورة" else com.example.core.uiLabel("Camera permission is required", language), android.widget.Toast.LENGTH_SHORT).show()
     }
     fun message(ar: String, en: String) {
         android.widget.Toast.makeText(context, if (isAr) ar else en, android.widget.Toast.LENGTH_SHORT).show()
@@ -918,7 +976,7 @@ fun PdfViewerPane(
                     isFullscreen = isFullscreen,
                     isOfficeVisualFormat = isOfficeVisualFormat,
                     onPlaceText = { preparePlacement(); placement.text = true },
-                    onInsertImage = { pickerFileId = selectedFile?.id; imagePicker.launch(arrayOf("image/*")) },
+                    onInsertImage = { pickerFileId = selectedFile?.id; showImageSource = true },
                     keepScreenOn = keepScreenOn, onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onNightModeChanged = onNightModeChanged,
                     isAr = isAr,
@@ -970,6 +1028,34 @@ fun PdfViewerPane(
                 )
             }
         }
+    }
+
+    if (showImageSource && selectedFile != null) {
+        KnowraAlert(
+            onDismissRequest = { showImageSource = false },
+            title = { Text(if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image", language)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { showImageSource = false; imagePicker.launch(arrayOf("image/*")) },
+                        modifier = Modifier.fillMaxWidth().testTag("pdf_image_from_gallery")
+                    ) { Text(if (isAr) "اختيار من الجهاز" else com.example.core.uiLabel("Pick Photo", language)) }
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            showImageSource = false
+                            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchPlacementCamera()
+                            else cameraPermission.launch(android.Manifest.permission.CAMERA)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("pdf_image_from_camera")
+                    ) { Text(if (isAr) "التقاط صورة بالكاميرا" else com.example.core.uiLabel("Camera Snap", language)) }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showImageSource = false }) {
+                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel", language))
+                }
+            }
+        )
     }
 
     if (ui.showPageNavigatorSheet && selectedFile != null) {

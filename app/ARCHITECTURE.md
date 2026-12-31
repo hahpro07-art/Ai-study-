@@ -123,3 +123,9 @@ screen is embedded in the Exams destination, while the standalone dialog remains
 to its other host. Legacy split preferences remain readable; no stored schema or backup
 format changes. Actual stylus/reader coexistence, keyboard resizing and orientation behavior
 still require a physical-device check.
+
+The floating header also offers a local elapsed-study timer using the monotonic clock.
+Timer state survives minimization and pause/resume does not depend on UI tick counts.
+The reader's existing image placement accepts either a gallery document or a full-resolution
+camera capture through the existing FileProvider and camera permission; temporary captures are
+removed after processing. Camera capture needs an on-device permission/rotation test.

@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.example.core.AppLanguage
 import com.example.ui.screens.workspace.FloatingStudyWindow
 import com.example.ui.screens.workspace.StudyWindowGeometry
+import com.example.ui.screens.workspace.studyElapsedMillis
 import com.example.ui.screens.workspace.WorkspaceDestination
 import com.example.ui.theme.StudyCompanionTheme
 import org.junit.Assert.*
@@ -46,6 +47,12 @@ class FloatingStudyWindowTest {
         val bubble = StudyWindowGeometry.fit(320f, 230f, .44f, .82f, 1f, .5f, true, true, true)
         assertEquals(52f, bubble.width, .01f)
         assertEquals(312f, bubble.x + bubble.width, .01f)
+    }
+
+    @Test fun elapsedStudyTimerUsesMonotonicTime() {
+        assertEquals(5000L, studyElapsedMillis(2000L, 1000L, 4000L))
+        assertEquals(2000L, studyElapsedMillis(2000L, -1L, 4000L))
+        assertEquals(2000L, studyElapsedMillis(2000L, 4000L, 1000L))
     }
 
     @Test fun rtlWindowRestoresDraft() = exercise(LayoutDirection.Rtl, AppLanguage.AR)
