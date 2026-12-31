@@ -177,6 +177,7 @@ internal fun FloatingStudyWindow(
                         ) {
                             Box(Modifier.width(42.dp).height(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f), CircleShape))
                         }
+                        stateHolder.SaveableStateProvider("study_timer") { StudyWindowTimer(language) }
                         IconToggleButton(checked = pinned, onCheckedChange = { pinned = it }, modifier = Modifier.size(42.dp).testTag("study_window_pin")) {
                             Icon(Icons.Rounded.PushPin, contentDescription = pinLabel,
                                 tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
