@@ -45,6 +45,28 @@ class LegacyBackupPolicyTest {
         assertTrue(runCatching { LegacyBackupPolicy.validateSnapshot(old, full.copy(archiveRemoteFileId = "other")) }.isFailure)
     }
 
+    @Test fun selectedArchiveMatchesDespiteUiLabelButNotDifferentFile() {
+        assertTrue(LegacyBackupPolicy.matchesSelection(full, full.copy(slot = "legacy", label = "Old copy")))
+        assertFalse(LegacyBackupPolicy.matchesSelection(full, full.copy(archiveRemoteFileId = "different")))
+        assertFalse(LegacyBackupPolicy.matchesSelection(full, full.copy(archiveSha256 = "b".repeat(64))))
+        assertFalse(LegacyBackupPolicy.matchesSelection(full, full.copy(archiveSizeBytes = 11)))
+    }
+
+    @Test fun copiedManifestsCanResolveSameArchiveButConflictingAssetsCannot() {
+        assertTrue(LegacyBackupPolicy.equivalentSources(old, old.copy(updatedAtMillis = 999), full.snapshotId))
+        assertFalse(LegacyBackupPolicy.equivalentSources(old, old.copy(assetIndex = emptyMap()), full.snapshotId))
+        assertFalse(LegacyBackupPolicy.equivalentSources(old, old.copy(firebaseUid = "other"), full.snapshotId))
+        assertFalse(LegacyBackupPolicy.equivalentSources(old, old.copy(deletedPdfIds = setOf("doc")), full.snapshotId))
+    }
+
+    @Test fun explicitArchiveLinkSelectsExactFileEvenWhenNewerBackupExists() {
+        val newer = full.copy(snapshotId = "newer", archiveRemoteFileId = "new-archive", createdAtMillis = 10)
+        val manifest = old.copy(latestSnapshot = newer, previousSnapshot = full.copy(slot = "previous"))
+        assertEquals("newer", DriveBackupLink.select(manifest, null)?.snapshotId)
+        assertEquals("old", DriveBackupLink.select(manifest, "archive-id")?.snapshotId)
+        assertNull(DriveBackupLink.select(manifest, "unknown"))
+    }
+
     @Test fun archiveOwnershipReboundWithoutChangingStudyIds() {
         val db = BackupDatabaseSnapshot(firebaseUid = "old-uid",
             conversations = listOf(LocalConversationEntity("c", "s", "old-uid", "title")),

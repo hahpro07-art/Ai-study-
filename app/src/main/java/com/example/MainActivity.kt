@@ -1080,9 +1080,17 @@ private fun StudyAppShell(
             onDismissRequest = { dismissedRestoreError = true },
             title = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
                 "لم تكتمل الاستعادة" else com.example.core.uiLabel("Restore incomplete", prefs.language)) },
-            text = { androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
-                "النسخ الاحتياطي متوقف لحماية ملفاتك السابقة. يمكنك المحاولة مجدداً." else
-                "${com.example.core.uiLabel("Backups are paused to protect your existing files. You can retry restoration", prefs.language)}.") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR)
+                        "النسخ الاحتياطي متوقف لحماية ملفاتك السابقة. يمكنك المحاولة مجدداً." else
+                        "${com.example.core.uiLabel("Backups are paused to protect your existing files. You can retry restoration", prefs.language)}.")
+                    val detail = (if (prefs.language == com.example.core.AppLanguage.AR)
+                        backupUiState.progress.messageAr else backupUiState.progress.messageEn)
+                        .ifBlank { backupUiState.lastBackupError }
+                    if (detail.isNotBlank()) androidx.compose.material3.Text(detail)
+                }
+            },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     dismissedRestoreError = true
@@ -1468,6 +1476,7 @@ private fun StudyAppShell(
             onRestoreSnapshot = { snap, strategy ->
                 backupManager.restoreSnapshot(snap, strategy)
             },
+            onRestoreDriveLink = { link, strategy -> backupManager.restoreFromDriveLink(link, strategy) },
             onSetAutoBackupEnabled = { backupManager.setAutoBackupEnabled(it) },
             onSetWifiOnly = { backupManager.setWifiOnly(it) },
             onSetBackupFrequency = { backupManager.setBackupFrequency(it) },
