@@ -101,12 +101,9 @@ fun SubjectWorkspaceScreen(
     var showWhiteboardDialog by rememberSaveable { mutableStateOf(false) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
 
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     var assistantTab by rememberSaveable(data.subject.id) { mutableStateOf(WorkspaceDestination.TUTOR) }
     var assistantOpen by rememberSaveable(data.subject.id) {
-        mutableStateOf(configuration.screenWidthDp >= 720 &&
-            configuration.screenHeightDp >= 480 &&
-            data.initialSplitDisplayMode != WorkspaceSplitDisplayMode.MAXIMIZE_PDF)
+        mutableStateOf(false)
     }
     val openAssistant: (WorkspaceDestination) -> Unit = { destination ->
         assistantTab = destination
@@ -155,6 +152,28 @@ fun SubjectWorkspaceScreen(
         data.pdfFiles.firstOrNull { it.id == workspace.selectedPdfFileId } ?: data.pdfFiles.firstOrNull()
     }
     val localContext = LocalContext.current
+    val fileGatePrefs = remember(localContext) { localContext.getSharedPreferences("library_cards", android.content.Context.MODE_PRIVATE) }
+    var pendingFileGate by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val fileCredential = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val action = pendingFileGate
+        pendingFileGate = null
+        if (result.resultCode == android.app.Activity.RESULT_OK) action?.invoke()
+    }
+    fun gateFile(id: String, action: () -> Unit) {
+        if (id == selectedPdf?.id || !fileGatePrefs.getBoolean("lock:$id", false)) { action(); return }
+        val manager = localContext.getSystemService(android.app.KeyguardManager::class.java)
+        val intent = manager?.createConfirmDeviceCredentialIntent("Knowra",
+            if (isArabic) "تأكيد فتح الملف" else "Confirm file access")
+        if (intent == null) {
+            android.widget.Toast.makeText(localContext, if (isArabic) "فعّل قفل شاشة الجهاز أولاً" else "Set up a device screen lock first", android.widget.Toast.LENGTH_LONG).show()
+        } else {
+            pendingFileGate = action
+            fileCredential.launch(intent)
+        }
+    }
+    var readerResizing by remember { mutableStateOf(false) }
     val selectedPdfLocalFile = remember(selectedPdf?.id, selectedPdf?.localPath) {
         PdfStorageManager.resolveLocalPdfFile(localContext, selectedPdf)
             ?: selectedPdf?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
@@ -168,8 +187,10 @@ fun SubjectWorkspaceScreen(
     val totalPagesForSelectedPdf = (selectedPdf?.pageCount ?: 1).coerceAtLeast(1)
 
     val navigateToSourceAnchor: (PdfSourceAnchor) -> Unit = { anchor ->
-        assistantOpen = false
-        documentActions.onNavigateToSourceAnchor(anchor)
+        val target = data.pdfFiles.firstOrNull { anchor.documentId.isNotBlank() && it.id == anchor.documentId }
+            ?: data.pdfFiles.firstOrNull { it.displayName.equals(anchor.documentName, ignoreCase = true) }
+        val action = { assistantOpen = false; documentActions.onNavigateToSourceAnchor(anchor) }
+        if (target != null) gateFile(target.id, action) else action()
     }
 
     val openTutorAndExplainPage: () -> Unit = {
@@ -265,7 +286,7 @@ fun SubjectWorkspaceScreen(
             undoRedoFloatingCorner = data.pdfUndoRedoFloatingCorner,
             onPenFloatingCornerChanged = documentActions.onPdfPenFloatingCornerChanged,
             onUndoRedoFloatingCornerChanged = documentActions.onPdfUndoRedoFloatingCornerChanged,
-            isSplitResizing = false,
+            isSplitResizing = readerResizing,
             onProgrammaticNavigationSettled = documentActions.onProgrammaticNavigationSettled,
             onLayoutResizeAnchorLock = documentActions.onLayoutResizeAnchorLock,
             onStylusWritingStateChanged = documentActions.onStylusWritingStateChanged,
@@ -281,11 +302,13 @@ fun SubjectWorkspaceScreen(
             subjectTitle = data.subject.title,
             workspaceFiles = data.pdfFiles,
             onBack = chromeActions.onBack,
-            onSelectWorkspaceFile = { fileId -> documentActions.onSelectPdf(fileId, null) },
+            onSelectWorkspaceFile = { fileId -> gateFile(fileId) { documentActions.onSelectPdf(fileId, null) } },
             onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
             onCreateQuickNote = documentActions.onCreateQuickNote,
             onOpenWhiteboardCreator = { showWhiteboardDialog = true },
             onOpenNotebookCreator = { showNotebookDialog = true },
+            onAppendPdfPage = { template, color -> selectedPdf?.id?.let { documentActions.onAppendPdfPage(it, template, color) } },
+            onExpandPdfPageCopy = { fraction -> selectedPdf?.id?.let { documentActions.onExpandPdfPageCopy(it, workspace.currentPageNumber, fraction) } },
             onImportImages = documentActions.onImportImages,
             onImportPdfOnly = documentActions.onImportPdfOnly,
             onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
@@ -496,7 +519,7 @@ fun SubjectWorkspaceScreen(
                     documentActions.onAddPagesIncrementallyToKnowledgeBase(docId, missingPages, false)
                 },
                 deepTeachingReaderActions = knowledgeActions.deepTeachingReaderActions,
-                onSelectPdfFile = { fileId -> documentActions.onSelectPdf(fileId, null) },
+                onSelectPdfFile = { fileId -> gateFile(fileId) { documentActions.onSelectPdf(fileId, null) } },
                 onSelectExplanationVersion = knowledgeActions.onSelectExplanationVersion,
                 onReexplainTopic = knowledgeActions.onReexplainTopic,
                 subjectId = data.subject.id,
@@ -555,7 +578,7 @@ fun SubjectWorkspaceScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(top = 2.dp, bottom = 2.dp)
+
         ) {
             if (workspace.ingestionProgress != null && showProgressCard) {
                 IngestionProgressCard(
@@ -565,14 +588,15 @@ fun SubjectWorkspaceScreen(
                 )
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-                movableDocumentPanel(Modifier.fillMaxSize())
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 FloatingStudyWindow(
                     language = language,
                     open = assistantOpen,
                     onOpenChange = { assistantOpen = it },
                     activeTab = assistantTab,
                     onTabChange = { assistantTab = it },
+                    readerContent = movableDocumentPanel,
+                    onReaderResizing = { resizing -> readerResizing = resizing; documentActions.onLayoutResizeAnchorLock(resizing) },
                     content = assistantContent
                 )
                 if (isWideWorkspace) {
@@ -610,8 +634,8 @@ fun SubjectWorkspaceScreen(
                                 selectedFileId = selectedPdf?.id,
                                 knowledgeBase = knowledgeBase,
                                 onSelectPdf = {
-                                    documentActions.onSelectPdf(it.id, null)
-                                    showFilesDrawer = false
+                                    val id = it.id
+                                    gateFile(id) { documentActions.onSelectPdf(id, null); showFilesDrawer = false }
                                 },
                                 onImportClick = documentActions.onUploadPdfs,
                                 onRenamePdf = { pdfToRename = it },
@@ -643,7 +667,7 @@ fun SubjectWorkspaceScreen(
                 selectedFileId = selectedPdf?.id,
                 knowledgeBase = knowledgeBase,
                 onDismiss = { showFilesDrawer = false },
-                onSelectPdf = { documentActions.onSelectPdf(it.id, null) },
+                onSelectPdf = { file -> gateFile(file.id) { documentActions.onSelectPdf(file.id, null) } },
                 onImportClick = documentActions.onUploadPdfs,
                 onRenamePdf = { pdfToRename = it },
                 onReplacePdf = documentActions.onReplacePdf,

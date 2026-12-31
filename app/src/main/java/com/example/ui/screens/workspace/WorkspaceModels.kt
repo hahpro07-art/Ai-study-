@@ -178,6 +178,8 @@ data class WorkspaceDocumentActions(
     val onCreateQuickNote: () -> Unit = {},
     val onCreateWhiteboard: (title: String, template: NotebookPaperTemplate, color: NotebookPaperColor) -> Unit = { _, _, _ -> },
     val onCreateNotebook: (title: String, template: NotebookPaperTemplate, color: NotebookPaperColor, pageCount: Int) -> Unit = { _, _, _, _ -> },
+    val onAppendPdfPage: (String, NotebookPaperTemplate, NotebookPaperColor) -> Unit = { _, _, _ -> },
+    val onExpandPdfPageCopy: (String, Int, Float) -> Unit = { _, _, _ -> },
     val onImportImages: () -> Unit = {},
     val onImportPdfOnly: () -> Unit = onUploadPdfs,
     val onImportOfficeOrEpub: () -> Unit = onUploadPdfs,

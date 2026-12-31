@@ -1,10 +1,8 @@
 package com.example.ui.components.pdf
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -98,7 +96,7 @@ internal fun PdfSinglePagePagerView(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .background(if (nightMode) Color(0xFF14181F) else Color.White),
             contentAlignment = Alignment.Center
         ) {
             PdfStaticRenderedPageCard(
@@ -267,8 +265,7 @@ private fun PdfStaticRenderedPageCard(
         Box(
             modifier = Modifier
                 .aspectRatio(aspect, matchHeightConstraintsFirst = true)
-                .background(if (nightMode) Color(0xFF14181F) else Color.White, RoundedCornerShape(4.dp))
-                .border(BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder)),
+                .background(if (nightMode) Color(0xFF14181F) else Color.White),
             contentAlignment = Alignment.Center
         ) {
             if (imgBitmap != null) {

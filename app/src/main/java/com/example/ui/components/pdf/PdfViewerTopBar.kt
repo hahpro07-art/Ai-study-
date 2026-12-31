@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -102,7 +106,7 @@ fun PdfViewerTopBar(
                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if ((LocalLayoutDirection.current == LayoutDirection.Rtl) != com.example.ui.components.LocalHeadersReversed.current) 180f else 0f))
             }
         }
-        Box(Modifier.weight(1f)) {
+        Box(if (workspaceFiles.size > 1 && onSelectWorkspaceFile != null) Modifier else Modifier.weight(1f)) {
             Row(
                 Modifier.readerEntrance(documentTitle).testTag("workspace_document_switcher_button")
                     .clickable { if (onToggleFilesDrawer != null) onToggleFilesDrawer() else showFileSwitcherMenu = true }
@@ -209,6 +213,35 @@ fun PdfViewerTopBar(
 
                 }
         }
+        if (workspaceFiles.size > 1 && onSelectWorkspaceFile != null) {
+            val tabs = rememberLazyListState()
+            LaunchedEffect(selectedFileId, workspaceFiles.map { it.id }) {
+                val index = workspaceFiles.indexOfFirst { it.id == selectedFileId }.coerceAtLeast(0)
+                if (index < workspaceFiles.size) tabs.scrollToItem(index)
+            }
+            LazyRow(state = tabs, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.weight(1f).testTag("reader_file_tabs")) {
+                items(workspaceFiles, key = { it.id }) { file ->
+                    val active = file.id == selectedFileId
+                    Surface(
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .45f)) else null,
+                        shape = RoundedCornerShape(9.dp),
+                        modifier = Modifier.width(138.dp).height(34.dp)
+                            .clickable { onSelectWorkspaceFile(file.id) }.testTag("reader_tab_${file.id}")
+                    ) {
+                        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(14.dp),
+                                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        }
         if (!hasDocument) emptyActions()
     }
 }
@@ -238,6 +271,9 @@ internal fun ReaderMenuItems(
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
     onSharePageImage: (() -> Unit)? = null,
+    onPageMedia: (() -> Unit)? = null,
+    onAppendPdfPage: (() -> Unit)? = null,
+    onExpandPdfPageCopy: (() -> Unit)? = null,
     onExtractImages: (() -> Unit)? = null,
     supportsOfficeInk: Boolean = false,
     officeOptions: (() -> Unit)? = null,
@@ -257,6 +293,9 @@ internal fun ReaderMenuItems(
                                     "pdf_add_to_knowledge_base_menu_item" -> Icons.Rounded.LibraryBooks
                                     "analyze_page_ocr_button" -> ReaderIcons.ScanText
                                     "pdf_menu_sticky_note" -> ReaderIcons.FilePenLine
+                                    "pdf_append_page" -> Icons.Rounded.Add
+                                    "pdf_expand_page" -> Icons.Rounded.OpenInFull
+                                    "pdf_page_media" -> Icons.Rounded.PlayCircle
                                     else -> ReaderIcons.Settings2
                                 }, null) },
                                 modifier = Modifier.testTag(tag),
@@ -285,6 +324,11 @@ internal fun ReaderMenuItems(
                         if (officeOptions != null) action(
                             if (isAr) "خيارات العرض" else com.example.core.uiLabel("View options"), "office_view_options", run = officeOptions
                         )
+                        }
+                        if (section == ReaderSection.PAGE) {
+                            onPageMedia?.let { action(if (isAr) "صوت وفيديو" else "Audio & video", "pdf_page_media", run = it) }
+                            onAppendPdfPage?.let { action(if (isAr) "إضافة صفحة" else com.example.core.uiLabel("Add page"), "pdf_append_page", run = it) }
+                            onExpandPdfPageCopy?.let { action(if (isAr) "توسيع الصفحة (نسخة)" else "Expand page (copy)", "pdf_expand_page", run = it) }
                         }
                         if (section == ReaderSection.PAGE && !hasNativeViewer) {
                             action(if (isAr) "استخراج نص الصفحة (OCR)" else "${com.example.core.uiLabel("Scan page (OCR")})", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)

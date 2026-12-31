@@ -395,23 +395,19 @@ private fun DrawScope.drawHatchedMarker(accent: Color) {
 private fun DrawScope.drawShapeStylus(accent: Color) {
     val w = size.width
     val h = size.height
-    val cx = w * 0.5f
-
-    // Geometric diamond drafting tip
-    val diamond = Path().apply {
-        moveTo(cx, h * 0.06f)
-        lineTo(cx + w * 0.20f, h * 0.22f)
-        lineTo(cx, h * 0.36f)
-        lineTo(cx - w * 0.20f, h * 0.22f)
-        close()
+    val cx = w * .5f
+    val nib = Path().apply {
+        moveTo(cx, h * .04f); lineTo(cx + w * .21f, h * .31f)
+        lineTo(cx - w * .21f, h * .31f); close()
     }
-    drawPath(diamond, color = accent.copy(alpha = 0.28f))
-    drawPath(diamond, color = accent, style = Stroke(width = w * 0.055f))
-    drawRect(
-        brush = porcelainBarrel,
-        topLeft = Offset(cx - w * 0.22f, h * 0.36f),
-        size = Size(w * 0.44f, h * 0.66f)
-    )
+    drawPath(nib, Color(0xFF263238))
+    drawRoundRect(brush = porcelainBarrel,
+        topLeft = Offset(cx - w * .28f, h * .29f), size = Size(w * .56f, h * .73f),
+        cornerRadius = CornerRadius(w * .06f))
+    // Square and ring give the shape pen its own unmistakable silhouette, distinct from ruler ticks.
+    drawRoundRect(accent, Offset(cx - w * .18f, h * .37f), Size(w * .36f, w * .36f),
+        CornerRadius(w * .04f), style = Stroke(width = w * .055f))
+    drawCircle(accent, w * .15f, Offset(cx, h * .76f), style = Stroke(width = w * .055f))
 }
 
 private fun DrawScope.drawPinkEraser() {

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -103,6 +104,12 @@ import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.MarkupSubTool
+import com.example.domain.pdf.NotebookPaperColor
+import com.example.domain.pdf.NotebookPaperTemplate
+import com.example.domain.pdf.isReaderMedia
+import com.example.domain.pdf.isReaderMetadata
+import com.example.domain.pdf.isInkLayerDefinition
+import com.example.domain.pdf.customInkLayer
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PageViewportRect
 import androidx.compose.ui.draw.drawWithContent
@@ -260,6 +267,8 @@ fun PdfViewerPane(
     onCreateQuickNote: (() -> Unit)? = null,
     onOpenWhiteboardCreator: (() -> Unit)? = null,
     onOpenNotebookCreator: (() -> Unit)? = null,
+    onAppendPdfPage: ((NotebookPaperTemplate, NotebookPaperColor) -> Unit)? = null,
+    onExpandPdfPageCopy: ((Float) -> Unit)? = null,
     onImportImages: (() -> Unit)? = null,
     onImportPdfOnly: (() -> Unit)? = null,
     onImportOfficeOrEpub: (() -> Unit)? = null,
@@ -350,6 +359,7 @@ fun PdfViewerPane(
         liveDrawingState.activeShapeKind = ui.activeShapeKind
     }
     LaunchedEffect(selectedFile?.id) {
+        ui.showRuler = false
         liveDrawingState.clearOptimisticBufferForDocument()
         ui.syncHardwareEraserOverride.set(false)
         ui.hardwareEraserOverride = false
@@ -447,11 +457,30 @@ fun PdfViewerPane(
         onFlushReadingPositions = onFlushReadingPositions
     )
 
+    var layerNames by rememberSaveable(selectedFile?.id) { mutableStateOf(arrayListOf<String>()) }
+    var selectedCustomLayer by rememberSaveable(selectedFile?.id) { mutableStateOf("") }
+    val customLayers = remember(fileAnnotations) { fileAnnotations.filter { it.isInkLayerDefinition } }
+    val hiddenCustom = remember(layerNames) { layerNames.filter { it.startsWith("layer_") }.toSet() }
+    val addReaderAnnotation: (PdfPageAnnotation) -> Unit = { annotation ->
+        val layer = selectedCustomLayer
+        onAddAnnotation(if (layer.isNotBlank() && !annotation.isReaderMetadata && annotation.customLayerId.isBlank())
+            annotation.copy(customLayerId = layer) else annotation)
+    }
+    var showLayers by rememberSaveable { mutableStateOf(false) }
+    val visibleInkLayers = remember(layerNames) {
+        com.example.domain.pdf.PdfInkLayer.entries.filterNot { it.name in layerNames }.toSet()
+    }
+    LaunchedEffect(liveDrawingState, visibleInkLayers, hiddenCustom) {
+        liveDrawingState.setVisibleInkLayers(visibleInkLayers, hiddenCustom)
+    }
+    LaunchedEffect(liveDrawingState, selectedCustomLayer) {
+        liveDrawingState.activeCustomLayerId = selectedCustomLayer
+    }
     val annotationCountOnCurrentPage = remember(fileAnnotations, currentPageNumber) {
-        fileAnnotations.count { it.pageNumber == currentPageNumber }
+        fileAnnotations.count { it.pageNumber == currentPageNumber && !it.isReaderMetadata }
     }
     val density = LocalDensity.current
-    val pageSpacingDp = 4.dp
+    val pageSpacingDp = 2.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
@@ -636,6 +665,9 @@ fun PdfViewerPane(
     val officeOptions = remember(selectedFile?.id, selectedFile?.docFormat) { mutableStateOf(false) }
     val supportsOfficeInk = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
     val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
+    var showPageEdit by rememberSaveable(selectedFile?.id) { mutableStateOf("") }
+    var showPageMedia by rememberSaveable(selectedFile?.id, currentPageNumber) { mutableStateOf(false) }
+    val editablePdf = selectedFile?.docFormat.equals("PDF", true) && !isOfficeVisualFormat
     val sharedMenu = LocalReaderMenu.current
     val menuItems: ReaderItems = { dismiss ->
         ReaderMenuItems(
@@ -683,6 +715,9 @@ fun PdfViewerPane(
                 }
             },
             onSharePageImage = if (selectedFile != null) ({ sharePageImage() }) else null,
+            onPageMedia = if (selectedFile != null) ({ showPageMedia = true }) else null,
+            onAppendPdfPage = if (editablePdf && onAppendPdfPage != null) ({ showPageEdit = "append" }) else null,
+            onExpandPdfPageCopy = if (editablePdf && onExpandPdfPageCopy != null) ({ showPageEdit = "expand" }) else null,
             onExtractImages = if (selectedFile?.docFormat?.uppercase() in setOf("PDF", "DOCX", "PPTX", "XLSX")) ({ extractImages() }) else null,
             onPrintDocument = {
                 val file = effectivePdfLocalFile
@@ -731,6 +766,9 @@ fun PdfViewerPane(
                 ui.showInDocSearchDialog = true
             }
             if ("create" !in hidden) createAction()
+            if (selectedFile != null && "layers" !in hidden) {
+                DockAction(Icons.Rounded.Layers, if (isAr) "الطبقات" else com.example.core.uiLabel("Layers")) { showLayers = true }
+            }
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
                 DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else com.example.core.uiLabel("Read")) {
                     gestureState.interactionMode = PdfInteractionMode.READ
@@ -755,9 +793,9 @@ fun PdfViewerPane(
         modifier = modifier
             .fillMaxSize()
             .testTag("pdf_viewer_pane"),
-        shape = RoundedCornerShape(if (isFullscreen) 0.dp else ScholarRadius.md),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = if (isFullscreen) null else BorderStroke(0.5.dp, MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.45f))
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = null
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (!isFullscreen) {
@@ -792,14 +830,13 @@ fun PdfViewerPane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .background(if (doc.pdfNightMode) Color(0xFF14181F) else Color.White)
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
                 val viewportWidthDp = maxWidth
                 val viewportHeightDp = maxHeight
-                val horizontalMarginDp = if (viewportWidthDp >= 720.dp) 5.dp else 2.dp
-                val basePageWidthDp = (viewportWidthDp - horizontalMarginDp * 2).coerceAtLeast(180.dp)
+                val basePageWidthDp = viewportWidthDp.coerceAtLeast(1.dp)
                 val viewportWidthPx = with(density) { viewportWidthDp.toPx().coerceAtLeast(1f) }
                 val viewportHeightPx = with(density) { viewportHeightDp.toPx().coerceAtLeast(1f) }
                 val basePageWidthPx = with(density) { basePageWidthDp.toPx().coerceAtLeast(1f) }
@@ -850,7 +887,7 @@ fun PdfViewerPane(
                         coroutineScope = coroutineScope,
                         ui = ui,
                         doc = doc,
-                        onAddAnnotation = onAddAnnotation,
+                        onAddAnnotation = addReaderAnnotation,
                         onDeleteAnnotations = onDeleteAnnotations,
                         onReplaceAnnotations = onReplaceAnnotations,
                         executeStylusTrigger = executeStylusTrigger,
@@ -967,6 +1004,15 @@ fun PdfViewerPane(
                 }
                 }
 
+                val mediaCount = fileAnnotations.count { it.pageNumber == currentPageNumber && it.isReaderMedia }
+                if (mediaCount > 0 && !placement.active) {
+                    Surface(modifier = Modifier.align(Alignment.CenterStart).padding(8.dp),
+                        shape = MaterialTheme.shapes.large, tonalElevation = 3.dp) {
+                        androidx.compose.material3.TextButton(onClick = { showPageMedia = true }, modifier = Modifier.testTag("reader_page_media")) {
+                            Text(if (isAr) "وسائط ($mediaCount)" else "Media ($mediaCount)")
+                        }
+                    }
+                }
                 if (!placement.active) PdfViewerFloatingOverlays(
                     dockActions = dockActions,
                     scope = this,
@@ -977,6 +1023,7 @@ fun PdfViewerPane(
                     isOfficeVisualFormat = isOfficeVisualFormat,
                     onPlaceText = { preparePlacement(); placement.text = true },
                     onInsertImage = { pickerFileId = selectedFile?.id; showImageSource = true },
+                    onPageSnapshot = if (selectedFile != null) ({ sharePageImage() }) else null,
                     keepScreenOn = keepScreenOn, onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onNightModeChanged = onNightModeChanged,
                     isAr = isAr,
@@ -1008,7 +1055,7 @@ fun PdfViewerPane(
                     performSingleRedo = performSingleRedo,
                     onUpdateToolSettings = onUpdateToolSettings,
                     onUpdateHandwritingSettings = onUpdateHandwritingSettings,
-                    onAddAnnotation = onAddAnnotation,
+                    onAddAnnotation = addReaderAnnotation,
                     onDeleteAnnotations = onDeleteAnnotations,
                     onSaveCustomPenPreset = onSaveCustomPenPreset,
                     onDeleteCustomPenPreset = onDeleteCustomPenPreset,
@@ -1028,6 +1075,56 @@ fun PdfViewerPane(
                 )
             }
         }
+    }
+
+    if (showPageMedia && selectedFile != null) {
+        androidx.compose.runtime.key(selectedFile.id, currentPageNumber) {
+            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, currentPageNumber, fileAnnotations, isAr,
+                onAddAnnotation, onDeleteAnnotations) { showPageMedia = false }
+        }
+    }
+
+    if (showPageEdit.isNotBlank() && selectedFile != null) {
+        com.example.ui.components.pdf.PdfPageEditDialog(
+            append = showPageEdit == "append", page = currentPageNumber, isAr = isAr,
+            onDismiss = { showPageEdit = "" },
+            onAppend = { template, color -> showPageEdit = ""; onAppendPdfPage?.invoke(template, color) },
+            onExpand = { fraction -> showPageEdit = ""; onExpandPdfPageCopy?.invoke(fraction) }
+        )
+    }
+
+    if (showLayers && selectedFile != null) {
+        com.example.ui.components.pdf.PdfInkLayersDialog(
+            isAr = isAr, customLayers = customLayers, hidden = layerNames.toSet(),
+            activeLayer = selectedCustomLayer, hasSelection = ui.lassoSelection != null,
+            onVisibility = { id, shown ->
+                layerNames = ArrayList(if (shown) layerNames - id else (layerNames + id).distinct())
+                if (!shown && selectedCustomLayer == id) selectedCustomLayer = ""
+                ui.lassoSelection = null
+            },
+            onSelect = { id ->
+                selectedCustomLayer = id
+                layerNames = ArrayList(layerNames - id)
+                liveDrawingState.activeCustomLayerId = id
+            },
+            onCreate = { name ->
+                val definition = customInkLayer(selectedFile.subjectId, selectedFile.id, name)
+                onAddAnnotation(definition)
+                selectedCustomLayer = definition.id
+                liveDrawingState.activeCustomLayerId = definition.id
+            },
+            onRename = { definition, name -> onUpdateAnnotation(definition.copy(anchoredText = name.trim().take(60))) },
+            onMoveSelection = { id ->
+                val selection = ui.lassoSelection
+                if (selection != null) {
+                    val items = fileAnnotations.filter { it.id in selection.selectedAnnotationIds && !it.isReaderMetadata }
+                    onReplaceAnnotations(items, items.map { it.copy(customLayerId = id) })
+                    ui.lassoSelection = null
+                }
+            },
+            onShowAll = { layerNames = arrayListOf() },
+            onDismiss = { showLayers = false }
+        )
     }
 
     if (showImageSource && selectedFile != null) {
@@ -1075,6 +1172,11 @@ fun PdfViewerPane(
                 onSelectPage(targetPage)
             },
             onInvalidPageInput = { msg -> ui.stylusToastMessage = msg },
+            onToggleBookmark = { page ->
+                val existing = fileAnnotations.filter { it.isPageBookmark && it.pageNumber == page }
+                if (existing.isNotEmpty()) onDeleteAnnotations(existing)
+                else onAddAnnotation(com.example.domain.pdf.pageBookmark(selectedFile.subjectId, selectedFile.id, page))
+            },
             onDismiss = { ui.showPageNavigatorSheet = false }
         )
     }
@@ -1101,7 +1203,7 @@ fun PdfViewerPane(
         showAddToKbDialog = ui.showAddToKbDialog,
         onDismissAddToKbDialog = { ui.showAddToKbDialog = false },
         onAddPagesToKnowledgeBase = onAddPagesToKnowledgeBase,
-        onAddAnnotation = onAddAnnotation,
+        onAddAnnotation = addReaderAnnotation,
         onUpdateAnnotation = onUpdateAnnotation,
         onDeleteAnnotations = onDeleteAnnotations,
         showStylusSettingsDialog = ui.showStylusSettingsDialog,
@@ -1270,6 +1372,8 @@ private class PdfViewerUiState(
     var showAddToKbDialog by mutableStateOf(false)
     var showClearPageConfirmDialog by mutableStateOf(false)
     var showToolSettingsPopover by mutableStateOf(false)
+    var showRuler by mutableStateOf(false)
+    val rulerState = com.example.ui.components.pdf.PdfRulerState()
     var showPenStripExpanded by mutableStateOf(true)
     var floatingToolbarOffsetX by mutableFloatStateOf(0f)
     var floatingToolbarOffsetY by mutableFloatStateOf(0f)
@@ -1817,6 +1921,13 @@ private fun PdfViewerContinuousReadingList(
     val latestMarkupSubTool by rememberUpdatedState(ui.markupSubTool)
     val latestToolSettingsMap by rememberUpdatedState(toolSettingsMap)
     val latestHandwritingSettings by rememberUpdatedState(handwritingSettings)
+    // A lightweight timer is active only during a draw-and-hold-enabled pen stroke.
+    LaunchedEffect(liveDrawingState.holdGestureRevision) {
+        while (liveDrawingState.holdSnapActive) {
+            kotlinx.coroutines.delay(55L)
+            liveDrawingState.tryHoldShape()
+        }
+    }
     val allowCrossPageForTool = effectiveTool.isDrawingTool ||
         effectiveTool == PdfAnnotationTool.ERASER ||
         effectiveTool == PdfAnnotationTool.LASER_POINTER
@@ -1857,6 +1968,15 @@ private fun PdfViewerContinuousReadingList(
             }
         } else emptyList()
     }
+    var rulerStrokePage by remember { mutableIntStateOf(-1) }
+    val rulerTolerance = with(LocalDensity.current) { 22.dp.toPx() }
+    fun snapToRuler(page: Int, point: NormalizedStrokePoint, first: Boolean): NormalizedStrokePoint {
+        if (!ui.showRuler || officeRect != null) return point
+        val rect = visibleRects().firstOrNull { it.pageNumber == page } ?: return point
+        val snap = ui.rulerState.segment().snap(point, rect, if (first) rulerTolerance else null)
+        if (first) rulerStrokePage = if (snap != null) page else -1
+        return snap ?: point
+    }
     Box(Modifier.fillMaxSize()) {
     Box(
         modifier = if (officeRect != null && gestureState.interactionMode == PdfInteractionMode.READ) Modifier.fillMaxSize()
@@ -1885,11 +2005,13 @@ private fun PdfViewerContinuousReadingList(
                     if (ui.showToolSettingsPopover) ui.showToolSettingsPopover = false
                     val file = latestSelectedFile
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
+                    rulerStrokePage = -1
+                    val strokePoint = if (toolNow in PdfAnnotationTool.PEN_FAMILY) snapToRuler(pageNum, pt, true) else pt
                     handlePenStrokeStart(
                         pageNumber = pageNum,
                         subjectId = file.subjectId,
                         pdfFileId = file.id,
-                        point = pt,
+                        point = strokePoint,
                         activeTool = toolNow,
                         toolSettings = latestActiveToolSettings,
                         eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
@@ -1902,16 +2024,21 @@ private fun PdfViewerContinuousReadingList(
                             ui.isDraggingLassoResize = resize
                             ui.lassoDragLastPoint = lastPt
                         },
-                        onClearLasso = { ui.lassoSelection = null }
+                        onClearLasso = { ui.lassoSelection = null },
+                        pageAspectRatio = visibleRects().firstOrNull { it.pageNumber == pageNum }?.let {
+                            it.widthPx / it.heightPx.coerceAtLeast(1f)
+                        } ?: .707f
                     )
                 },
                 onStrokeMove = { pageNum, pt ->
                     val effectiveLiveStab = (latestActiveToolSettings.stabilization +
                         latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost).coerceIn(0f, 0.92f)
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
+                    val strokePoint = if (rulerStrokePage == pageNum && toolNow in PdfAnnotationTool.PEN_FAMILY)
+                        snapToRuler(pageNum, pt, false) else pt
                     handlePenStrokeMove(
                         pageNumber = pageNum,
-                        point = pt,
+                        point = strokePoint,
                         activeTool = toolNow,
                         stabilization = effectiveLiveStab,
                         strokeMinDistanceNorm = latestHandwritingSettings.effectiveStrokeMinDistanceNorm,
@@ -2205,6 +2332,9 @@ private fun PdfViewerContinuousReadingList(
             }
         }
     }
+        if (ui.showRuler && officeRect == null && !placement.active) {
+            com.example.ui.components.pdf.PdfInteractiveRuler(ui.rulerState, isAr, visibleRects, effectivePdfLocalFile, pdfPageRenderer) { ui.showRuler = false }
+        }
         PlacementOverlay(placement, isAr, visibleRects, ink = Color(activeToolSettings.colorArgb),
             onCommitText = { text ->
                 placement.anchor?.let { (page, point) ->
@@ -2235,6 +2365,7 @@ private fun PdfViewerFloatingOverlays(
     isOfficeVisualFormat: Boolean,
     onPlaceText: () -> Unit,
     onInsertImage: () -> Unit,
+    onPageSnapshot: (() -> Unit)?,
     keepScreenOn: Boolean,
     onToggleKeepScreenOn: (() -> Unit)?,
     onNightModeChanged: ((Boolean) -> Unit)?,
@@ -2553,6 +2684,15 @@ private fun PdfViewerFloatingOverlays(
                     onOpenStylusSettings = { ui.showStylusSettingsDialog = true },
                     activeShapeKind = ui.activeShapeKind,
                     onSelectShapeKind = { ui.activeShapeKind = it },
+                    rulerVisible = ui.showRuler,
+                    onToggleRuler = if (!isOfficeVisualFormat) ({
+                        ui.showRuler = !ui.showRuler
+                        if (ui.showRuler) {
+                            if (ui.activeTool !in PdfAnnotationTool.PEN_FAMILY) ui.activeTool = PdfAnnotationTool.FOUNTAIN_PEN
+                            gestureState.interactionMode = PdfInteractionMode.PEN
+                            doc.pdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL
+                        }
+                    }) else null,
                     customPenPresets = customPenPresets,
                     favoritePenColors = favoritePenColors,
                     onApplyCustomPenPreset = { preset ->
@@ -2608,6 +2748,7 @@ private fun PdfViewerFloatingOverlays(
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     keepScreenOn = keepScreenOn,
                     night = doc.pdfNightMode,
+                    onPageSnapshot = onPageSnapshot,
                     onNight = { doc.pdfNightMode = !doc.pdfNightMode; onNightModeChanged?.invoke(doc.pdfNightMode) },
                     onAddTextNote = onPlaceText,
                     onInsertImage = onInsertImage,

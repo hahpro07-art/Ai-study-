@@ -203,7 +203,7 @@ enum class PdfAnnotationTool(
     val titleEn: String get() = enLabel
 
     companion object {
-        val INK_STYLES = listOf(FOUNTAIN_PEN, BALLPOINT_PEN, TECHNICAL_PEN)
+        val INK_STYLES = listOf(FOUNTAIN_PEN, BALLPOINT_PEN, TECHNICAL_PEN, BRUSH_PEN)
         val DOCK_TOOLS = listOf(
             FOUNTAIN_PEN,
             PENCIL,
@@ -427,6 +427,42 @@ data class NormalizedStrokePoint(
 }
 
 internal const val IMAGE_NOTE_MARKER = "scholar_image_v1"
+internal const val PAGE_BOOKMARK_MARKER = "knowra_page_bookmark_v1"
+internal const val CUSTOM_LAYER_MARKER = "knowra_custom_layer_v1"
+
+internal fun customInkLayer(subjectId: String, documentId: String, name: String): PdfPageAnnotation =
+    PdfPageAnnotation(id = "layer_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+        subjectId = subjectId, pdfFileId = documentId, pageNumber = 1, noteTitle = CUSTOM_LAYER_MARKER,
+        anchoredText = name.trim().take(60), points = emptyList())
+
+internal fun validCustomLayerId(raw: String): String =
+    raw.takeIf { it.matches(Regex("layer_[a-f0-9]{16}")) }.orEmpty()
+
+internal val PdfPageAnnotation.isInkLayerDefinition: Boolean
+    get() = noteTitle == CUSTOM_LAYER_MARKER && points.isEmpty() && anchoredText.isNotBlank() && validCustomLayerId(id).isNotBlank()
+
+internal val PdfPageAnnotation.isReaderMetadata: Boolean
+    get() = isPageBookmark || isReaderMedia || isInkLayerDefinition
+
+internal fun pageBookmark(subjectId: String, documentId: String, page: Int): PdfPageAnnotation =
+    PdfPageAnnotation(id = "bookmark_${documentId}_$page", subjectId = subjectId,
+        pdfFileId = documentId, pageNumber = page, noteTitle = PAGE_BOOKMARK_MARKER, points = emptyList())
+
+internal enum class PdfInkLayer(val ar: String, val en: String) {
+    INK("الكتابة والأشكال", "Ink & shapes"),
+    HIGHLIGHTS("التظليل", "Highlights"),
+    NOTES("النص والملاحظات", "Text & notes"),
+    IMAGES("الصور", "Images");
+
+    companion object {
+        fun of(annotation: PdfPageAnnotation): PdfInkLayer = when {
+            annotation.isInlineImage -> IMAGES
+            annotation.isStickyNote || annotation.textOverlay.isNotBlank() -> NOTES
+            annotation.tool in PdfAnnotationTool.HIGHLIGHT_FAMILY || annotation.isUnderlineMarkup || annotation.isStrikethroughMarkup -> HIGHLIGHTS
+            else -> INK
+        }
+    }
+}
 
 /**
  * Persistent document-relative annotation on a specific PDF page.
@@ -449,7 +485,8 @@ data class PdfPageAnnotation(
     val anchoredText: String = "",
     val textOverlay: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val customLayerId: String = ""
 ) {
     constructor(
         id: String = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
@@ -511,6 +548,7 @@ data class PdfPageAnnotation(
             (isUnderlineMarkup || isStrikethroughMarkup || isAnchoredHighlightMarkup)
 
     val isInlineImage: Boolean get() = noteTitle == IMAGE_NOTE_MARKER && anchoredText.isNotBlank()
+    val isPageBookmark: Boolean get() = noteTitle == PAGE_BOOKMARK_MARKER && points.isEmpty() && anchoredText.isBlank()
 
     val boundingBox: NormalizedPdfRect
         get() = computeBoundingBox()

@@ -17,6 +17,8 @@ import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.isReaderMetadata
+import com.example.domain.pdf.validCustomLayerId
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.pdf.drawStickyNoteOnAndroidCanvas
@@ -163,12 +165,7 @@ class PdfAnnotationRepository(
     ) {
         if (oldAnnotations.isEmpty() && newAnnotations.isEmpty()) return
         withContext(Dispatchers.IO) {
-            if (oldAnnotations.isNotEmpty()) {
-                localDao.deleteAnnotationsByIds(oldAnnotations.map { it.id })
-            }
-            if (newAnnotations.isNotEmpty()) {
-                localDao.upsertAnnotations(newAnnotations.map { it.toEntity() })
-            }
+            localDao.replaceAnnotationRows(oldAnnotations.map { it.id }, newAnnotations.map { it.toEntity() })
             if (recordUndo) {
                 pushUndoCommand(
                     pdfFileId = pdfFileId,
@@ -183,9 +180,9 @@ class PdfAnnotationRepository(
 
     suspend fun clearPageAnnotations(pdfFileId: String, pageNumber: Int) {
         withContext(Dispatchers.IO) {
-            val existing = getAnnotationsForPage(pdfFileId, pageNumber)
+            val existing = getAnnotationsForPage(pdfFileId, pageNumber).filterNot { it.isReaderMetadata }
             if (existing.isEmpty()) return@withContext
-            localDao.deleteAnnotationsForPage(pdfFileId, pageNumber)
+            localDao.deleteAnnotationsByIds(existing.map { it.id })
             pushUndoCommand(
                 pdfFileId = pdfFileId,
                 command = UndoableAnnotationCommand.DeleteAnnotations(existing)
@@ -213,12 +210,7 @@ class PdfAnnotationRepository(
                     localDao.upsertAnnotations(command.deletedAnnotations.map { it.toEntity() })
                 }
                 is UndoableAnnotationCommand.ReplaceAnnotations -> {
-                    if (command.newAnnotations.isNotEmpty()) {
-                        localDao.deleteAnnotationsByIds(command.newAnnotations.map { it.id })
-                    }
-                    if (command.oldAnnotations.isNotEmpty()) {
-                        localDao.upsertAnnotations(command.oldAnnotations.map { it.toEntity() })
-                    }
+                    localDao.replaceAnnotationRows(command.newAnnotations.map { it.id }, command.oldAnnotations.map { it.toEntity() })
                 }
             }
         }
@@ -245,12 +237,7 @@ class PdfAnnotationRepository(
                     localDao.deleteAnnotationsByIds(command.deletedAnnotations.map { it.id })
                 }
                 is UndoableAnnotationCommand.ReplaceAnnotations -> {
-                    if (command.oldAnnotations.isNotEmpty()) {
-                        localDao.deleteAnnotationsByIds(command.oldAnnotations.map { it.id })
-                    }
-                    if (command.newAnnotations.isNotEmpty()) {
-                        localDao.upsertAnnotations(command.newAnnotations.map { it.toEntity() })
-                    }
+                    localDao.replaceAnnotationRows(command.oldAnnotations.map { it.id }, command.newAnnotations.map { it.toEntity() })
                 }
             }
         }
@@ -531,19 +518,28 @@ class PdfAnnotationRepository(
     }
 
     companion object {
-        fun encodePointsToJson(points: List<NormalizedStrokePoint>): String {
+        fun encodePointsToJson(points: List<NormalizedStrokePoint>, customLayerId: String = ""): String {
             val arr = JSONArray()
-            for (pt in points) {
+            val layer = validCustomLayerId(customLayerId)
+            for ((index, pt) in points.withIndex()) {
                 val item = JSONArray()
                 item.put((pt.x * 10000f).toInt() / 10000.0)
                 item.put((pt.y * 10000f).toInt() / 10000.0)
                 item.put((pt.pressure * 100f).toInt() / 100.0)
-                if (pt.tilt > 0.01f) {
+                if (pt.tilt > 0.01f || index == 0 && layer.isNotBlank()) {
                     item.put((pt.tilt * 100f).toInt() / 100.0)
                 }
+                if (index == 0 && layer.isNotBlank()) item.put(layer)
                 arr.put(item)
             }
             return arr.toString()
+        }
+
+        fun decodeCustomLayerId(json: String): String {
+            if (!json.contains("layer_")) return ""
+            return runCatching {
+                validCustomLayerId(JSONArray(json).optJSONArray(0)?.optString(4).orEmpty())
+            }.getOrDefault("")
         }
 
         fun decodePointsFromJson(json: String): List<NormalizedStrokePoint> {
@@ -584,7 +580,7 @@ fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
         colorArgb = colorArgb,
         strokeWidthNorm = strokeWidthNormalized,
         opacity = opacity,
-        pointsJson = PdfAnnotationRepository.encodePointsToJson(points),
+        pointsJson = PdfAnnotationRepository.encodePointsToJson(points, customLayerId),
         isUnderlineMarkup = isUnderlineMarkup,
         isStrikethroughMarkup = isStrikethroughMarkup,
         isStickyNote = isStickyNote,
@@ -599,8 +595,7 @@ fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
 fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
     val parsedTool = runCatching { PdfAnnotationTool.valueOf(toolType) }.getOrNull() ?: return null
     val pts = PdfAnnotationRepository.decodePointsFromJson(pointsJson)
-    if (pts.isEmpty() && textSnippet.isBlank() && !isStickyNote) return null
-    return PdfPageAnnotation(
+    val result = PdfPageAnnotation(
         id = id,
         subjectId = subjectId,
         pdfFileId = pdfFileId,
@@ -618,6 +613,9 @@ fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
         anchoredText = anchoredText,
         textOverlay = textSnippet,
         createdAtMillis = createdAtMillis,
-        updatedAtMillis = updatedAtMillis
+        updatedAtMillis = updatedAtMillis,
+        customLayerId = PdfAnnotationRepository.decodeCustomLayerId(pointsJson)
     )
+    // Empty ink is malformed, but page metadata intentionally has no points.
+    return result.takeIf { pts.isNotEmpty() || textSnippet.isNotBlank() || isStickyNote || it.isReaderMetadata }
 }

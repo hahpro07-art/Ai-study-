@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 const val UNFILED_SUBJECT_ID = "__unfiled__"
@@ -34,6 +35,24 @@ interface StudyLocalDao {
 
     @Upsert
     suspend fun upsertPdfFile(file: PdfFileEntity)
+
+    // Append without replacing the parent row or touching its existing pages, chunks or ink.
+    @Query("UPDATE pdf_files SET localPath = :newPath, pageCount = :newCount, fileSizeBytes = :bytes, contentHash = :hash WHERE id = :id AND localPath = :oldPath AND pageCount = :oldCount AND contentHash = :oldHash AND isTrashed = 0")
+    suspend fun updateAppendedPdf(id: String, oldPath: String, oldCount: Int, oldHash: String,
+        newPath: String, newCount: Int, bytes: Long, hash: String): Int
+
+    @Transaction
+    suspend fun commitAppendedPdf(previous: PdfFileEntity, newPath: String, bytes: Long, hash: String): Boolean {
+        val current = getPdfFileById(previous.id) ?: return false
+        if (current.subjectId != previous.subjectId) return false
+        val next = previous.pageCount + 1
+        if (updateAppendedPdf(previous.id, previous.localPath, previous.pageCount, previous.contentHash,
+                newPath, next, bytes, hash) != 1) return false
+        insertPages(listOf(PdfPageEntity(subjectId = current.subjectId, pdfFileId = current.id,
+            fileName = current.displayName, pageNumber = next, extractedText = "",
+            ocrProcessed = true, pageHash = "$hash:$next")))
+        return true
+    }
 
     @Query("UPDATE pdf_files SET ocrApplied = :ocrApplied, diagramPageNumbersCsv = :diagramCsv WHERE id = :pdfFileId")
     suspend fun updatePdfOcrMetadata(pdfFileId: String, ocrApplied: Boolean, diagramCsv: String)
@@ -189,6 +208,12 @@ interface StudyLocalDao {
 
     @Query("DELETE FROM pdf_annotations WHERE id IN (:annotationIds)")
     suspend fun deleteAnnotationsByIds(annotationIds: List<String>)
+
+    @Transaction
+    suspend fun replaceAnnotationRows(oldIds: List<String>, newRows: List<PdfAnnotationEntity>) {
+        if (oldIds.isNotEmpty()) deleteAnnotationsByIds(oldIds)
+        if (newRows.isNotEmpty()) upsertAnnotations(newRows)
+    }
 
     @Query("DELETE FROM pdf_annotations WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber")
     suspend fun deleteAnnotationsForPage(pdfFileId: String, pageNumber: Int)

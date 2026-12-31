@@ -1,0 +1,90 @@
+package com.example.domain.pdf
+
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+private const val READER_MEDIA_MARKER = "knowra_reader_media_v1"
+internal enum class ReaderMediaKind(val extension: String) { AUDIO("m4a"), VIDEO("mp4") }
+
+internal val PdfPageAnnotation.isReaderMedia: Boolean
+    get() = noteTitle == READER_MEDIA_MARKER && points.isEmpty() && anchoredText.isNotBlank()
+
+/** Reuses the existing backed-up attachments directory. No media bytes are placed into Room. */
+internal object ReaderMediaAttachment {
+    private val safeId = Regex("[A-Za-z0-9_-]{1,48}")
+    private val safeName = Regex("[a-f0-9-]{36}\\.(m4a|mp4|webm|3gp|mkv|mov)")
+    const val MAX_VIDEO_BYTES = 100L * 1024 * 1024
+    const val MAX_AUDIO_BYTES = 30L * 1024 * 1024
+
+    fun allocate(context: Context, documentId: String, extension: String): File {
+        require(safeId.matches(documentId))
+        val name = "${UUID.randomUUID()}.$extension"
+        require(safeName.matches(name))
+        val root = File(context.filesDir, "attachments/reader_media/$documentId").apply { mkdirs() }
+        return File(root, name)
+    }
+
+    fun annotation(subjectId: String, documentId: String, page: Int, file: File): PdfPageAnnotation {
+        require(safeId.matches(documentId) && safeName.matches(file.name) && page > 0)
+        return PdfPageAnnotation(subjectId = subjectId, pdfFileId = documentId, pageNumber = page,
+            noteTitle = READER_MEDIA_MARKER, anchoredText = file.name, points = emptyList())
+    }
+
+    fun kind(annotation: PdfPageAnnotation): ReaderMediaKind? {
+        if (!annotation.isReaderMedia || !safeName.matches(annotation.anchoredText)) return null
+        return if (annotation.anchoredText.endsWith(".m4a")) ReaderMediaKind.AUDIO else ReaderMediaKind.VIDEO
+    }
+
+    fun resolve(context: Context, annotation: PdfPageAnnotation): File? {
+        if (kind(annotation) == null || !safeId.matches(annotation.pdfFileId)) return null
+        val root = File(context.filesDir, "attachments/reader_media/${annotation.pdfFileId}").canonicalFile
+        val file = File(root, annotation.anchoredText).canonicalFile
+        return file.takeIf { it.parentFile == root && it.isFile && it.length() in 1..MAX_VIDEO_BYTES }
+    }
+
+    suspend fun importVideo(context: Context, documentId: String, uri: Uri): File = withContext(Dispatchers.IO) {
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        require(mime.startsWith("video/")) { "Not a video" }
+        val ext = when (mime) {
+            "video/webm" -> "webm"
+            "video/3gpp" -> "3gp"
+            "video/x-matroska" -> "mkv"
+            "video/quicktime" -> "mov"
+            else -> "mp4"
+        }
+        val target = allocate(context, documentId, ext)
+        val temp = File(target.parentFile, target.name + ".tmp")
+        try {
+            val input = requireNotNull(context.contentResolver.openInputStream(uri))
+            input.use { source ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var count = 0L
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        count += read
+                        require(count <= MAX_VIDEO_BYTES) { "Video too large" }
+                        output.write(buffer, 0, read)
+                    }
+                    require(count > 0)
+                }
+            }
+            // Validate that a video track is present before advertising the attachment.
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(temp.absolutePath)
+                require(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes")
+            } finally { retriever.release() }
+            check(temp.renameTo(target))
+            target
+        } finally { temp.delete() }
+    }
+}

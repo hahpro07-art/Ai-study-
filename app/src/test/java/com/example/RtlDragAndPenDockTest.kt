@@ -136,7 +136,7 @@ class RtlDragAndPenDockTest {
                 pts.all { it.x in 0f..1f && it.y in 0f..1f }
             )
         }
-        assertEquals(11, ShapeToolKind.entries.size)
+        assertEquals(14, ShapeToolKind.entries.size)
     }
 
     @Test

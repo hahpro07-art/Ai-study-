@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
@@ -34,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.example.data.local.PdfPageEntity
 import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.isInkLayerDefinition
+import com.example.domain.pdf.isReaderMedia
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PdfOutlineEntry
 import com.example.domain.pdf.PdfOutlineExtractor
@@ -102,7 +106,8 @@ fun PdfPageNavigatorSheet(
     recentlyVisitedPages: List<Int> = emptyList(),
     onJumpToPage: (Int) -> Unit,
     onInvalidPageInput: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onToggleBookmark: ((Int) -> Unit)? = null
 ) {
     val safeTotal = totalPages.coerceAtLeast(1)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -116,7 +121,7 @@ fun PdfPageNavigatorSheet(
     }
 
     val annotationsByPage = remember(fileAnnotations) {
-        fileAnnotations.groupBy { it.pageNumber }.toSortedMap()
+        fileAnnotations.filterNot { it.isInkLayerDefinition || it.isReaderMedia }.groupBy { it.pageNumber }.toSortedMap()
     }
     val textPages = remember(allDocumentPages) {
         allDocumentPages
@@ -140,8 +145,9 @@ fun PdfPageNavigatorSheet(
                 .testTag("pdf_page_navigator_sheet"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Sheet Title
-            Column {
+            // Sheet Title and current-page bookmark
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = if (isAr) "التنقل بين الصفحات" else com.example.core.uiLabel("Page Navigator"),
                     style = MaterialTheme.typography.titleMedium,
@@ -155,6 +161,18 @@ fun PdfPageNavigatorSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (onToggleBookmark != null) {
+                val marked = annotationsByPage[currentPageNumber].orEmpty().any { it.isPageBookmark }
+                IconButton(onClick = { onToggleBookmark(currentPageNumber) },
+                    modifier = Modifier.testTag("pdf_page_bookmark_toggle")) {
+                    Icon(if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = if (isAr) { if (marked) "إزالة علامة الصفحة" else "حفظ علامة الصفحة" }
+                        else if (marked) "Remove bookmark" else "Bookmark page",
+                        tint = if (marked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             }
 
             // Recently Visited Pages Quick Strip
@@ -414,6 +432,8 @@ fun PdfPageNavigatorSheet(
                                 key = { (page, _) -> "marks_page_$page" }
                             ) { (page, anns) ->
                                 val stickyNote = anns.firstOrNull { it.isStickyNote || it.textOverlay.isNotBlank() }
+                                val marked = anns.any { it.isPageBookmark }
+                                val inkCount = anns.count { !it.isPageBookmark }
                                 Surface(
                                     shape = RoundedCornerShape(ScholarRadius.md),
                                     color = if (page == currentPageNumber) {
@@ -444,7 +464,9 @@ fun PdfPageNavigatorSheet(
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = if (isAr) "الصفحة $page (${anns.size} علامة)" else "Page $page (${anns.size} mark${if (anns.size == 1) "" else "s"})",
+                                                text = if (marked) {
+                                                    if (isAr) "الصفحة $page • محفوظة" else "Page $page • Bookmarked"
+                                                } else if (isAr) "الصفحة $page ($inkCount علامة)" else "Page $page ($inkCount marks)",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold
                                             )
