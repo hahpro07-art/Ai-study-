@@ -64,5 +64,3 @@
 -keepclassmembers class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
 -keepclassmembers class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }
 -dontwarn kotlinx.coroutines.**
-
--keep class com.k2fsa.sherpa.onnx.** { *; }

@@ -42,7 +42,7 @@ internal fun selectChunksForTopic(
     }
     val query = listOfNotNull(topic.topicTitle, studentInput).joinToString(" ")
     val semantic = RagRetriever.retrieveRelevantChunks(allChunks, query, scopeFileId = null, topK = 5)
-    return (com.example.data.ai.ClassroomAiPrompts.sampleLesson(pageFiltered, 6) + semantic + pageFiltered).distinctBy { "${it.pdfFileId}_${it.pageNumber}_${it.chunkIndex}" }.take(8)
+    return (pageFiltered + semantic).distinctBy { "${it.pdfFileId}_${it.pageNumber}_${it.chunkIndex}" }.take(8)
 }
 
 internal fun computeAutonomousCoveragePercent(topics: List<CourseTopicEntity>): Int {
@@ -244,7 +244,6 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
     if (currentSt.isBuildingSyllabus || currentSt.isGeneratingTurn || syllabusPipelineJob?.isActive == true) {
         return
     }
-    val reader = _workspace.value
     val reqKey = "syllabus:$subjectId"
     if (!requestCoordinator.tryAcquire(reqKey)) return
 
@@ -492,12 +491,7 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                 mapped
             }
 
-            val requestedName = files.firstOrNull { it.id == reader.selectedPdfFileId }?.displayName
-            val matching = entities.filter { !requestedName.isNullOrBlank() &&
-                it.sourceFileName.substringBeforeLast('.').equals(requestedName.substringBeforeLast('.'), ignoreCase = true) }
             val firstTopic = entities.firstOrNull { it.id == _autonomousTutorState.value.activeTopicId }
-                ?: matching.firstOrNull { reader.currentPageNumber in it.startPage..it.endPage }
-                ?: matching.firstOrNull()
                 ?: entities.firstOrNull()
                 ?: throw IllegalStateException(
                     if (isAr) "لا يوجد موضوع صالح لبدء الدرس."

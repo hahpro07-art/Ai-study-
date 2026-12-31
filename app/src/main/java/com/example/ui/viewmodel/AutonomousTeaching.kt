@@ -559,15 +559,13 @@ internal suspend fun StudySession.applyAutonomousTurnResult(
     } else {
         currentState.askedQuestionsHistory
     }
-    val lessonSummary = turn.rollingSummary.ifBlank {
+    val nextRollingSummary = turn.rollingSummary.ifBlank {
         listOf(currentState.rollingContextSummary, turn.turnHeadline)
             .filter { it.isNotBlank() }
             .joinToString(" -> ")
             .takeLast(600)
     }
 
-    val nextRollingSummary = if (turn.weakConceptDetected.isBlank()) lessonSummary
-        else lessonSummary.take(465) + "\nCheck again with a different example: " + turn.weakConceptDetected.take(120)
     val eventId = "turn_${System.currentTimeMillis()}"
     _autonomousTutorState.update { st ->
         st.copy(
@@ -809,7 +807,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
             val topicChunks = if (activeTopic != null) {
                 selectChunksForTopic(allChunks, activeTopic, null)
             } else {
-                com.example.data.ai.ClassroomAiPrompts.sampleLesson(allChunks, 16)
+                allChunks.take(16)
             }
             if (topicChunks.isEmpty()) {
                 throw IllegalStateException(
@@ -914,15 +912,15 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
                     isGeneratingTurn = false,
                     busyActivities = refreshedBusy,
                     errorMessage = null,
-                    prefetchStatusLabel = if (updatedPlan.mainIdeas.size > 1 && _autonomousTutorState.value.isAutopilotEnabled) {
+                    prefetchStatusLabel = if (updatedPlan.mainIdeas.size > 1) {
                         if (isAr) "الأستاذ يحضّر الفكرة التالية في الخلفية..." else "${com.example.core.uiLabel("Professor is preparing the next idea in the background")}..."
                     } else ""
                 )
             }
             persistAutonomousSession(subjectId)
 
-            // Leave manual lessons on demand. Autopilot may prepare one additional idea.
-            if (updatedPlan.mainIdeas.size > 1 && _autonomousTutorState.value.isAutopilotEnabled) {
+            // Launch non-blocking background prefetch for Ideas #2..N while professor explains Idea #1
+            if (updatedPlan.mainIdeas.size > 1) {
                 launchBackgroundIdeaPrefetch(
                     subjectId = subjectId,
                     subjectTitle = subject.title,
