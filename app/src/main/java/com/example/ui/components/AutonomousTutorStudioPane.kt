@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -1707,7 +1708,14 @@ private fun HybridAudioControlBar(
     onInstallTtsData: () -> Unit,
     onRefreshLocalTts: () -> Unit = {}
 ) {
-    val backendBadgeText = when (diagnostics.activeBackend) {
+    val localContext = LocalContext.current
+    val pack = remember(localContext) { com.example.domain.voice.LocalNarrator(localContext.applicationContext) }
+    val downloadScope = androidx.compose.runtime.rememberCoroutineScope()
+    var downloading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0) }
+    val neuralEnabled = remember(revision, diagnostics.lastError, playbackState) { pack.enabled }
+    val backendBadgeText = if (neuralEnabled) "Supertonic 3 · Offline" else when (diagnostics.activeBackend) {
         AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت محلي بدون إنترنت (Android TTS)" else com.example.core.uiLabel("Offline Android TTS")
         AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت سحابي" else com.example.core.uiLabel("Cloud TTS")
         AudioEngineBackend.INITIALIZING -> if (isAr) "جاري اكتشاف أصوات الجهاز..." else "${com.example.core.uiLabel("Scanning Device Voices")}..."
@@ -1882,6 +1890,42 @@ private fun HybridAudioControlBar(
             }
 
             // Visible Audio Self-Test Result, Full Diagnostics & Install Arabic Voice Data Shortcut
+            if (showDiagnostics) {
+                Text(if (isAr) "صوت محلي عربي وإنجليزي · Supertonic 3" else "Supertonic 3 · Offline Arabic & English")
+                TextButton(onClick = {
+                    localContext.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(com.example.domain.voice.LocalNarrator.LICENSE)))
+                }) { Text("OpenRAIL-M · Supertone") }
+                OutlinedButton(enabled = !downloading, onClick = {
+                    if (pack.installed) {
+                        pack.enabled = !pack.enabled
+                        revision++
+                    } else {
+                        downloading = true
+                        failed = false
+                        downloadScope.launch {
+                            try { pack.install(); revision++ }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { failed = true }
+                            finally { downloading = false }
+                        }
+                    }
+                }) {
+                    Text(when {
+                        downloading -> if (isAr) "جارٍ تنزيل الصوت…" else "Downloading…"
+                        neuralEnabled -> if (isAr) "استخدام صوت الجهاز" else "Use device voice"
+                        pack.installed -> if (isAr) "تفعيل الصوت المحلي" else "Enable Supertonic"
+                        else -> if (isAr) "تنزيل الصوت وتفعيله · حوالي ١٢٣ م.ب" else "Download & enable · ~123 MB"
+                    })
+                }
+                if (failed) Text(if (isAr) "تعذّر التنزيل. تحقق من الاتصال والمساحة وأعد المحاولة." else "Download failed. Check storage and connection and retry.")
+                if (neuralEnabled) {
+                    var speaker by remember { mutableStateOf(pack.speaker) }
+                    OutlinedButton(onClick = { speaker = (speaker + 1) % 10; pack.speaker = speaker }) {
+                        Text((if (isAr) "تغيير الصوت " else "Change voice ") + (speaker + 1) + "/10")
+                    }
+                }
+            }
             if (showDiagnostics || !diagnostics.lastError.isNullOrBlank() || diagnostics.lastTestStatus.isNotBlank()) {
                 val hasFailure = !diagnostics.lastError.isNullOrBlank() || diagnostics.lastTestSucceeded == false
                 Surface(
