@@ -1949,8 +1949,9 @@ class StudyAiService(
         examLanguage: com.example.core.ExamLanguage? = null,
         examExplanationLanguage: com.example.core.ExamExplanationLanguage? = null,
         choiceTypes: Set<String>? = null,
-        previousQuestions: List<String> = emptyList()
-    ): GeneratedQuiz = studyMaterialRequests.generateQuiz(subjectTitle, pdfSources, pageSnapshots, chunks, questionCount, language, selectedModel, difficulty, weakTopicsFocus, examLanguage, examExplanationLanguage, choiceTypes, previousQuestions)
+        previousQuestions: List<String> = emptyList(),
+        bilingualPair: com.example.core.BilingualLanguagePair = com.example.core.AcademicLanguageRuntime.currentBilingualPair
+    ): GeneratedQuiz = studyMaterialRequests.generateQuiz(subjectTitle, pdfSources, pageSnapshots, chunks, questionCount, language, selectedModel, difficulty, weakTopicsFocus, examLanguage, examExplanationLanguage, choiceTypes, previousQuestions, bilingualPair)
 
     suspend fun generateFlashcards(
         subjectTitle: String,

@@ -347,8 +347,9 @@ class StudyAppViewModel(
         isExplicitAllFilesScope: Boolean = scopeFileId.isNullOrBlank(),
         allowedQuestionTypes: List<String> = BatchedInteractiveExamEngine.SUPPORTED_QUESTION_TYPES,
         difficultyPreset: ExamDifficultyPreset = ExamDifficultyPreset.MIXED,
-        examLanguage: com.example.core.ExamLanguage? = null
-    ) = session.startBatchedInteractiveExam(subjectId, requestedCount, scopeFileId, title, weakTopicsOnly, isExplicitAllFilesScope, allowedQuestionTypes, difficultyPreset, examLanguage)
+        examLanguage: com.example.core.ExamLanguage? = null,
+        bilingualPair: com.example.core.BilingualLanguagePair? = null
+    ) = session.startBatchedInteractiveExam(subjectId, requestedCount, scopeFileId, title, weakTopicsOnly, isExplicitAllFilesScope, allowedQuestionTypes, difficultyPreset, examLanguage, bilingualPair)
 
     fun generateNextExamBatch(weakTopicsFocus: List<String> = emptyList()) = session.generateNextExamBatch(weakTopicsFocus)
 

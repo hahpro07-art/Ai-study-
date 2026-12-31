@@ -2,6 +2,8 @@ package com.example.ui.components.materials
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +32,10 @@ import androidx.compose.material.icons.rounded.FilterAltOff
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestoreFromTrash
@@ -191,10 +196,17 @@ private fun PdfLibraryItems(ar: Boolean, locked: Boolean, select: (PdfLibraryAct
             Text(if (locked && action == PdfLibraryAction.LOCK) {
                 if (ar) "إزالة قفل المكتبة" else "Remove library lock"
             } else if (ar) action.ar else action.en)
-        }, onClick = { select(action) }, modifier = Modifier.testTag("library_pdf_${action.name}"))
+        }, leadingIcon = { Icon(when (action) {
+            PdfLibraryAction.COPY -> Icons.Rounded.ContentCopy
+            PdfLibraryAction.COVER -> Icons.Rounded.Image
+            PdfLibraryAction.EXPORT -> Icons.Rounded.UploadFile
+            PdfLibraryAction.LOCK -> Icons.Rounded.Lock
+            PdfLibraryAction.HISTORY -> Icons.Rounded.History
+        }, null) }, onClick = { select(action) }, modifier = Modifier.testTag("library_pdf_${action.name}"))
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryDocumentGridCard(
     doc: PdfFileEntity,
@@ -248,41 +260,8 @@ fun LibraryDocumentGridCard(
                 cardCoords = coords
                 if (coords.isAttached) cardOriginInRoot = coords.positionInRoot()
             }
-            .then(
-                if (!isTrashMode && onDragStart != null) {
-                    Modifier.pointerInput(doc.id) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { startOffset ->
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val active = cardCoords
-                                val startRoot = if (active != null && active.isAttached) {
-                                    active.localToRoot(startOffset)
-                                } else {
-                                    cardOriginInRoot + startOffset
-                                }
-                                onDragStart.invoke(doc, startRoot)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val active = cardCoords
-                                val rootPos = if (active != null && active.isAttached) {
-                                    active.localToRoot(change.position)
-                                } else {
-                                    null
-                                }
-                                if (onDragMovePosition != null && rootPos != null) {
-                                    onDragMovePosition.invoke(rootPos)
-                                } else {
-                                    onDragMove?.invoke(dragAmount)
-                                }
-                            },
-                            onDragEnd = { onDragEnd?.invoke() },
-                            onDragCancel = { onDragCancel?.invoke() }
-                        )
-                    }
-                } else Modifier
-            )
-            .clickable(enabled = !isTrashMode, onClick = { authorize(onOpen) })
+            .combinedClickable(enabled = !isTrashMode, onClick = { authorize(onOpen) },
+                onLongClick = { authorize { showOverflow = true } })
             .testTag("library_doc_card_${doc.id}")
     ) {
         Column {
@@ -343,26 +322,47 @@ fun LibraryDocumentGridCard(
 
                 if (!isTrashMode) {
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                        IconButton(
-                            onClick = { authorize { showOverflow = true } },
-                            modifier = Modifier
-                                .size(ScholarSizes.minTouchTarget)
-                                .testTag("library_doc_more_${doc.id}")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                                border = studioHairlineBorder(0.6f),
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = if (isAr) "خيارات المستند" else com.example.core.uiLabel("Document options"),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                        if (onDragStart != null) {
+                            Box(contentAlignment = Alignment.Center,
+                                modifier = Modifier.then(
+                if (!isTrashMode && onDragStart != null) {
+                    Modifier.pointerInput(doc.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val active = cardCoords
+                                val startRoot = if (active != null && active.isAttached) {
+                                    active.localToRoot(startOffset)
+                                } else {
+                                    cardOriginInRoot + startOffset
                                 }
+                                onDragStart.invoke(doc, startRoot)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val active = cardCoords
+                                val rootPos = if (active != null && active.isAttached) {
+                                    active.localToRoot(change.position)
+                                } else {
+                                    null
+                                }
+                                if (onDragMovePosition != null && rootPos != null) {
+                                    onDragMovePosition.invoke(rootPos)
+                                } else {
+                                    onDragMove?.invoke(dragAmount)
+                                }
+                            },
+                            onDragEnd = { onDragEnd?.invoke() },
+                            onDragCancel = { onDragCancel?.invoke() }
+                        )
+                    }
+                } else Modifier
+            ).size(ScholarSizes.minTouchTarget)
+                                    .onGloballyPositioned { cardCoords = it
+                                        if (it.isAttached) cardOriginInRoot = it.positionInRoot() }
+                            ) {
+                                Icon(Icons.Rounded.DragHandle, contentDescription = if (isAr) "اسحب لنقل الملف" else "Drag to move file",
+                                    modifier = Modifier.size(18.dp))
                             }
                         }
                         DropdownMenu(
@@ -507,6 +507,7 @@ fun LibraryDocumentGridCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryDocumentListRow(
     doc: PdfFileEntity,
@@ -553,41 +554,8 @@ fun LibraryDocumentListRow(
                 rowCoords = coords
                 if (coords.isAttached) rowOriginInRoot = coords.positionInRoot()
             }
-            .then(
-                if (!isTrashMode && onDragStart != null) {
-                    Modifier.pointerInput(doc.id) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { startOffset ->
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val active = rowCoords
-                                val startRoot = if (active != null && active.isAttached) {
-                                    active.localToRoot(startOffset)
-                                } else {
-                                    rowOriginInRoot + startOffset
-                                }
-                                onDragStart.invoke(doc, startRoot)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val active = rowCoords
-                                val rootPos = if (active != null && active.isAttached) {
-                                    active.localToRoot(change.position)
-                                } else {
-                                    null
-                                }
-                                if (onDragMovePosition != null && rootPos != null) {
-                                    onDragMovePosition.invoke(rootPos)
-                                } else {
-                                    onDragMove?.invoke(dragAmount)
-                                }
-                            },
-                            onDragEnd = { onDragEnd?.invoke() },
-                            onDragCancel = { onDragCancel?.invoke() }
-                        )
-                    }
-                } else Modifier
-            )
-            .clickable(enabled = !isTrashMode, onClick = { authorize(onOpen) })
+            .combinedClickable(enabled = !isTrashMode, onClick = { authorize(onOpen) },
+                onLongClick = { authorize { showOverflow = true } })
             .testTag("library_doc_card_${doc.id}")
     ) {
         Row(
@@ -689,18 +657,50 @@ fun LibraryDocumentListRow(
                 }
             } else {
                 Box {
-                    IconButton(
-                        onClick = { authorize { showOverflow = true } },
-                        modifier = Modifier
-                            .size(ScholarSizes.minTouchTarget)
-                            .testTag("library_doc_more_${doc.id}")
-                    ) {
-                        Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = if (isAr) "خيارات المستند" else com.example.core.uiLabel("Document options")
+                    if (onDragStart != null) {
+                            Box(contentAlignment = Alignment.Center,
+                                modifier = Modifier.then(
+                if (!isTrashMode && onDragStart != null) {
+                    Modifier.pointerInput(doc.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val active = rowCoords
+                                val startRoot = if (active != null && active.isAttached) {
+                                    active.localToRoot(startOffset)
+                                } else {
+                                    rowOriginInRoot + startOffset
+                                }
+                                onDragStart.invoke(doc, startRoot)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val active = rowCoords
+                                val rootPos = if (active != null && active.isAttached) {
+                                    active.localToRoot(change.position)
+                                } else {
+                                    null
+                                }
+                                if (onDragMovePosition != null && rootPos != null) {
+                                    onDragMovePosition.invoke(rootPos)
+                                } else {
+                                    onDragMove?.invoke(dragAmount)
+                                }
+                            },
+                            onDragEnd = { onDragEnd?.invoke() },
+                            onDragCancel = { onDragCancel?.invoke() }
                         )
                     }
-                    DropdownMenu(
+                } else Modifier
+            ).size(ScholarSizes.minTouchTarget)
+                                    .onGloballyPositioned { rowCoords = it
+                                        if (it.isAttached) rowOriginInRoot = it.positionInRoot() }
+                            ) {
+                                Icon(Icons.Rounded.DragHandle, contentDescription = if (isAr) "اسحب لنقل الملف" else "Drag to move file",
+                                    modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        DropdownMenu(
                         expanded = showOverflow,
                         onDismissRequest = { showOverflow = false }
                     ) {

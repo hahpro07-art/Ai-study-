@@ -1,7 +1,11 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.example.ui.screens.workspace
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -451,7 +455,7 @@ private fun WorkspaceFilesListContent(
 }
 
 @Composable
-private fun WorkspaceFileRowItem(
+internal fun WorkspaceFileRowItem(
     file: PdfFileEntity,
     isSelected: Boolean,
     isDragging: Boolean,
@@ -495,7 +499,7 @@ private fun WorkspaceFileRowItem(
                     scaleX = if (isDragging) 1.02f else 1f
                     scaleY = if (isDragging) 1.02f else 1f
                 }
-                .clickable(enabled = !isDragging) { menuOpen = true }
+                .combinedClickable(enabled = !isDragging, onClick = onClick, onLongClick = { menuOpen = true })
                 .testTag("workspace_file_row_${file.id}")
         ) {
             Row(
@@ -542,13 +546,6 @@ private fun WorkspaceFileRowItem(
                 )
             }
             Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        com.example.ui.components.ReaderIcons.Ellipsis,
-                        contentDescription = if (isArabic) "خيارات الملف" else com.example.core.uiLabel("File options"),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
                 DropdownMenu(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false }

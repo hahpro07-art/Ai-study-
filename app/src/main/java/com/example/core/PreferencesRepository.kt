@@ -261,6 +261,7 @@ class PreferencesRepository(private val context: Context) {
         val LEARNING_LANGUAGE = stringPreferencesKey("academic_learning_language")
         val EXAM_LANGUAGE = stringPreferencesKey("academic_exam_language")
         val EXAM_EXPLANATION_LANGUAGE = stringPreferencesKey("academic_exam_explanation_language")
+        val BILINGUAL_PAIR = stringPreferencesKey("academic_bilingual_pair")
     }
 
     /**
@@ -572,6 +573,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.LEARNING_LANGUAGE] = config.learningLanguage.code
             prefs[Keys.EXAM_LANGUAGE] = config.examLanguage.code
             prefs[Keys.EXAM_EXPLANATION_LANGUAGE] = config.examExplanationLanguage.code
+            prefs[Keys.BILINGUAL_PAIR] = config.bilingualPair.code
         }
         AcademicLanguageRuntime.update(config)
     }
@@ -583,7 +585,8 @@ class PreferencesRepository(private val context: Context) {
         return AcademicLanguageConfig(
             learningLanguage = LearningLanguage.fromCode(prefs[Keys.LEARNING_LANGUAGE]),
             examLanguage = ExamLanguage.fromCode(prefs[Keys.EXAM_LANGUAGE]),
-            examExplanationLanguage = ExamExplanationLanguage.fromCode(prefs[Keys.EXAM_EXPLANATION_LANGUAGE])
+            examExplanationLanguage = ExamExplanationLanguage.fromCode(prefs[Keys.EXAM_EXPLANATION_LANGUAGE]),
+            bilingualPair = BilingualLanguagePair.fromCode(prefs[Keys.BILINGUAL_PAIR])
         ).also { AcademicLanguageRuntime.update(it) }
     }
 
@@ -1193,6 +1196,7 @@ object SafePreferencesBackupCodec {
         "academic_learning_language" to prefs.academicLanguageConfig.learningLanguage.code,
         "academic_exam_language" to prefs.academicLanguageConfig.examLanguage.code,
         "academic_exam_explanation_language" to prefs.academicLanguageConfig.examExplanationLanguage.code,
+        "academic_bilingual_pair" to prefs.academicLanguageConfig.bilingualPair.code,
         "theme" to prefs.theme.key,
         "selected_model" to prefs.selectedModel.modelId,
         "keep_screen_on" to prefs.keepScreenOn.toString(),
@@ -1247,7 +1251,8 @@ object SafePreferencesBackupCodec {
             examExplanationLanguage = safeMap["academic_exam_explanation_language"]
                 ?.takeIf { it.isNotBlank() }
                 ?.let { ExamExplanationLanguage.fromCode(it) }
-                ?: curAcademic.examExplanationLanguage
+                ?: curAcademic.examExplanationLanguage,
+            bilingualPair = safeMap["academic_bilingual_pair"]?.let(BilingualLanguagePair::fromCode) ?: curAcademic.bilingualPair
         )
         val theme = ThemePreference.entries.firstOrNull { it.key == safeMap["theme"] } ?: current.theme
         val model = safeMap["selected_model"]?.let { GeminiModelOption.fromModelId(it) } ?: current.selectedModel

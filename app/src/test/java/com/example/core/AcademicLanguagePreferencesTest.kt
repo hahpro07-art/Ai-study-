@@ -33,6 +33,21 @@ class AcademicLanguagePreferencesTest {
     }
 
 
+    @Test fun fileLanguageAndCustomPairAreIndependentOfUi() {
+        val pair = BilingualLanguagePair(AppLanguage.ES, AppLanguage.DE)
+        assertEquals(pair, BilingualLanguagePair.fromCode(pair.code))
+        assertEquals(BilingualLanguagePair(), BilingualLanguagePair.fromCode("es|es"))
+        val config = AcademicLanguageConfig(examLanguage = ExamLanguage.SOURCE,
+            examExplanationLanguage = ExamExplanationLanguage.MATCH_EXAM, bilingualPair = pair)
+        assertTrue(config.buildExamPromptDirective().contains("actual source content"))
+        assertEquals(ExamLanguage.SOURCE, config.effectiveExplanationLanguage)
+        val bilingual = config.copy(examLanguage = ExamLanguage.BILINGUAL)
+        assertTrue(bilingual.buildExamPromptDirective().contains(AppLanguage.ES.promptName))
+        assertTrue(bilingual.buildExamPromptDirective().contains(AppLanguage.DE.promptName))
+        assertEquals("learning-v2-bilingual", AcademicLanguageConfig().learningCacheCode)
+        assertTrue(config.learningCacheCode.endsWith(pair.code))
+    }
+
     @Test
     fun defaultsAreIndependentLayers() {
         val config = AcademicLanguageConfig()

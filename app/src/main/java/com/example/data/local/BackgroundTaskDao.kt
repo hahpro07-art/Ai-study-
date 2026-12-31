@@ -90,6 +90,12 @@ interface BackgroundTaskDao {
         updatedAtMillis: Long = System.currentTimeMillis()
     )
 
+    /** Preserve saved progress when Android stops a worker; never revive a user-cancelled task. */
+    @Query("UPDATE background_tasks SET status = 'WAITING', currentStage = :stage, errorMessage = '', " +
+        "canCancel = 1, canRetry = 0, canResume = 0, updatedAtMillis = :updatedAtMillis " +
+        "WHERE taskId = :taskId AND status IN ('QUEUED', 'RUNNING', 'WAITING', 'RETRYING')")
+    suspend fun markInterruptedWaiting(taskId: String, stage: String, updatedAtMillis: Long = System.currentTimeMillis())
+
     @Query(
         "UPDATE background_tasks SET isDismissedFromBanner = 1, updatedAtMillis = :updatedAtMillis " +
             "WHERE taskId = :taskId"

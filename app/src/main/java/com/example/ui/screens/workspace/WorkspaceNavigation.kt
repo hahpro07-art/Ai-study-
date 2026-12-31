@@ -226,7 +226,7 @@ fun WorkspaceAssistantTabs(
                         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(ScholarRadius.xs))
                             .clickable { onSelectDestination(tab) }
                             .tourAnchor(StudyTour.TOPICS, isAr, tab == WorkspaceDestination.KNOWLEDGE)
@@ -234,7 +234,7 @@ fun WorkspaceAssistantTabs(
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = label,

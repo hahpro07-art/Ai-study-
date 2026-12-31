@@ -115,6 +115,7 @@ enum class ExamLanguage(val code: String) {
     EN("en"),
     AR("ar"),
     BILINGUAL("bilingual"),
+    SOURCE("source"),
     ZH_HANS(AppLanguage.ZH_HANS.code),
     ZH_HANT(AppLanguage.ZH_HANT.code),
     TR(AppLanguage.TR.code),
@@ -144,12 +145,13 @@ enum class ExamLanguage(val code: String) {
     RO(AppLanguage.RO.code),
     FIL(AppLanguage.FIL.code);
 
-    val locale: AppLanguage get() = if (this == BILINGUAL) AppLanguage.AR else AppLanguage.valueOf(name)
+    val locale: AppLanguage get() = when (this) { BILINGUAL -> AppLanguage.AR; SOURCE -> AppLanguage.EN; else -> AppLanguage.valueOf(name) }
 
     fun label(isUiAr: Boolean): String = when (this) {
         EN -> if (isUiAr) "English (أسئلة إنجليزية)" else "English"
         AR -> if (isUiAr) "العربية (أسئلة عربية)" else "Arabic"
         BILINGUAL -> if (isUiAr) "ثنائي اللغة" else "Bilingual"
+        SOURCE -> if (isUiAr) "حسب لغة الملف" else "File language"
         else -> AppLanguage.valueOf(name).nativeName
     }
 
@@ -157,6 +159,7 @@ enum class ExamLanguage(val code: String) {
         EN -> "EN"
         AR -> if (isUiAr) "عربي" else "AR"
         BILINGUAL -> if (isUiAr) "ثنائي" else "Bilingual"
+        SOURCE -> if (isUiAr) "لغة الملف" else "File language"
         else -> AppLanguage.valueOf(name).nativeName
     }
 
@@ -230,10 +233,24 @@ enum class ExamExplanationLanguage(val code: String) {
     }
 }
 
+data class BilingualLanguagePair(val primary: AppLanguage = AppLanguage.AR, val secondary: AppLanguage = AppLanguage.EN) {
+    init { require(primary != secondary && primary != AppLanguage.SYSTEM && secondary != AppLanguage.SYSTEM) }
+    val code: String get() = "${primary.code}|${secondary.code}"
+    companion object {
+        fun fromCode(raw: String?): BilingualLanguagePair {
+            val codes = raw.orEmpty().split('|')
+            val a = AppLanguage.entries.firstOrNull { it.code == codes.getOrNull(0) && it != AppLanguage.SYSTEM }
+            val b = AppLanguage.entries.firstOrNull { it.code == codes.getOrNull(1) && it != AppLanguage.SYSTEM }
+            return if (a != null && b != null && a != b) BilingualLanguagePair(a, b) else BilingualLanguagePair()
+        }
+    }
+}
+
 data class AcademicLanguageConfig(
     val learningLanguage: LearningLanguage = LearningLanguage.BILINGUAL,
     val examLanguage: ExamLanguage = ExamLanguage.EN,
-    val examExplanationLanguage: ExamExplanationLanguage = ExamExplanationLanguage.AR
+    val examExplanationLanguage: ExamExplanationLanguage = ExamExplanationLanguage.AR,
+    val bilingualPair: BilingualLanguagePair = BilingualLanguagePair()
 ) {
     val effectiveExplanationLanguage: ExamLanguage
         get() = examExplanationLanguage.resolveEffective(examLanguage)
@@ -244,7 +261,7 @@ data class AcademicLanguageConfig(
         LearningLanguage.EN ->
             "LEARNING LANGUAGE RULE: Write ALL explanations, headings, definitions, tables, and examples strictly in clear academic English."
         LearningLanguage.BILINGUAL ->
-            "BILINGUAL LEARNING LANGUAGE RULE (CRITICAL): Use clear, natural Arabic as the primary explanation language and integrate exact English scientific terminology smoothly inline (e.g., «تحدث عملية الفسفرة التأكسدية (Oxidative Phosphorylation) داخل الـ inner mitochondrial membrane...»). NEVER translate every sentence twice or produce mirrored Arabic/English paragraphs."
+            "BILINGUAL LEARNING LANGUAGE RULE (CRITICAL): Use ${bilingualPair.primary.promptName} as the primary explanation language and integrate exact ${bilingualPair.secondary.nativeName} scientific terminology smoothly inline. NEVER translate every sentence twice or produce mirrored Arabic/English paragraphs when using the default pair; never duplicate paragraphs for any pair."
         else -> "LEARNING LANGUAGE RULE: Write all teaching content in ${AppLanguage.valueOf(learningLanguage.name).promptName}. Keep technical notation and JSON keys unchanged."
     } + " Apply the chosen language to every title, caption, definition, table, example, summary, warning and self-check. Preserve source names, exact quotations and required machine tokens. Never switch languages because of interface text or example labels."
 
@@ -255,7 +272,9 @@ data class AcademicLanguageConfig(
             ExamLanguage.AR ->
                 "Write ALL question stems ('question'), answer choices ('options'), 'correctAnswer', and 'topicTag' strictly in clear university-level ARABIC."
             ExamLanguage.BILINGUAL ->
-                "Write question stems ('question'), options, correct answers, matching pairs and topic tags naturally in Arabic integrating exact English scientific terms inline (no duplicated double-translated sentences)."
+                "Write question stems ('question'), options, correct answers, matching pairs and topic tags naturally in ${bilingualPair.primary.promptName} integrating exact ${bilingualPair.secondary.promptName} scientific terms inline (no duplicated double-translated sentences)."
+            ExamLanguage.SOURCE ->
+                "Detect the predominant natural language of the actual source content for each question and use it for the stem, options, answers and topic tag. Never infer the language from UI text, filenames or user settings."
             else -> "Write all question text, options, matching pairs, topic tags and answers in ${examLanguage.locale.promptName}. Preserve JSON keys and enum tokens."
         }
         val explainRule = when (effectiveExplanationLanguage) {
@@ -264,7 +283,9 @@ data class AcademicLanguageConfig(
             ExamLanguage.EN ->
                 "Write the 'explanation' field strictly in clear, insightful ACADEMIC ENGLISH explaining why the answer is right and why distractors fail."
             ExamLanguage.BILINGUAL ->
-                "Write the 'explanation' field in natural Arabic-led bilingual academic prose integrating exact English scientific terms inline (never duplicate full sentences in both languages)."
+                "Write the 'explanation' field in natural ${bilingualPair.primary.promptName} academic prose integrating exact ${bilingualPair.secondary.promptName} scientific terms inline (never duplicate full sentences in both languages)."
+            ExamLanguage.SOURCE ->
+                "Write the explanation in the predominant language of the source content for that question."
             else -> "Write the explanation field in ${effectiveExplanationLanguage.locale.promptName}. Explain the correct reasoning and refute the most plausible distractor when one exists."
         }
         return "EXAM LANGUAGE RULES (MUST OBEY INDEPENDENTLY OF UI LANGUAGE):\n- Questions & Options: $questionRule\n- Explanations: $explainRule"
@@ -286,7 +307,10 @@ object AcademicLanguageRuntime {
     @Volatile
     var currentExamExplanationLanguage: ExamExplanationLanguage = ExamExplanationLanguage.AR
 
+    @Volatile var currentBilingualPair = BilingualLanguagePair()
+
     fun update(config: AcademicLanguageConfig) {
+        currentBilingualPair = config.bilingualPair
         currentLearningLanguage = config.learningLanguage
         currentExamLanguage = config.examLanguage
         currentExamExplanationLanguage = config.examExplanationLanguage
@@ -294,10 +318,15 @@ object AcademicLanguageRuntime {
 }
 
 internal val LearningLanguage.proseLanguage: AppLanguage
-    get() = if (this == LearningLanguage.BILINGUAL) AppLanguage.AR else AppLanguage.valueOf(name)
+    get() = if (this == LearningLanguage.BILINGUAL) AcademicLanguageRuntime.currentBilingualPair.primary else AppLanguage.valueOf(name)
 
 internal val LearningLanguage.cacheCode: String
     get() = "learning-v2-" + code
 
+internal val AcademicLanguageConfig.learningCacheCode: String
+    get() = learningLanguage.cacheCode + if (learningLanguage == LearningLanguage.BILINGUAL &&
+        bilingualPair != BilingualLanguagePair()) "-${bilingualPair.code}" else ""
+
 internal val learningCacheCode: String
-    get() = AcademicLanguageRuntime.currentLearningLanguage.cacheCode
+    get() = AcademicLanguageConfig(learningLanguage = AcademicLanguageRuntime.currentLearningLanguage,
+        bilingualPair = AcademicLanguageRuntime.currentBilingualPair).learningCacheCode

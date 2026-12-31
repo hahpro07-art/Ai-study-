@@ -109,18 +109,11 @@ fun PdfViewerTopBar(
                     .padding(horizontal = 5.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val subject = subjectTitle?.takeIf { it.isNotBlank() }
-                val document = documentTitle?.takeIf { it.isNotBlank() }
-                Text(subject ?: document ?: if (isAr) "الملفات" else com.example.core.uiLabel("Files"),
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subject != null && document != null && !subject.trim().equals(document.substringBeforeLast('.').trim(), true)) {
-                    Text("  /  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                    Text(document, modifier = Modifier.weight(1.6f, fill = false),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Icon(ReaderIcons.BookOpen, null, modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary)
+                Text(if (isAr) "الملفات" else com.example.core.uiLabel("Files"),
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+
             }
                 DropdownMenu(
                     expanded = showFileSwitcherMenu,
