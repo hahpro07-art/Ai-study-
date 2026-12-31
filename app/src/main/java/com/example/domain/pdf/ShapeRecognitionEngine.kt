@@ -23,7 +23,10 @@ enum class ShapeToolKind(val titleAr: String, val titleEn: String) {
     TRIANGLE("مثلث", "Triangle"),
     DIAMOND("معيّن", "Diamond"),
     HEXAGON("سداسي", "Hexagon"),
-    STAR("نجمة", "Star");
+    STAR("نجمة", "Star"),
+    CUBE("مكعب", "Cube"),
+    CYLINDER("أسطوانة", "Cylinder"),
+    CONE("مخروط", "Cone");
 
     companion object {
         fun fromRaw(raw: String?): ShapeToolKind =
@@ -52,7 +55,9 @@ object StrokeStabilizer {
         val s = stabilization.coerceIn(0f, 1f)
         if (s <= 0.02f) return incoming
         // Higher stabilization = lower alpha (more weight on previous trajectory, smoother line)
-        val alpha = (1f - s * 0.62f).coerceIn(0.32f, 1f)
+        val travel = hypot(incoming.x - previous.x, incoming.y - previous.y)
+        val motion = ((travel - .002f) / .018f).coerceIn(0f, 1f)
+        val alpha = (1f - s * .62f * (1f - motion * .72f)).coerceIn(.32f, 1f)
         return NormalizedStrokePoint(
             x = (previous.x + (incoming.x - previous.x) * alpha).coerceIn(0f, 1f),
             y = (previous.y + (incoming.y - previous.y) * alpha).coerceIn(0f, 1f),
@@ -159,6 +164,9 @@ object ShapeRecognitionEngine {
                 rx = abs(ex - sx) * 0.5f,
                 ry = abs(ey - sy) * 0.5f
             )
+            ShapeToolKind.CUBE -> buildCube(min(sx, ex), min(sy, ey), max(sx, ex), max(sy, ey))
+            ShapeToolKind.CYLINDER -> buildCylinder(min(sx, ex), min(sy, ey), max(sx, ex), max(sy, ey), cone = false)
+            ShapeToolKind.CONE -> buildCylinder(min(sx, ex), min(sy, ey), max(sx, ex), max(sy, ey), cone = true)
         }
     }
 
@@ -259,10 +267,52 @@ object ShapeRecognitionEngine {
         val areaFraction = abs(computePolygonArea(rawPoints)) / (boxW * boxH)
         if (areaFraction in 0.35f..0.61f) return buildTriangle(minX, minY, maxX, maxY)
         if (avgRectErr < 0.12f && areaFraction > 0.68f) {
+            val aspect = pageAspectRatio.coerceIn(.3f, 3f)
+            val physicalRatio = boxW * aspect / boxH
+            if (physicalRatio in .84f..1.19f) {
+                // Make an approximately square sketch a true square in document coordinates.
+                val side = ((boxW * aspect + boxH) * .5f)
+                    .coerceAtMost(2f * minOf(cx * aspect, (1f - cx) * aspect, cy, 1f - cy))
+                return buildRectangle(cx - side / (2f * aspect), cy - side / 2f,
+                    cx + side / (2f * aspect), cy + side / 2f)
+            }
             return buildRectangle(minX, minY, maxX, maxY)
         }
 
         return null
+    }
+
+
+    // A connected wireframe route; repeated edges have identical coordinates, no stray diagonals.
+    private fun buildCube(l: Float, t: Float, r: Float, b: Float): List<NormalizedStrokePoint> {
+        val dx = (r - l) * .28f
+        val dy = (b - t) * .28f
+        val v = listOf(
+            NormalizedStrokePoint(l, t + dy), NormalizedStrokePoint(r - dx, t + dy),
+            NormalizedStrokePoint(r - dx, b), NormalizedStrokePoint(l, b),
+            NormalizedStrokePoint(l + dx, t), NormalizedStrokePoint(r, t),
+            NormalizedStrokePoint(r, b - dy), NormalizedStrokePoint(l + dx, b - dy)
+        )
+        return listOf(0,1,2,3,0,4,5,1,5,6,2,6,7,3,7,4,0).map { v[it] }
+    }
+
+    private fun buildCylinder(l: Float, t: Float, r: Float, b: Float, cone: Boolean): List<NormalizedStrokePoint> {
+        val cx = (l + r) / 2f
+        val rx = (r - l) / 2f
+        val ry = (b - t) * .13f
+        fun ellipse(cy: Float): List<NormalizedStrokePoint> = (0..40).map { i ->
+            val a = PI * 2 * i / 40
+            NormalizedStrokePoint((cx + rx * cos(a).toFloat()).coerceIn(l, r),
+                (cy + ry * sin(a).toFloat()).coerceIn(t, b))
+        }
+        val bottom = ellipse(b - ry)
+        return if (cone) {
+            bottom + NormalizedStrokePoint(cx, t) + NormalizedStrokePoint(l, b - ry)
+        } else {
+            val top = ellipse(t + ry)
+            top + bottom + NormalizedStrokePoint(r, t + ry) +
+                top.take(21).drop(1) + NormalizedStrokePoint(l, b - ry)
+        }
     }
 
     private fun buildStraightLine(

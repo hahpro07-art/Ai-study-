@@ -183,9 +183,9 @@ class PdfAnnotationRepository(
 
     suspend fun clearPageAnnotations(pdfFileId: String, pageNumber: Int) {
         withContext(Dispatchers.IO) {
-            val existing = getAnnotationsForPage(pdfFileId, pageNumber)
+            val existing = getAnnotationsForPage(pdfFileId, pageNumber).filterNot { it.isPageBookmark }
             if (existing.isEmpty()) return@withContext
-            localDao.deleteAnnotationsForPage(pdfFileId, pageNumber)
+            localDao.deleteAnnotationsByIds(existing.map { it.id })
             pushUndoCommand(
                 pdfFileId = pdfFileId,
                 command = UndoableAnnotationCommand.DeleteAnnotations(existing)

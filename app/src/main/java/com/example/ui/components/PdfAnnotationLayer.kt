@@ -52,6 +52,7 @@ import com.example.domain.pdf.FreehandInkEngine
 import com.example.domain.pdf.HandwritingBeautificationSettings
 import com.example.domain.pdf.HandwritingBeautifier
 import com.example.domain.pdf.InkSmoothingLevel
+import com.example.domain.pdf.PdfInkLayer
 import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.drawStickyNoteOnAndroidCanvas
@@ -117,6 +118,44 @@ class PdfLiveDrawingState {
     var activeShapeKind: ShapeToolKind = ShapeToolKind.AUTO
     var shapeStartPoint: NormalizedStrokePoint? = null
     var shapeCurrentPoint: NormalizedStrokePoint? = null
+
+    // Draw-and-hold recognition is a preview until the original stroke is committed.
+    var holdGestureRevision by mutableIntStateOf(0)
+        private set
+    var holdSnapActive = false
+        private set
+    var heldShapePreview: List<NormalizedStrokePoint>? = null
+        private set
+    private var lastMotionAtMs = 0L
+    private var lastMotionAnchor: NormalizedStrokePoint? = null
+    private var holdAttempted = false
+    private var latestRawInkPoint: NormalizedStrokePoint? = null
+    var livePageAspectRatio: Float = .707f
+    private val HOLD_TIME_MS = 480L
+
+    fun tryHoldShape(nowMs: Long = android.os.SystemClock.uptimeMillis()): Boolean {
+        if (!holdSnapActive || holdAttempted || heldShapePreview != null ||
+            nowMs - lastMotionAtMs < HOLD_TIME_MS || inProgressPoints.size < 4) return false
+        holdAttempted = true
+        val box = inProgressPoints
+        val span = hypot(box.maxOf { it.x } - box.minOf { it.x }, box.maxOf { it.y } - box.minOf { it.y })
+        if (span < .035f) return false  // never correct an accidental tap or a tiny letter
+        val raw = if (latestRawInkPoint != null) box.dropLast(1) + latestRawInkPoint!! else box
+        val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(raw, livePageAspectRatio) ?: return false
+        heldShapePreview = snapped
+        invalidatePage(activePageNumber)
+        return true
+    }
+
+    private fun resetHoldShape() {
+        holdSnapActive = false
+        heldShapePreview = null
+        lastMotionAnchor = null
+        latestRawInkPoint = null
+        holdAttempted = false
+        holdGestureRevision++
+    }
+
 
     // Stylus hover cursor (Huawei M-Pencil / S-Pen)
     var hoverPageNumber: Int = -1
@@ -314,18 +353,34 @@ class PdfLiveDrawingState {
      * merges Room's [savedAnnotations] with any optimistic in-flight commits/deletes, live lasso drag,
      * or live eraser copy. Guarantees 0ms blink/flicker after pen lift, move, or erase!
      */
+    private var visibleInkLayers: Set<PdfInkLayer> = PdfInkLayer.entries.toSet()
+    private var layerRevision = 0
+    internal fun layerCacheRevision(): Int = layerRevision
+    internal fun setVisibleInkLayers(layers: Set<PdfInkLayer>) {
+        if (visibleInkLayers == layers) return
+        cancelAllActive()
+        visibleInkLayers = layers
+        layerRevision++
+        invalidateDraw()
+    }
+
+    private fun filteredInk(annotations: List<PdfPageAnnotation>): List<PdfPageAnnotation> {
+        if (visibleInkLayers.size == PdfInkLayer.entries.size && annotations.none { it.isPageBookmark }) return annotations
+        return annotations.filter { !it.isPageBookmark && PdfInkLayer.of(it) in visibleInkLayers }
+    }
+
     fun resolveEffectivePageAnnotations(
         pageNumber: Int,
         savedAnnotations: List<PdfPageAnnotation>
     ): List<PdfPageAnnotation> {
         if (erasingPageNumber == pageNumber) {
-            return eraserWorkingList
+            return filteredInk(eraserWorkingList)
         }
         val hasLassoDrag = lassoDragPageNumber == pageNumber && lassoDragPreviewById.isNotEmpty()
         val pendingAdds = pendingCommittedByPage[pageNumber]
         val pendingDeletes = pendingDeletedByPage[pageNumber]
         if (!hasLassoDrag && (pendingAdds == null || pendingAdds.isEmpty()) && (pendingDeletes == null || pendingDeletes.isEmpty())) {
-            return savedAnnotations
+            return filteredInk(savedAnnotations)
         }
 
         val pendingOverrideById = if (pendingAdds != null && pendingAdds.isNotEmpty()) {
@@ -360,7 +415,7 @@ class PdfLiveDrawingState {
                 }
             }
         }
-        return result
+        return filteredInk(result)
     }
 
     fun hasOptimisticChangesForPage(pageNumber: Int): Boolean {
@@ -560,7 +615,16 @@ class PdfLiveDrawingState {
         return diff
     }
 
-    fun startStroke(meta: PdfPageAnnotation, firstPoint: NormalizedStrokePoint) {
+    fun startStroke(meta: PdfPageAnnotation, firstPoint: NormalizedStrokePoint,
+                    holdShapeEnabled: Boolean = false,
+                    pageAspectRatio: Float = .707f,
+                    nowMs: Long = android.os.SystemClock.uptimeMillis()) {
+        resetHoldShape()
+        holdSnapActive = holdShapeEnabled && meta.tool in PdfAnnotationTool.PEN_FAMILY
+        lastMotionAtMs = nowMs
+        lastMotionAnchor = firstPoint
+        latestRawInkPoint = firstPoint
+        livePageAspectRatio = pageAspectRatio.coerceIn(.3f, 3f)
         activePageNumber = meta.pageNumber
         inProgressStrokeMeta = meta
         inProgressPoints.clear()
@@ -573,13 +637,27 @@ class PdfLiveDrawingState {
     fun appendStrokePoint(
         point: NormalizedStrokePoint,
         minDistanceNorm: Float = 0.00075f,
-        stabilization: Float = 0f
+        stabilization: Float = 0f,
+        nowMs: Long = android.os.SystemClock.uptimeMillis()
     ) {
         val meta = inProgressStrokeMeta
+        latestRawInkPoint = point
+        val anchor = lastMotionAnchor
+        if (anchor == null || hypot(point.x - anchor.x, point.y - anchor.y) >= .0028f) {
+            lastMotionAtMs = nowMs
+            holdAttempted = false
+            lastMotionAnchor = point
+            if (heldShapePreview != null) {
+                // Move away from the held endpoint to resume freehand drawing.
+                heldShapePreview = null
+                invalidatePage(meta?.pageNumber ?: activePageNumber)
+            }
+        }
+        if (heldShapePreview != null) return
         if (meta?.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind != ShapeToolKind.AUTO) {
             shapeCurrentPoint = point
             val start = shapeStartPoint ?: point
-            val shapePts = ShapeRecognitionEngine.generateShapePoints(activeShapeKind, start, point)
+            val shapePts = ShapeRecognitionEngine.generateShapePoints(activeShapeKind, start, point, livePageAspectRatio)
             inProgressPoints.clear()
             inProgressPoints.addAll(shapePts)
             invalidatePage(meta.pageNumber)
@@ -607,6 +685,7 @@ class PdfLiveDrawingState {
         val meta = inProgressStrokeMeta ?: return
         inProgressPoints.clear()
         inProgressPoints.add(exactPoint.clamped())
+        resetHoldShape()
         invalidatePage(meta.pageNumber)
     }
 
@@ -619,10 +698,16 @@ class PdfLiveDrawingState {
         autoShapeEnabled: Boolean = false,
         commitOptimistically: Boolean = true,
         beautificationSettings: HandwritingBeautificationSettings = HandwritingBeautificationSettings(),
-        recentPageAnnotations: List<PdfPageAnnotation> = emptyList()
+        recentPageAnnotations: List<PdfPageAnnotation> = emptyList(),
+        nowMs: Long = android.os.SystemClock.uptimeMillis()
     ): PdfPageAnnotation? {
+        tryHoldShape(nowMs)
         val meta = inProgressStrokeMeta
-        val rawPts = if (inProgressPoints.isNotEmpty()) inProgressPoints.toList() else emptyList()
+        val held = heldShapePreview
+        val rawPts = if (inProgressPoints.size >= 4 && meta != null && meta.tool in PdfAnnotationTool.PEN_FAMILY && latestRawInkPoint != null)
+            inProgressPoints.dropLast(1) + latestRawInkPoint!!
+        else inProgressPoints.toList()
+        resetHoldShape()
         inProgressStrokeMeta = null
         inProgressPoints.clear()
         shapeStartPoint = null
@@ -635,6 +720,10 @@ class PdfLiveDrawingState {
 
         val isShapeSnapped: Boolean
         val basePoints = when {
+            held != null -> {
+                isShapeSnapped = true
+                held
+            }
             rawPts.size == 1 -> {
                 isShapeSnapped = false
                 rawPts
@@ -644,12 +733,12 @@ class PdfLiveDrawingState {
                 rawPts
             }
             meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.AUTO -> {
-                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
+                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts, livePageAspectRatio)
                 isShapeSnapped = snapped != null
                 snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization.coerceAtLeast(0.25f))
             }
-            autoShapeEnabled -> {
-                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
+            autoShapeEnabled && meta.tool !in PdfAnnotationTool.PEN_FAMILY -> {
+                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts, livePageAspectRatio)
                 isShapeSnapped = snapped != null
                 snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
             }
@@ -681,8 +770,9 @@ class PdfLiveDrawingState {
                 beautificationSettings.writingFont == com.example.domain.pdf.HandwritingStylePreset.CALLIGRAPHIC_NASKH))
 
         val completed = meta.copy(
+            tool = if (held != null) PdfAnnotationTool.SHAPE_TOOL else meta.tool,
             points = finalPoints,
-            pressureSensitive = effectivePressureSensitive
+            pressureSensitive = if (held != null) false else effectivePressureSensitive
         )
         if (commitOptimistically && completed.tool != PdfAnnotationTool.LASER_POINTER) {
             commitStrokeOptimistically(completed)
@@ -693,6 +783,7 @@ class PdfLiveDrawingState {
     }
 
     fun cancelAllActive() {
+        resetHoldShape()
         inProgressStrokeMeta = null
         inProgressPoints.clear()
         inProgressLassoPoints.clear()
@@ -1030,7 +1121,7 @@ fun Modifier.drawDirectPdfInk(
                 val pageCache = bakedInkCachePool?.obtainForPage(pageNumber) ?: localFallbackCache
                 val bakedImage = pageCache?.obtainBakedImage(
                     annotations = effectiveAnnotations,
-                    revisionKey = revisionKey,
+                    revisionKey = revisionKey xor (liveDrawingState.layerCacheRevision() * 8191),
                     canvasW = w,
                     canvasH = h,
                     smoothingLevel = smoothingLevel
@@ -1055,14 +1146,28 @@ fun Modifier.drawDirectPdfInk(
             val meta = liveDrawingState.inProgressStrokeMeta
             if (meta != null && meta.pageNumber == pageNumber && liveDrawingState.inProgressPoints.isNotEmpty()) {
                 drawLivePdfAnnotation(
-                    annotation = meta,
-                    pointsOverride = liveDrawingState.inProgressPoints,
+                    annotation = if (liveDrawingState.heldShapePreview != null) meta.copy(tool = PdfAnnotationTool.SHAPE_TOOL, pressureSensitive = false) else meta,
+                    pointsOverride = liveDrawingState.heldShapePreview ?: liveDrawingState.inProgressPoints,
                     canvasW = w,
                     canvasH = h,
                     reusablePath = reusableLivePath,
                     smoothingLevel = smoothingLevel,
                     isComplete = false
                 )
+                if (meta.tool == PdfAnnotationTool.SHAPE_TOOL && liveDrawingState.activeShapeKind == ShapeToolKind.LINE) {
+                    val first = liveDrawingState.shapeStartPoint
+                    val last = liveDrawingState.shapeCurrentPoint
+                    if (first != null && last != null) drawRulerGuide(first, last, w, h)
+                } else if (liveDrawingState.heldShapePreview == null && meta.tool in PdfAnnotationTool.PEN_FAMILY) {
+                    val points = liveDrawingState.inProgressPoints
+                    val tip = com.example.domain.pdf.InkMotionPrediction.tip(points)
+                    if (tip != null) {
+                        val last = points.last()
+                        drawLine(Color(meta.colorArgb).copy(alpha = meta.opacity * .7f),
+                            Offset(last.x * w, last.y * h), Offset(tip.x * w, tip.y * h),
+                            (meta.strokeWidthNormalized * min(w, h)).coerceIn(1.6f, 76f), StrokeCap.Round)
+                    }
+                }
             }
 
             // 5. In-progress markup selection band
@@ -2108,4 +2213,35 @@ private fun fillSmoothComposePath(
     }
     val last = points.last()
     path.lineTo(last.x * canvasW, last.y * canvasH)
+}
+
+
+/** Page-relative measuring guide. No claimed physical centimetres without calibration. */
+private fun DrawScope.drawRulerGuide(start: NormalizedStrokePoint, end: NormalizedStrokePoint, w: Float, h: Float) {
+    val a = Offset(start.x * w, start.y * h)
+    val b = Offset(end.x * w, end.y * h)
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val len = hypot(dx, dy)
+    if (len < 24f) return
+    val normal = Offset(-dy / len, dx / len)
+    val offset = normal * 18.dp.toPx()
+    val color = Color(0xFF3F6475)
+    drawLine(color.copy(alpha = .24f), a + offset, b + offset, 18.dp.toPx(), StrokeCap.Round)
+    drawLine(color, a + offset, b + offset, 1.dp.toPx())
+    val count = (len / 12.dp.toPx()).toInt().coerceIn(2, 100)
+    for (i in 0..count) {
+        val f = i.toFloat() / count
+        val at = a + Offset(dx * f, dy * f) + offset
+        drawLine(color, at, at + normal * (if (i % 5 == 0) 8.dp.toPx() else 4.dp.toPx()), 1.dp.toPx())
+    }
+    val degrees = kotlin.math.atan2(dy, dx) * 180f / kotlin.math.PI
+    val label = "${kotlin.math.abs(degrees).toInt()}° · ${(len / w * 100f).toInt()}% W"
+    drawIntoCanvas { canvas ->
+        val paint = SHARED_TEXT_NOTE_PAINT
+        paint.reset(); paint.isAntiAlias = true; paint.textSize = 11.dp.toPx(); paint.color = android.graphics.Color.rgb(33, 75, 90)
+        val pos = a + Offset(dx * .5f, dy * .5f) + normal * 34.dp.toPx()
+        canvas.nativeCanvas.drawText(label, (pos.x - paint.measureText(label) / 2).coerceIn(0f, (w - paint.measureText(label)).coerceAtLeast(0f)),
+            pos.y.coerceIn(paint.textSize.coerceAtMost(h), h), paint)
+    }
 }

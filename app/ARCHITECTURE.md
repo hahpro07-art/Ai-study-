@@ -129,3 +129,32 @@ Timer state survives minimization and pause/resume does not depend on UI tick co
 The reader's existing image placement accepts either a gallery document or a full-resolution
 camera capture through the existing FileProvider and camera permission; temporary captures are
 removed after processing. Camera capture needs an on-device permission/rotation test.
+
+
+### Reader interaction and docking
+
+A new subject opens with the study assistant minimized. The header pin now creates a
+real split with its closest physical edge, using the existing floating width/height to
+choose the split fraction. The adjacent PDF region is independent of the study region;
+dragging the divider resizes both, minimizing restores the whole reader, and unpinning
+restores prior floating geometry. Square windows use the nearest edge and extend along
+the other axis to avoid an unusable L-shaped reader. No second document split is introduced.
+The same reader stays mounted and uses its existing reading-anchor lock during resizing.
+
+The continuous reader and single-page preview use neutral, edge-to-edge page backgrounds.
+The drawing engine offers optional draw-and-hold recognition (480 ms of stationary pen
+input) for ordinary pens; fast releases remain freehand. Display-only motion prediction
+never modifies the saved stroke. The ruler preview shows angle and page-relative length,
+not calibrated physical units. Brush pen is available in the pen-style picker; cube,
+cylinder and cone are two-dimensional wireframe ink presets. The engineering, isometric
+and wide-ruled templates share the existing notebook PDF generator and preview.
+
+Bookmarks are non-rendering markers in the existing annotation storage (no schema change);
+clearing ink retains bookmarks. Visibility switches filter four annotation categories
+without deleting them; full document export includes all ink. The reader file tab bar
+uses existing document selection and device-credential gating for locked library files.
+This lock is a navigation gate, not file encryption. Manual tablet tests: hold a shape
+with a stylus, pan/write during floating mode, switch RTL/LTR, dock at all four edges,
+resize/restore, verify bookmarked pages after reopening and verify hidden ink survives
+erase, export and layer toggles. Standalone rotatable ruler, physical 3D objects and
+custom user-created layers remain outside this slice.

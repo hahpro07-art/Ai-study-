@@ -28,7 +28,10 @@ enum class NotebookPaperTemplate(
     RULED("ورق مسطّر", "Ruled / Lined"),
     GRID("مربعات (شبكة)", "Grid"),
     DOTTED("ورق منقّط", "Dotted"),
-    CORNELL("نظام كورنيل", "Cornell Notes");
+    CORNELL("نظام كورنيل", "Cornell Notes"),
+    ENGINEERING("شبكة هندسية", "Engineering Grid"),
+    ISOMETRIC("شبكة متساوية القياس", "Isometric Grid"),
+    WIDE_RULED("سطور واسعة", "Wide Ruled");
 }
 
 /**
@@ -335,6 +338,46 @@ object NotebookPdfGenerator {
                 while (y < height) {
                     canvas.drawLine(0f, y, width, y, linePaint)
                     y += step
+                }
+            }
+
+            NotebookPaperTemplate.ENGINEERING -> {
+                val step = 12f
+                var index = 1
+                while (index * step < width) {
+                    val x = index * step
+                    canvas.drawLine(x, 0f, x, height, if (index % 5 == 0) accentPaint else linePaint)
+                    index++
+                }
+                index = 1
+                while (index * step < height) {
+                    val y = index * step
+                    canvas.drawLine(0f, y, width, y, if (index % 5 == 0) accentPaint else linePaint)
+                    index++
+                }
+            }
+
+            NotebookPaperTemplate.ISOMETRIC -> {
+                val step = 24f
+                val slope = .5773503f
+                var y = step
+                while (y < height) {
+                    canvas.drawLine(0f, y, width, y, linePaint)
+                    y += step
+                }
+                y = -width * slope
+                while (y <= height + width * slope) {
+                    canvas.drawLine(0f, y, width, y + width * slope, linePaint)
+                    canvas.drawLine(0f, y, width, y - width * slope, linePaint)
+                    y += step
+                }
+            }
+
+            NotebookPaperTemplate.WIDE_RULED -> {
+                var y = 72f
+                while (y < height - 36f) {
+                    canvas.drawLine(24f, y, width - 24f, y, linePaint)
+                    y += 40f
                 }
             }
 

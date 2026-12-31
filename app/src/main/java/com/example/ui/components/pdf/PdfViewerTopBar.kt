@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -102,7 +106,7 @@ fun PdfViewerTopBar(
                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp).rotate(if ((LocalLayoutDirection.current == LayoutDirection.Rtl) != com.example.ui.components.LocalHeadersReversed.current) 180f else 0f))
             }
         }
-        Box(Modifier.weight(1f)) {
+        Box(if (workspaceFiles.size > 1 && onSelectWorkspaceFile != null) Modifier else Modifier.weight(1f)) {
             Row(
                 Modifier.readerEntrance(documentTitle).testTag("workspace_document_switcher_button")
                     .clickable { if (onToggleFilesDrawer != null) onToggleFilesDrawer() else showFileSwitcherMenu = true }
@@ -208,6 +212,35 @@ fun PdfViewerTopBar(
 
 
                 }
+        }
+        if (workspaceFiles.size > 1 && onSelectWorkspaceFile != null) {
+            val tabs = rememberLazyListState()
+            LaunchedEffect(selectedFileId, workspaceFiles.map { it.id }) {
+                val index = workspaceFiles.indexOfFirst { it.id == selectedFileId }.coerceAtLeast(0)
+                if (index < workspaceFiles.size) tabs.scrollToItem(index)
+            }
+            LazyRow(state = tabs, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.weight(1f).testTag("reader_file_tabs")) {
+                items(workspaceFiles, key = { it.id }) { file ->
+                    val active = file.id == selectedFileId
+                    Surface(
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .45f)) else null,
+                        shape = RoundedCornerShape(9.dp),
+                        modifier = Modifier.width(138.dp).height(34.dp)
+                            .clickable { onSelectWorkspaceFile(file.id) }.testTag("reader_tab_${file.id}")
+                    ) {
+                        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(14.dp),
+                                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
         }
         if (!hasDocument) emptyActions()
     }

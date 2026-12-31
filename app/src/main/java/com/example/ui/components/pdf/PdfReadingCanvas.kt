@@ -304,7 +304,6 @@ internal fun PdfContinuousPageSurface(
             }
         }
     }
-    val paperHairline = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.55f)
 
     Box(
         modifier = Modifier
@@ -319,8 +318,7 @@ internal fun PdfContinuousPageSurface(
                 .graphicsLayer {
                     translationX = gestureState.panOffsetX
                 }
-                .background(Color.White)
-                .border(BorderStroke(0.5.dp, paperHairline))
+                .background(if (nightMode) Color(0xFF14181F) else Color.White)
                 .pdfFingerPageInteraction(
                     gestureState = gestureState,
                     pageNumber = pageNumber,
@@ -521,7 +519,8 @@ internal fun handlePenStrokeStart(
     currentLasso: LassoSelectionState?,
     liveDrawingState: PdfLiveDrawingState,
     onSetLassoDragState: (Boolean, Boolean, NormalizedStrokePoint?) -> Unit,
-    onClearLasso: () -> Unit
+    onClearLasso: () -> Unit,
+    pageAspectRatio: Float = .707f
 ) {
     liveDrawingState.activePageNumber = pageNumber
     when {
@@ -539,7 +538,7 @@ internal fun handlePenStrokeStart(
                 pressureSensitive = toolSettings.pressureSensitive,
                 points = emptyList()
             )
-            liveDrawingState.startStroke(meta, point)
+            liveDrawingState.startStroke(meta, point, holdShapeEnabled = toolSettings.autoShapeEnabled, pageAspectRatio = pageAspectRatio)
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {

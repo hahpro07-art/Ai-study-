@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -447,11 +448,20 @@ fun PdfViewerPane(
         onFlushReadingPositions = onFlushReadingPositions
     )
 
+    var layerNames by rememberSaveable(selectedFile?.id) { mutableStateOf(arrayListOf<String>()) }
+    var showLayers by rememberSaveable { mutableStateOf(false) }
+    val visibleInkLayers = remember(layerNames) {
+        com.example.domain.pdf.PdfInkLayer.entries.filterNot { it.name in layerNames }.toSet()
+    }
+    LaunchedEffect(liveDrawingState, visibleInkLayers) {
+        ui.lassoSelection = null
+        liveDrawingState.setVisibleInkLayers(visibleInkLayers)
+    }
     val annotationCountOnCurrentPage = remember(fileAnnotations, currentPageNumber) {
-        fileAnnotations.count { it.pageNumber == currentPageNumber }
+        fileAnnotations.count { it.pageNumber == currentPageNumber && !it.isPageBookmark }
     }
     val density = LocalDensity.current
-    val pageSpacingDp = 4.dp
+    val pageSpacingDp = 2.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
@@ -731,6 +741,9 @@ fun PdfViewerPane(
                 ui.showInDocSearchDialog = true
             }
             if ("create" !in hidden) createAction()
+            if (selectedFile != null && "layers" !in hidden) {
+                DockAction(Icons.Rounded.Layers, if (isAr) "الطبقات" else com.example.core.uiLabel("Layers")) { showLayers = true }
+            }
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
                 DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else com.example.core.uiLabel("Read")) {
                     gestureState.interactionMode = PdfInteractionMode.READ
@@ -755,9 +768,9 @@ fun PdfViewerPane(
         modifier = modifier
             .fillMaxSize()
             .testTag("pdf_viewer_pane"),
-        shape = RoundedCornerShape(if (isFullscreen) 0.dp else ScholarRadius.md),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = if (isFullscreen) null else BorderStroke(0.5.dp, MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.45f))
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = null
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (!isFullscreen) {
@@ -792,14 +805,13 @@ fun PdfViewerPane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .background(if (doc.pdfNightMode) Color(0xFF14181F) else Color.White)
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
                 val viewportWidthDp = maxWidth
                 val viewportHeightDp = maxHeight
-                val horizontalMarginDp = if (viewportWidthDp >= 720.dp) 5.dp else 2.dp
-                val basePageWidthDp = (viewportWidthDp - horizontalMarginDp * 2).coerceAtLeast(180.dp)
+                val basePageWidthDp = viewportWidthDp.coerceAtLeast(1.dp)
                 val viewportWidthPx = with(density) { viewportWidthDp.toPx().coerceAtLeast(1f) }
                 val viewportHeightPx = with(density) { viewportHeightDp.toPx().coerceAtLeast(1f) }
                 val basePageWidthPx = with(density) { basePageWidthDp.toPx().coerceAtLeast(1f) }
@@ -1030,6 +1042,34 @@ fun PdfViewerPane(
         }
     }
 
+    if (showLayers && selectedFile != null) {
+        KnowraAlert(
+            onDismissRequest = { showLayers = false },
+            title = { Text(if (isAr) "طبقات الملاحظات" else com.example.core.uiLabel("Layers")) },
+            text = {
+                Column {
+                    com.example.domain.pdf.PdfInkLayer.entries.forEach { layer ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isAr) layer.ar else com.example.core.uiLabel(layer.en), Modifier.weight(1f))
+                            androidx.compose.material3.Switch(layer in visibleInkLayers, { shown ->
+                                layerNames = ArrayList(if (shown) layerNames - layer.name else (layerNames + layer.name).distinct())
+                            }, modifier = Modifier.testTag("pdf_layer_${layer.name.lowercase()}"))
+                        }
+                    }
+                    Text(if (isAr) "إخفاء الطبقة لا يحذفها؛ التصدير الكامل يتضمن جميع الملاحظات." else
+                        "Hiding a layer does not delete it. Full export includes all annotations.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showLayers = false }) {
+                Text(if (isAr) "تم" else com.example.core.uiLabel("Done"))
+            } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { layerNames = arrayListOf() }) {
+                Text(if (isAr) "إظهار الكل" else com.example.core.uiLabel("Show all"))
+            } }
+        )
+    }
+
     if (showImageSource && selectedFile != null) {
         KnowraAlert(
             onDismissRequest = { showImageSource = false },
@@ -1075,6 +1115,11 @@ fun PdfViewerPane(
                 onSelectPage(targetPage)
             },
             onInvalidPageInput = { msg -> ui.stylusToastMessage = msg },
+            onToggleBookmark = { page ->
+                val existing = fileAnnotations.filter { it.isPageBookmark && it.pageNumber == page }
+                if (existing.isNotEmpty()) onDeleteAnnotations(existing)
+                else onAddAnnotation(com.example.domain.pdf.pageBookmark(selectedFile.subjectId, selectedFile.id, page))
+            },
             onDismiss = { ui.showPageNavigatorSheet = false }
         )
     }
@@ -1817,6 +1862,13 @@ private fun PdfViewerContinuousReadingList(
     val latestMarkupSubTool by rememberUpdatedState(ui.markupSubTool)
     val latestToolSettingsMap by rememberUpdatedState(toolSettingsMap)
     val latestHandwritingSettings by rememberUpdatedState(handwritingSettings)
+    // A lightweight timer is active only during a draw-and-hold-enabled pen stroke.
+    LaunchedEffect(liveDrawingState.holdGestureRevision) {
+        while (liveDrawingState.holdSnapActive) {
+            kotlinx.coroutines.delay(55L)
+            liveDrawingState.tryHoldShape()
+        }
+    }
     val allowCrossPageForTool = effectiveTool.isDrawingTool ||
         effectiveTool == PdfAnnotationTool.ERASER ||
         effectiveTool == PdfAnnotationTool.LASER_POINTER
@@ -1902,7 +1954,10 @@ private fun PdfViewerContinuousReadingList(
                             ui.isDraggingLassoResize = resize
                             ui.lassoDragLastPoint = lastPt
                         },
-                        onClearLasso = { ui.lassoSelection = null }
+                        onClearLasso = { ui.lassoSelection = null },
+                        pageAspectRatio = visibleRects().firstOrNull { it.pageNumber == pageNum }?.let {
+                            it.widthPx / it.heightPx.coerceAtLeast(1f)
+                        } ?: .707f
                     )
                 },
                 onStrokeMove = { pageNum, pt ->

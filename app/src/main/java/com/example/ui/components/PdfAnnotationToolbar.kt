@@ -77,7 +77,7 @@ private fun EditDock(ar: Boolean, hidden: Set<String>, save: (Set<String>) -> Un
     var draft by remember { mutableStateOf(hidden) }
     val choices = PdfAnnotationTool.DOCK_TOOLS.map { it.name to if (ar) it.titleAr else com.example.core.uiLabel(it.titleEn) } +
         listOf("ruler" to if (ar) "المسطرة" else "Ruler", "text" to if (ar) "النص" else "Text",
-            "image" to if (ar) "الصورة" else "Image", "search" to if (ar) "البحث" else "Search",
+            "image" to if (ar) "الصورة" else "Image", "layers" to if (ar) "الطبقات" else "Layers", "search" to if (ar) "البحث" else "Search",
             "create" to if (ar) "الإضافة" else "Create", "fullscreen" to if (ar) "ملء الشاشة" else "Fullscreen",
             "awake" to if (ar) "إبقاء الشاشة مضاءة" else "Keep screen awake", "night" to if (ar) "القراءة الليلية" else "Night reading")
     androidx.compose.material3.AlertDialog(

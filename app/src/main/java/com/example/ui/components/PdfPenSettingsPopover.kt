@@ -105,6 +105,16 @@ fun PdfPenSettingsPopover(
                         onUpdateToolSettings(activeToolSettings.copy(opacity = it))
                     }
                     if (activeTool in PdfAnnotationTool.PEN_FAMILY) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (isAr) "تصحيح الشكل عند تثبيت القلم" else "Draw and hold to snap")
+                                Text(if (isAr) "ارسم شكلاً ثم ثبّت رأس القلم لحظة" else "Draw a shape and hold the tip briefly",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(activeToolSettings.autoShapeEnabled,
+                                { onUpdateToolSettings(activeToolSettings.copy(autoShapeEnabled = it)) },
+                                modifier = Modifier.testTag("pdf_draw_hold_shape_switch"))
+                        }
                         val correction = handwritingSettings.beautification
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (isAr) "تثبيت الخط ومحاذاته" else com.example.core.uiLabel("Steady & align"), Modifier.weight(1f))
