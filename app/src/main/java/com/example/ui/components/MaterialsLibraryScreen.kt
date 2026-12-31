@@ -373,7 +373,7 @@ fun MaterialsLibraryScreen(
     historyTarget?.let { doc ->
         var versions by remember(doc.id) { mutableStateOf<List<File>?>(null) }
         LaunchedEffect(doc.id) { versions = com.example.data.local.PdfStorageManager(cardContext).versions(doc.id) }
-        KnowraAlert(onDismissRequest = { historyTarget = null },
+        AlertDialog(onDismissRequest = { historyTarget = null },
             title = { Text(if (isAr) "سجل نسخ الملف" else "Version history") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
