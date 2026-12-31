@@ -276,8 +276,7 @@ fun PdfViewerPane(
     onReadingModeChanged: ((com.example.domain.ecosystem.PdfReadingMode) -> Unit)? = null,
     onZoomPresetChanged: ((com.example.domain.ecosystem.PdfZoomPreset) -> Unit)? = null,
     onNightModeChanged: ((Boolean) -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    onReviewInk: ((Int, ByteArray) -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -510,8 +509,7 @@ fun PdfViewerPane(
             } finally { officeOutput.busy = false }
         }
     }
-    var askInkReview by remember(selectedFile?.id,currentPageNumber) { mutableStateOf(false) }
-    fun sharePageImage(review: Boolean = false) {
+    fun sharePageImage() {
         if (officeOutput.busy) return
         val doc = selectedFile ?: return
         val localFile = effectivePdfLocalFile ?: return
@@ -537,35 +535,6 @@ fun PdfViewerPane(
                     else -> officeOutput.source?.captureVisiblePage(fileAnnotations, page,
                         doc.docFormat.equals("XLSX", true))
                 } ?: error("No page image")
-                if (review) {
-                    val bytes = withContext(Dispatchers.Default) {
-                        try {
-                            val ink = fileAnnotations.filter { it.pageNumber == page && it.points.isNotEmpty() }
-                            val points = ink.flatMap { it.points }.filter { it.x.isFinite() && it.y.isFinite() }
-                            if (points.isEmpty()) return@withContext null
-                            val canvas = android.graphics.Canvas(bitmap)
-                            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                            val path = android.graphics.Path()
-                            ink.forEach { drawAnnotationToAndroidCanvas(canvas,it,bitmap.width.toFloat(),bitmap.height.toFloat(),paint,path) }
-                            val w = bitmap.width
-                            val h = bitmap.height
-                            val left = ((points.minOf { it.x } - .08f)*w).toInt().coerceIn(0,w-1)
-                            val top = ((points.minOf { it.y } - .16f)*h).toInt().coerceIn(0,h-1)
-                            val right = ((points.maxOf { it.x } + .08f)*w).toInt().coerceIn(left+1,w)
-                            val bottom = ((points.maxOf { it.y } + .05f)*h).toInt().coerceIn(top+1,h)
-                            val crop = Bitmap.createBitmap(bitmap,left,top,right-left,bottom-top)
-                            try {
-                                java.io.ByteArrayOutputStream().use {
-                                    check(crop.compress(Bitmap.CompressFormat.JPEG,90,it))
-                                    it.toByteArray()
-                                }
-                            } finally { if (crop !== bitmap) crop.recycle() }
-                        } finally { bitmap.recycle() }
-                    }
-                    if (bytes == null) message("اكتب حلّك بالقلم أولاً","Write a solution first")
-                    else onReviewInk?.invoke(page,bytes)
-                    return@launch
-                }
                 val image = withContext(Dispatchers.IO) {
                     try {
                         if (doc.docFormat.equals("PDF", true)) {
@@ -695,19 +664,6 @@ fun PdfViewerPane(
             }
         }
     }
-    if (askInkReview) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { askInkReview = false },
-            title = { androidx.compose.material3.Text(if (isAr) "راجع حلّي" else "Review my work") },
-            text = { androidx.compose.material3.Text(if (isAr) "إرسال صورة منطقة الكتابة وما حولها من صفحة $currentPageNumber للمعلم الذكي؟ قد تشمل الصفحة كاملة إذا كانت الملاحظات متباعدة." else "Send the ink area and nearby content on page $currentPageNumber to the AI tutor? Spread-out notes may include the entire page.") },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { askInkReview = false; sharePageImage(true) }) {
-                androidx.compose.material3.Text(if (isAr) "إرسال" else "Send")
-            } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { askInkReview = false }) {
-                androidx.compose.material3.Text(if (isAr) "إلغاء" else "Cancel")
-            } }
-        )
-    }
     val dockActions: @Composable () -> Unit = {
         val direction = if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
@@ -717,10 +673,6 @@ fun PdfViewerPane(
                 ui.showInDocSearchDialog = true
             }
             if ("create" !in hidden) createAction()
-            if (onReviewInk != null && selectedFile?.docFormat.equals("PDF",true) &&
-                fileAnnotations.any { it.pageNumber == currentPageNumber && it.points.isNotEmpty() }) {
-                DockAction(ReaderIcons.InkOptions, if (isAr) "راجع حلّي" else "Review my work") { askInkReview = true }
-            }
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
                 DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else com.example.core.uiLabel("Read")) {
                     gestureState.interactionMode = PdfInteractionMode.READ
