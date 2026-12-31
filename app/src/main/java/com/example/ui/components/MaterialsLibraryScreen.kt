@@ -266,23 +266,7 @@ fun MaterialsLibraryScreen(
     val isAr = language == AppLanguage.AR
     var showCommands by remember { mutableStateOf(false) }
     var showProcessing by remember { mutableStateOf(false) }
-    val snack = remember { androidx.compose.material3.SnackbarHostState() }
-    var pendingUndo by remember(planUserId) { mutableStateOf<String?>(null) }
-    fun trashDocument(doc: PdfFileEntity) {
-        pendingUndo = doc.id
-        onMoveToTrash(doc)
-    }
-    val moved = trashedPdfFiles.firstOrNull { it.id == pendingUndo }
-    val undoLabel = if (isAr) "تراجع" else com.example.core.uiLabel("Undo")
-    LaunchedEffect(moved?.id, pendingUndo) {
-        if (moved != null) {
-            val result = snack.showSnackbar(
-                message = if (isAr) "نُقل الملف إلى السلة" else com.example.core.uiLabel("Moved to trash"),
-                actionLabel = undoLabel, duration = androidx.compose.material3.SnackbarDuration.Long)
-            pendingUndo = null
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onRestoreFromTrash(moved)
-        }
-    }
+    fun trashDocument(doc: PdfFileEntity) = onMoveToTrash(doc)
     var filterMode by rememberSaveable {
         mutableStateOf(
             initialFilterMode
@@ -1381,7 +1365,6 @@ fun MaterialsLibraryScreen(
         }
         }
 
-        androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(16.dp))
         DragDropFloatingSubjectDock(
             dragState = dragDropState,
             subjects = subjects,

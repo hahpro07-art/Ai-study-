@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -87,7 +89,7 @@ internal fun ExamLanguageButton(
     var expanded by remember { mutableStateOf(false) }
     var query by remember(expanded) { mutableStateOf("") }
     val title = labels.questionLanguage
-    val defaultLabel = if (isArabic) "حسب الإعدادات" else labels.navSettings
+    val defaultLabel = ExamLanguage.SOURCE.label(isArabic)
 
     Box {
         androidx.compose.material3.OutlinedButton(
@@ -106,7 +108,7 @@ internal fun ExamLanguageButton(
                 placeholder = { Text(if (isArabic) "ابحث عن لغة" else com.example.core.uiLabel("Search")) },
                 modifier = Modifier.fillMaxWidth().padding(8.dp).testTag("exam_language_search")
             )
-            val matches = (listOf<ExamLanguage?>(null) + ExamLanguage.entries).filter { option ->
+            val matches = (listOf<ExamLanguage?>(ExamLanguage.SOURCE) + ExamLanguage.entries.filter { it != ExamLanguage.SOURCE }).filter { option ->
                 val term = query.trim()
                 if (option == null) defaultLabel.contains(term, true)
                 else listOf(option.code, option.label(true), option.label(false),
@@ -135,7 +137,8 @@ data class ExamCreationRequest(
     val isExplicitAllFiles: Boolean,
     val allowedQuestionTypes: List<String>,
     val difficultyPreset: ExamDifficultyPreset,
-    val examLanguage: ExamLanguage? = null
+    val examLanguage: ExamLanguage? = null,
+    val bilingualPair: com.example.core.BilingualLanguagePair? = null
 )
 
 /**
@@ -167,11 +170,14 @@ fun BatchedInteractiveExamDialog(
     onDeleteSavedExam: ((examId: String) -> Unit)? = null,
     onRegenerateSavedExam: ((examId: String) -> Unit)? = null,
     uiLanguage: com.example.core.AppLanguage = if (isArabic) com.example.core.AppLanguage.AR else com.example.core.AppLanguage.EN,
-    canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null
+    canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null,
+    onStartExamWithPair: ((Int, ExamLanguage, com.example.core.BilingualLanguagePair) -> Unit)? = null
 ) {
     val labels = com.example.core.stringsFor(uiLanguage)
     val translated = !isArabic && uiLanguage != com.example.core.AppLanguage.EN
-    var examLanguage by rememberSaveable(subjectTitle) { mutableStateOf<ExamLanguage?>(null) }
+    var examLanguage by rememberSaveable(subjectTitle) { mutableStateOf<ExamLanguage?>(com.example.core.AcademicLanguageRuntime.currentExamLanguage) }
+    var pairCode by rememberSaveable(subjectTitle) { mutableStateOf(com.example.core.AcademicLanguageRuntime.currentBilingualPair.code) }
+    val bilingualPair = com.example.core.BilingualLanguagePair.fromCode(pairCode)
     var selectedQuestionCount by remember { mutableIntStateOf(20) }
     var useAllFilesExplicitly by remember(defaultSelectedFileId, subjectFiles) {
         mutableStateOf(defaultSelectedFileId == null && subjectFiles.isEmpty())
@@ -209,8 +215,9 @@ fun BatchedInteractiveExamDialog(
     ) {
         BackHandler { onClose() }
         Scaffold(
-            modifier = if (activeSession == null) Modifier.widthIn(max = 680.dp).fillMaxWidth()
-                .heightIn(max = 760.dp) else Modifier.fillMaxSize(),
+            modifier = if (activeSession == null) Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                .heightIn(max = 800.dp) else Modifier.widthIn(max = 960.dp).fillMaxWidth().fillMaxHeight()
+                .clip(RoundedCornerShape(ScholarRadius.lg)),
             topBar = {
                 TopAppBar(
                     title = {
@@ -326,7 +333,12 @@ fun BatchedInteractiveExamDialog(
                                     }
                                 }
 
-                                ExamLanguageButton(isArabic, examLanguage, labels) { examLanguage = it }
+                                ExamLanguageButton(isArabic, examLanguage ?: ExamLanguage.SOURCE, labels) { examLanguage = it ?: ExamLanguage.SOURCE }
+                                if (examLanguage == ExamLanguage.BILINGUAL) {
+                                    com.example.ui.components.settings.BilingualPairFields(bilingualPair, uiLanguage, "exam_bilingual") {
+                                        pairCode = it.code
+                                    }
+                                }
 
                                 // Question count
                                 Text(
@@ -480,11 +492,14 @@ fun BatchedInteractiveExamDialog(
                                                     isExplicitAllFiles = useAllFilesExplicitly,
                                                     allowedQuestionTypes = chosenTypes,
                                                     difficultyPreset = selectedDifficulty,
-                                                    examLanguage = examLanguage
+                                                    examLanguage = examLanguage ?: ExamLanguage.SOURCE,
+                                                    bilingualPair = bilingualPair
                                                 )
                                             )
+                                        } else if (onStartExamWithPair != null) {
+                                            onStartExamWithPair(selectedQuestionCount, examLanguage ?: ExamLanguage.SOURCE, bilingualPair)
                                         } else {
-                                            onStartExam(selectedQuestionCount, examLanguage)
+                                            onStartExam(selectedQuestionCount, examLanguage ?: ExamLanguage.SOURCE)
                                         }
                                     },
                                     enabled = hasValidSource && (subjectFiles.isNotEmpty() || onConfigureAndStartExam == null),

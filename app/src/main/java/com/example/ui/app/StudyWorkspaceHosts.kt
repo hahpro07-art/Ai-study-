@@ -98,6 +98,10 @@ private fun ToolsBatchedExamHost(
                 isExplicitAllFilesScope = true
             )
         },
+        onStartExamWithPair = { count, examLanguage, pair ->
+            viewModel.startBatchedInteractiveExam(subjectId = examSubject.id, requestedCount = count,
+                examLanguage = examLanguage, bilingualPair = pair, scopeFileId = null, isExplicitAllFilesScope = true)
+        },
         onGenerateNextBatch = { viewModel.generateNextExamBatch() },
         onSelectAnswer = { idx, sel -> viewModel.selectBatchedExamAnswer(idx, sel) },
         onToggleFlag = { idx -> viewModel.toggleBatchedExamFlag(idx) },
@@ -494,7 +498,8 @@ internal fun ActiveSubjectWorkspaceHost(
                 isExplicitAllFilesScope = req.isExplicitAllFiles,
                 allowedQuestionTypes = req.allowedQuestionTypes,
                 difficultyPreset = req.difficultyPreset,
-                examLanguage = req.examLanguage
+                examLanguage = req.examLanguage,
+                bilingualPair = req.bilingualPair
             )
         },
         onDeleteSavedBatchedExam = { examId -> viewModel.deleteSavedBatchedExam(examId) },

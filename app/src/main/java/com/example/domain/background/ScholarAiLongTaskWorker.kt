@@ -323,32 +323,18 @@ class ScholarAiLongTaskWorker(
             BackgroundTaskNotificationHelper.postTerminalNotification(applicationContext, completedEntity, lang)
             Result.success()
         } catch (ce: CancellationException) {
-            val latest = taskDao.getTaskById(taskId)
-            if (latest != null && latest.status == BackgroundTaskStatus.CANCELLED) {
-                BackgroundTaskNotificationHelper.postTerminalNotification(applicationContext, latest, lang)
-                Result.failure()
-            } else {
-                // Worker stopped by OS constraints (e.g., network dropped / Doze) -> mark WAITING and let WorkManager resume!
-                runCatching {
-                    taskDao.updateTaskState(
-                        taskId = taskId,
-                        status = BackgroundTaskStatus.WAITING,
-                        stage = if (lang == AppLanguage.AR) {
-                            "بانتظار استقرار الاتصال/النظام للاستئناف تلقائياً..."
-                        } else {
-                            "${com.example.core.uiLabel("Waiting for stable network/system to resume automatically", lang)}..."
-                        },
-                        progressFraction = latest?.progressFraction ?: task.progressFraction,
-                        errorMessage = "",
-                        retryCount = latest?.retryCount ?: task.retryCount,
-                        canCancel = true,
-                        canRetry = false,
-                        canResume = false,
-                        resultReferenceId = latest?.resultReferenceId.orEmpty()
-                    )
+            // A cancelled coroutine cannot run Room suspend calls normally. Persist the
+            // pause in a bounded non-cancellable section, while respecting explicit cancellation.
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                val latest = taskDao.getTaskById(taskId)
+                if (latest?.status == BackgroundTaskStatus.CANCELLED) {
+                    BackgroundTaskNotificationHelper.postTerminalNotification(applicationContext, latest, lang)
+                } else {
+                    taskDao.markInterruptedWaiting(taskId, if (lang == AppLanguage.AR)
+                        "بانتظار الاستئناف تلقائيًا…" else com.example.core.uiLabel("Waiting to resume", lang))
                 }
-                throw ce
             }
+            throw ce
         } catch (e: Exception) {
             Log.e(WORKER_TAG, "Background task $taskId (${task.taskType}) failed", e)
             val latest = taskDao.getTaskById(taskId) ?: task
@@ -437,7 +423,8 @@ class ScholarAiLongTaskWorker(
             )
             setForeground(fgInfo)
         }.onFailure { err ->
-            Log.w(WORKER_TAG, "setForeground skipped cleanly: ${err.message}")
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            Log.w(WORKER_TAG, "Unable to promote background work: ${err.message}")
         }
     }
 
@@ -678,7 +665,7 @@ class ScholarAiLongTaskWorker(
             .distinct()
             .sorted()
         if (requestedPages.isEmpty()) {
-            throw IllegalArgumentException("No valid pages requested for incremental Knowledge Base addition.")
+            throw IllegalArgumentException("No valid pages selected for topic indexing.")
         }
         val forceReprocess = payload.optBoolean("forceReprocess", false)
         val generateExplanation = payload.optBoolean("generateExplanation", false)
@@ -951,8 +938,8 @@ class ScholarAiLongTaskWorker(
             .sortedBy { it.pageNumber }
 
         onProgress(
-            if (language == AppLanguage.AR) "تجميع كل مقاطع الموضوع من المستند..."
-            else "${com.example.core.uiLabel("Assembling all topic sections across the document", language)}...",
+            if (language == AppLanguage.AR) "جارٍ شرح الموضوع…"
+            else "${com.example.core.uiLabel("Explaining topic", language)}...",
             0.12f,
             0,
             1
@@ -1785,6 +1772,7 @@ class ScholarAiLongTaskWorker(
                     weakTopicsFocus = weakTopics,
                     examLanguage = session.blueprint.examLanguage ?: academicLangConfig.examLanguage,
                     examExplanationLanguage = academicLangConfig.examExplanationLanguage,
+                    bilingualPair = session.blueprint.bilingualPair ?: academicLangConfig.bilingualPair,
                     choiceTypes = allowedTypes,
                     previousQuestions = session.questions.map { it.questionText }
                 )

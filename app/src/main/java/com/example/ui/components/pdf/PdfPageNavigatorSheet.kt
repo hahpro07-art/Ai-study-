@@ -214,24 +214,7 @@ fun PdfPageNavigatorSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = pageInput,
-                            onValueChange = { raw ->
-                                pageInput = PdfPageJumpParser.filterDigits(raw)
-                                val parsed = pageInput.toIntOrNull()
-                                if (parsed != null && parsed in 1..safeTotal) {
-                                    sliderPage = parsed.toFloat()
-                                }
-                            },
-                            singleLine = true,
-                            label = { Text(if (isAr) "صفحة" else com.example.core.uiLabel("Page")) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .width(92.dp)
-                                .testTag("pdf_nav_jump_input")
-                        )
-                        Button(
-                            onClick = {
+                        val submitPage: () -> Unit = {
                                 when (val res = PdfPageJumpParser.parse(pageInput, safeTotal)) {
                                     is PdfPageJumpParser.Result.Jump -> {
                                         onJumpToPage(res.page)
@@ -250,14 +233,24 @@ fun PdfPageNavigatorSheet(
                                         )
                                     }
                                 }
-                            },
-                            shape = RoundedCornerShape(ScholarRadius.sm),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("pdf_nav_jump_confirm_button")
-                        ) {
-                            Text(if (isAr) "انتقال" else com.example.core.uiLabel("Go"))
                         }
+                        OutlinedTextField(
+                            value = pageInput,
+                            onValueChange = { raw ->
+                                pageInput = PdfPageJumpParser.filterDigits(raw)
+                                val parsed = pageInput.toIntOrNull()
+                                if (parsed != null && parsed in 1..safeTotal) {
+                                    sliderPage = parsed.toFloat()
+                                }
+                            },
+                            singleLine = true,
+                            label = { Text(if (isAr) "صفحة" else com.example.core.uiLabel("Page")) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { submitPage() }),
+                            modifier = Modifier
+                                .width(76.dp)
+                                .testTag("pdf_nav_jump_input")
+                        )
                         Spacer(modifier = Modifier.weight(1f))
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(

@@ -30,6 +30,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -204,12 +205,12 @@ fun PdfAnnotationToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QuickTool(ReaderIcons.InkOptions, if (isAr) "إعدادات التطبيق" else com.example.core.uiLabel("Settings"),
+                    QuickTool(Icons.Rounded.Settings, if (isAr) "إعدادات التطبيق" else com.example.core.uiLabel("Settings"),
                         Modifier.testTag("pdf_open_stylus_settings_button")) {
                         quickActions = false
                         openSettings()
                     }
-                    QuickTool(ReaderIcons.Tune, if (isAr) "تخصيص الشريط" else "Customize dock",
+                    QuickTool(ReaderIcons.InkOptions, if (isAr) "تخصيص الشريط" else "Customize dock",
                         Modifier.testTag("pdf_edit_dock")) { editDock = true }
                     if ("fullscreen" !in hidden && onToggleFullscreen != null) QuickTool(
                         if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,

@@ -1,7 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.core.PreferencesRepository
-import com.example.core.cacheCode
+import com.example.core.learningCacheCode
 import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.PdfFileEntity
@@ -56,7 +56,7 @@ internal fun observeDocumentIntelligence(
             }
             val currentExplanations = combine(
                 explanationsFlow,
-                prefsRepo.preferencesFlow.map { it.academicLanguageConfig.learningLanguage.cacheCode }.distinctUntilChanged()
+                prefsRepo.preferencesFlow.map { it.academicLanguageConfig.learningCacheCode }.distinctUntilChanged()
             ) { explanations, cacheCode ->
                 explanations.filter { it.languageCode == cacheCode }
             }

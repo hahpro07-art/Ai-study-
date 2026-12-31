@@ -159,8 +159,6 @@ fun InteractiveKnowledgeMapSection(
 ) {
     val isAr = language == AppLanguage.AR
     var searchQuery by rememberSaveable(selectedPdfFileId) { mutableStateOf("") }
-    var showAllSavedExplanations by rememberSaveable { mutableStateOf(false) }
-    var savedExplanationsExpanded by rememberSaveable { mutableStateOf(false) }
     var showKbFilePickerMenu by remember { mutableStateOf(false) }
     val expandedTopicIds = remember { mutableStateMapOf<String, Boolean>() }
     var localSelectedFileId by rememberSaveable(selectedPdfFileId) { mutableStateOf(selectedPdfFileId) }
@@ -528,41 +526,29 @@ fun InteractiveKnowledgeMapSection(
                 modifier = Modifier.fillMaxWidth().animateContentSize()
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = runTopics, enabled = !busy,
-                            shape = RoundedCornerShape(15.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1.5f).heightIn(min = 48.dp).testTag("build_full_knowledge_map_button")
-                        ) {
-                            Icon(if (complete && !fillMissing) Icons.Rounded.Refresh else Icons.Rounded.AutoAwesome, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(when {
-                                fillMissing -> labels.finish
-                                complete -> labels.rebuild
-                                else -> labels.create
-                            }, style = MaterialTheme.typography.labelLarge)
-                        }
-                        FilterChip(
-                            selected = explainAfterSort,
-                            onClick = { explainAfterSort = !explainAfterSort },
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (explainAfterSort) labels.explain else labels.sort,
+                            style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = explainAfterSort,
+                            onCheckedChange = { explainAfterSort = it },
                             enabled = !busy && onCreateTopics != null,
-                            label = { Text(if (explainAfterSort) labels.explain else labels.sort) },
-                            leadingIcon = {
-                                Icon(if (explainAfterSort) Icons.Rounded.Check else Icons.Rounded.AccountTree, null, Modifier.size(16.dp))
-                            },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("topic_generation_mode")
-                        )
+                            modifier = Modifier.testTag("topic_generation_mode"))
+                    }
+                    Button(onClick = runTopics, enabled = !busy,
+                        shape = RoundedCornerShape(15.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("build_full_knowledge_map_button")) {
+                        Icon(if (complete && !fillMissing) Icons.Rounded.Refresh else Icons.Rounded.AutoAwesome, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(when {
+                            fillMissing -> labels.finish
+                            complete -> labels.rebuild
+                            else -> labels.create
+                        })
                     }
                     if (count > 0 && !busy) {
-                        if (done < count) OutlinedButton(
-                            onClick = { onTeachAllFileTopics(activeFile.id, false) },
-                            modifier = Modifier.fillMaxWidth().testTag("teach_all_file_topics")
-                        ) {
-                            Text(if (done > 0) labels.finish else if (isAr) "شرح كل المواضيع" else com.example.core.uiLabel("Explain all topics", language))
-                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(if (isAr) "الشروحات" else com.example.core.uiLabel("Saved Explanations", language),
+                            Text(if (isAr) "الشروحات" else com.example.core.uiLabel("Explanations", language),
                                 style = MaterialTheme.typography.labelMedium)
                             LinearProgressIndicator(progress = { done.toFloat() / count.coerceAtLeast(1) }, modifier = Modifier.weight(1f))
                             Text("$done / $count", style = MaterialTheme.typography.labelMedium)
@@ -944,114 +930,6 @@ fun InteractiveKnowledgeMapSection(
                     language = language,
                     onResumeClick = { onOpenCachedExplanation(latestResumablePair.first.explanationId) }
                 )
-            }
-        }
-
-        // 4. Collapsible Cached Deep Explanations for THIS FILE ONLY
-        if (activeDocExplanations.isNotEmpty()) {
-            item {
-                val isExpandedNow = savedExplanationsExpanded
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = studioHairlineBorder(0.55f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clickable {
-                                savedExplanationsExpanded = !savedExplanationsExpanded
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (isAr) "الشروحات المحفوظة (${activeDocExplanations.size})"
-                                else "${com.example.core.uiLabel("Saved Explanations")} (${activeDocExplanations.size})",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (activeDocExplanations.isNotEmpty()) {
-                                Icon(
-                                    imageVector = if (isExpandedNow) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = if (isAr) "إظهار أو إخفاء الشروحات" else com.example.core.uiLabel("Toggle saved explanations"),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                    AnimatedVisibility(visible = isExpandedNow) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val displayedExplanations = if (showAllSavedExplanations || activeDocExplanations.size <= 10) {
-                                activeDocExplanations
-                            } else {
-                                activeDocExplanations.take(10)
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                displayedExplanations.forEach { exp ->
-                                    val hasStopPoint = state.learningProgressByExplanationId.containsKey(exp.explanationId)
-                                    val versionTag = if (exp.totalVersions > 1) " • v${exp.versionNumber}" else ""
-                                    FilterChip(
-                                        selected = state.activeExplanation?.explanationId == exp.explanationId,
-                                        onClick = { onOpenCachedExplanation(exp.explanationId) },
-                                        label = {
-                                            Text(
-                                                text = "${exp.title.take(26)}$versionTag",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                if (hasStopPoint) Icons.Rounded.Bookmark
-                                                else if (exp.workflowType == "PAGE") Icons.Rounded.Description
-                                                else Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        },
-                                        trailingIcon = if (exp.workflowType == "TOPIC") {
-                                            { TopicDeleteMenu(null, exp, isAr, state.isTeachingTopic || state.isIndexing) { pendingDelete = it } }
-                                        } else null,
-                                        modifier = Modifier.testTag("cached_explanation_chip_${exp.explanationId}")
-                                    )
-                                }
-                            }
-                            if (activeDocExplanations.size > 10) {
-                                TextButton(
-                                    onClick = { showAllSavedExplanations = !showAllSavedExplanations },
-                                    modifier = Modifier.testTag("toggle_all_saved_explanations_button")
-                                ) {
-                                    Text(
-                                        if (showAllSavedExplanations) {
-                                            if (isAr) "عرض أقل" else com.example.core.uiLabel("Show less")
-                                        } else {
-                                            if (isAr) "عرض جميع الشروحات (${activeDocExplanations.size})"
-                                            else "${com.example.core.uiLabel("Show all explanations")} (${activeDocExplanations.size})"
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
 

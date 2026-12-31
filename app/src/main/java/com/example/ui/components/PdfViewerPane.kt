@@ -2589,10 +2589,14 @@ private fun PdfViewerFloatingOverlays(
             }
         }
 
+        // Prefer the opposite vertical edge while the free-floating pen dock occupies a side.
+        val safeUndoCorner = if (isAnnotationToolbarVisible && ui.localUndoRedoCorner.isTop == !dockBelowCenter) {
+            com.example.domain.pdf.PdfFloatingCorner.entries.first { it.isTop == dockBelowCenter && it.isLeft == ui.localUndoRedoCorner.isLeft }
+        } else ui.localUndoRedoCorner
         if (showFloatingUndoRedoPill) {
-            val stackOffset = if (showCollapsedPenPill && ui.localUndoRedoCorner == ui.localPenCorner) floatingStackSpacingPx else 0f
+            val stackOffset = if (showCollapsedPenPill && safeUndoCorner == ui.localPenCorner) floatingStackSpacingPx else 0f
             FloatingCornerDockableOverlay(
-                corner = ui.localUndoRedoCorner,
+                corner = safeUndoCorner,
                 viewportWidthPx = viewportWidthPx,
                 viewportHeightPx = viewportHeightPx,
                 edgeMarginPx = floatingEdgeMarginPx,
@@ -2607,7 +2611,7 @@ private fun PdfViewerFloatingOverlays(
                     color = readerSurface,
                     border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder),
                     shadowElevation = 3.dp,
-                    modifier = dragMod.readerEntrance(Unit).testTag("pdf_floating_undo_redo_pill")
+                    modifier = dragMod.zIndex(32f).readerEntrance(Unit).testTag("pdf_floating_undo_redo_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2686,8 +2690,8 @@ private fun PdfViewerFloatingOverlays(
                 .zIndex(31f)
                 .align(if (barAtTop) Alignment.TopCenter else Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(top = if (!barAtTop) 0.dp else if (showFloatingUndoRedoPill && ui.localUndoRedoCorner.isTop) 68.dp else 10.dp)
-                .padding(bottom = if (barAtTop) 0.dp else if (showFloatingUndoRedoPill && !ui.localUndoRedoCorner.isTop) {
+                .padding(top = if (!barAtTop) 0.dp else if (showFloatingUndoRedoPill && safeUndoCorner.isTop) 68.dp else 10.dp)
+                .padding(bottom = if (barAtTop) 0.dp else if (showFloatingUndoRedoPill && !safeUndoCorner.isTop) {
                     68.dp
                 } else 10.dp)
         ) {

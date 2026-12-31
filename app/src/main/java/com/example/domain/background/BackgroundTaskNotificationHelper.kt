@@ -48,7 +48,7 @@ object BackgroundTaskNotificationHelper {
             "KNOWRA Background Tasks",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Live progress for Knowledge Base indexing, OCR, and AI explanations."
+            description = "Live progress for topics, document reading and explanations."
             setShowBadge(false)
         }
         val terminalChannel = NotificationChannel(
@@ -61,6 +61,11 @@ object BackgroundTaskNotificationHelper {
         manager.createNotificationChannel(progressChannel)
         manager.createNotificationChannel(terminalChannel)
     }
+
+    private fun modernTaskLabel(value: String, language: AppLanguage): String =
+        value.replace("Knowledge Base", com.example.core.uiLabel("Topics", language), ignoreCase = true)
+            .replace("قاعدة المعرفة", "المواضيع")
+            .replace("تجميع كل مقاطع الموضوع من المستند", "شرح الموضوع")
 
     fun progressNotificationId(taskId: String): Int {
         return 12000 + ((taskId.hashCode() and 0x7FFFFFFF) % 7000)
@@ -137,8 +142,8 @@ object BackgroundTaskNotificationHelper {
         )
 
         val clampedPct = progressPercent.coerceIn(0, 100)
-        val safeTitle = title.trim().ifBlank { "KNOWRA" }.take(80)
-        val safeStage = stageText.trim().ifBlank {
+        val safeTitle = modernTaskLabel(title, language).trim().ifBlank { "KNOWRA" }.take(80)
+        val safeStage = modernTaskLabel(stageText, language).trim().ifBlank {
             if (language == AppLanguage.AR) "جارٍ المعالجة في الخلفية..." else "${com.example.core.uiLabel("Processing in background", language)}..."
         }.take(140)
         val cancelLabel = if (language == AppLanguage.AR) "إيقاف آمن" else com.example.core.uiLabel("Safe Cancel", language)
@@ -175,7 +180,7 @@ object BackgroundTaskNotificationHelper {
             isCompletedWithWarnings -> if (language == AppLanguage.AR) "مكتملة مع تحذيرات: ${task.titleAr.ifBlank { task.titleEn }}" else "${com.example.core.uiLabel("Completed with warnings", language)}: ${task.titleEn.ifBlank { task.titleAr }}"
             isCancelled -> if (language == AppLanguage.AR) "تم إيقاف المهمة مع حفظ التقدم" else com.example.core.uiLabel("Task paused — progress saved", language)
             else -> if (language == AppLanguage.AR) "توقفت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "${com.example.core.uiLabel("Task stopped", language)}: ${task.titleEn.ifBlank { task.titleAr }}"
-        }.take(85)
+        }.let { modernTaskLabel(it, language) }.take(85)
 
         val body = when {
             isCompleted -> task.currentStage.ifBlank {
@@ -192,7 +197,7 @@ object BackgroundTaskNotificationHelper {
             else -> task.errorMessage.ifBlank {
                 if (language == AppLanguage.AR) "افتح المستند للمتابعة أو إعادة المحاولة." else "${com.example.core.uiLabel("Open the document to continue or try again", language)}."
             }
-        }.take(180)
+        }.let { modernTaskLabel(it, language) }.take(180)
 
         val openPendingIntent = buildOpenAppPendingIntent(
             context = context,

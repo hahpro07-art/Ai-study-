@@ -70,7 +70,8 @@ fun LanguageSelectionBottomSheet(
     }
     fun name(value: Enum<*>): String = when (value.name) {
         "SYSTEM" -> labels.followSystem + " · " + displayNames.getValue(AppLanguage.SYSTEM.resolved())
-        "BILINGUAL" -> displayNames.getValue(AppLanguage.AR) + " + " + displayNames.getValue(AppLanguage.EN)
+        "BILINGUAL" -> displayNames.getValue(pendingAcademic.bilingualPair.primary) + " + " + displayNames.getValue(pendingAcademic.bilingualPair.secondary)
+        "SOURCE" -> if (locale == AppLanguage.AR) "حسب لغة الملف" else com.example.core.uiLabel("File language", locale)
         "MATCH_EXAM" -> copy.match + " · " + name(pendingAcademic.examLanguage)
         else -> displayNames.getValue(AppLanguage.valueOf(value.name))
     }
@@ -119,6 +120,13 @@ fun LanguageSelectionBottomSheet(
                         copy.answers, ExamExplanationLanguage.entries,
                         pendingAcademic.examExplanationLanguage, "exam_explain_lang", ::name
                     ) { pendingAcademic = pendingAcademic.copy(examExplanationLanguage = it) }
+                    if (pendingAcademic.learningLanguage == LearningLanguage.BILINGUAL ||
+                        pendingAcademic.examLanguage == ExamLanguage.BILINGUAL ||
+                        pendingAcademic.examExplanationLanguage == ExamExplanationLanguage.BILINGUAL) {
+                        BilingualPairFields(pendingAcademic.bilingualPair, locale, "settings_bilingual") {
+                            pendingAcademic = pendingAcademic.copy(bilingualPair = it)
+                        }
+                    }
                 }
                 Button(
                     onClick = {
@@ -202,5 +210,21 @@ private fun <T : Enum<T>> LanguageField(
                 )
             }
         }
+    }
+}
+
+/** Shared selector for default settings and per-exam overrides. */
+@Composable
+internal fun BilingualPairFields(pair: com.example.core.BilingualLanguagePair, language: AppLanguage,
+    prefix: String, onChange: (com.example.core.BilingualLanguagePair) -> Unit) {
+    val languages = AppLanguage.entries.filter { it != AppLanguage.SYSTEM }
+    val ar = language == AppLanguage.AR
+    LanguageField(if (ar) "اللغة الأساسية" else com.example.core.uiLabel("Primary language", language),
+        languages.filter { it != pair.secondary }, pair.primary, "${prefix}_primary", { it.nativeName }) {
+        onChange(pair.copy(primary = it))
+    }
+    LanguageField(if (ar) "لغة المصطلحات" else com.example.core.uiLabel("Secondary language", language),
+        languages.filter { it != pair.primary }, pair.secondary, "${prefix}_secondary", { it.nativeName }) {
+        onChange(pair.copy(secondary = it))
     }
 }

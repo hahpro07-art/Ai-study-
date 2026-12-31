@@ -523,8 +523,8 @@ private fun ExamQuestionCard(
             .testTag("exam_question_card_${question.index}")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -591,7 +591,8 @@ private fun ExamQuestionCard(
 
             Text(
                 text = question.questionText,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                modifier = Modifier.fillMaxWidth(),
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -614,6 +615,7 @@ private fun ExamQuestionCard(
                     }
                     Surface(
                         onClick = { onSelectOption(optIdx) },
+                        enabled = !isSubmitted,
                         shape = RoundedCornerShape(ScholarRadius.md),
                         color = bgColor,
                         border = BorderStroke(1.dp, borderColor),
@@ -634,7 +636,7 @@ private fun ExamQuestionCard(
                             }
                             Text(
                                 text = optionText,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )

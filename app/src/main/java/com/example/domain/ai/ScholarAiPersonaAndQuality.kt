@@ -37,7 +37,8 @@ object ScholarAiPersonaConfig {
             com.example.core.LearningLanguage.EN
         }
         val learningRule = com.example.core.AcademicLanguageConfig(
-            learningLanguage = effectiveLearningLang
+            learningLanguage = effectiveLearningLang,
+            bilingualPair = com.example.core.AcademicLanguageRuntime.currentBilingualPair
         ).buildLearningPromptDirective()
         val docLabel = documentTitle?.takeIf { it.isNotBlank() }
         val base = buildString {
