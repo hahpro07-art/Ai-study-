@@ -1902,17 +1902,6 @@ private fun HybridAudioControlBar(
                                 "Active Backend: $backendBadgeText • Device Engine: ${diagnostics.localEnginePackage.ifBlank { "None" }}",
                             style = MaterialTheme.typography.labelSmall
                         )
-                        if (diagnostics.lastCloudModelUsed.isNotBlank() || diagnostics.lastAudioMimeType.isNotBlank() || diagnostics.lastHttpStatusCode != null) {
-                            val httpPart = diagnostics.lastHttpStatusCode?.let { "HTTP $it" } ?: "—"
-                            val sizePart = if (diagnostics.lastAudioSizeBytes > 0) "${diagnostics.lastAudioSizeBytes} B" else "0 B"
-                            Text(
-                                text = if (isAr)
-                                    "Gemini TTS: ${diagnostics.lastCloudModelUsed.ifBlank { "—" }} (${diagnostics.lastCloudTransport.ifBlank { "—" }}) • الحالة: $httpPart • MIME: ${diagnostics.lastAudioMimeType.ifBlank { "—" }} • الحجم: $sizePart"
-                                else
-                                    "Gemini TTS: ${diagnostics.lastCloudModelUsed.ifBlank { "—" }} (${diagnostics.lastCloudTransport.ifBlank { "—" }}) • Status: $httpPart • MIME: ${diagnostics.lastAudioMimeType.ifBlank { "—" }} • Size: $sizePart",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
                         if (diagnostics.lastPlayerInitStatus.isNotBlank()) {
                             Text(
                                 text = if (isAr)
@@ -1920,16 +1909,6 @@ private fun HybridAudioControlBar(
                                 else
                                     "${com.example.core.uiLabel("Player")}: ${diagnostics.lastPlayerInitStatus}",
                                 style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                        if (!diagnostics.lastGeminiFailureReason.isNullOrBlank()) {
-                            Text(
-                                text = if (isAr)
-                                    "سبب فشل Gemini: ${diagnostics.lastGeminiFailureReason}"
-                                else
-                                    "${com.example.core.uiLabel("Gemini Failure")}: ${diagnostics.lastGeminiFailureReason}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
                             )
                         }
                         if (diagnostics.lastTestStatus.isNotBlank()) {
@@ -1944,7 +1923,7 @@ private fun HybridAudioControlBar(
                                 null -> "… "
                             }
                             Text(
-                                text = "$testPrefix${diagnostics.lastTestStatus}",
+                                text = "$testPrefix${com.example.core.neutralAiDiagnostic(diagnostics.lastTestStatus)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = testColor,
                                 fontWeight = FontWeight.Bold
@@ -1952,7 +1931,7 @@ private fun HybridAudioControlBar(
                         }
                         if (!diagnostics.lastError.isNullOrBlank()) {
                             Text(
-                                text = if (isAr) "آخر خطأ: ${diagnostics.lastError}" else "${com.example.core.uiLabel("Last Error")}: ${diagnostics.lastError}",
+                                text = if (isAr) "آخر خطأ: ${com.example.core.neutralAiDiagnostic(diagnostics.lastError.orEmpty())}" else "${com.example.core.uiLabel("Last Error")}: ${com.example.core.neutralAiDiagnostic(diagnostics.lastError.orEmpty())}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )

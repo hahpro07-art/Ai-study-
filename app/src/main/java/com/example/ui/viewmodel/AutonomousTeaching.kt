@@ -665,7 +665,7 @@ private fun StudySession.generateScientificImageForElement(
                     imageErrorsByElementId = st.imageErrorsByElementId + (
                         elementId to formatDetailedError(
                             e,
-                            fallbackAr = "فشل توليد الصورة العلمية عبر Gemini.",
+                            fallbackAr = "فشل توليد الصورة العلمية.",
                             fallbackEn = "Failed to generate scientific illustration."
                         )
                     )

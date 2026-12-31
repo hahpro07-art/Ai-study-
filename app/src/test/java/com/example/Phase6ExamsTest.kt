@@ -407,6 +407,40 @@ class Phase6ExamsTest {
     }
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land")
+    fun generationProgressShowsActualCountInEnglish() = checkGenerationProgress(false)
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land")
+    fun generationProgressShowsActualCountInArabic() = checkGenerationProgress(true)
+
+    private fun checkGenerationProgress(ar: Boolean) {
+        val blueprint = BatchedInteractiveExamEngine.buildBlueprint(
+            subjectId = "physics", scopeFileId = "f1", title = "Test",
+            requestedQuestions = 50, topicTitles = listOf("Vectors"),
+            availableEvidenceChunkCount = 5
+        ).copy(generationStatus = ExamGenerationStatus.GENERATING.storageKey)
+        val session = InteractiveExamSession(blueprint = blueprint, questions = (1..40).map { makeQuestion(it) })
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides if (ar) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                StudyCompanionTheme(darkTheme = false) {
+                    BatchedInteractiveExamDialog(
+                        isArabic = ar, subjectTitle = "Physics", activeSession = session,
+                        savedSessions = listOf(session), isGeneratingBatch = true, batchError = null,
+                        onStartExam = { _, _ -> }, onGenerateNextBatch = {},
+                        onSelectAnswer = { _, _ -> }, onToggleFlag = {}, onNavigateToIndex = {},
+                        onSubmitExam = {}, onRetestWeakTopics = {}, onResumeSavedExam = {},
+                        onJumpToSource = { _, _ -> }, onClose = {},
+                        uiLanguage = if (ar) com.example.core.AppLanguage.AR else com.example.core.AppLanguage.EN
+                    )
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag("exam_generation_progress").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("exam_coverage_advisory").assertIsDisplayed()
+        composeTestRule.onNodeWithText("40 / 50").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("exam_question_card_1").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land")
     fun arabicActionsFilterAndDispatchOnce() = checkActions(LayoutDirection.Rtl, "إعدادات", "إعد")
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land")

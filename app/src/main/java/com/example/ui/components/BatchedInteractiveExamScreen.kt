@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.exam.BatchedInteractiveExamEngine
+import com.example.domain.exam.ExamGenerationStatus
 import com.example.domain.exam.ExamQuestionSelectionType
 import com.example.domain.exam.InteractiveExamQuestion
 import com.example.domain.exam.InteractiveExamSession
@@ -188,11 +189,11 @@ fun BatchedInteractiveExamScreen(
         }
 
         // Explicit Coverage Shortage Warning
-        if (!session.blueprint.coverageSufficient && session.blueprint.coverageWarning(isArabic).isNotBlank()) {
+        if (!session.blueprint.coverageSufficient && !session.isGenerationComplete && session.blueprint.parsedGenerationStatus == ExamGenerationStatus.IDLE) {
             Surface(
                 shape = RoundedCornerShape(ScholarRadius.md),
-                color = MaterialTheme.scholarColors.warningContainer,
-                border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.warning.copy(alpha = 0.35f)),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -203,13 +204,13 @@ fun BatchedInteractiveExamScreen(
                     Icon(
                         imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = null,
-                        tint = MaterialTheme.scholarColors.warning,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = session.blueprint.coverageWarning(isArabic),
+                        text = com.example.core.studyProgressCopy(if (isArabic) com.example.core.AppLanguage.AR else com.example.core.UiLocaleState.current).examAdvisory,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.scholarColors.warning
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

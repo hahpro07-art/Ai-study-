@@ -298,8 +298,8 @@ internal fun StudySession.generateTimedExam(
                     isGenerating = false,
                     errorMessage = formatDetailedError(
                         e,
-                        fallbackAr = "فشل إنشاء الامتحان عبر Gemini.",
-                        fallbackEn = "Failed to generate exam with Gemini."
+                        fallbackAr = "فشل إنشاء الامتحان.",
+                        fallbackEn = "Failed to generate exam."
                     )
                 )
             }
@@ -501,8 +501,8 @@ internal fun StudySession.solveHomework(
                     isSolving = false,
                     solverError = formatDetailedError(
                         e,
-                        fallbackAr = "تعذّر حل المسألة عبر Gemini. تأكد من الاتصال أو وضوح الصورة.",
-                        fallbackEn = "Failed to solve problem with Gemini. Check connection or image clarity."
+                        fallbackAr = "تعذّر حل المسألة. تأكد من الاتصال أو وضوح الصورة.",
+                        fallbackEn = "Failed to solve problem. Check connection or image clarity."
                     )
                 )
             }

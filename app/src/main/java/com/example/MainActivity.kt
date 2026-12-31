@@ -62,6 +62,8 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import com.example.ui.theme.studioHairlineBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1126,6 +1128,13 @@ private fun StudyAppShell(
     }
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.LIBRARY) }
+    var showFloatingSettings by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(activeNavTab) {
+        if (activeNavTab == AppNavTab.SETTINGS) {
+            activeNavTab = AppNavTab.LIBRARY
+            showFloatingSettings = true
+        }
+    }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
     var pendingSemesterForSubject by remember { mutableStateOf<String?>(null) }
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
@@ -1288,7 +1297,7 @@ private fun StudyAppShell(
                     activeNavTab = AppNavTab.LIBRARY
                 }
                 com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_SETTINGS -> {
-                    activeNavTab = AppNavTab.SETTINGS
+                    showFloatingSettings = true
                 }
                 com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_SUBJECT,
                 com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_AI_PROFESSOR,
@@ -1411,7 +1420,6 @@ private fun StudyAppShell(
         }
         pendingReplaceTarget = null
     }
-    var dockSettings by rememberSaveable(activeSubject?.id) { mutableStateOf(false) }
     val appSettingsContent: @Composable () -> Unit = {
         val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
         val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
@@ -1501,16 +1509,16 @@ private fun StudyAppShell(
             }
         )
     }
-    if (dockSettings && activeSubject != null) {
+    if (showFloatingSettings) {
         androidx.compose.ui.window.Dialog(
-            onDismissRequest = { dockSettings = false },
+            onDismissRequest = { showFloatingSettings = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Surface(Modifier.fillMaxSize(.92f), shape = MaterialTheme.shapes.extraLarge) {
+            Surface(Modifier.widthIn(max = 1080.dp).fillMaxWidth(.94f).fillMaxHeight(.88f).testTag("floating_app_settings"), shape = MaterialTheme.shapes.extraLarge) {
                 Column {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.navSettings, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        androidx.compose.material3.TextButton(onClick = { dockSettings = false }) {
+                        androidx.compose.material3.TextButton(onClick = { showFloatingSettings = false }) {
                             Text(if (prefs.language == AppLanguage.AR) "إغلاق" else com.example.core.uiLabel("Close"))
                         }
                     }
@@ -1644,7 +1652,7 @@ private fun StudyAppShell(
                 onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
             )
         }
-        CompositionLocalProvider(com.example.ui.components.LocalDockSettings provides { dockSettings = true }) {
+        CompositionLocalProvider(com.example.ui.components.LocalDockSettings provides { showFloatingSettings = true }) {
         ActiveSubjectWorkspaceHost(
             viewModel = viewModel,
             activeSubject = currentActiveSubject,
@@ -1827,7 +1835,7 @@ private fun StudyAppShell(
                                 if (shortLandscape) {
                                     com.example.ui.screens.workspace.CompactStudyNavigation(
                                         navItems, activeNavTab, "nav_tab_"
-                                    ) { activeNavTab = it }
+                                    ) { tab -> if (tab == AppNavTab.SETTINGS) showFloatingSettings = true else activeNavTab = tab }
                                 } else NavigationBar(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     tonalElevation = 0.dp,
@@ -1844,7 +1852,7 @@ private fun StudyAppShell(
                                         val isSelected = activeNavTab == tab
                                         NavigationBarItem(
                                             selected = isSelected,
-                                            onClick = { activeNavTab = tab },
+                                            onClick = { if (tab == AppNavTab.SETTINGS) showFloatingSettings = true else activeNavTab = tab },
                                             colors = navColors,
                                             icon = {
                                                 Icon(
@@ -1981,7 +1989,7 @@ private fun StudyAppShell(
                                         },
                                         onOpenPlans = { activeNavTab = AppNavTab.PLANS },
                                         onOpenSolver = { activeNavTab = AppNavTab.SOLVER },
-                                        onOpenSettings = { activeNavTab = AppNavTab.SETTINGS },
+                                        onOpenSettings = { showFloatingSettings = true },
                                         isSignedIn = currentUser != null,
                                         accountName = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: currentUser?.email,
                                         accountPhoto = currentUser?.photoUrl?.toString(),

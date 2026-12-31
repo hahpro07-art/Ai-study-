@@ -826,7 +826,7 @@ fun InteractiveKnowledgeMapSection(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                             Text(
-                                text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "${com.example.core.uiLabel("Assembling full-document knowledge & generating deep teaching")}...",
+                                text = com.example.core.studyProgressCopy(language).topics,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f)

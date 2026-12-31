@@ -1688,7 +1688,7 @@ class ScholarAiLongTaskWorker(
         val allChunks = com.example.domain.intelligence.SubjectKnowledge(runtime.localDao, runtime.docIntelligenceDao).chunks(task.subjectId)
             .filter { validation.resolvedScopeFileId == null || it.pdfFileId == validation.resolvedScopeFileId }
         if (allChunks.isEmpty()) {
-            val msg = if (isAr) "لا توجد مقاطع مفهرسة كافية في المصدر المحدد." else "${com.example.core.uiLabel("No indexed text chunks available for the selected source")}."
+            val msg = if (isAr) "لا يوجد نص قابل للقراءة في الملف بعد. انتظر اكتمال معالجة الملف أو أعد استخراج النص." else "${com.example.core.uiLabel("No indexed text chunks available for the selected source")}."
             session = session.copy(
                 blueprint = bp.copy(
                     generationStatus = ExamGenerationStatus.PARTIAL_WARNING.storageKey,
@@ -1733,7 +1733,7 @@ class ScholarAiLongTaskWorker(
                 currentCoroutineContext().ensureActive()
                 val remaining = targetTotal - session.questions.size
                 val callTarget = remaining.coerceAtMost(BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE)
-                val safeApiCount = callTarget.coerceIn(4, 15)
+                val safeApiCount = callTarget.coerceAtLeast(1)
 
                 val windowSize = 18.coerceAtMost(allChunks.size)
                 val startOffset = (subBatchCounter * windowSize) % allChunks.size
@@ -1754,7 +1754,7 @@ class ScholarAiLongTaskWorker(
                 onProgress(
                     if (isAr) "جارٍ توليد الأسئلة ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} من $targetTotal"
                     else "${com.example.core.uiLabel("Generating questions")} ${session.questions.size + 1}..${(session.questions.size + callTarget).coerceAtMost(targetTotal)} ${com.example.core.uiLabel("of")} $targetTotal",
-                    (session.questions.size.toFloat() / targetTotal.toFloat()).coerceIn(0.05f, 0.95f),
+                    (session.questions.size.toFloat() / targetTotal.toFloat()).coerceIn(0f, 1f),
                     session.questions.size,
                     targetTotal,
                     ""

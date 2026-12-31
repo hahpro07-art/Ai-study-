@@ -584,7 +584,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
     SettingsCategoryRailRow(
         icon = ReaderIcons.KeyRound,
         title = copy.key,
-        valueSummary = if (active) copy.on else "Firebase AI Logic",
+        valueSummary = if (active) copy.on else copy.off,
         selected = false, onClick = { open = true }, testTag = "settings_gemini_key"
     )
     if (!open) return
@@ -607,7 +607,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
                     if (test.isFailure) {
                         val code = (test.exceptionOrNull() as? com.example.data.ai.GeminiApiHttpException)?.statusCode
                         notice = when (code) {
-                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحيات Gemini" else com.example.core.uiLabel("Check your key and Gemini permissions")
+                            400, 401, 403 -> if (ar) "تحقق من المفتاح وصلاحياته" else com.example.core.uiLabel("Check your key and permissions")
                             429 -> if (ar) "بلغت حد الاستخدام. حاول لاحقًا" else com.example.core.uiLabel("Rate limit reached. Try later")
                             else -> if (ar) "تعذّر التحقق. افحص الاتصال وحاول مجددًا" else com.example.core.uiLabel("Could not verify. Check your connection and retry")
                         }
@@ -656,7 +656,7 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
                     "${com.example.core.uiLabel("Stored on this device only. Requests use your key’s quota")}.", style = MaterialTheme.typography.bodySmall)
                 if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
                 if (active) androidx.compose.material3.TextButton(enabled = !busy, onClick = { applyKey("") }) {
-                    Text(if (ar) "حذف المفتاح والعودة إلى Firebase" else com.example.core.uiLabel("Remove key and use Firebase"))
+                    Text(if (ar) "حذف المفتاح" else com.example.core.uiLabel("Remove key"))
                 }
             }
         },

@@ -347,8 +347,8 @@ internal fun StudySession.buildSubjectKnowledgeBase(forceRefresh: Boolean = fals
                     isBuildingKnowledgeBase = false,
                     knowledgeBaseError = formatDetailedError(
                         e,
-                        fallbackAr = "فشل بناء المواضيع عبر جيميناي.",
-                        fallbackEn = "Failed to build Topics with Gemini."
+                        fallbackAr = "فشل بناء المواضيع.",
+                        fallbackEn = "Failed to build Topics."
                     )
                 )
             }
@@ -469,8 +469,8 @@ internal fun StudySession.generateActiveStudyMode(
                     mode = mode,
                     isGenerating = false,
                     error = if (lang == AppLanguage.AR)
-                        "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
-                    else "${com.example.core.uiLabel("Please upload a PDF file first so Gemini can explain it", lang)}."
+                        "يرجى رفع ملف PDF للمادة أولاً."
+                    else "${com.example.core.uiLabel("Please upload a PDF file first", lang)}."
                 )
                 return@launch
             }
@@ -617,8 +617,8 @@ internal fun StudySession.generateActiveStudyMode(
                     mode = mode,
                     isGenerating = false,
                     error = if (lang == AppLanguage.AR)
-                        "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
-                    else "${com.example.core.uiLabel("Please upload a PDF file first so Gemini can explain it", lang)}."
+                        "يرجى رفع ملف PDF للمادة أولاً."
+                    else "${com.example.core.uiLabel("Please upload a PDF file first", lang)}."
                 )
                 return@launch
             }
@@ -1194,8 +1194,8 @@ internal fun StudySession.generateActiveStudyMode(
                 isGenerating = false,
                 error = formatDetailedError(
                     e,
-                    fallbackAr = "فشل التوليد عبر جيميناي.",
-                    fallbackEn = "Failed to generate study content with Gemini."
+                    fallbackAr = "فشل إنشاء المحتوى الدراسي.",
+                    fallbackEn = "Failed to generate study content."
                 )
             )
         } finally {
@@ -1300,8 +1300,8 @@ internal fun StudySession.submitWhiteboardStudentTurn(
                     isProfessorEvaluating = false,
                     whiteboardFeedbackError = formatDetailedError(
                         e,
-                        fallbackAr = "تعذّر تواصل الأستاذ مع Gemini الآن. حاول مجدداً.",
-                        fallbackEn = "The professor could not reach Gemini right now. Please try again."
+                        fallbackAr = "تعذّر تواصل الأستاذ مع الخدمة الآن. حاول مجدداً.",
+                        fallbackEn = "The professor could not reach the AI service. Please try again."
                     )
                 )
             }

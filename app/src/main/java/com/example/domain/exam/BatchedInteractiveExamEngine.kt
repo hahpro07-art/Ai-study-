@@ -135,6 +135,8 @@ data class InteractiveExamSession(
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val generatedCount: Int get() = questions.size
+    val generatedFraction: Float get() =
+        (generatedCount.toFloat() / blueprint.totalTargetQuestions.coerceAtLeast(1)).coerceIn(0f, 1f)
     val answeredCount: Int get() = selectedAnswersByIndex.count { it.value.isNotEmpty() }
     val isGenerationComplete: Boolean get() = questions.size >= blueprint.totalTargetQuestions
 }
@@ -301,10 +303,10 @@ object BatchedInteractiveExamEngine {
             .coerceAtLeast(0)
         val sufficient = availableEvidenceChunkCount > 0 && target <= maxWellSupported
         val warningAr = if (!sufficient) {
-            "التغطية المتاحة في الملفات ($availableEvidenceChunkCount مقطع مفهرس) قد لا تكفي لبناء $target سؤال مدعوم بالكامل؛ سيتم التوقف أو الإشعار بدلاً من اختلاق أسئلة غير مسندة."
+            com.example.core.studyProgressCopy(com.example.core.AppLanguage.AR).examAdvisory
         } else ""
         val warningEn = if (!sufficient) {
-            "Indexed evidence ($availableEvidenceChunkCount chunks) may be insufficient for $target fully grounded questions; generation will notify instead of padding with unsupported items."
+            com.example.core.studyProgressCopy(com.example.core.AppLanguage.EN).examAdvisory
         } else ""
 
         val (easy, medium, hard) = when (difficultyPreset) {
