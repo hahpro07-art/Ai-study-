@@ -54,6 +54,7 @@ import com.example.domain.pdf.HandwritingBeautificationSettings
 import com.example.domain.pdf.HandwritingBeautifier
 import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.PdfInkLayer
+import com.example.domain.pdf.isReaderMetadata
 import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.drawStickyNoteOnAndroidCanvas
@@ -355,19 +356,23 @@ class PdfLiveDrawingState {
      * or live eraser copy. Guarantees 0ms blink/flicker after pen lift, move, or erase!
      */
     private var visibleInkLayers: Set<PdfInkLayer> = PdfInkLayer.entries.toSet()
+    private var hiddenCustomLayers: Set<String> = emptySet()
+    var activeCustomLayerId: String = ""
     private var layerRevision = 0
     internal fun layerCacheRevision(): Int = layerRevision
-    internal fun setVisibleInkLayers(layers: Set<PdfInkLayer>) {
-        if (visibleInkLayers == layers) return
+    internal fun setVisibleInkLayers(layers: Set<PdfInkLayer>, hiddenCustom: Set<String> = emptySet()) {
+        if (visibleInkLayers == layers && hiddenCustomLayers == hiddenCustom) return
         cancelAllActive()
         visibleInkLayers = layers
+        hiddenCustomLayers = hiddenCustom
         layerRevision++
         invalidateDraw()
     }
 
     private fun filteredInk(annotations: List<PdfPageAnnotation>): List<PdfPageAnnotation> {
-        if (visibleInkLayers.size == PdfInkLayer.entries.size && annotations.none { it.isPageBookmark }) return annotations
-        return annotations.filter { !it.isPageBookmark && PdfInkLayer.of(it) in visibleInkLayers }
+        if (visibleInkLayers.size == PdfInkLayer.entries.size && hiddenCustomLayers.isEmpty() && annotations.none { it.isReaderMetadata }) return annotations
+        return annotations.filter { !it.isReaderMetadata && (if (it.customLayerId.isNotBlank())
+            it.customLayerId !in hiddenCustomLayers else PdfInkLayer.of(it) in visibleInkLayers) }
     }
 
     fun resolveEffectivePageAnnotations(
@@ -627,7 +632,7 @@ class PdfLiveDrawingState {
         latestRawInkPoint = firstPoint
         livePageAspectRatio = pageAspectRatio.coerceIn(.3f, 3f)
         activePageNumber = meta.pageNumber
-        inProgressStrokeMeta = meta
+        inProgressStrokeMeta = if (activeCustomLayerId.isNotBlank()) meta.copy(customLayerId = activeCustomLayerId) else meta
         inProgressPoints.clear()
         inProgressPoints.add(firstPoint)
         shapeStartPoint = if (meta.tool == PdfAnnotationTool.SHAPE_TOOL) firstPoint else null

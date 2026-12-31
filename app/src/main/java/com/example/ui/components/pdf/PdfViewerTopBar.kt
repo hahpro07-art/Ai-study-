@@ -271,6 +271,9 @@ internal fun ReaderMenuItems(
     onShareDocument: (() -> Unit)? = null,
     onPrintDocument: (() -> Unit)? = null,
     onSharePageImage: (() -> Unit)? = null,
+    onPageMedia: (() -> Unit)? = null,
+    onAppendPdfPage: (() -> Unit)? = null,
+    onExpandPdfPageCopy: (() -> Unit)? = null,
     onExtractImages: (() -> Unit)? = null,
     supportsOfficeInk: Boolean = false,
     officeOptions: (() -> Unit)? = null,
@@ -290,6 +293,9 @@ internal fun ReaderMenuItems(
                                     "pdf_add_to_knowledge_base_menu_item" -> Icons.Rounded.LibraryBooks
                                     "analyze_page_ocr_button" -> ReaderIcons.ScanText
                                     "pdf_menu_sticky_note" -> ReaderIcons.FilePenLine
+                                    "pdf_append_page" -> Icons.Rounded.Add
+                                    "pdf_expand_page" -> Icons.Rounded.OpenInFull
+                                    "pdf_page_media" -> Icons.Rounded.PlayCircle
                                     else -> ReaderIcons.Settings2
                                 }, null) },
                                 modifier = Modifier.testTag(tag),
@@ -318,6 +324,11 @@ internal fun ReaderMenuItems(
                         if (officeOptions != null) action(
                             if (isAr) "خيارات العرض" else com.example.core.uiLabel("View options"), "office_view_options", run = officeOptions
                         )
+                        }
+                        if (section == ReaderSection.PAGE) {
+                            onPageMedia?.let { action(if (isAr) "صوت وفيديو" else "Audio & video", "pdf_page_media", run = it) }
+                            onAppendPdfPage?.let { action(if (isAr) "إضافة صفحة" else com.example.core.uiLabel("Add page"), "pdf_append_page", run = it) }
+                            onExpandPdfPageCopy?.let { action(if (isAr) "توسيع الصفحة (نسخة)" else "Expand page (copy)", "pdf_expand_page", run = it) }
                         }
                         if (section == ReaderSection.PAGE && !hasNativeViewer) {
                             action(if (isAr) "استخراج نص الصفحة (OCR)" else "${com.example.core.uiLabel("Scan page (OCR")})", "analyze_page_ocr_button", !isOcrRunning, onRunPageOcr)

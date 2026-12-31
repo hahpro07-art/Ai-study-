@@ -233,6 +233,8 @@ internal fun ActiveSubjectWorkspaceHost(
                 openImmediately = true
             )
         },
+        onAppendPdfPage = viewModel::appendPdfPage,
+        onExpandPdfPageCopy = viewModel::expandPdfPageCopy,
         onImportImages = onImportImages,
         onImportPdfOnly = onImportPdfOnly,
         onImportOfficeOrEpub = onImportOfficeOrEpub,

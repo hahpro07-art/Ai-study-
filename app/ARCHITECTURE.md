@@ -158,3 +158,33 @@ with a stylus, pan/write during floating mode, switch RTL/LTR, dock at all four 
 resize/restore, verify bookmarked pages after reopening and verify hidden ink survives
 erase, export and layer toggles. Standalone rotatable ruler, physical 3D objects and
 custom user-created layers remain outside this slice.
+
+### Extended reader tools
+
+The page menu appends a real template page to the current PDF using PDFBox and the
+existing notebook generator. A new managed revision is saved before a conditional Room
+transaction updates the file and adds the new page; earlier page identities, extracted
+text and annotation anchors remain unchanged. The previous PDF is kept in existing
+version history. Expanding a page instead creates a separate PDF copy with visible
+annotations flattened, preserving editable notes and citations in the original; bookmarks
+and media metadata are not copied. It is not an in-place geometry migration.
+
+The interactive ruler provides independent drag and rotation handles, zoom-aware
+document measurement, and optional edge snapping for ordinary pen strokes. User-created
+ink layers use non-rendering descriptors in the existing annotation table; a backward-
+compatible optional fifth element of the first stroke point stores the layer ID.
+Moving selected ink and undo/redo replace annotation rows transactionally. Layer names
+and membership are backed up; active layer and hidden-layer selection are reader UI state.
+Bookmark, layer and media markers survive clearing ink and are skipped by rendering.
+
+Page media attaches local audio recordings and selected videos to a page, using the
+existing app attachment directory included in backup. Files are bounded in size, recordings
+are bounded in duration, and playback uses Android platform APIs. No transcription is
+performed. Media plays within the app, not as embedded multimedia in exported PDF.
+Removing a media marker retains its file for undo; permanent document deletion purges
+the document's media directory. Library copy, restore, export and unlock operations check
+device credentials for locked documents; this remains a UI gate, not encryption.
+
+Manual Android device validation remains necessary for microphone permission and background
+recording, video decoding, camera, stylus/rotation and page reflow, RTL/LTR controls,
+restoring a backup with media and custom layers, and restoring a prior PDF revision.

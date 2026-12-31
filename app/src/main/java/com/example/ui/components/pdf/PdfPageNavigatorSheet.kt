@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.example.data.local.PdfPageEntity
 import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.isInkLayerDefinition
+import com.example.domain.pdf.isReaderMedia
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PdfOutlineEntry
 import com.example.domain.pdf.PdfOutlineExtractor
@@ -119,7 +121,7 @@ fun PdfPageNavigatorSheet(
     }
 
     val annotationsByPage = remember(fileAnnotations) {
-        fileAnnotations.groupBy { it.pageNumber }.toSortedMap()
+        fileAnnotations.filterNot { it.isInkLayerDefinition || it.isReaderMedia }.groupBy { it.pageNumber }.toSortedMap()
     }
     val textPages = remember(allDocumentPages) {
         allDocumentPages

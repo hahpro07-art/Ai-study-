@@ -110,9 +110,18 @@ class PdfStorageManager(private val context: Context) {
     }
 
     suspend fun clearVersions(id: String) = withContext(Dispatchers.IO) {
-        if (sanitizeFileId(id) == id) historyFolder(id).deleteRecursively()
+        if (sanitizeFileId(id) == id) {
+            historyFolder(id).deleteRecursively()
+            File(context.applicationContext.filesDir, "attachments/reader_media/$id").deleteRecursively()
+        }
         val prefs = context.getSharedPreferences("library_cards", Context.MODE_PRIVATE)
         prefs.edit().remove("cover:$id").remove("lock:$id").apply()
+    }
+
+    /** Unique immutable revision path; the document ID itself stays unchanged. */
+    internal fun allocateRevisionFile(id: String): File {
+        require(sanitizeFileId(id) == id)
+        return File(pdfDir, "$id.rev_${UUID.randomUUID().toString().take(12)}.pdf")
     }
 
     fun allocateGeneratedPdfFile(prefix: String = "note"): Pair<String, File> {

@@ -374,7 +374,7 @@ fun LibraryDocumentGridCard(
                                 leadingIcon = { Icon(kindMeta.icon, contentDescription = null) },
                                 onClick = {
                                     showOverflow = false
-                                    onOpen()
+                                    authorize(onOpen)
                                 }
                             )
                             if (pdfAction != null) PdfLibraryItems(isAr, locked) {
@@ -709,7 +709,7 @@ fun LibraryDocumentListRow(
                             leadingIcon = { Icon(kindMeta.icon, contentDescription = null) },
                             onClick = {
                                 showOverflow = false
-                                onOpen()
+                                authorize(onOpen)
                             }
                         )
                         if (pdfAction != null) PdfLibraryItems(isAr, locked) {

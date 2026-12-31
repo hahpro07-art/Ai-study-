@@ -79,6 +79,7 @@ private fun EditDock(ar: Boolean, hidden: Set<String>, save: (Set<String>) -> Un
         listOf("ruler" to if (ar) "المسطرة" else "Ruler", "text" to if (ar) "النص" else "Text",
             "image" to if (ar) "الصورة" else "Image", "layers" to if (ar) "الطبقات" else "Layers", "search" to if (ar) "البحث" else "Search",
             "create" to if (ar) "الإضافة" else "Create", "fullscreen" to if (ar) "ملء الشاشة" else "Fullscreen",
+            "snapshot" to if (ar) "لقطة الصفحة" else "Page snapshot", "gestures" to if (ar) "إيماءات القلم" else "Pen gestures",
             "awake" to if (ar) "إبقاء الشاشة مضاءة" else "Keep screen awake", "night" to if (ar) "القراءة الليلية" else "Night reading")
     androidx.compose.material3.AlertDialog(
         onDismissRequest = close,
@@ -119,6 +120,8 @@ fun PdfAnnotationToolbar(
     onOpenStylusSettings: () -> Unit,
     activeShapeKind: ShapeToolKind = ShapeToolKind.AUTO,
     onSelectShapeKind: (ShapeToolKind) -> Unit = {},
+    rulerVisible: Boolean = false,
+    onToggleRuler: (() -> Unit)? = null,
     customPenPresets: List<CustomPenPreset> = CustomPenPreset.defaultPresets(),
     favoritePenColors: List<Long> = emptyList(),
     onApplyCustomPenPreset: (CustomPenPreset) -> Unit = { preset ->
@@ -141,6 +144,7 @@ fun PdfAnnotationToolbar(
     keepScreenOn: Boolean = false,
     night: Boolean = false,
     onNight: (() -> Unit)? = null,
+    onPageSnapshot: (() -> Unit)? = null,
     onAddTextNote: (() -> Unit)? = null,
     onInsertImage: (() -> Unit)? = null,
     onMinimizeToolbar: (() -> Unit)? = null,
@@ -174,7 +178,7 @@ fun PdfAnnotationToolbar(
     }
     var inkStyle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
     val currentInk = if (activeTool in PdfAnnotationTool.INK_STYLES) activeTool else inkStyle
-    val rulerActive = activeShapeKind == ShapeToolKind.LINE && activeTool == PdfAnnotationTool.SHAPE_TOOL
+    val rulerActive = if (onToggleRuler != null) rulerVisible else activeShapeKind == ShapeToolKind.LINE && activeTool == PdfAnnotationTool.SHAPE_TOOL
 
     val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
     val anyPopoverOpen = quickActions || isSettingsExpanded
@@ -212,6 +216,14 @@ fun PdfAnnotationToolbar(
                     }
                     QuickTool(ReaderIcons.InkOptions, if (isAr) "تخصيص الشريط" else "Customize dock",
                         Modifier.testTag("pdf_edit_dock")) { editDock = true }
+                    if ("gestures" !in hidden) QuickTool(ReaderIcons.InkOptions,
+                        if (isAr) "إيماءات القلم" else "Pen gestures", Modifier.testTag("pdf_gesture_settings")) {
+                        quickActions = false; onOpenStylusSettings()
+                    }
+                    if ("snapshot" !in hidden && onPageSnapshot != null) QuickTool(ReaderIcons.Image,
+                        if (isAr) "لقطة الصفحة" else "Page snapshot", Modifier.testTag("pdf_quick_page_snapshot")) {
+                        quickActions = false; onPageSnapshot()
+                    }
                     if ("fullscreen" !in hidden && onToggleFullscreen != null) QuickTool(
                         if (isFullscreen) ReaderIcons.Minimize else ReaderIcons.Maximize,
                         if (isFullscreen) (if (isAr) "إنهاء ملء الشاشة" else com.example.core.uiLabel("Exit fullscreen"))
@@ -424,7 +436,7 @@ fun PdfAnnotationToolbar(
                         ) {
                             PdfAnnotationTool.DOCK_TOOLS.filterNot { it.name in hidden }.forEach { slot ->
                                 val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
-                                val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && !rulerActive
+                                val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && (!rulerActive || onToggleRuler != null)
                                 fun select(double: Boolean) {
                                     quickActions = false
                                     if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)
@@ -439,9 +451,14 @@ fun PdfAnnotationToolbar(
                                 if (tool == PdfAnnotationTool.SHAPE_TOOL && "ruler" !in hidden) {
                                     fun ruler() {
                                         quickActions = false
-                                        onSelectTool(PdfAnnotationTool.SHAPE_TOOL)
-                                        onSelectShapeKind(ShapeToolKind.LINE)
-                                        setSettingsExpanded(rulerActive && !isSettingsExpanded)
+                                        if (onToggleRuler != null) {
+                                            setSettingsExpanded(false)
+                                            onToggleRuler()
+                                        } else {
+                                            onSelectTool(PdfAnnotationTool.SHAPE_TOOL)
+                                            onSelectShapeKind(ShapeToolKind.LINE)
+                                            setSettingsExpanded(rulerActive && !isSettingsExpanded)
+                                        }
                                     }
                                     StationeryPenItem(tool, iconActiveBlue, rulerActive,
                                         if (isAr) "مسطرة" else com.example.core.uiLabel("Ruler"), dockScale, ::ruler, ::ruler, ruler = true)

@@ -521,3 +521,107 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
     }
     // Topic generation (including remote OCR for scanned pages) starts from the student's action.
 }
+
+/** Add a real writable page, preserving the existing document ID and all page/ink rows. */
+internal fun StudySession.appendPdfPage(
+    fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor
+) {
+    val sid = _workspace.value.activeSubjectId ?: return
+    val req = "ingest:$sid"
+    if (!requestCoordinator.tryAcquire(req)) return
+    pdfIngestionJob = viewModelScope.launch {
+        val context = appContext
+        var prepared: File? = null
+        var templateFile: File? = null
+        var staging: File? = null
+        var committed = false
+        try {
+            requireNotNull(context)
+            val newPage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val previous = localDao.getPdfFileById(fileId) ?: error("Document missing")
+                require(previous.subjectId == sid && previous.docFormat.equals("PDF", true) && !previous.isTrashed)
+                val original = com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, previous)
+                    ?.takeIf { it.isFile } ?: error("PDF unavailable")
+                val target = storageManager.allocateRevisionFile(fileId)
+                val donor = File.createTempFile("paper_", ".pdf", context.cacheDir)
+                val stage = File(target.parentFile, target.name + ".tmp")
+                prepared = target
+                templateFile = donor
+                staging = stage
+                val count = com.example.domain.pdf.PdfPageEditing.append(original, stage, previous.pageCount, template, color, donor)
+                check(count == previous.pageCount + 1 && stage.length() > 16L)
+                val hash = ContentHashUtil.sha256File(stage)
+                storageManager.preserveVersion(previous)
+                // Commit DB pointer and blank page atomically: never mutate the original binary.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    check(stage.renameTo(target))
+                    check(localDao.commitAppendedPdf(previous, target.absolutePath, target.length(), hash))
+                    committed = true
+                }
+                // Keep the previous version in history; never delete an external/restored path.
+                val managedDir = File(context.filesDir, "study_pdfs").canonicalFile
+                if (original.canonicalFile.parentFile == managedDir &&
+                    (original.name == "$fileId.pdf" || original.name.startsWith("$fileId.rev_"))) {
+                    original.delete()
+                }
+                count
+            }
+            onLocalDataMutated()
+            if (_workspace.value.selectedPdfFileId == fileId) selectPdfFile(fileId, newPage)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            _workspace.update { it.copy(statusBannerMessage = if (preferences.value.language == AppLanguage.AR)
+                "تعذّر إضافة الصفحة. بقي الملف الأصلي محفوظاً." else "Could not add the page. The original document is unchanged.") }
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                templateFile?.delete()
+                staging?.delete()
+                if (!committed) prepared?.delete()
+            }
+            requestCoordinator.release(req)
+        }
+    }
+}
+
+/** Separate expanded copy leaves original source anchors and editable annotations untouched. */
+internal fun StudySession.expandPdfPageCopy(fileId: String, page: Int, fraction: Float) {
+    val sid = _workspace.value.activeSubjectId ?: return
+    val req = "ingest:$sid"
+    if (!requestCoordinator.tryAcquire(req)) return
+    pdfIngestionJob = viewModelScope.launch {
+        var annotated: File? = null
+        var expanded: File? = null
+        try {
+            val context = requireNotNull(appContext)
+            val source = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val file = localDao.getPdfFileById(fileId) ?: error("Document missing")
+                require(file.subjectId == sid && file.docFormat.equals("PDF", true) && !file.isTrashed)
+                val original = com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, file)
+                    ?.takeIf { it.isFile } ?: error("PDF unavailable")
+                val repository = requireNotNull(annotationRepository)
+                val flattened = repository.exportAnnotatedPdf(original, fileId, file.displayName).getOrThrow()
+                annotated = flattened
+                val out = File.createTempFile("expanded_", ".pdf", context.cacheDir)
+                expanded = out
+                com.example.domain.pdf.PdfPageEditing.expandCopy(flattened, out, page, fraction)
+                file to out
+            }
+            val uri = Uri.fromFile(source.second)
+            val suffix = if (preferences.value.language == AppLanguage.AR) " - موسّع" else " - Expanded"
+            val title = source.first.displayName.substringBeforeLast('.') + suffix + ".pdf"
+            runIngestIntoSubjectLocked(sid, listOf(uri), null, true, mapOf(uri.toString() to title))
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            _workspace.update { it.copy(statusBannerMessage = if (preferences.value.language == AppLanguage.AR)
+                "تعذّر إنشاء النسخة الموسّعة." else "Could not create the expanded copy.") }
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                annotated?.delete(); expanded?.delete()
+            }
+            requestCoordinator.release(req)
+            _workspace.update { it.copy(ingestionProgress = null) }
+        }
+    }
+}

@@ -336,7 +336,10 @@ fun MaterialsLibraryScreen(
     var historyTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
     fun pdfCommand(doc: PdfFileEntity, name: String) {
         val lockKey = "lock:${doc.id}"
-        when (PdfLibraryAction.valueOf(name)) {
+        val command = PdfLibraryAction.valueOf(name)
+        val locked = cardPrefs.getBoolean(lockKey, false)
+        val execute: () -> Unit = {
+        when (command) {
             PdfLibraryAction.COPY -> onCopyPdf(doc, null)
             PdfLibraryAction.COVER -> coverTarget = doc
             PdfLibraryAction.EXPORT -> {
@@ -344,16 +347,14 @@ fun MaterialsLibraryScreen(
                 if (!ok) android.widget.Toast.makeText(cardContext, if (isAr) "تعذّر تصدير الملف" else "Export failed", android.widget.Toast.LENGTH_SHORT).show()
             }
             PdfLibraryAction.LOCK -> {
-                val locked = cardPrefs.getBoolean(lockKey, false)
-                val change = {
-                    cardPrefs.edit().putBoolean(lockKey, !locked).apply()
-                    cardRevision++
-                    Unit
-                }
-                if (locked) change() else confirmDevice(change)
+                cardPrefs.edit().putBoolean(lockKey, !locked).apply()
+                cardRevision++
             }
             PdfLibraryAction.HISTORY -> historyTarget = doc
         }
+        }
+        // Unlocking, copying, exporting, changing the cover or opening history of a locked file all require confirmation.
+        if (locked || command == PdfLibraryAction.LOCK) confirmDevice(execute) else execute()
     }
     coverTarget?.let { doc ->
         val key = "cover:${doc.id}"
@@ -372,15 +373,24 @@ fun MaterialsLibraryScreen(
     historyTarget?.let { doc ->
         var versions by remember(doc.id) { mutableStateOf<List<File>?>(null) }
         LaunchedEffect(doc.id) { versions = com.example.data.local.PdfStorageManager(cardContext).versions(doc.id) }
-        androidx.compose.material3.AlertDialog(onDismissRequest = { historyTarget = null },
-            title = { Text(if (isAr) "استعادة كملف مستقل" else "Restore as a separate file") },
+        KnowraAlert(onDismissRequest = { historyTarget = null },
+            title = { Text(if (isAr) "سجل نسخ الملف" else "Version history") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(doc.displayName, style = MaterialTheme.typography.titleSmall)
+                    Text(if (isAr) "النسخة الحالية لا تتغير؛ تُستعاد النسخ القديمة كملفات مستقلة." else "Your current document stays unchanged. Older versions are restored as separate files.",
+                        style = MaterialTheme.typography.bodySmall)
                     if (versions == null) androidx.compose.material3.CircularProgressIndicator()
                     if (versions?.isEmpty() == true) Text(if (isAr) "لا توجد نسخ سابقة على هذا الجهاز." else "No previous versions on this device.")
                     versions.orEmpty().forEach { version ->
-                        TextButton(onClick = { historyTarget = null; onCopyPdf(doc, version) }) {
-                            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(version.lastModified())))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(version.lastModified())), style = MaterialTheme.typography.labelLarge)
+                                Text(android.text.format.Formatter.formatFileSize(cardContext, version.length()), style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { historyTarget = null; onCopyPdf(doc, version) }) {
+                                Text(if (isAr) "استعادة نسخة" else "Restore copy")
+                            }
                         }
                     }
                 }

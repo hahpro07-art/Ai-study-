@@ -307,6 +307,8 @@ fun SubjectWorkspaceScreen(
             onCreateQuickNote = documentActions.onCreateQuickNote,
             onOpenWhiteboardCreator = { showWhiteboardDialog = true },
             onOpenNotebookCreator = { showNotebookDialog = true },
+            onAppendPdfPage = { template, color -> selectedPdf?.id?.let { documentActions.onAppendPdfPage(it, template, color) } },
+            onExpandPdfPageCopy = { fraction -> selectedPdf?.id?.let { documentActions.onExpandPdfPageCopy(it, workspace.currentPageNumber, fraction) } },
             onImportImages = documentActions.onImportImages,
             onImportPdfOnly = documentActions.onImportPdfOnly,
             onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
@@ -517,7 +519,7 @@ fun SubjectWorkspaceScreen(
                     documentActions.onAddPagesIncrementallyToKnowledgeBase(docId, missingPages, false)
                 },
                 deepTeachingReaderActions = knowledgeActions.deepTeachingReaderActions,
-                onSelectPdfFile = { fileId -> documentActions.onSelectPdf(fileId, null) },
+                onSelectPdfFile = { fileId -> gateFile(fileId) { documentActions.onSelectPdf(fileId, null) } },
                 onSelectExplanationVersion = knowledgeActions.onSelectExplanationVersion,
                 onReexplainTopic = knowledgeActions.onReexplainTopic,
                 subjectId = data.subject.id,
