@@ -114,7 +114,11 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { testTask ->
-        // Tablet Compose and full-resolution scan tests share the Robolectric worker.
+        // A fresh JVM per test class prevents Robolectric/Compose global window and
+        // idling state from one class leaking into the next. Do not skip UI tests:
+        // both RTL/LTR file gesture cases must remain part of the release gate.
+        testTask.forkEvery = 1
+        // Tablet Compose and full-resolution scan tests need a bounded heap.
         testTask.maxHeapSize = "1536m"
         val offlineProp = providers.gradleProperty("robolectric.offline").orNull
         if (offlineProp != null) {
