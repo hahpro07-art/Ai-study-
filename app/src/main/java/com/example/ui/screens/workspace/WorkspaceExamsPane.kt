@@ -301,9 +301,10 @@ fun WorkspaceExamsPane(
                         }
 
                         if (genStatus == ExamGenerationStatus.GENERATING) {
+                            Text(text = "${if (isArabic) "تم الإنشاء" else com.example.core.uiLabel("Generated")}: ${session.generatedCount}/${bp.totalTargetQuestions}", style = MaterialTheme.typography.labelMedium)
                             LinearProgressIndicator(
                                 progress = {
-                                    (session.questions.size.toFloat() / bp.totalTargetQuestions.coerceAtLeast(1)).coerceIn(0.05f, 1f)
+                                    session.generatedFraction
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )

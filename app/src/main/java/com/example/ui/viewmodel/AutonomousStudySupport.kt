@@ -439,8 +439,8 @@ internal fun StudySession.buildFullCourseSyllabus(resumeFromStage: MaterialPipel
                 emitStage(
                     stage = MaterialPipelineStage.COURSE_STRUCTURE_GENERATION,
                     fraction = 0.74f,
-                    detailAr = "تحليل المادة عبر Gemini وبناء هيكل المنهج الدراسي...",
-                    detailEn = "Analyzing material with Gemini to build course structure..."
+                    detailAr = "تحليل المادة وبناء هيكل المنهج الدراسي...",
+                    detailEn = "Analyzing material to build course structure..."
                 )
 
                 val blueprint = aiService.autonomousTutorClient.generateCourseSyllabus(

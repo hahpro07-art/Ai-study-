@@ -103,3 +103,23 @@ For manual regression testing, export a conversation longer than the visible pag
 The library filters its current subject or semester by reading timestamps observed from Room. It never opens a document automatically. Undo appears after the moved document is observed in trash, and restores only that item. Permanent deletion has no undo. The command menu uses existing creation and navigation callbacks. Processing displays the current owner's background jobs and routes retries and cancellations to the existing coordinator.
 
 Test in both layout directions on a tablet. Filter commands, open processing, retry a failed task, switch accounts and check job isolation. Move a document to trash, undo and verify its annotations. Switch files while zoomed and check that the preview and tile match the new page. Check soft keyboard visibility during language searches and verify page selection with the dock near both edges.
+
+### Study experience refresh — phase one
+
+The library button, compact navigation and reader dock now open the same settings dialog without replacing the current screen. Preferences, authentication and backup handlers remain unchanged. The study UI does not display stored provider/model metadata; subscriptions retain provider-specific key information. Internal telemetry and persisted model metadata remain compatible with existing records.
+
+Exam generation uses the existing persistent worker for all question counts. The active UI reads accepted, deduplicated question counts from the saved exam, with a determinate progress indicator and a non-blocking coverage advisory. An active exam is not editable while its worker writes questions; once generation finishes, the available questions are immediately usable, including partial exams. Reopening an exam attaches to its existing task by its unique scope key. The tutor clears its response state after local persistence, before optional activity bookkeeping. No Room, backup or signing identifier changes are involved.
+
+Manual device checks still needed: open and close settings from the library and from the PDF reader in tablet RTL and LTR; generate a short quiz, a 50-question quiz and a short-source partial quiz; leave and reopen a running quiz; verify the tutor finishes its spinner after the answer, including an interrupted request. Verify older saved exams and lessons still open. Further reader, pen and media features are separate implementation slices.
+
+### Floating study workspace
+
+`SubjectWorkspaceScreen` keeps the continuous document reader mounted beneath a non-modal
+`FloatingStudyWindow`. The existing Tutor, Topics and Exams destinations share one window
+with a drag grip, top pin, maximize/restore, edge bubble and two resize handles. Window
+geometry is clamped in physical screen coordinates and retained through saveable state;
+tab-local saveable state survives minimizing or switching tabs. The exam creation/session
+screen is embedded in the Exams destination, while the standalone dialog remains available
+to its other host. Legacy split preferences remain readable; no stored schema or backup
+format changes. Actual stylus/reader coexistence, keyboard resizing and orientation behavior
+still require a physical-device check.

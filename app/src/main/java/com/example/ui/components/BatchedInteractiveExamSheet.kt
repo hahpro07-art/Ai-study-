@@ -44,6 +44,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +75,7 @@ import com.example.ui.theme.studioHairlineBorder
 
 import com.example.core.ExamLanguage
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
@@ -171,23 +174,24 @@ fun BatchedInteractiveExamDialog(
     onRegenerateSavedExam: ((examId: String) -> Unit)? = null,
     uiLanguage: com.example.core.AppLanguage = if (isArabic) com.example.core.AppLanguage.AR else com.example.core.AppLanguage.EN,
     canRegenerateExam: ((InteractiveExamSession) -> Boolean)? = null,
-    onStartExamWithPair: ((Int, ExamLanguage, com.example.core.BilingualLanguagePair) -> Unit)? = null
+    onStartExamWithPair: ((Int, ExamLanguage, com.example.core.BilingualLanguagePair) -> Unit)? = null,
+    embedded: Boolean = false
 ) {
     val labels = com.example.core.stringsFor(uiLanguage)
     val translated = !isArabic && uiLanguage != com.example.core.AppLanguage.EN
     var examLanguage by rememberSaveable(subjectTitle) { mutableStateOf<ExamLanguage?>(com.example.core.AcademicLanguageRuntime.currentExamLanguage) }
     var pairCode by rememberSaveable(subjectTitle) { mutableStateOf(com.example.core.AcademicLanguageRuntime.currentBilingualPair.code) }
     val bilingualPair = com.example.core.BilingualLanguagePair.fromCode(pairCode)
-    var selectedQuestionCount by remember { mutableIntStateOf(20) }
-    var useAllFilesExplicitly by remember(defaultSelectedFileId, subjectFiles) {
+    var selectedQuestionCount by rememberSaveable { mutableIntStateOf(20) }
+    var useAllFilesExplicitly by rememberSaveable(defaultSelectedFileId, subjectFiles.map { it.id }) {
         mutableStateOf(defaultSelectedFileId == null && subjectFiles.isEmpty())
     }
-    var selectedScopeFileId by remember(defaultSelectedFileId, subjectFiles) {
+    var selectedScopeFileId by rememberSaveable(defaultSelectedFileId, subjectFiles.map { it.id }) {
         mutableStateOf(defaultSelectedFileId ?: subjectFiles.firstOrNull()?.id)
     }
-    var includeMcq by remember { mutableStateOf(true) }
-    var includeTrueFalse by remember { mutableStateOf(true) }
-    var selectedDifficulty by remember { mutableStateOf(ExamDifficultyPreset.MIXED) }
+    var includeMcq by rememberSaveable { mutableStateOf(true) }
+    var includeTrueFalse by rememberSaveable { mutableStateOf(true) }
+    var selectedDifficulty by rememberSaveable { mutableStateOf(ExamDifficultyPreset.MIXED) }
     var pendingDeleteExamId by remember { mutableStateOf<String?>(null) }
 
     val countChoices = remember { listOf(5, 10, 20, 40, 60, 100) }
@@ -209,17 +213,16 @@ fun BatchedInteractiveExamDialog(
         else -> if (isArabic) "اختر ملفاً" else com.example.core.uiLabel("Select a file")
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        BackHandler { onClose() }
+    val examContent: @Composable () -> Unit = {
+        if (!embedded) BackHandler { onClose() }
         Scaffold(
-            modifier = if (activeSession == null) Modifier.widthIn(max = 760.dp).fillMaxWidth()
+            contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+            modifier = if (embedded) Modifier.fillMaxSize() else if (activeSession == null) Modifier.widthIn(max = 760.dp).fillMaxWidth()
                 .heightIn(max = 800.dp) else Modifier.widthIn(max = 960.dp).fillMaxWidth().fillMaxHeight()
                 .clip(RoundedCornerShape(ScholarRadius.lg)),
             topBar = {
                 TopAppBar(
+                    windowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else TopAppBarDefaults.windowInsets,
                     title = {
                         Text(
                             text = if (isArabic) "الامتحانات • $subjectTitle" else if (translated) "${labels.modeQuiz} • $subjectTitle" else "Exams • $subjectTitle",
@@ -693,20 +696,31 @@ fun BatchedInteractiveExamDialog(
                                 }
                             }
                             if (isBusy) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                if (!activeSession.blueprint.coverageSufficient) {
+                                    Text(
+                                        text = com.example.core.studyProgressCopy(uiLanguage).examAdvisory,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("exam_coverage_advisory")
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { activeSession.generatedFraction },
+                                    modifier = Modifier.fillMaxWidth().testTag("exam_generation_progress")
+                                )
                             }
                             val errorMsg = batchError ?: activeSession.blueprint.lastGenerationError.takeIf { it.isNotBlank() }
                             if (!errorMsg.isNullOrBlank()) {
                                 Text(
                                     text = errorMsg,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = if (activeSession.blueprint.parsedGenerationStatus == ExamGenerationStatus.PARTIAL_WARNING && activeSession.questions.isNotEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                                 )
                             }
                         }
                     }
 
-                    if (activeSession.questions.isEmpty() && isBusy) {
+                    if (isBusy) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -715,7 +729,7 @@ fun BatchedInteractiveExamDialog(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            CircularProgressIndicator()
+                            Text("${activeSession.generatedCount} / ${activeSession.blueprint.totalTargetQuestions}", style = MaterialTheme.typography.headlineMedium)
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 text = if (isArabic) "جارٍ إعداد أسئلة الامتحان في الخلفية..." else "${com.example.core.uiLabel("Preparing exam questions in the background")}...",
@@ -772,6 +786,14 @@ fun BatchedInteractiveExamDialog(
                     }
                 }
             }
+        }
+    }
+
+    if (embedded) {
+        examContent()
+    } else {
+        Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            examContent()
         }
     }
 

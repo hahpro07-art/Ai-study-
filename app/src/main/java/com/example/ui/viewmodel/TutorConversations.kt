@@ -355,55 +355,55 @@ internal fun StudySession.sendTutorQuestionInternal(
             )
         }
 
-        val resolvedConversationId = originalConversation?.takeIf { id ->
-            subjectConversations.value.any { conversation ->
-                conversation.id == id && conversation.subjectId == subjectId &&
-                    (scopeId == null || conversation.linkedDocumentId == scopeId)
-            }
-        } ?: run {
-            val conv = if (!workspace.isExplicitAllFilesScope && !scopeId.isNullOrBlank()) {
-                cloudRepo.createConversation(
-                    subjectId = subjectId,
-                    title = cleanQuestion.take(60),
-                    linkedDocumentId = scopeId,
-                    linkedDocumentName = scopeName
-                ).getOrNull() ?: cloudRepo.ensureActiveConversation(
-                    subjectId = subjectId,
-                    defaultTitle = cleanQuestion.take(60),
-                    linkedDocumentId = scopeId,
-                    linkedDocumentName = scopeName
-                )
-            } else {
-                cloudRepo.ensureActiveConversation(
-                    subjectId = subjectId,
-                    defaultTitle = cleanQuestion.take(60),
-                    linkedDocumentId = scopeId.orEmpty(),
-                    linkedDocumentName = scopeName
-                )
-            }
-            _activeConversationIdBySubject.update { it + (targetScopeKey to conv.id) }
-            conv.id
-        }
-
-        lastTutorPromptBySubject["$targetScopeKey::$resolvedConversationId"] = cleanQuestion to snippet
-        val priorMessagesSnapshot = subjectChatMessages.value.filter { it.conversationId == resolvedConversationId }
-
-        if (!skipPersistingUserMessage) {
-            val userMsgBody = pageAction ?: if (snippet != null) {
-                "$cleanQuestion\n\n> \"${snippet.take(400)}\""
-            } else cleanQuestion
-
-            cloudRepo.addChatMessage(
-                subjectId = subjectId,
-                senderRole = "USER",
-                content = userMsgBody,
-                citations = emptyList(),
-                scopeFileName = scopeName,
-                conversationId = resolvedConversationId
-            )
-        }
-
         try {
+            val resolvedConversationId = originalConversation?.takeIf { id ->
+                subjectConversations.value.any { conversation ->
+                    conversation.id == id && conversation.subjectId == subjectId &&
+                        (scopeId == null || conversation.linkedDocumentId == scopeId)
+                }
+            } ?: run {
+                val conv = if (!workspace.isExplicitAllFilesScope && !scopeId.isNullOrBlank()) {
+                    cloudRepo.createConversation(
+                        subjectId = subjectId,
+                        title = cleanQuestion.take(60),
+                        linkedDocumentId = scopeId,
+                        linkedDocumentName = scopeName
+                    ).getOrNull() ?: cloudRepo.ensureActiveConversation(
+                        subjectId = subjectId,
+                        defaultTitle = cleanQuestion.take(60),
+                        linkedDocumentId = scopeId,
+                        linkedDocumentName = scopeName
+                    )
+                } else {
+                    cloudRepo.ensureActiveConversation(
+                        subjectId = subjectId,
+                        defaultTitle = cleanQuestion.take(60),
+                        linkedDocumentId = scopeId.orEmpty(),
+                        linkedDocumentName = scopeName
+                    )
+                }
+                _activeConversationIdBySubject.update { it + (targetScopeKey to conv.id) }
+                conv.id
+            }
+
+            lastTutorPromptBySubject["$targetScopeKey::$resolvedConversationId"] = cleanQuestion to snippet
+            val priorMessagesSnapshot = subjectChatMessages.value.filter { it.conversationId == resolvedConversationId }
+
+            if (!skipPersistingUserMessage) {
+                val userMsgBody = pageAction ?: if (snippet != null) {
+                    "$cleanQuestion\n\n> \"${snippet.take(400)}\""
+                } else cleanQuestion
+
+                cloudRepo.addChatMessage(
+                    subjectId = subjectId,
+                    senderRole = "USER",
+                    content = userMsgBody,
+                    citations = emptyList(),
+                    scopeFileName = scopeName,
+                    conversationId = resolvedConversationId
+                ).getOrThrow()
+            }
+
             val allFiles = localDao.getPdfFiles(subjectId)
             val allPages = localDao.getPagesForSubject(subjectId)
             val allChunks = knowledge.chunks(subjectId)
@@ -713,17 +713,28 @@ internal fun StudySession.sendTutorQuestionInternal(
                 conversationId = resolvedConversationId,
                 modelUsed = executedModelId,
                 requestedModelId = requestedModelId
-            )
-            val updatedCount = runCatching { cloudRepo.countConversationMessages(resolvedConversationId) }.getOrDefault(0)
-            _totalMessageCountByConversation.update { it + (resolvedConversationId to updatedCount) }
-            recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))
-
+            ).getOrThrow()
             _workspace.update {
                 it.copy(
                     isTutorResponding = false,
                     streamingTutorReply = null,
                     centralAssistantResponsesByMsgKey = it.centralAssistantResponsesByMsgKey + (msgKey to structuredResponse)
                 )
+            }
+            // The saved reply is already visible. Optional activity/count updates must never
+            // keep the teacher spinner alive or turn a completed response into an error.
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val updatedCount = cloudRepo.countConversationMessages(resolvedConversationId)
+                    _totalMessageCountByConversation.update {
+                        it + (resolvedConversationId to updatedCount)
+                    }
+                    recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLogger.w(VM_TAG, "Tutor post-response bookkeeping failed", e)
+                }
             }
         } catch (e: IncompleteStreamException) {
             AppLogger.w(VM_TAG, "AI Tutor stream interrupted before completion (${e.reason})", e)
@@ -732,8 +743,8 @@ internal fun StudySession.sendTutorQuestionInternal(
                     isTutorResponding = false,
                     streamingTutorReply = e.partialText.ifBlank { null },
                     tutorError = if (preferences.value.language == AppLanguage.AR)
-                        "انقطع الرد قبل الاكتمال (${e.reason}) وتم الاحتفاظ بالجزء الذي وصل. اضغط «إعادة المحاولة» لإنتاج رد كامل."
-                    else "${com.example.core.uiLabel("Tutor reply was interrupted before completion")} (${e.reason}); ${com.example.core.uiLabel("partial text was preserved. Tap Retry for a complete answer")}."
+                        "انقطع الرد قبل الاكتمال وتم الاحتفاظ بالجزء الذي وصل. اضغط «إعادة المحاولة» لإنتاج رد كامل."
+                    else "${com.example.core.uiLabel("Tutor reply was interrupted before completion")}; ${com.example.core.uiLabel("partial text was preserved. Tap Retry for a complete answer")}."
                 )
             }
         } catch (e: com.example.data.ai.AiStreamingInterruptedException) {
@@ -743,8 +754,8 @@ internal fun StudySession.sendTutorQuestionInternal(
                     isTutorResponding = false,
                     streamingTutorReply = e.partialText.ifBlank { null },
                     tutorError = if (preferences.value.language == AppLanguage.AR)
-                        "انقطع البث المباشر أثناء التوليد (${e.reason}) وتم الاحتفاظ بالجزء الذي وصل."
-                    else "${com.example.core.uiLabel("Live stream interrupted mid-generation")} (${e.reason}); ${com.example.core.uiLabel("received partial text was preserved")}."
+                        "انقطع البث المباشر أثناء التوليد وتم الاحتفاظ بالجزء الذي وصل."
+                    else "${com.example.core.uiLabel("Live stream interrupted mid-generation")}; ${com.example.core.uiLabel("received partial text was preserved")}."
                 )
             }
         } catch (e: TimeoutCancellationException) {

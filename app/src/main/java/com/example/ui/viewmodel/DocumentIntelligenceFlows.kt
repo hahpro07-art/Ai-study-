@@ -176,7 +176,7 @@ internal fun observeDocumentIntelligence(
                 val effectiveTeachProgress = state.teachingProgress ?: activeTeachTask?.let { t ->
                     DeepTeachingProgress(
                         topicTitle = t.titleAr.ifBlank { t.titleEn },
-                        currentSection = t.completedItems.coerceAtLeast(1),
+                        currentSection = t.completedItems.coerceAtLeast(0),
                         totalSections = t.totalItems.coerceAtLeast(1),
                         statusLabel = t.currentStage
                     )

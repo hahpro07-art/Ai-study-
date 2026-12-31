@@ -604,6 +604,14 @@ object StudyErrorFormatter {
         hasCustomApiKey: Boolean,
         fallbackAr: String,
         fallbackEn: String
+    ): String = neutralAiDiagnostic(formatDetailedErrorInternal(error, isArabic, hasCustomApiKey, fallbackAr, fallbackEn))
+
+    private fun formatDetailedErrorInternal(
+        error: Throwable,
+        isArabic: Boolean,
+        hasCustomApiKey: Boolean,
+        fallbackAr: String,
+        fallbackEn: String
     ): String {
         val base = if (isArabic) fallbackAr else com.example.core.uiLabel(fallbackEn)
         val diag = com.example.data.ai.AiErrorDiagnostics.classify(error)
@@ -669,11 +677,10 @@ object StudyErrorFormatter {
             }
 
             StudyErrorCategory.INVALID_REQUEST -> {
-                val detail = sanitizeRawMessage(error)
                 val hint = if (isArabic) {
-                    "رفض الخادم صيغة الطلب (HTTP 400). قد يكون حجم المرفق كبيراً جداً أو أحد المعاملات غير مدعوم على هذا النموذج.${if (detail.isNotBlank()) " ($detail)" else ""}"
+                    "تعذّر إرسال الطلب. جرّب مرفقاً أصغر."
                 } else {
-                    "The request payload was rejected by Gemini (HTTP 400). The attachment may be too large or a parameter is unsupported on this model.${if (detail.isNotBlank()) " ($detail)" else ""}"
+                    "The request could not be sent. Try a smaller attachment."
                 }
                 "$base\n$hint"
             }
@@ -709,8 +716,7 @@ object StudyErrorFormatter {
             }
 
             StudyErrorCategory.GENERAL -> {
-                val detail = sanitizeRawMessage(error)
-                if (detail.isNotBlank()) "$base\n$detail" else base
+                base
             }
         }
     }

@@ -252,7 +252,8 @@ internal fun StudySession.startBatchedInteractiveExam(
                 savedBatchedExams = (listOf(initialSession) + it.savedBatchedExams.filterNot { s -> s.blueprint.examId == blueprint.examId })
                     .filter { s -> s.blueprint.subjectId == subjectId },
                 showBatchedExamSheet = true,
-                examBatchError = null
+                examBatchError = null,
+                isGeneratingExamBatch = false
             )
         }
         generateNextExamBatch(weakTopicsFocus = weakTopicsOnly)
@@ -277,9 +278,10 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
         return
     }
 
+    _workspace.update { it.copy(isGeneratingExamBatch = true, examBatchError = null) }
     // Persist synchronously-first and enqueue via Phase 1 WorkManager infrastructure for durable multi-batch execution
     val bgCtx = appContext
-    if (bgCtx != null && session.blueprint.totalTargetQuestions >= 20) {
+    if (bgCtx != null) {
         viewModelScope.launch {
             val baseDir = examSessionsDir()
             if (baseDir != null) {
@@ -303,7 +305,7 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
                 put("singleBatchOnly", false)
                 put("weakTopicsFocus", org.json.JSONArray(weakTopicsFocus))
             }
-            val enqueued = runCatching {
+            val enqueueResult = try {
                 com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
                     context = bgCtx,
                     request = com.example.domain.background.BackgroundTaskRequest(
@@ -323,8 +325,14 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
                     ),
                     language = preferences.value.language
                 )
-            }.isSuccess
-            if (enqueued) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.w(VM_TAG, "Could not enqueue exam generation", e)
+                null
+            }
+            if (enqueueResult != null) {
+                if (_workspace.value.activeBatchedExam?.blueprint?.examId != session.blueprint.examId) return@launch
                 _workspace.update {
                     it.copy(
                         isGeneratingExamBatch = true,
@@ -341,46 +349,22 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
                         }
                     )
                 }
-                // Poll saved session file cleanly while background worker runs so UI shows live progress without blocking
-                batchedExamJob?.cancel()
-                batchedExamJob = viewModelScope.launch(Dispatchers.IO) {
-                    val file = java.io.File(java.io.File(bgCtx.filesDir, "interactive_exams"), "${session.blueprint.examId}.json")
-                    var attempts = 0
-                    while (attempts < 180) {
-                        kotlinx.coroutines.delay(1500L)
-                        attempts++
-                        val latest = BatchedInteractiveExamEngine.loadSessionFromFile(file) ?: break
-                        val status = latest.blueprint.parsedGenerationStatus
-                        _workspace.update { prev ->
-                            val updatedActive = prev.activeBatchedExam?.let { cur ->
-                                if (cur.blueprint.examId == latest.blueprint.examId &&
-                                    !cur.isSubmitted && latest.questions.size >= cur.questions.size
-                                ) {
-                                    latest.copy(
-                                        // Polling updates questions, never replays old user edits.
-                                        selectedAnswersByIndex = cur.selectedAnswersByIndex,
-                                        flaggedIndices = cur.flaggedIndices,
-                                        currentIndex = cur.currentIndex
-                                    )
-                                } else cur
-                            }
-                            val stillBusy = status == ExamGenerationStatus.GENERATING
-                            prev.copy(
-                                activeBatchedExam = updatedActive,
-                                isGeneratingExamBatch = stillBusy,
-                                examBatchError = latest.blueprint.lastGenerationError.takeIf { it.isNotBlank() && !stillBusy }
-                            )
-                        }
-                        if (status != ExamGenerationStatus.GENERATING && status != ExamGenerationStatus.IDLE) {
-                            refreshSavedBatchedExams(session.blueprint.subjectId)
-                            break
-                        }
-                    }
-                    _workspace.update { it.copy(isGeneratingExamBatch = false) }
-                }
+                // Observe persisted generation until the worker reaches a terminal state.
+                observeExamGeneration(session, enqueueResult.taskId)
                 return@launch
             }
+            val paused = session.copy(blueprint = session.blueprint.copy(
+                generationStatus = ExamGenerationStatus.PAUSED_RETRYABLE.storageKey
+            ))
+            persistBatchedExamAsync(paused)
+            _workspace.update { prev ->
+                if (prev.activeBatchedExam?.blueprint?.examId != session.blueprint.examId) prev
+                else prev.copy(activeBatchedExam = paused, isGeneratingExamBatch = false,
+                    examBatchError = if (isAr) "تعذّر بدء إنشاء الاختبار. حاول مجدداً."
+                        else com.example.core.uiLabel("Could not start exam generation. Please try again."))
+            }
         }
+        return
     }
 
     batchedExamJob?.cancel()
@@ -389,14 +373,14 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
         try {
             val batchSizeNeeded = (nextRange.last - nextRange.first + 1)
                 .coerceAtMost(BatchedInteractiveExamEngine.SUB_BATCH_MAX_SIZE)
-                .coerceIn(4, 15)
+                .coerceAtLeast(1)
             val allChunks = withContext(Dispatchers.IO) {
                 knowledge.chunks(session.blueprint.subjectId)
                     .filter { session.blueprint.scopeFileId.isNullOrBlank() || it.pdfFileId == session.blueprint.scopeFileId }
             }
             if (allChunks.isEmpty()) {
                 throw IllegalStateException(
-                    if (isAr) "لا توجد مقاطع مفهرسة كافية لتوليد أسئلة مسندة. ارفع ملفات المادة أولاً."
+                    if (isAr) "لا يوجد نص قابل للقراءة في الملف بعد. انتظر اكتمال معالجة الملف أو أعد استخراج النص."
                     else "${com.example.core.uiLabel("No indexed study chunks available yet to generate grounded questions")}."
                 )
             }
@@ -473,7 +457,63 @@ internal fun StudySession.generateNextExamBatch(weakTopicsFocus: List<String> = 
     }
 }
 
+private fun StudySession.observeExamGeneration(session: InteractiveExamSession, taskId: String) {
+    val ctx = appContext ?: return
+    val examId = session.blueprint.examId
+    val file = File(File(ctx.filesDir, "interactive_exams"), "$examId.json")
+    val dao = com.example.data.local.StudyLocalDatabase.getInstance(ctx).backgroundTaskDao()
+    batchedExamJob?.cancel()
+    batchedExamJob = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            while (_workspace.value.activeBatchedExam?.blueprint?.examId == examId) {
+                val task = dao.getTaskById(taskId)
+                val disk = BatchedInteractiveExamEngine.loadSessionFromFile(file)
+                val latest = if (task?.isActive != true && disk != null && disk.blueprint.parsedGenerationStatus == ExamGenerationStatus.GENERATING) {
+                    disk.copy(blueprint = disk.blueprint.copy(
+                        generationStatus = ExamGenerationStatus.PAUSED_RETRYABLE.storageKey,
+                        lastGenerationError = task?.errorMessage.orEmpty()
+                    ))
+                } else disk
+                val status = latest?.blueprint?.parsedGenerationStatus
+                val busy = task?.isActive == true &&
+                    status != ExamGenerationStatus.COMPLETED && status != ExamGenerationStatus.PARTIAL_WARNING &&
+                    status != ExamGenerationStatus.SOURCE_MISSING
+                _workspace.update { prev ->
+                    if (prev.activeBatchedExam?.blueprint?.examId != examId) return@update prev
+                    val current = prev.activeBatchedExam ?: return@update prev
+                    val merged = latest?.takeIf { !current.isSubmitted && it.generatedCount >= current.generatedCount }?.copy(
+                        selectedAnswersByIndex = current.selectedAnswersByIndex,
+                        flaggedIndices = current.flaggedIndices,
+                        currentIndex = current.currentIndex
+                    ) ?: current
+                    prev.copy(
+                        activeBatchedExam = merged,
+                        savedBatchedExams = prev.savedBatchedExams.map { if (it.blueprint.examId == examId) merged else it },
+                        isGeneratingExamBatch = busy,
+                        examBatchError = merged.blueprint.lastGenerationError.takeIf { !busy && it.isNotBlank() }
+                    )
+                }
+                if (!busy) break
+                delay(1500L)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.w(VM_TAG, "Could not observe exam generation", e)
+            _workspace.update { prev ->
+                if (prev.activeBatchedExam?.blueprint?.examId == examId) prev.copy(
+                    isGeneratingExamBatch = false,
+                    activeBatchedExam = prev.activeBatchedExam?.let {
+                        it.copy(blueprint = it.blueprint.copy(generationStatus = ExamGenerationStatus.PAUSED_RETRYABLE.storageKey))
+                    }
+                ) else prev
+            }
+        }
+    }
+}
+
 internal fun StudySession.selectBatchedExamAnswer(questionIndex: Int, selectedIndices: Set<Int>) {
+    if (_workspace.value.isGeneratingExamBatch) return
     val current = _workspace.value.activeBatchedExam ?: return
     val updated = BatchedInteractiveExamEngine.recordAnswer(current, questionIndex, selectedIndices)
     _workspace.update { it.copy(activeBatchedExam = updated) }
@@ -481,6 +521,7 @@ internal fun StudySession.selectBatchedExamAnswer(questionIndex: Int, selectedIn
 }
 
 internal fun StudySession.toggleBatchedExamFlag(questionIndex: Int) {
+    if (_workspace.value.isGeneratingExamBatch) return
     val current = _workspace.value.activeBatchedExam ?: return
     val updated = BatchedInteractiveExamEngine.toggleFlag(current, questionIndex)
     _workspace.update { it.copy(activeBatchedExam = updated) }
@@ -488,6 +529,7 @@ internal fun StudySession.toggleBatchedExamFlag(questionIndex: Int) {
 }
 
 internal fun StudySession.navigateBatchedExamIndex(index: Int) {
+    if (_workspace.value.isGeneratingExamBatch) return
     val current = _workspace.value.activeBatchedExam ?: return
     val clamped = index.coerceIn(0, (current.questions.size - 1).coerceAtLeast(0))
     val updated = current.copy(currentIndex = clamped, updatedAtMillis = System.currentTimeMillis())
@@ -496,6 +538,7 @@ internal fun StudySession.navigateBatchedExamIndex(index: Int) {
 }
 
 internal fun StudySession.submitBatchedExam() {
+    if (_workspace.value.isGeneratingExamBatch) return
     val current = _workspace.value.activeBatchedExam ?: return
     val activeSubject = _workspace.value.activeSubjectId
     if (!activeSubject.isNullOrBlank() && current.blueprint.subjectId != activeSubject) return
@@ -535,8 +578,39 @@ internal fun StudySession.resumeSavedBatchedExam(examId: String) {
         it.copy(
             activeBatchedExam = match,
             showBatchedExamSheet = true,
-            examBatchError = null
+            examBatchError = null,
+            isGeneratingExamBatch = false
         )
+    }
+    val ctx = appContext ?: return
+    viewModelScope.launch {
+        val uniqueKey = com.example.domain.background.BackgroundTaskCoordinator.buildUniqueWorkKey(
+            ownerUserId = backgroundOwnerUserId,
+            taskType = com.example.data.local.BackgroundTaskType.EXAM_BATCH_GENERATION,
+            subjectId = match.blueprint.subjectId,
+            documentId = match.blueprint.scopeFileId.orEmpty(),
+            scopeKey = examId
+        )
+        val task = withContext(Dispatchers.IO) {
+            com.example.data.local.StudyLocalDatabase.getInstance(ctx).backgroundTaskDao()
+                .getActiveTaskByUniqueKey(backgroundOwnerUserId, uniqueKey)
+        }
+        if (_workspace.value.activeBatchedExam?.blueprint?.examId != examId) return@launch
+        if (task != null) {
+            _workspace.update { it.copy(isGeneratingExamBatch = true) }
+            observeExamGeneration(match, task.taskId)
+        } else {
+            val disk = withContext(Dispatchers.IO) {
+                BatchedInteractiveExamEngine.loadSessionFromFile(File(File(ctx.filesDir, "interactive_exams"), "$examId.json"))
+            } ?: match
+            val recovered = if (disk.blueprint.parsedGenerationStatus == ExamGenerationStatus.GENERATING) {
+                disk.copy(blueprint = disk.blueprint.copy(generationStatus = ExamGenerationStatus.PAUSED_RETRYABLE.storageKey))
+            } else disk
+            _workspace.update { prev ->
+                if (prev.activeBatchedExam?.blueprint?.examId == examId) prev.copy(activeBatchedExam = recovered, isGeneratingExamBatch = false)
+                else prev
+            }
+        }
     }
 }
 

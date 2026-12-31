@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,11 +55,9 @@ import com.example.ui.components.BatchedInteractiveExamDialog
 import com.example.ui.components.DocumentPipelineStatusStrip
 import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.KnowledgeBasePane
-import com.example.ui.components.PdfSplitWorkspace
 import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.WorkspaceSplitDisplayMode
-import com.example.ui.screens.workspace.WorkspaceAssistantTabs
-import com.example.ui.screens.workspace.WorkspaceBottomNavBar
+import com.example.ui.screens.workspace.FloatingStudyWindow
 import com.example.ui.screens.workspace.WorkspaceChromeActions
 import com.example.ui.screens.workspace.WorkspaceDataBundle
 import com.example.ui.screens.workspace.WorkspaceDestination
@@ -70,7 +67,6 @@ import com.example.ui.screens.workspace.WorkspaceFilesBottomSheet
 import com.example.ui.screens.workspace.WorkspaceFilesSidebar
 import com.example.ui.screens.workspace.WorkspaceKnowledgeActions
 import com.example.ui.screens.workspace.WorkspaceModalHost
-import com.example.ui.screens.workspace.WorkspacePhoneAssistantHeader
 import com.example.ui.screens.workspace.WorkspaceStudyActions
 import com.example.ui.screens.workspace.WorkspaceTutorActions
 import com.example.ui.theme.ScholarRadius
@@ -83,8 +79,7 @@ import java.io.File
  * Document · AI Tutor · Exams · Knowledge.
  *
  * State and callbacks are grouped into cohesive @Immutable bundles backed directly by the
- * single ViewModel source of truth. Compact screens use a 4-destination NavigationBar;
- * wide screens use an RTL/LTR-aware split layout with a 3-tab AI learning pane.
+ * single ViewModel source of truth; all screens use a non-modal floating learning pane above the continuous reader.
  */
 @Composable
 fun SubjectWorkspaceScreen(
@@ -106,20 +101,19 @@ fun SubjectWorkspaceScreen(
     var showWhiteboardDialog by rememberSaveable { mutableStateOf(false) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
 
-    var phoneDestination by rememberSaveable { mutableStateOf(WorkspaceDestination.DOCUMENT) }
-    var assistantTab by rememberSaveable { mutableStateOf(WorkspaceDestination.TUTOR) }
-
-    var splitDisplayMode by rememberSaveable { mutableStateOf(data.initialSplitDisplayMode) }
-    var splitRatio by rememberSaveable {
-        mutableFloatStateOf(data.initialSplitRatio.coerceIn(0.25f, 0.75f))
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    var assistantTab by rememberSaveable(data.subject.id) { mutableStateOf(WorkspaceDestination.TUTOR) }
+    var assistantOpen by rememberSaveable(data.subject.id) {
+        mutableStateOf(configuration.screenWidthDp >= 720 &&
+            configuration.screenHeightDp >= 480 &&
+            data.initialSplitDisplayMode != WorkspaceSplitDisplayMode.MAXIMIZE_PDF)
     }
-    var isSplitResizing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(data.initialSplitDisplayMode) {
-        splitDisplayMode = data.initialSplitDisplayMode
+    val openAssistant: (WorkspaceDestination) -> Unit = { destination ->
+        assistantTab = destination
+        assistantOpen = true
     }
-    LaunchedEffect(data.initialSplitRatio) {
-        splitRatio = data.initialSplitRatio.coerceIn(0.25f, 0.75f)
+    LaunchedEffect(workspace.showBatchedExamSheet) {
+        if (workspace.showBatchedExamSheet) openAssistant(WorkspaceDestination.EXAMS)
     }
 
     val hostView = LocalView.current
@@ -138,21 +132,9 @@ fun SubjectWorkspaceScreen(
         when {
             showFilesDrawer -> showFilesDrawer = false
             isPdfFullscreen -> isPdfFullscreen = false
-            phoneDestination != WorkspaceDestination.DOCUMENT -> phoneDestination = WorkspaceDestination.DOCUMENT
+            assistantOpen -> assistantOpen = false
             else -> chromeActions.onBack()
         }
-    }
-
-    val updateSplitMode: (WorkspaceSplitDisplayMode, Float?) -> Unit = { mode, customRatio ->
-        splitDisplayMode = mode
-        val nextRatio = (customRatio ?: splitRatio).coerceIn(0.25f, 0.75f)
-        splitRatio = nextRatio
-        chromeActions.onPersistSplitLayout(mode, nextRatio)
-    }
-    val commitSplitRatio: (Float) -> Unit = { finalRatio ->
-        val clamped = finalRatio.coerceIn(0.25f, 0.75f)
-        splitRatio = clamped
-        chromeActions.onPersistSplitLayout(splitDisplayMode, clamped)
     }
 
     val hasActiveAiMemory = remember(data.globalAiMemory, data.activeDocumentAiMemory) {
@@ -177,6 +159,7 @@ fun SubjectWorkspaceScreen(
         PdfStorageManager.resolveLocalPdfFile(localContext, selectedPdf)
             ?: selectedPdf?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
     }
+    val tutorAttachment = remember(data.subject.id, selectedPdf?.id, data.activeConversationId) { mutableStateOf<ByteArray?>(null) }
     val selectedPdfIdKey = selectedPdf?.id.orEmpty()
     val pdfPagesForSelectedFile = remember(data.pdfPages, selectedPdfIdKey) {
         if (selectedPdfIdKey.isBlank()) emptyList()
@@ -185,32 +168,21 @@ fun SubjectWorkspaceScreen(
     val totalPagesForSelectedPdf = (selectedPdf?.pageCount ?: 1).coerceAtLeast(1)
 
     val navigateToSourceAnchor: (PdfSourceAnchor) -> Unit = { anchor ->
-        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
-            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-        }
-        phoneDestination = WorkspaceDestination.DOCUMENT
+        assistantOpen = false
         documentActions.onNavigateToSourceAnchor(anchor)
     }
 
     val openTutorAndExplainPage: () -> Unit = {
         val pageNum = workspace.currentPageNumber
         tutorActions.onSetSelectedSnippet("")
-        assistantTab = WorkspaceDestination.TUTOR
-        phoneDestination = WorkspaceDestination.TUTOR
-        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-        }
+        openAssistant(WorkspaceDestination.TUTOR)
         val prompt = com.example.domain.assistant.SmartTeacherEngine.pageQuestion(pageNum, language)
         tutorActions.onSendTutorQuestion(prompt)
     }
 
     val openTutorAndExplainSnippet: (String) -> Unit = { snippet ->
         tutorActions.onSetSelectedSnippet(snippet)
-        assistantTab = WorkspaceDestination.TUTOR
-        phoneDestination = WorkspaceDestination.TUTOR
-        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-        }
+        openAssistant(WorkspaceDestination.TUTOR)
         val prompt = if (isArabic) {
             "اشرح هذا الجزء المحدد من الصفحة ${workspace.currentPageNumber} بالتفصيل مع التوضيح:"
         } else {
@@ -262,11 +234,7 @@ fun SubjectWorkspaceScreen(
             onFlushReadingPositions = documentActions.onFlushReadingPositions,
             onExplainThisPage = openTutorAndExplainPage,
             onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->
-                assistantTab = WorkspaceDestination.TUTOR
-                phoneDestination = WorkspaceDestination.TUTOR
-                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                    splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                }
+                openAssistant(WorkspaceDestination.TUTOR)
                 tutorActions.onCompareSelectedSnippet(selectedText, fileName, pageNumber)
             },
             onExplainSelectedSnippet = openTutorAndExplainSnippet,
@@ -297,7 +265,7 @@ fun SubjectWorkspaceScreen(
             undoRedoFloatingCorner = data.pdfUndoRedoFloatingCorner,
             onPenFloatingCornerChanged = documentActions.onPdfPenFloatingCornerChanged,
             onUndoRedoFloatingCornerChanged = documentActions.onPdfUndoRedoFloatingCornerChanged,
-            isSplitResizing = isSplitResizing,
+            isSplitResizing = false,
             onProgrammaticNavigationSettled = documentActions.onProgrammaticNavigationSettled,
             onLayoutResizeAnchorLock = documentActions.onLayoutResizeAnchorLock,
             onStylusWritingStateChanged = documentActions.onStylusWritingStateChanged,
@@ -321,10 +289,8 @@ fun SubjectWorkspaceScreen(
             onImportImages = documentActions.onImportImages,
             onImportPdfOnly = documentActions.onImportPdfOnly,
             onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
-            showWorkspaceSplitControls = true,
-            splitDisplayMode = splitDisplayMode,
-            splitRatio = splitRatio,
-            onSelectSplitMode = updateSplitMode,
+            showWorkspaceSplitControls = false,
+            splitDisplayMode = WorkspaceSplitDisplayMode.MAXIMIZE_PDF,
             keepScreenOn = data.keepScreenOn,
             onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
             modifier = panelModifier
@@ -337,9 +303,46 @@ fun SubjectWorkspaceScreen(
         }
     }
 
+    val embeddedExam: @Composable () -> Unit = {
+        val subjectScopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
+            workspace.savedBatchedExams,
+            data.subject.id
+        )
+        val subjectScopedActive = workspace.activeBatchedExam?.takeIf { it.blueprint.subjectId == data.subject.id }
+        BatchedInteractiveExamDialog(
+            isArabic = isArabic,
+            subjectTitle = data.subject.title,
+            activeSession = subjectScopedActive,
+            savedSessions = subjectScopedSaved,
+            isGeneratingBatch = workspace.isGeneratingExamBatch,
+            batchError = workspace.examBatchError,
+            uiLanguage = language,
+            onStartExam = { count, _ -> chromeActions.onStartBatchedExam(count) },
+            onGenerateNextBatch = chromeActions.onGenerateNextExamBatch,
+            onSelectAnswer = chromeActions.onSelectBatchedExamAnswer,
+            onToggleFlag = chromeActions.onToggleBatchedExamFlag,
+            onNavigateToIndex = chromeActions.onNavigateBatchedExamIndex,
+            onSubmitExam = chromeActions.onSubmitBatchedExam,
+            onRetestWeakTopics = chromeActions.onRetestWeakBatchedExamTopics,
+            onResumeSavedExam = chromeActions.onResumeSavedBatchedExam,
+            onJumpToSource = { file, page ->
+                chromeActions.onCloseBatchedExamSheet()
+                navigateToSourceAnchor(PdfSourceAnchor(documentName = file, pageNumber = page))
+            },
+            onClose = chromeActions.onCloseBatchedExamSheet,
+            subjectFiles = data.pdfFiles.filter { it.subjectId == data.subject.id },
+            defaultSelectedFileId = selectedPdf?.id,
+            onConfigureAndStartExam = chromeActions.onConfigureAndStartBatchedExam,
+            onDeleteSavedExam = chromeActions.onDeleteSavedBatchedExam,
+            onRegenerateSavedExam = chromeActions.onRegenerateSavedBatchedExam,
+            canRegenerateExam = chromeActions.canRegenerateBatchedExam,
+            embedded = true
+        )
+    }
+
     val assistantContent: @Composable (WorkspaceDestination, Modifier) -> Unit = { target, contentModifier ->
         when (target) {
-            WorkspaceDestination.EXAMS -> WorkspaceExamsPane(
+            WorkspaceDestination.EXAMS -> if (workspace.showBatchedExamSheet) embeddedExam() else WorkspaceExamsPane(
                 isArabic = isArabic,
                 subjectTitle = data.subject.title,
                 selectedPdf = selectedPdf,
@@ -379,6 +382,7 @@ fun SubjectWorkspaceScreen(
                     onSelectScopeFile = studyActions.onSelectScopeFile,
                     onClearSnippet = { tutorActions.onSetSelectedSnippet("") },
                     onSendImage = tutorActions.onSendTutorImage,
+                    attachmentState = tutorAttachment,
                     onSendQuestion = tutorActions.onSendTutorQuestion,
                     onAskAboutVisiblePdfPage = openTutorAndExplainPage,
                     onJumpToCitation = { file, page ->
@@ -415,8 +419,7 @@ fun SubjectWorkspaceScreen(
                             AssistantSmartActionKind.OPEN_3D_SCENE,
                             AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> Unit
                             AssistantSmartActionKind.START_INTERACTIVE_EXAM -> {
-                                assistantTab = WorkspaceDestination.EXAMS
-                                phoneDestination = WorkspaceDestination.EXAMS
+                                openAssistant(WorkspaceDestination.EXAMS)
                                 val reqCount = resp.requestedExamQuestionCount
                                 if (reqCount != null && reqCount >= 10) {
                                     chromeActions.onStartBatchedExam(reqCount)
@@ -506,25 +509,13 @@ fun SubjectWorkspaceScreen(
                 isExplicitAllFilesScope = workspace.isExplicitAllFilesScope,
                 onSelectScopeFile = studyActions.onSelectScopeFile,
                 onOpenSmartTeacher = {
-                    assistantTab = WorkspaceDestination.TUTOR
-                    phoneDestination = WorkspaceDestination.TUTOR
-                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                    }
+                    openAssistant(WorkspaceDestination.TUTOR)
                 },
                 onOpenExams = {
-                    assistantTab = WorkspaceDestination.EXAMS
-                    phoneDestination = WorkspaceDestination.EXAMS
-                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                    }
+                    openAssistant(WorkspaceDestination.EXAMS)
                 },
                 onAskSmartTeacherForTopic = { topicTitle, pageNumber ->
-                    assistantTab = WorkspaceDestination.TUTOR
-                    phoneDestination = WorkspaceDestination.TUTOR
-                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                        splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                    }
+                    openAssistant(WorkspaceDestination.TUTOR)
                     val prompt = if (isArabic) {
                         if (pageNumber != null) "اشرح موضوع «$topicTitle» (ص $pageNumber) بالتفصيل مع أمثلة."
                         else "اشرح موضوع «$topicTitle» بالتفصيل مع أمثلة."
@@ -557,7 +548,6 @@ fun SubjectWorkspaceScreen(
         subjectFade.animateTo(1f, androidx.compose.animation.core.tween(130))
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = subjectFade.value }) {
-        val shortLandscape = maxHeight < 480.dp && maxWidth > maxHeight
         val showProgressCard = maxHeight >= 400.dp
         val isWideWorkspace = maxWidth >= 720.dp && maxHeight >= 480.dp
 
@@ -575,180 +565,72 @@ fun SubjectWorkspaceScreen(
                 )
             }
 
-            when {
-                isWideWorkspace -> {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        val readerMenu = remember(data.subject.id) { com.example.ui.components.ReaderMenu() }
-                        val mergeMenus = !isPdfFullscreen && splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT
-                        androidx.compose.runtime.CompositionLocalProvider(
-                            com.example.ui.components.LocalReaderMenu provides if (mergeMenus) readerMenu else null
-                        ) {
-                        PdfSplitWorkspace(
-                            fullscreen = isPdfFullscreen,
-                            splitDisplayMode = splitDisplayMode,
-                            splitRatio = splitRatio,
-                            onSplitDisplayModeChange = { updateSplitMode(it, null) },
-                            onSplitRatioChange = { splitRatio = it.coerceIn(0.25f, 0.75f) },
-                            onSplitRatioCommit = commitSplitRatio,
-                            pdfPanelContent = movableDocumentPanel,
-                            aiPanelContent = { aiModifier ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.background,
-                                    shape = RoundedCornerShape(ScholarRadius.md),
-                                    border = studioHairlineBorder(0.45f),
-                                    modifier = aiModifier
-                                ) {
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        WorkspaceAssistantTabs(
-                                            activeDestination = assistantTab,
-                                            strings = strings,
-                                            onSelectDestination = { assistantTab = it },
-                                            language = language,
-                                            showBackAndFilesControls = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
-                                            splitDisplayMode = splitDisplayMode,
-                                            splitRatio = splitRatio,
-                                            onBack = chromeActions.onBack,
-                                            onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
-                                            onCreateQuickNote = documentActions.onCreateQuickNote,
-                                            onOpenWhiteboardCreator = { showWhiteboardDialog = true },
-                                            onOpenNotebookCreator = { showNotebookDialog = true },
-                                            onImportImages = documentActions.onImportImages,
-                                            onImportPdfOnly = documentActions.onImportPdfOnly,
-                                            onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
-                                            onSelectSplitMode = updateSplitMode,
-                                        )
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            assistantContent(assistantTab, Modifier.fillMaxSize().readerEntrance(assistantTab))
-                                        }
-                                    }
-                                }
-                            },
-                            showTopControlBar = false,
-                            onResizingChanged = { resizing ->
-                                isSplitResizing = resizing
-                                documentActions.onLayoutResizeAnchorLock(resizing)
-                            },
-                            modifier = Modifier.fillMaxSize()
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+                movableDocumentPanel(Modifier.fillMaxSize())
+                FloatingStudyWindow(
+                    language = language,
+                    open = assistantOpen,
+                    onOpenChange = { assistantOpen = it },
+                    activeTab = assistantTab,
+                    onTabChange = { assistantTab = it },
+                    content = assistantContent
+                )
+                if (isWideWorkspace) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showFilesDrawer,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { showFilesDrawer = false }
                         )
-                        }
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showFilesDrawer,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier.fillMaxSize()
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .width(284.dp)
+                                .fillMaxHeight()
+                                .padding(4.dp)
                         ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.28f))
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) { showFilesDrawer = false }
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(ScholarRadius.md),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shadowElevation = 8.dp,
-                                    border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder),
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .width(284.dp)
-                                        .fillMaxHeight()
-                                        .padding(4.dp)
-                                ) {
-                                    WorkspaceFilesSidebar(
-                                        strings = strings,
-                                        language = language,
-                                        pdfFiles = data.pdfFiles,
-                                        selectedFileId = selectedPdf?.id,
-                                        knowledgeBase = knowledgeBase,
-                                        onSelectPdf = {
-                                            documentActions.onSelectPdf(it.id, null)
-                                            showFilesDrawer = false
-                                        },
-                                        onImportClick = documentActions.onUploadPdfs,
-                                        onRenamePdf = { pdfToRename = it },
-                                        onReplacePdf = documentActions.onReplacePdf,
-                                        onReorderPdf = documentActions.onReorderPdf,
-                                        onReorderPdfList = documentActions.onReorderPdfList,
-                                        onDeletePdf = documentActions.onDeletePdf,
-                                        onJumpToUnit = { fileName, page ->
-                                            showFilesDrawer = false
-                                            navigateToSourceAnchor(
-                                                PdfSourceAnchor(documentName = fileName, pageNumber = page)
-                                            )
-                                        },
-                                        showContainerBorder = false,
-                                        modifier = Modifier.fillMaxSize()
+                            WorkspaceFilesSidebar(
+                                strings = strings,
+                                language = language,
+                                pdfFiles = data.pdfFiles,
+                                selectedFileId = selectedPdf?.id,
+                                knowledgeBase = knowledgeBase,
+                                onSelectPdf = {
+                                    documentActions.onSelectPdf(it.id, null)
+                                    showFilesDrawer = false
+                                },
+                                onImportClick = documentActions.onUploadPdfs,
+                                onRenamePdf = { pdfToRename = it },
+                                onReplacePdf = documentActions.onReplacePdf,
+                                onReorderPdf = documentActions.onReorderPdf,
+                                onReorderPdfList = documentActions.onReorderPdfList,
+                                onDeletePdf = documentActions.onDeletePdf,
+                                onJumpToUnit = { fileName, page ->
+                                    showFilesDrawer = false
+                                    navigateToSourceAnchor(
+                                        PdfSourceAnchor(documentName = fileName, pageNumber = page)
                                     )
-                                }
-                            }
+                                },
+                                showContainerBorder = false,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
                 }
-
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = if (phoneDestination == WorkspaceDestination.DOCUMENT) 4.dp else 8.dp,
-                                vertical = 4.dp
-                            )
-                    ) {
-                        if (isPdfFullscreen || phoneDestination == WorkspaceDestination.DOCUMENT) {
-                            movableDocumentPanel(Modifier.fillMaxSize())
-                        } else {
-                            Surface(
-                                color = MaterialTheme.colorScheme.background,
-                                shape = RoundedCornerShape(ScholarRadius.md),
-                                border = studioHairlineBorder(0.5f),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    WorkspacePhoneAssistantHeader(
-                                        subjectTitle = data.subject.title,
-                                        selectedPdf = selectedPdf,
-                                        pdfFiles = data.pdfFiles,
-                                        language = language,
-                                        onBack = chromeActions.onBack,
-                                        onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
-                                        onCreateQuickNote = documentActions.onCreateQuickNote,
-                                        onOpenWhiteboardCreator = { showWhiteboardDialog = true },
-                                        onOpenNotebookCreator = { showNotebookDialog = true },
-                                        onImportImages = documentActions.onImportImages,
-                                        onImportPdfOnly = documentActions.onImportPdfOnly,
-                                        onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        assistantContent(phoneDestination, Modifier.fillMaxSize().readerEntrance(phoneDestination))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!isPdfFullscreen) WorkspaceBottomNavBar(
-                        compact = shortLandscape,
-                        activeDestination = phoneDestination,
-                        strings = strings,
-                        language = language,
-                        onSelectDestination = { dest ->
-                            phoneDestination = dest
-                            if (dest != WorkspaceDestination.DOCUMENT) {
-                                assistantTab = dest
-                            }
-                        }
-                    )
                 }
             }
         }
@@ -832,39 +714,4 @@ fun SubjectWorkspaceScreen(
         }
     )
 
-    if (workspace.showBatchedExamSheet) {
-        val subjectScopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
-            workspace.savedBatchedExams,
-            data.subject.id
-        )
-        val subjectScopedActive = workspace.activeBatchedExam?.takeIf { it.blueprint.subjectId == data.subject.id }
-        BatchedInteractiveExamDialog(
-            isArabic = isArabic,
-            subjectTitle = data.subject.title,
-            activeSession = subjectScopedActive,
-            savedSessions = subjectScopedSaved,
-            isGeneratingBatch = workspace.isGeneratingExamBatch,
-            batchError = workspace.examBatchError,
-            uiLanguage = language,
-            onStartExam = { count, _ -> chromeActions.onStartBatchedExam(count) },
-            onGenerateNextBatch = chromeActions.onGenerateNextExamBatch,
-            onSelectAnswer = chromeActions.onSelectBatchedExamAnswer,
-            onToggleFlag = chromeActions.onToggleBatchedExamFlag,
-            onNavigateToIndex = chromeActions.onNavigateBatchedExamIndex,
-            onSubmitExam = chromeActions.onSubmitBatchedExam,
-            onRetestWeakTopics = chromeActions.onRetestWeakBatchedExamTopics,
-            onResumeSavedExam = chromeActions.onResumeSavedBatchedExam,
-            onJumpToSource = { file, page ->
-                chromeActions.onCloseBatchedExamSheet()
-                navigateToSourceAnchor(PdfSourceAnchor(documentName = file, pageNumber = page))
-            },
-            onClose = chromeActions.onCloseBatchedExamSheet,
-            subjectFiles = data.pdfFiles.filter { it.subjectId == data.subject.id },
-            defaultSelectedFileId = selectedPdf?.id,
-            onConfigureAndStartExam = chromeActions.onConfigureAndStartBatchedExam,
-            onDeleteSavedExam = chromeActions.onDeleteSavedBatchedExam,
-            onRegenerateSavedExam = chromeActions.onRegenerateSavedBatchedExam,
-            canRegenerateExam = chromeActions.canRegenerateBatchedExam
-        )
-    }
 }

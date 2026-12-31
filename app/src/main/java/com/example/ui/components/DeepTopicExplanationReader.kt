@@ -653,24 +653,12 @@ fun DeepTopicExplanationReaderView(
                     })
                 }
                 if (showLessonDetails) {
-                    // Transparent Provider, Model, Version & File Provenance Strip
+                    // Version and file provenance; provider metadata stays internal.
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(start = 8.dp)
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "${explanation.providerUsed.ifBlank { "GEMINI" }} • ${explanation.modelUsed.ifBlank { "gemini" }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(8.dp)

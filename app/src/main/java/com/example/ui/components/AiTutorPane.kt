@@ -59,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,7 +83,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.TextButton
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
-import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
@@ -110,7 +110,6 @@ import com.example.domain.study.RecallQuality
 import com.example.ui.components.tutor.SmartTeacherFlashcardReviewDialog
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.scholarColors
@@ -180,11 +179,13 @@ fun AiTutorPane(
     },
     onSaveAllFlashcards: ((List<StructuredQaItem>) -> Unit)? = null,
     onRateFlashcardSm2: (cardId: String, quality: RecallQuality) -> Unit = { _, _ -> },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    attachmentState: MutableState<ByteArray?>? = null
 ) {
     val photoContext = androidx.compose.ui.platform.LocalContext.current
     val photoScope = androidx.compose.runtime.rememberCoroutineScope()
-    var attached by remember { mutableStateOf<ByteArray?>(null) }
+    val localAttachment = remember { mutableStateOf<ByteArray?>(null) }
+    var attached by (attachmentState ?: localAttachment)
     var loadingPhoto by remember { mutableStateOf(false) }
     val arPhoto = language == AppLanguage.AR
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -201,7 +202,7 @@ fun AiTutorPane(
             } finally { loadingPhoto = false }
         }
     }
-    var inputText by remember { mutableStateOf("") }
+    var inputText by rememberSaveable { mutableStateOf("") }
     var showScopeMenu by remember { mutableStateOf(false) }
     var showQuickPrompts by remember { mutableStateOf(false) }
     var showFlashcardReviewDialog by remember { mutableStateOf(false) }
@@ -738,7 +739,7 @@ fun AiTutorPane(
             }
 
             }
-            // Lightweight single-shot progress card while Gemini generates the complete answer in background
+            // Only display busy state while the current request is active.
             if (isResponding) {
                 item(key = "tutor_generating_card") {
                     Surface(
@@ -766,11 +767,7 @@ fun AiTutorPane(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = if (isAr) {
-                                        "جيميناي يجهّز الشرح الكامل في الخلفية وسيعرضه لك دفعة واحدة..."
-                                    } else {
-                                        "${com.example.core.uiLabel("Gemini is preparing the complete response and will display it all at once")}..."
-                                    },
+                                    text = com.example.core.studyProgressCopy(language).answer,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1465,19 +1462,7 @@ private fun TutorMessageBubble(
                         groupSources = true,
                         onNavigateToSourceAnchor = onNavigateToSourceAnchor
                     )
-                    if (message.modelUsed.isNotBlank()) {
-                        val actualShort = GeminiModelOption.findExactOrNull(message.modelUsed)?.displayName
-                            ?: message.modelUsed
-                        val reqShort = message.requestedModelId.takeIf { it.isNotBlank() && it != message.modelUsed }
-                            ?.let { GeminiModelOption.findExactOrNull(it)?.displayName ?: it }
-                        Text(
-                            text = if (reqShort != null) "$reqShort → $actualShort" else actualShort,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+
                 }
             }
         }

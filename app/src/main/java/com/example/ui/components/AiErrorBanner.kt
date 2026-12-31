@@ -56,7 +56,7 @@ fun AiActionableErrorCard(
     }
 
     val lines = remember(message) {
-        message.lines().map { it.trim() }.filter { it.isNotBlank() }
+        com.example.core.neutralAiDiagnostic(message).lines().map { it.trim() }.filter { it.isNotBlank() }
     }
     val headline = lines.firstOrNull().orEmpty().ifBlank {
         if (isAr) "تعذّر إتمام طلب الذكاء الاصطناعي" else com.example.core.uiLabel("Could not complete AI request")
