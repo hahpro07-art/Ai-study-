@@ -559,13 +559,15 @@ internal suspend fun StudySession.applyAutonomousTurnResult(
     } else {
         currentState.askedQuestionsHistory
     }
-    val nextRollingSummary = turn.rollingSummary.ifBlank {
+    val lessonSummary = turn.rollingSummary.ifBlank {
         listOf(currentState.rollingContextSummary, turn.turnHeadline)
             .filter { it.isNotBlank() }
             .joinToString(" -> ")
             .takeLast(600)
     }
 
+    val nextRollingSummary = if (turn.weakConceptDetected.isBlank()) lessonSummary
+        else lessonSummary.take(465) + "\nCheck again with a different example: " + turn.weakConceptDetected.take(120)
     val eventId = "turn_${System.currentTimeMillis()}"
     _autonomousTutorState.update { st ->
         st.copy(
@@ -807,7 +809,7 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
             val topicChunks = if (activeTopic != null) {
                 selectChunksForTopic(allChunks, activeTopic, null)
             } else {
-                allChunks.take(16)
+                com.example.data.ai.ClassroomAiPrompts.sampleLesson(allChunks, 16)
             }
             if (topicChunks.isEmpty()) {
                 throw IllegalStateException(

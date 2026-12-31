@@ -220,7 +220,7 @@ private fun StudySession.prepareSingleIdeaOnDemand(ideaIndex: Int, autoSpeak: Bo
         }
         try {
             val allChunks = knowledge.chunks(subjectId)
-            val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, null) } ?: allChunks.take(16)
+            val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, null) } ?: com.example.data.ai.ClassroomAiPrompts.sampleLesson(allChunks, 16)
             val prepared = aiService.autonomousTutorClient.generatePreparedIdeaBoard(
                 subjectTitle = subject.title,
                 plan = plan,
@@ -607,7 +607,7 @@ internal fun StudySession.runProfessorControlAction(action: ProfessorControlActi
         try {
             val allChunks = knowledge.chunks(subjectId)
             val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, currentSegmentText) }
-                ?: allChunks.take(12)
+                ?: com.example.data.ai.ClassroomAiPrompts.sampleLesson(allChunks, 12)
             val (newSegments, newElements, addedExample) = aiService.autonomousTutorClient.generateTargetedBoardAction(
                 action = action,
                 board = activeBoard,

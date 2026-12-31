@@ -1429,7 +1429,8 @@ class HybridProfessorAudioEngine internal constructor(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val diskCacheDir: File? = null,
     private val offlineOnlyMode: Boolean = false,
-    private val ioDispatcher: CoroutineDispatcher = dispatcher
+    private val ioDispatcher: CoroutineDispatcher = dispatcher,
+    private val narrator: LocalNarrator? = null
 ) {
     constructor(
         context: Context,
@@ -1442,7 +1443,8 @@ class HybridProfessorAudioEngine internal constructor(
         dispatcher = Dispatchers.Main.immediate,
         diskCacheDir = File(context.applicationContext.cacheDir, "professor_tts_cache"),
         offlineOnlyMode = true,
-        ioDispatcher = Dispatchers.IO
+        ioDispatcher = Dispatchers.IO,
+        narrator = LocalNarrator(context.applicationContext)
     )
 
     private val engineScope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -1704,7 +1706,7 @@ class HybridProfessorAudioEngine internal constructor(
 
         val diag = _diagnostics.value
         val online = isOnlineProvider()
-        val hasEnglishTtsAvailable = (diag.localReady && diag.localEnglishSupported) ||
+        val hasEnglishTtsAvailable = narrator?.enabled == true || (diag.localReady && diag.localEnglishSupported) ||
             (!offlineOnlyMode && online)
 
         val qcSourceText = seg.spokenText
@@ -1882,6 +1884,43 @@ class HybridProfessorAudioEngine internal constructor(
         )
 
         driver.requestAudioFocus { pause() }
+        val voice = narrator
+        if (voice?.enabled == true && (segLang == AppLanguage.AR || segLang == AppLanguage.EN)) {
+            _playbackState.value = AudioPlaybackState.LOADING
+            cloudPlaybackJob = engineScope.launch {
+                val success = try {
+                    val data = withContext(ioDispatcher) {
+                        voice.render(chunkText, if (segLang == AppLanguage.AR) "ar" else "en")
+                    }
+                    if (!isActive) return@launch
+                    driver.playCloudAudio(data, AudioPayloadClassifier.classify(data.bytes,data.mimeType),
+                        _speechRate.value, {
+                            if (isActive) {
+                                _playbackState.value = AudioPlaybackState.PLAYING
+                                if (isSelfTestActive) selfTestPlaybackConfirmedStarted = true
+                                _diagnostics.value = _diagnostics.value.copy(activeBackend = AudioEngineBackend.LOCAL_ANDROID_TTS,
+                                    lastPlayerInitStatus = "Supertonic 3 · offline", lastError = null)
+                            }
+                        }, { fraction, amp ->
+                            if (isActive) {
+                                _segmentProgress.value = ((activeChunkIndex + fraction) / activeChunks.size.coerceAtLeast(1)).coerceIn(0f,1f)
+                                _audioAmplitude.value = amp
+                                _activeViseme.value = AudioSpeechEnvelope.estimateVisemeForTextPosition(chunkText,fraction,amp)
+                            }
+                        }).succeeded
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                  catch (_: Exception) { false }
+                  catch (_: LinkageError) { false }
+                if (!isActive) return@launch
+                stopSpeechTelemetry()
+                if (success) advanceChunkOrSegment() else {
+                    voice.enabled = false
+                    _diagnostics.value = _diagnostics.value.copy(lastError = "Supertonic unavailable · Android TTS")
+                    speakWithLocalTts(chunkText,segLang)
+                }
+            }
+            return
+        }
         when (chosen) {
             AudioEngineBackend.LOCAL_ANDROID_TTS -> speakWithLocalTts(chunkText, segLang)
             AudioEngineBackend.CLOUD_GEMINI_TTS -> if (!offlineOnlyMode) {
@@ -2517,6 +2556,7 @@ class HybridProfessorAudioEngine internal constructor(
         }
         driver.release()
         engineScope.cancel()
+        narrator?.let { voice -> CoroutineScope(Dispatchers.IO).launch { voice.close() } }
     }
 
     private fun reportUnavailableError(language: AppLanguage, detail: String) {

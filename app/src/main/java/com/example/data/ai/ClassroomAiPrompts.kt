@@ -13,12 +13,21 @@ import org.json.JSONObject
  */
 object ClassroomAiPrompts {
 
+    internal fun <T> sampleLesson(items: List<T>, limit: Int): List<T> {
+        require(limit > 0)
+        if (items.size <= limit) return items
+        if (limit == 1) return items.take(1)
+        return List(limit) { items[(it.toLong() * items.lastIndex / (limit - 1)).toInt()] }
+    }
+
     fun buildChunksContext(chunks: List<PdfChunkEntity>, maxChars: Int = 11_000): String {
         val sb = StringBuilder()
-        for (chunk in chunks) {
-            val block = "[${chunk.fileName} | p.${chunk.pageNumber}]\n${chunk.text.trim()}\n\n"
-            if (sb.length + block.length > maxChars) break
-            sb.append(block)
+        val selected = sampleLesson(chunks.filter { it.text.isNotBlank() }, (maxChars / 450).coerceAtLeast(1))
+        for ((index,chunk) in selected.withIndex()) {
+            val allowance = (maxChars - sb.length) / (selected.size - index)
+            val header = "[${chunk.fileName.take(80)} | p.${chunk.pageNumber}]\n"
+            if (allowance <= header.length + 2) continue
+            sb.append(header).append(chunk.text.trim().take(allowance - header.length - 2)).append("\n\n")
         }
         return sb.toString().ifBlank { "(No extracted chunks supplied)" }
     }
@@ -235,7 +244,7 @@ object ClassroomAiPrompts {
               "segments": [
                 {
                   "segmentId": "seg_${ideaIndex}_1",
-                  "spokenText": "Natural professor speech paragraph (70-110 words) ready for offline TTS reading, explicitly referring to what is being drawn right now on the board ('لاحظ هنا بينما نرسم...'). Do NOT include markdown asterisks or hashes.",
+                  "spokenText": "Natural professor speech paragraph (one or two short sentences) ready for offline TTS reading, explicitly referring to what is being drawn right now on the board ('لاحظ هنا بينما نرسم...'). Do NOT include markdown asterisks or hashes.",
                   "displayCaption": "Clean readable subtitle matching what the professor says",
                   "linkedElementIds": ["el_${ideaIndex}_diagram"],
                   "isFromSource": true,
@@ -266,10 +275,11 @@ object ClassroomAiPrompts {
               * For Math / Physics / Chemistry Equations: include BOTH a step-by-step `EQUATION` element (`flowSteps` showing each algebraic derivation step sequentially) AND a `VECTOR_PRIMITIVE` diagram (`AXES`+`CURVE` or step boxes with directional `ARROW`s).
               * NEVER leave the board as plain text paragraphs!
             - Provide `timelineCues` linking each `segmentIndex` (0..N-1) to the exact `primitiveIndices` or `targetElementId` drawn (`DRAW_STEP`), highlighted (`HIGHLIGHT`), labeled (`ADD_LABEL`), or colored (`COLOR_REGION`) while that segment is spoken, so each visual part draws live ONLY when the professor explains it.
-            - Generate 4 to 6 rich `segments` (total ~380-550 spoken words) covering ALL 5 mandatory teaching milestones: (1) core definition & initial drawing, (2) step-by-step components & relationships, (3) concrete worked example, (4) clarifying difficult misconceptions, and (5) crisp summary recap.
+            - Adapt length to difficulty. Use 2–5 brief spoken beats. Start with a motivating question, explain why, demonstrate one worked step at a time and pause for a prediction. Avoid repeating material. Correct a likely misconception only when relevant.
+            - One visible change per beat. Show notation on the board, speak its meaning in natural language. Keep captions concise and notes separate. Pronounce English technical terms once. Never read control instructions or LaTeX aloud.
             - Clearly distinguish source-backed content (`"isFromSource": true`) from helpful supplemental analogies (`"isFromSource": false`).
             - NEVER put markdown symbols (*, **, #, `) inside `spokenText` so Android offline TTS reads smoothly.
-            - Generate 2 to 3 grounded `questions` (preferring 4-option MCQ) and at least 2 concrete `examples`.
+            - Generate 1 to 2 grounded `questions` (preferring 4-option MCQ) and one or two relevant `examples`.
         """.trimIndent()
     }
 
@@ -417,7 +427,7 @@ object ClassroomAiPrompts {
               "segments": [
                 {
                   "segmentId": "seg_act_1",
-                  "spokenText": "Natural spoken professor response (70-130 words, no markdown symbols)",
+                  "spokenText": "Natural spoken professor response (one clear answer, then one guiding question, no markdown symbols)",
                   "displayCaption": "Readable caption matching speech",
                   "linkedElementIds": ["el_act_1"],
                   "isFromSource": true,

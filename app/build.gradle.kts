@@ -228,3 +228,8 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+dependencies {
+    implementation("com.k2fsa:sherpa-onnx:1.13.3@aar")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+}
