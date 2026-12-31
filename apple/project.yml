@@ -1,0 +1,85 @@
+name: Knowra
+options:
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk.git
+    from: 12.0.0
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS.git
+    from: 9.0.0
+targets:
+  Knowra:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+      - path: compose-resources
+        type: folder
+        buildPhase: resources
+    configFiles:
+      Debug: Local.xcconfig
+      Release: Local.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(KNOWRA_BUNDLE)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS: "$(inherited) -ObjC -framework KnowraKit -framework Metal -framework CoreText -framework CoreGraphics -lc++"
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/build/bin/$(KMP_TARGET)/$(KMP_MODE)Framework"
+        "KMP_TARGET[sdk=iphonesimulator*]": iosSimulatorArm64
+        "KMP_TARGET[sdk=iphoneos*]": iosArm64
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Debug:
+          KMP_MODE: debug
+        Release:
+          KMP_MODE: release
+    preBuildScripts:
+      - name: Compile Kotlin framework
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          cd "$SRCROOT"
+          case "$PLATFORM_NAME" in
+            iphonesimulator) target=IosSimulatorArm64 ;;
+            iphoneos) target=IosArm64 ;;
+            *) exit 1 ;;
+          esac
+          bash ../gradlew -p . "link${CONFIGURATION}Framework${target}"
+    dependencies:
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseAI
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: GoogleSignIn
+        product: GoogleSignIn
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: KNOWRA
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen:
+          UIColorName: LaunchWhite
+          UIImageName: LaunchMark
+          UIImageRespectsSafeAreaInsets: true
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: ["$(GOOGLE_CALLBACK)"]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+schemes:
+  Knowra:
+    build:
+      targets:
+        Knowra: all

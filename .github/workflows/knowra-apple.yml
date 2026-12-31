@@ -1,0 +1,77 @@
+name: KNOWRA Apple simulator
+on:
+  pull_request:
+    paths: ['apple/**', '.github/workflows/knowra-apple.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  common:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: python3 apple/check_contract.py
+      - run: bash gradlew -p apple jvmTest
+  simulator:
+    needs: common
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: python3 apple/check_contract.py
+      - run: bash gradlew -p apple linkDebugFrameworkIosSimulatorArm64 --no-daemon
+      - run: brew install xcodegen
+      - run: python3 apple/prepare.py
+      - run: |
+          xcodebuild -project apple/Knowra.xcodeproj -scheme Knowra -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/AppleBuild" \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build
+      - name: Launch the real library on an iPad simulator
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/AppleBuild/Build/Products/Debug-iphonesimulator/Knowra.app"
+          test -s "$app/compose-resources/composeResources/knowra.assets/font/cairo.ttf"
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPad"))) ')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch --stdout="$RUNNER_TEMP/launch.txt" --stderr="$RUNNER_TEMP/startup.txt" "$device" com.knowra.study
+          sleep 16
+          cat "$RUNNER_TEMP/startup.txt" || true
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/KNOWRA-iPad.png"
+          xcrun simctl spawn "$device" launchctl list | grep -E "^[0-9]+[[:space:]].*com.knowra.study"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          path: ${{ runner.temp }}/KNOWRA-iPad.png
+          archive: false
+          retention-days: 7
+      - name: Package and verify Appetize simulator ZIP
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/AppleBuild/Build/Products/Debug-iphonesimulator"
+          test -x Knowra.app/Knowra
+          test ! -e Knowra.app/GoogleService-Info.plist
+          xcrun lipo Knowra.app/Knowra -verify_arch arm64
+          test "$(plutil -extract DTPlatformName raw Knowra.app/Info.plist)" = iphonesimulator
+          /usr/bin/zip -qry "$RUNNER_TEMP/KNOWRA-Apple-Library.zip" Knowra.app
+          unzip -tq "$RUNNER_TEMP/KNOWRA-Apple-Library.zip"
+          shasum -a 256 "$RUNNER_TEMP/KNOWRA-Apple-Library.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/KNOWRA-Apple-Library.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
