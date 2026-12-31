@@ -9,7 +9,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -100,6 +109,7 @@ fun SubjectWorkspaceScreen(
     val language = data.language
     val isArabic = language == AppLanguage.AR
 
+    var explanation by rememberSaveable(workspace.selectedPdfFileId) { mutableStateOf(false) }
     var isPdfFullscreen by remember(workspace.selectedPdfFileId) { mutableStateOf(false) }
     var showFilesDrawer by rememberSaveable { mutableStateOf(false) }
     var showNotebookDialog by rememberSaveable { mutableStateOf(false) }
@@ -137,6 +147,7 @@ fun SubjectWorkspaceScreen(
     BackHandler {
         when {
             showFilesDrawer -> showFilesDrawer = false
+            explanation && phoneDestination == WorkspaceDestination.DOCUMENT -> explanation = false
             isPdfFullscreen -> isPdfFullscreen = false
             phoneDestination != WorkspaceDestination.DOCUMENT -> phoneDestination = WorkspaceDestination.DOCUMENT
             else -> chromeActions.onBack()
@@ -185,6 +196,7 @@ fun SubjectWorkspaceScreen(
     val totalPagesForSelectedPdf = (selectedPdf?.pageCount ?: 1).coerceAtLeast(1)
 
     val navigateToSourceAnchor: (PdfSourceAnchor) -> Unit = { anchor ->
+        explanation = false
         if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
             splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
         }
@@ -219,7 +231,7 @@ fun SubjectWorkspaceScreen(
         tutorActions.onSendTutorQuestion(prompt)
     }
 
-    val documentPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+    val readerPanel: @Composable (Modifier) -> Unit = { panelModifier ->
         PdfViewerPane(
             selectedFile = selectedPdf,
             initialNightMode = data.pdfNightMode,
@@ -339,6 +351,64 @@ fun SubjectWorkspaceScreen(
             modifier = panelModifier
         )
     }
+    val documentPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+        Column(panelModifier.fillMaxSize()) {
+            if (selectedPdf != null && !isPdfFullscreen) {
+                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("PDF", if (isArabic) "شرح" else "Explanation").forEachIndexed { index, title ->
+                        val active = explanation == (index == 1)
+                        Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Color.White else Color.Transparent)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Tab) { explanation = index == 1 },
+                            contentAlignment = androidx.compose.ui.Alignment.Center) {
+                            androidx.compose.material3.Text(title, color = if (active) Color(0xFF18283B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                }
+            }
+            val showing = explanation && selectedPdf != null && !isPdfFullscreen
+            val scroll = androidx.compose.runtime.key(selectedPdfIdKey) { rememberScrollState() }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(if (showing) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+                    readerPanel(Modifier.fillMaxSize())
+                }
+                if (showing) {
+                    MaterialTheme(colorScheme = androidx.compose.material3.lightColorScheme(background = Color.White, surface = Color.White)) {
+                        androidx.compose.material3.Surface(color = Color.White, modifier = Modifier.fillMaxSize()
+                            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+                            com.example.ui.components.AutonomousTutorStudioPane(
+                                state = data.autonomousTutorState, hasFiles = data.pdfFiles.isNotEmpty(),
+                                isOnline = data.isOnline, language = language,
+                                onBuildSyllabus = studyActions.onBuildAutonomousSyllabus,
+                                onRunRemainingOcr = studyActions.onRunRemainingOcr,
+                                onSelectTopic = studyActions.onSelectAutonomousTopic,
+                                onUpdateTopicStatus = studyActions.onUpdateAutonomousTopicStatus,
+                                onSelectTeachingStyle = studyActions.onSelectAutonomousTeachingStyle,
+                                onRequestNextTurn = studyActions.onRequestNextAutonomousTurn,
+                                onResumeFromInterrupt = studyActions.onResumeFromInterrupt,
+                                onConsumeTurnEvent = studyActions.onConsumeAutonomousTurnEvent,
+                                onRetryScientificImage = studyActions.onRetryScientificImage,
+                                onClearSmartboard = studyActions.onClearSmartboard,
+                                onLoadSourcePageBitmap = studyActions.onLoadSourcePageBitmap,
+                                onSynthesizeCloudSpeech = studyActions.onSynthesizeCloudSpeech,
+                                onJumpToCitation = { file, page -> navigateToSourceAnchor(PdfSourceAnchor(documentName = file, pageNumber = page)) },
+                                onTurnPresentationFinished = studyActions.onTurnPresentationFinished,
+                                onToggleAutopilot = studyActions.onToggleAutonomousAutopilot,
+                                onToggleVoiceAutoListen = studyActions.onToggleAutonomousVoiceAutoListen,
+                                onToggleLessonPause = studyActions.onToggleAutonomousLessonPause,
+                                onConsumeAutoListenTrigger = studyActions.onConsumeAutoListenTrigger,
+                                onListeningStateChanged = studyActions.onListeningStateChanged,
+                                classroomActions = studyActions.classroomActions,
+                                modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     val latestDocumentPanel by rememberUpdatedState(documentPanel)
     val movableDocumentPanel = remember {
         movableContentOf<Modifier> { panelMod ->
@@ -421,8 +491,12 @@ fun SubjectWorkspaceScreen(
                         when (action) {
                             // Hidden in Phase 4 ordinary UI (underlying code retained)
                             AssistantSmartActionKind.OPEN_WHITEBOARD,
-                            AssistantSmartActionKind.OPEN_3D_SCENE,
-                            AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> Unit
+                            AssistantSmartActionKind.OPEN_3D_SCENE -> Unit
+                            AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> {
+                                explanation = true
+                                phoneDestination = WorkspaceDestination.DOCUMENT
+                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+                            }
                             AssistantSmartActionKind.START_INTERACTIVE_EXAM -> {
                                 assistantTab = WorkspaceDestination.EXAMS
                                 phoneDestination = WorkspaceDestination.EXAMS
