@@ -273,14 +273,16 @@ fun SubjectWorkspaceScreen(
             onReadingViewportChanged = documentActions.onReadingViewportChanged,
             onFlushReadingPositions = documentActions.onFlushReadingPositions,
             onExplainThisPage = openTutorAndExplainPage,
-            onReviewInk = { page, bytes ->
+            onReviewInk = tutorActions.onSendTutorImage?.let { sendImage ->
+                { page: Int, bytes: ByteArray ->
                 tutorActions.onSetSelectedSnippet("")
                 assistantTab = WorkspaceDestination.TUTOR
                 phoneDestination = WorkspaceDestination.TUTOR
                 if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
                 val request = if (isArabic) "راجع كتابتي في الصورة من صفحة $page. حدّد أول خطوة خاطئة واقتبسها ثم أعطني تلميحًا واحدًا وسؤالًا بدون كشف الحل. إذا كانت صحيحة وضّح السبب. اطلب توضيحًا إذا كان السؤال أو الخط غير واضح."
                     else "Review my handwriting in the image from page $page. Quote the first incorrect step and give one hint and a guiding question without revealing the solution. Explain if correct. Ask for clarification if the problem or ink is unclear."
-                tutorActions.onSendTutorImage(request, bytes)
+                sendImage(request, bytes)
+                }
             },
             onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->
                 assistantTab = WorkspaceDestination.TUTOR

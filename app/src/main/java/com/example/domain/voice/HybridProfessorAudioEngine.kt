@@ -1684,7 +1684,7 @@ class HybridProfessorAudioEngine internal constructor(
             return
         }
 
-        if (_diagnostics.value.activeBackend == AudioEngineBackend.INITIALIZING) {
+        if (narrator?.enabled != true && _diagnostics.value.activeBackend == AudioEngineBackend.INITIALIZING) {
             pendingStartRequest = PendingSpeakRequest(segments, language, startIndex, onSegmentCompleted, onComplete, onError)
             _playbackState.value = AudioPlaybackState.LOADING
             return
@@ -2370,7 +2370,9 @@ class HybridProfessorAudioEngine internal constructor(
                 isSelfTestActive = false
                 if (selfTestPlaybackConfirmedStarted) {
                     val diag = _diagnostics.value
-                    val successText = when (diag.activeBackend) {
+                    val successText = if (diag.lastPlayerInitStatus == "Supertonic 3 · offline") {
+                        if (selfTestLanguage == AppLanguage.AR) "نجح تشغيل Supertonic 3 محليًا" else "Supertonic 3 played offline"
+                    } else when (diag.activeBackend) {
                         AudioEngineBackend.LOCAL_ANDROID_TTS ->
                             if (selfTestLanguage == AppLanguage.AR) "نجح اختبار الصوت (محرك Android المحلي)"
                             else "Audio test passed (Local Android TTS)"
@@ -2510,9 +2512,9 @@ class HybridProfessorAudioEngine internal constructor(
             lastError = null
         )
         val sampleText = if (language == AppLanguage.AR) {
-            "مرحباً! صوت المدرّس الذكي يعمل الآن بوضوح على جهازك، وجاهز لشرح المادة خطوة بخطوة."
+            "تخيّل إنك رميت كرة للأعلى. عند أعلى نقطة، بتصير سرعتها صفر. هل هذا يعني إنّ الجاذبية توقّفت؟"
         } else {
-            "Hello! Your AI Private Tutor voice is active and ready to teach your material step by step."
+            "Imagine throwing a ball straight up. At its highest point, its speed is zero. Does that mean gravity has stopped?"
         }
         val testSeg = SpokenBoardSegment(
             segmentId = "audio_self_test",
