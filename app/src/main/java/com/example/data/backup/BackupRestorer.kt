@@ -121,7 +121,8 @@ class BackupRestorer(
         localDeletedSubjectIds: Set<String> = emptySet(),
         localDeletedPdfIds: Set<String> = emptySet(),
         isAuthorized: () -> Boolean = { true },
-        legacyTargetUid: String? = null
+        legacyTargetUid: String? = null,
+        verifyLegacyAsset: (suspend (BackupFileAsset) -> Unit)? = null
     ): RestoreResult = withContext(Dispatchers.IO) {
         val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(8)}")
         val rollbackFilesDir = File(stagingDir, "rollback_files")
@@ -134,7 +135,10 @@ class BackupRestorer(
             check(isAuthorized()) { "Account changed during restore" }
             BackupVerifier.validateManifestCompatibility(manifest).getOrThrow()
             BackupVerifier.validateSnapshotSchema(snapshot).getOrThrow()
-            if (legacyTargetUid != null) LegacyBackupPolicy.validateSnapshot(manifest, snapshot)
+            if (legacyTargetUid != null) {
+                check(verifyLegacyAsset != null) { "Legacy ownership verification is required" }
+                LegacyBackupPolicy.validateSnapshot(manifest, snapshot)
+            }
 
             // Step 1: Download metadata archive into staging
             onProgress(
@@ -160,7 +164,7 @@ class BackupRestorer(
                     messageEn = "Verifying archive integrity (SHA-256)..."
                 )
             )
-            if (legacyTargetUid != null) check(archiveFile.length() == snapshot.archiveSizeBytes)
+            if (legacyTargetUid != null) check(archiveFile.length() == snapshot.archiveSizeBytes) { "Backup archive size does not match manifest" }
             val verification = BackupVerifier.verifyFileChecksum(archiveFile, snapshot.archiveSha256)
             if (!verification.isValid) {
                 throw SecurityException("Backup verification failed: ${verification.errorReason}")
@@ -189,18 +193,24 @@ class BackupRestorer(
             // Combined tombstones: deleted items stay deleted across devices & restores!
             val combinedDeletedSubjects = localDeletedSubjectIds + manifest.deletedSubjectIds
             val combinedDeletedPdfs = localDeletedPdfIds + manifest.deletedPdfIds
+            val filesRoot = context.applicationContext.filesDir
             val activeRemotePdfRelativePaths = remoteDbSnapshot.pdfFiles
                 .filter { it.id !in combinedDeletedPdfs && it.subjectId !in combinedDeletedSubjects }
                 .mapNotNull { it.localPath.takeIf(String::isNotBlank) }
                 .toSet()
+            val activeRemoteTargets = remoteDbSnapshot.pdfFiles
+                .filter { it.id !in combinedDeletedPdfs && it.subjectId !in combinedDeletedSubjects }
+                .map { File(BackupCollector.resolveRestoredLocalPath(it.localPath, filesRoot, it.id, it.displayName)).canonicalPath }
+                .toSet()
 
             // Step 4: Download & verify required binary assets (skip orphaned/deleted documents)
-            val filesRoot = context.applicationContext.filesDir
             val stagedAssetsDir = File(stagingDir, "staged_assets").apply { mkdirs() }
             val snapshotAssets = manifest.assetsFor(snapshot.snapshotId)
             val assetsToRestore = snapshotAssets.values.filter { asset ->
                 if (asset.remoteFileId.isBlank()) return@filter false
-                if (asset.category.equals("documents", ignoreCase = true) && activeRemotePdfRelativePaths.isNotEmpty()) {
+                if (asset.category.equals("documents", ignoreCase = true) && legacyTargetUid != null) {
+                    BackupVerifier.resolveConfinedTarget(filesRoot, asset.relativePath).canonicalPath in activeRemoteTargets
+                } else if (asset.category.equals("documents", ignoreCase = true) && activeRemotePdfRelativePaths.isNotEmpty()) {
                     val fileName = asset.fileName
                     activeRemotePdfRelativePaths.any { rel ->
                         rel == asset.relativePath || rel.endsWith("/$fileName", ignoreCase = true)
@@ -219,6 +229,7 @@ class BackupRestorer(
                     BackupVerifier.computeSha256(targetFile).equals(asset.sha256, ignoreCase = true)
 
                 if (!alreadyIdenticalLocally) {
+                    check(isAuthorized()) { "Account changed during restore" }
                     val frac = 0.30f + (0.40f * (idx.toFloat() / assetsToRestore.size.coerceAtLeast(1)))
                     onProgress(
                         BackupProgress(
@@ -229,8 +240,18 @@ class BackupRestorer(
                         )
                     )
                     val stagedFile = File(stagedAssetsDir, "${idx}_${asset.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}")
-                    provider.downloadFileStreaming(asset.remoteFileId, stagedFile).getOrThrow()
-                    if (legacyTargetUid != null) check(stagedFile.length() == asset.sizeBytes)
+                    if (legacyTargetUid != null) requireNotNull(verifyLegacyAsset).invoke(asset)
+                    check(isAuthorized()) { "Account changed during restore" }
+                    provider.downloadFileStreaming(asset.remoteFileId, stagedFile) { downloaded, total ->
+                        if (total > 0L) {
+                            val assetFraction = (downloaded.toDouble() / total).coerceIn(0.0, 1.0)
+                            onProgress(BackupProgress(BackupState.RESTORING,
+                                frac + (0.40f / assetsToRestore.size.coerceAtLeast(1)) * assetFraction.toFloat(),
+                                "جارٍ تنزيل الملف (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}",
+                                "Downloading file (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}"))
+                        }
+                    }.getOrThrow()
+                    if (legacyTargetUid != null) check(stagedFile.length() == asset.sizeBytes) { "File size mismatch: ${asset.fileName}" }
                     val assetCheck = BackupVerifier.verifyFileChecksum(stagedFile, asset.sha256)
                     if (!assetCheck.isValid) {
                         throw SecurityException("Restored asset checksum mismatch for ${asset.fileName}: ${assetCheck.errorReason}")
@@ -382,10 +403,10 @@ class BackupRestorer(
                 }) {
                     val target = File(BackupCollector.resolveRestoredLocalPath(
                         pdf.localPath, filesRoot, pdf.id, pdf.displayName))
-                    val asset = requireNotNull(expectedByPath[target.canonicalPath]) { "Missing legacy document checksum" }
+                    val asset = requireNotNull(expectedByPath[target.canonicalPath]) { "Missing legacy document checksum: ${pdf.displayName}" }
                     check(target.length() == asset.sizeBytes &&
                         BackupVerifier.verifyFileChecksum(target, asset.sha256).isValid &&
-                        BackupVerifier.isValidBinaryDocumentHeader(target, target.name)) { "Legacy document failed verification" }
+                        BackupVerifier.isValidBinaryDocumentHeader(target, target.name)) { "Legacy document failed verification: ${pdf.displayName}" }
                 }
                 check(remappedPdfFiles.all { pdf ->
                     val file = File(pdf.localPath)
@@ -557,7 +578,7 @@ class BackupRestorer(
         } catch (e: Exception) {
             Log.e(TAG, "Restore failed — rolling back restored files & Room transaction: ${e.javaClass.simpleName}: ${e.message}")
             if (!databaseCommitted) rollbackOverwrittenFiles(overwrittenTargets)
-            val detail = e.localizedMessage?.take(160).orEmpty()
+            val detail = e.localizedMessage?.take(160)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             RestoreResult(
                 success = false,
                 rolledBackOnFailure = !databaseCommitted,

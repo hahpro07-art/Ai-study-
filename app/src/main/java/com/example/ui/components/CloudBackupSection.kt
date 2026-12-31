@@ -42,6 +42,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -91,6 +92,7 @@ fun CloudBackupSection(
     onRefreshBackupHistory: () -> Unit,
     onEditSnapshot: (String, String?, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) },
     onRestoreSnapshot: (BackupSnapshotEntry, ConflictResolutionStrategy) -> Unit,
+    onRestoreDriveLink: (String, ConflictResolutionStrategy) -> Unit = { _, _ -> },
     onSetAutoBackupEnabled: (Boolean) -> Unit,
     onSetWifiOnly: (Boolean) -> Unit,
     onSetBackupFrequency: (BackupFrequency) -> Unit,
@@ -103,6 +105,7 @@ fun CloudBackupSection(
     val isAr = language == AppLanguage.AR
     var restoreId by remember { mutableStateOf<String?>(null) }
     var showDriveOptions by remember { mutableStateOf(false) }
+    var showDriveLinkDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showDisconnectDriveConfirm by remember { mutableStateOf(false) }
 
@@ -419,7 +422,7 @@ fun CloudBackupSection(
                 }
 
                 // Error banner
-                if (backupUiState.lastBackupError.isNotBlank()) {
+                if (!isBusy && (backupUiState.lastBackupError.isNotBlank() || backupUiState.progress.state == BackupState.ERROR)) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
                         shape = RoundedCornerShape(10.dp),
@@ -437,7 +440,9 @@ fun CloudBackupSection(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = backupUiState.lastBackupError,
+                                text = (if (isAr) backupUiState.progress.messageAr else backupUiState.progress.messageEn)
+                                    .takeIf { backupUiState.progress.state == BackupState.ERROR && it.isNotBlank() }
+                                    ?: backupUiState.lastBackupError,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -446,7 +451,10 @@ fun CloudBackupSection(
                 }
 
                 if (backupUiState.initialRestorePending && !backupUiState.googleDriveNeedsReauth) {
-                    Button(onClick = onConnectGoogleDrive, enabled = !isBusy, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = {
+                        if (backupUiState.availableSnapshots.isNotEmpty()) showHistoryDialog = true
+                        else onConnectGoogleDrive()
+                    }, enabled = !isBusy && !backupUiState.isLoadingHistory, modifier = Modifier.fillMaxWidth()) {
                         Text(if (isAr) "إتمام استعادة حسابك" else com.example.core.uiLabel("Complete account restore"))
                     }
                     Text(if (isAr) "النسخ متوقف حتى تكتمل الاستعادة حمايةً لملفاتك."
@@ -632,12 +640,27 @@ fun CloudBackupSection(
             }
         }
 
+        if (backupUiState.isSignedIn && backupUiState.googleDriveConnected) {
+            OutlinedButton(onClick = { showDriveLinkDialog = true }, enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth().testTag("restore_drive_link_button")) {
+                Text(if (isAr) "استعادة من رابط Google Drive" else "Restore from Google Drive link")
+            }
+        }
+
         if (backupUiState.oneDriveConnected) {
             TextButton(onClick = onDisconnectOneDrive, enabled = !isBusy,
                 modifier = Modifier.testTag("settings_disconnect_onedrive_button")) {
                 Text(if (isAr) "فصل OneDrive" else com.example.core.uiLabel("Disconnect OneDrive"))
             }
         }
+    }
+
+    if (showDriveLinkDialog) {
+        RestoreDriveLinkDialog(language, onDismiss = { showDriveLinkDialog = false },
+            onRestore = { link ->
+                showDriveLinkDialog = false
+                onRestoreDriveLink(link, ConflictResolutionStrategy.KEEP_NEWER)
+            })
     }
 
     restoreId?.let { id ->
@@ -704,7 +727,7 @@ fun CloudBackupSection(
 }
 
 @Composable
-private fun RestoreBackupDialog(
+internal fun RestoreBackupDialog(
     language: AppLanguage,
     snapshots: List<BackupSnapshotEntry>,
     isLoading: Boolean,
@@ -1123,4 +1146,29 @@ internal fun BackupSnapshotEntry.matchesBackupQuery(query: String): Boolean {
     val term = query.trim()
     return term.isEmpty() || label.contains(term, ignoreCase = true) ||
         formatBackupTimestamp(createdAtMillis).contains(term, ignoreCase = true)
+}
+
+
+@Composable
+internal fun RestoreDriveLinkDialog(language: AppLanguage, onDismiss: () -> Unit, onRestore: (String) -> Unit) {
+    val isAr = language == AppLanguage.AR
+    var link by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "استعادة من رابط Drive" else "Restore from Drive link") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (isAr) "الصق رابط مجلد النسخة القديمة أو ملف manifest.json أو أرشيف ZIP. سيتم التحقق من ملكيتك للنسخة، ودمج بياناتها مع حسابك دون حذف النسخة الأصلية."
+                    else "Paste the backup folder, manifest.json or ZIP link. Ownership will be verified and data merged without deleting the original backup.")
+                OutlinedTextField(value = link, onValueChange = { link = it },
+                    singleLine = true, modifier = Modifier.fillMaxWidth().testTag("restore_drive_link_input"),
+                    label = { Text(if (isAr) "رابط Google Drive" else "Google Drive link") })
+            }
+        },
+        confirmButton = { TextButton(onClick = { onRestore(link.trim()) }, enabled = link.isNotBlank(),
+            modifier = Modifier.testTag("restore_drive_link_confirm")) {
+            Text(if (isAr) "استعادة" else "Restore")
+        } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "Cancel") } }
+    )
 }

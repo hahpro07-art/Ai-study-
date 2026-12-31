@@ -16,6 +16,18 @@ internal object LegacyBackupPolicy {
         !hasContent(current?.let(BackupInitializationPolicy::preferredSnapshot)) &&
             current?.deletedSubjectIds.orEmpty().isEmpty() && current?.deletedPdfIds.orEmpty().isEmpty()
 
+    // UI labels/slots may change; only immutable archive identity selects a download.
+    fun matchesSelection(saved: BackupSnapshotEntry, selected: BackupSnapshotEntry): Boolean =
+        saved.snapshotId == selected.snapshotId && saved.archiveRemoteFileId == selected.archiveRemoteFileId &&
+            saved.archiveSha256.equals(selected.archiveSha256, ignoreCase = true) &&
+            saved.archiveSizeBytes == selected.archiveSizeBytes
+
+    /** Identical copied manifests must not make an owned snapshot unrestorable. Reject conflicting indexes. */
+    fun equivalentSources(first: BackupManifest, other: BackupManifest, snapshotId: String): Boolean =
+        first.firebaseUid == other.firebaseUid && sameAccount(first.userEmail, other.userEmail) &&
+            first.assetsFor(snapshotId) == other.assetsFor(snapshotId) &&
+            first.deletedSubjectIds == other.deletedSubjectIds && first.deletedPdfIds == other.deletedPdfIds
+
     private val sha = Regex("[a-fA-F0-9]{64}")
 
     fun validateSnapshot(manifest: BackupManifest, snapshot: BackupSnapshotEntry) {
@@ -27,14 +39,14 @@ internal object LegacyBackupPolicy {
         if (manifest.latestSnapshot?.snapshotId != snapshot.snapshotId)
             require(manifest.historicalAssets.containsKey(snapshot.snapshotId)) { "Historical asset index is missing" }
         val assets = manifest.assetsFor(snapshot.snapshotId)
-        require(assets.size == snapshot.assetCount)
-        require(assets.values.sumOf { it.sizeBytes } == snapshot.totalAssetSizeBytes)
+        require(assets.size == snapshot.assetCount) { "Backup asset index count does not match the snapshot" }
+        require(assets.values.sumOf { it.sizeBytes } == snapshot.totalAssetSizeBytes) { "Backup asset size does not match the snapshot" }
         require(assets.all { (id, asset) ->
             id == asset.assetId && asset.remoteFileId.isNotBlank() && asset.sha256.matches(sha) &&
                 asset.sizeBytes > 0 && id == asset.relativePath &&
                 BackupVerifier.isSafeRelativePath(asset.relativePath) &&
                 asset.relativePath.replace('\\', '/').split('/').none { it.isBlank() || it == "." }
-        })
+        }) { "Backup asset index contains an invalid path, size or SHA-256" }
     }
 
     fun rebind(snapshot: BackupDatabaseSnapshot, sourceUid: String, targetUid: String): BackupDatabaseSnapshot {

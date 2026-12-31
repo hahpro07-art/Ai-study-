@@ -42,6 +42,50 @@ class BackupHistoryUiTest {
         }
     }
 
+    @Test @Config(sdk = [36], qualifiers = "ldrtl-w1024dp-h768dp")
+    fun legacyRestoreConfirmationInvokesSelectedArchiveInArabic() {
+        val selected = latest.copy(snapshotId = "legacy-id", slot = "legacy", label = "نسخة قديمة")
+        rule.setContent {
+            MaterialTheme {
+                RestoreBackupDialog(AppLanguage.AR, listOf(selected), false, {}, { snap, _ ->
+                    reviewed = snap.archiveRemoteFileId
+                }, {})
+            }
+        }
+        rule.onNodeWithTag("confirm_restore_snapshot_button").performClick()
+        rule.runOnIdle { assertEquals(selected.archiveRemoteFileId, reviewed) }
+    }
+
+    @Test @Config(sdk = [36], qualifiers = "ldltr-w1024dp-h768dp")
+    fun legacyRestoreConfirmationInvokesSelectedArchiveInEnglish() {
+        val selected = latest.copy(snapshotId = "legacy-id", slot = "legacy")
+        rule.setContent {
+            MaterialTheme {
+                RestoreBackupDialog(AppLanguage.EN, listOf(selected), false, {}, { snap, _ ->
+                    reviewed = snap.archiveRemoteFileId
+                }, {})
+            }
+        }
+        rule.onNodeWithTag("confirm_restore_snapshot_button").performClick()
+        rule.runOnIdle { assertEquals(selected.archiveRemoteFileId, reviewed) }
+    }
+
+    @Test @Config(sdk = [36], qualifiers = "ldrtl-w1024dp-h768dp")
+    fun arabicDriveLinkIsSubmitted() = submitLink(AppLanguage.AR)
+
+    @Test @Config(sdk = [36], qualifiers = "ldltr-w1024dp-h768dp")
+    fun englishDriveLinkIsSubmitted() = submitLink(AppLanguage.EN)
+
+    private fun submitLink(language: AppLanguage) {
+        val link = "https://drive.google.com/file/d/exampleBackupID/view"
+        rule.setContent {
+            MaterialTheme { RestoreDriveLinkDialog(language, {}, { reviewed = it }) }
+        }
+        rule.onNodeWithTag("restore_drive_link_input").performTextInput(link)
+        rule.onNodeWithTag("restore_drive_link_confirm").performClick()
+        rule.runOnIdle { assertEquals(link, reviewed) }
+    }
+
     @Test fun newestHasNoDeleteAction() {
         show(listOf(latest))
         rule.onNodeWithText("Delete").assertDoesNotExist()
