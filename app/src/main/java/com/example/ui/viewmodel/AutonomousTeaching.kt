@@ -914,15 +914,15 @@ internal fun StudySession.prepareFullLessonForActiveTopic(forceRebuild: Boolean 
                     isGeneratingTurn = false,
                     busyActivities = refreshedBusy,
                     errorMessage = null,
-                    prefetchStatusLabel = if (updatedPlan.mainIdeas.size > 1) {
+                    prefetchStatusLabel = if (updatedPlan.mainIdeas.size > 1 && _autonomousTutorState.value.isAutopilotEnabled) {
                         if (isAr) "الأستاذ يحضّر الفكرة التالية في الخلفية..." else "${com.example.core.uiLabel("Professor is preparing the next idea in the background")}..."
                     } else ""
                 )
             }
             persistAutonomousSession(subjectId)
 
-            // Launch non-blocking background prefetch for Ideas #2..N while professor explains Idea #1
-            if (updatedPlan.mainIdeas.size > 1) {
+            // Leave manual lessons on demand. Autopilot may prepare one additional idea.
+            if (updatedPlan.mainIdeas.size > 1 && _autonomousTutorState.value.isAutopilotEnabled) {
                 launchBackgroundIdeaPrefetch(
                     subjectId = subjectId,
                     subjectTitle = subject.title,

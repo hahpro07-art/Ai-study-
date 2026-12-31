@@ -32,14 +32,14 @@ internal fun StudySession.launchBackgroundIdeaPrefetch(
     lessonPrefetchJob?.cancel()
     lessonPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
         val isAr = language == AppLanguage.AR
-        val remainingIdeas = plan.mainIdeas.filter { !it.isPrepared }
+        val remainingIdeas = plan.mainIdeas.filter { !it.isPrepared }.take(1)
         if (remainingIdeas.isEmpty()) return@launch
 
         _autonomousTutorState.update { it.copy(isPrefetchingNextIdea = true) }
         try {
             for (idea in remainingIdeas) {
                 // Stop cleanly if user switched subject or topic
-                if (_workspace.value.activeSubjectId != subjectId) break
+                if (_workspace.value.activeSubjectId != subjectId || !_autonomousTutorState.value.isAutopilotEnabled) break
                 if (_autonomousTutorState.value.preparationPlan.topicId != plan.topicId) break
                 val alreadyPrepared = _autonomousTutorState.value.classroomBoards
                     .firstOrNull { it.conceptIndex == idea.ideaIndex }?.isPrepared == true
@@ -206,6 +206,7 @@ private fun StudySession.prepareSingleIdeaOnDemand(ideaIndex: Int, autoSpeak: Bo
     val lang = preferences.value.language
     val isAr = lang == AppLanguage.AR
     val boardId = LessonPreparationEngine.conceptBoardId(ideaIndex)
+    if (st.isApplyingProfessorAction && st.activeBoardId == boardId && professorActionJob?.isActive == true) return
 
     professorActionJob?.cancel()
     professorActionJob = viewModelScope.launch {
