@@ -12,7 +12,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -144,6 +145,7 @@ internal fun PdfContinuousPageSurface(
     totalPages: Int,
     basePageWidthDp: Dp,
     basePageWidthPx: Int = 1080,
+    fullResolution: Boolean = true,
     pdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
     pageEntity: PdfPageEntity?,
@@ -177,8 +179,9 @@ internal fun PdfContinuousPageSurface(
     val fileModified = fileVersion?.first ?: 0L
     val fileLength = fileVersion?.second ?: 0L
     val fileExists = fileLength > 0L
-    val adaptiveBaseWidthPx = remember(basePageWidthPx) {
-        com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(basePageWidthPx.coerceAtLeast(720), 1.0f)
+    val adaptiveBaseWidthPx = remember(basePageWidthPx, fullResolution) {
+        if (fullResolution) com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(basePageWidthPx.coerceAtLeast(720), 1f)
+        else com.example.domain.pdf.ReaderPageWindow.PREVIEW_WIDTH
     }
 
     var lastValidBitmap by remember(pdfFileId, pageNumber, fileModified, fileLength) {
@@ -192,15 +195,13 @@ internal fun PdfContinuousPageSurface(
         onDispose { lastValidBitmap = null }
     }
 
-    val zoomBucket by remember {
-        derivedStateOf {
-            when {
-                gestureState.zoomScale < 1.25f -> 1.0f
-                gestureState.zoomScale < 1.75f -> 1.45f
-                gestureState.zoomScale < 2.40f -> 2.0f
-                else -> 2.5f
-            }
-        }
+    val zoomBucket by remember(fullResolution, gestureState) {
+        derivedStateOf { if (fullResolution) com.example.domain.pdf.ReaderPageWindow.zoomBucket(gestureState.zoomScale) else 1f }
+    }
+    val pageDimensions by produceState<com.example.domain.pdf.PdfPageDimensions?>(null,
+        pdfFileId, pageNumber, fileVersion, pdfLocalFile) {
+        value = null
+        if (pdfLocalFile != null && fileExists) value = pdfPageRenderer?.getPageDimensions(pdfLocalFile, pageNumber - 1)
     }
 
     val pageBitmap by androidx.compose.runtime.key(pdfFileId, pageNumber, pdfLocalFile?.absolutePath, fileModified, fileLength) {
@@ -270,8 +271,11 @@ internal fun PdfContinuousPageSurface(
         ?: (lastValidBitmap?.takeIf { !it.isRecycled })
         ?: (fallbackCurrentPageBitmap?.takeIf { !it.isRecycled })
 
-    val aspectRatio = remember(displayBitmap) {
-        if (displayBitmap != null && displayBitmap.height > 0) {
+    val aspectRatio = remember(pageDimensions, displayBitmap) {
+        val dimensions = pageDimensions
+        if (dimensions != null) {
+            (dimensions.widthPt.toFloat() / dimensions.heightPt.coerceAtLeast(1)).coerceIn(0.45f, 2.2f)
+        } else if (displayBitmap != null && displayBitmap.height > 0) {
             (displayBitmap.width.toFloat() / displayBitmap.height.toFloat()).coerceIn(0.45f, 2.2f)
         } else {
             0.707f
@@ -289,7 +293,7 @@ internal fun PdfContinuousPageSurface(
     val zoomedPageHeightDp = zoomedPageWidthDp / aspectRatio
     var tileRegion by remember(pdfFileId, pageNumber) { mutableStateOf<android.graphics.Rect?>(null) }
     var tilePageSize by remember(pdfFileId, pageNumber) { mutableStateOf(IntSize.Zero) }
-    val tileEnabled = layoutZoom >= 3.0f && !gestureState.isMultiTouchActive
+    val tileEnabled = fullResolution && layoutZoom >= 3.0f && !gestureState.isMultiTouchActive
     val tile by androidx.compose.runtime.key(pdfFileId, pageNumber, pdfLocalFile?.absolutePath, fileModified, fileLength) {
         produceState<Triple<android.graphics.Rect, Bitmap, IntSize>?>(null, tileEnabled, tileRegion,
             tilePageSize, pdfFileId, pageNumber, fileModified) {
@@ -307,13 +311,13 @@ internal fun PdfContinuousPageSurface(
     }
 
     val inkSize = with(androidx.compose.ui.platform.LocalDensity.current) {
-        androidx.compose.ui.geometry.Size(zoomedPageWidthDp.toPx(), zoomedPageHeightDp.toPx())
+        androidx.compose.ui.geometry.Size(zoomedPageWidthDp.roundToPx().toFloat(), zoomedPageHeightDp.roundToPx().toFloat())
     }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(zoomedPageHeightDp)
-            .clipToBounds()
+            .drawWithContent { clipRect { this@drawWithContent.drawContent() } }
             .drawDirectPdfInk(
                 pageNumber = pageNumber,
                 savedAnnotations = pageAnnotations,

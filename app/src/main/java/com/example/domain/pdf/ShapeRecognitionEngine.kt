@@ -277,26 +277,9 @@ object ShapeRecognitionEngine {
 
         val areaFraction = abs(computePolygonArea(rawPoints)) / (boxW * boxH)
         if (areaFraction < .29f || areaFraction > 1.04f) return null
-        // A roughly closed box must visit all four edges, not just cluster near one.
-        val edgeCoverage = (0..3).count { edge ->
-            rawPoints.any { p ->
-                val distances = listOf(abs(p.x - minX) / boxW, abs(p.x - maxX) / boxW,
-                    abs(p.y - minY) / boxH, abs(p.y - maxY) / boxH)
-                distances[edge] < .10f
-            }
-        }
-        if (avgRectErr < .105f && areaFraction > .70f && edgeCoverage == 4 &&
-            (areaFraction > .87f || avgRectErr < avgEllipseErr * .72f)) {
-            val physicalRatio = boxW * aspect / boxH
-            if (physicalRatio in .78f..1.28f) {
-                // Make an approximately square sketch a true square in document coordinates.
-                val side = ((boxW * aspect + boxH) * .5f)
-                    .coerceAtMost(2f * minOf(cx * aspect, (1f - cx) * aspect, cy, 1f - cy))
-                return buildRectangle(cx - side / (2f * aspect), cy - side / 2f,
-                    cx + side / (2f * aspect), cy + side / 2f)
-            }
-            return buildRectangle(minX, minY, maxX, maxY)
-        }
+        // Fit a box in physical page coordinates, not independently normalized axes.
+        // Four actual corner visits distinguish a box from a circle even with rounded handwriting.
+        fitClosedBox(rawPoints, aspect, pathLen, startEndDist)?.let { return it }
 
         // Require meaningful enclosed area even when many samples lie near an edge.
         // Check circle/ellipse vs rectangle
@@ -339,6 +322,84 @@ object ShapeRecognitionEngine {
         return null
     }
 
+
+    private fun fitClosedBox(
+        points: List<NormalizedStrokePoint>, aspect: Float, pathLength: Float, closure: Float
+    ): List<NormalizedStrokePoint>? {
+        data class Box(val angle: Float, val l: Float, val t: Float, val r: Float, val b: Float) {
+            val area get() = (r - l) * (b - t)
+        }
+        // Minimum-area oriented bounding box. Search a bounded set of angles;
+        // a rotated square should stay rotated instead of becoming a wide rectangle.
+        val physical = points.map { it.x * aspect to it.y }
+        var best: Box? = null
+        for (degrees in 0 until 90 step 3) {
+            val angle = (degrees * PI / 180).toFloat()
+            val c = cos(angle)
+            val sn = sin(angle)
+            var l = Float.POSITIVE_INFINITY
+            var t = Float.POSITIVE_INFINITY
+            var r = Float.NEGATIVE_INFINITY
+            var b = Float.NEGATIVE_INFINITY
+            for ((x, y) in physical) {
+                val u = x * c + y * sn
+                val v = -x * sn + y * c
+                l = min(l, u); r = max(r, u)
+                t = min(t, v); b = max(b, v)
+            }
+            val box = Box(angle, l, t, r, b)
+            if (best == null || box.area < best.area * .995f) best = box
+        }
+        val box = best ?: return null
+        val w = box.r - box.l
+        val h = box.b - box.t
+        if (min(w, h) < .004f || box.area <= 0f) return null
+        val perimeter = 2f * (w + h)
+        if ((pathLength + closure) / perimeter !in .82f..1.22f) return null
+        val area = abs(computePolygonArea(points)) * aspect / box.area
+        if (area !in .72f..1.04f) return null
+        val c = cos(box.angle)
+        val sn = sin(box.angle)
+        val cornerDistance = FloatArray(4) { Float.POSITIVE_INFINITY }
+        var edgeError = 0f
+        var traversed = 0f
+        var previous: Pair<Float, Float>? = null
+        for ((x, y) in physical) {
+            val u = (x * c + y * sn - box.l) / w
+            val v = (-x * sn + y * c - box.t) / h
+            val ds = floatArrayOf(hypot(u, v), hypot(1f-u, v), hypot(1f-u, 1f-v), hypot(u, 1f-v))
+            for (i in ds.indices) cornerDistance[i] = min(cornerDistance[i], ds[i])
+            previous?.let { (pu, pv) ->
+                val len = hypot((u-pu)*w, (v-pv)*h)
+                val mu = (u+pu)*.5f
+                val mv = (v+pv)*.5f
+                edgeError += minOf(mu, 1f-mu, mv, 1f-mv).coerceAtLeast(0f) * len
+                traversed += len
+            }
+            previous = u to v
+        }
+        if (cornerDistance.any { it > .23f } || traversed <= 0f || edgeError / traversed > .10f) return null
+        // A near-square gets exactly equal physical sides; intentional rectangles keep their ratio.
+        val side = (w+h)*.5f
+        val square = w / h in .72f..1.39f
+        val hw = (if (square) side else w)*.5f
+        val hh = (if (square) side else h)*.5f
+        val u0 = (box.l+box.r)*.5f
+        val v0 = (box.t+box.b)*.5f
+        val centerX = u0*c-v0*sn
+        val centerY = u0*sn+v0*c
+        // Preserve proportions at page and writable-margin boundaries by scaling uniformly.
+        val extentX = abs(hw*c) + abs(hh*sn)
+        val extentY = abs(hw*sn) + abs(hh*c)
+        val scale = minOf(1f, (centerX + PdfInkWorkspace.SIDE*aspect)/extentX,
+            ((1f+PdfInkWorkspace.SIDE)*aspect-centerX)/extentX, centerY/extentY, (1f-centerY)/extentY)
+        if (scale < .5f) return null
+        val corners = listOf(-hw to -hh, hw to -hh, hw to hh, -hw to hh, -hw to -hh).map { (u,v) ->
+            NormalizedStrokePoint((centerX + (u*c-v*sn)*scale)/aspect,
+                centerY + (u*sn+v*c)*scale, 1f)
+        }
+        return interpolatePolyline(corners, stepsPerEdge = 5)
+    }
 
     // A connected wireframe route; repeated edges have identical coordinates, no stray diagonals.
     private fun buildCube(l: Float, t: Float, r: Float, b: Float): List<NormalizedStrokePoint> {

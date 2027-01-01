@@ -499,7 +499,7 @@ fun PdfViewerPane(
         fileAnnotations.count { it.pageNumber == currentPageNumber && !it.isReaderMetadata }
     }
     val density = LocalDensity.current
-    val pageSpacingDp = 2.dp
+    val pageSpacingDp = 0.dp
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
@@ -1669,7 +1669,6 @@ private fun PdfViewerScrollAndPositionEffects(
     val latestOnLayoutResizeLock by rememberUpdatedState(onLayoutResizeAnchorLock)
     val latestOnStylusWritingChanged by rememberUpdatedState(onStylusWritingStateChanged)
     val latestIsSplitResizing by rememberUpdatedState(isSplitResizing)
-    val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
     val latestOnReadingViewportChanged by rememberUpdatedState(onReadingViewportChanged)
     val latestOnFlushReadingPositions by rememberUpdatedState(onFlushReadingPositions)
     val latestSelectedFileForPersist by rememberUpdatedState(selectedFile)
@@ -1869,15 +1868,6 @@ private fun PdfViewerScrollAndPositionEffects(
         }
     }
 
-    LaunchedEffect(selectedFile?.id, currentPageNumber, isListScrolling, safeTotalPages) {
-        if (isListScrolling) return@LaunchedEffect
-        val file = pdfLocalFile ?: return@LaunchedEffect
-        val renderer = pdfPageRenderer ?: return@LaunchedEffect
-        if (safeTotalPages <= 1) return@LaunchedEffect
-        delay(140L)
-        if (!withContext(Dispatchers.IO) { file.exists() }) return@LaunchedEffect
-        renderer.prefetchNearbyPages(file = file, centerPageNumber = currentPageNumber, totalPages = safeTotalPages, baseDimension = 960, radius = 1)
-    }
 
     LaunchedEffect(activeSourceHighlight?.eventId, selectedFile?.id, safeTotalPages) {
         val highlight = activeSourceHighlight ?: return@LaunchedEffect
@@ -1974,6 +1964,20 @@ private fun PdfViewerContinuousReadingList(
         value = null
         val file = effectivePdfLocalFile ?: return@produceState
         value = withContext(Dispatchers.IO) { file.lastModified() to file.length() }
+    }
+    val readerWindow = remember(currentPageNumber, safeTotalPages) {
+        com.example.domain.pdf.ReaderPageWindow.around(currentPageNumber, safeTotalPages)
+    }
+    val prefetchZoom by remember(gestureState) {
+        derivedStateOf { com.example.domain.pdf.ReaderPageWindow.zoomBucket(gestureState.zoomScale) }
+    }
+    val prefetchBaseWidth = com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(basePageWidthPx.roundToInt().coerceAtLeast(720), 1f)
+    val isWriting by remember(gestureState) { derivedStateOf { gestureState.isStylusWritingActive || gestureState.isMultiTouchActive } }
+    LaunchedEffect(selectedFile.id, fileVersion, readerWindow, prefetchBaseWidth, prefetchZoom, isWriting, officeRect != null) {
+        val file = effectivePdfLocalFile ?: return@LaunchedEffect
+        val renderer = pdfPageRenderer ?: return@LaunchedEffect
+        if (officeRect != null || fileVersion == null || isWriting) return@LaunchedEffect
+        renderer.prepareReaderWindow(file, readerWindow, prefetchBaseWidth, prefetchZoom) { gestureState.isStylusWritingActive || gestureState.isMultiTouchActive }
     }
     val editingId = placement.original?.id
     val annotationsByPage = remember(fileAnnotations, editingId) {
@@ -2270,7 +2274,7 @@ private fun PdfViewerContinuousReadingList(
         } else LazyColumn(
             state = listState,
             userScrollEnabled = allowListSingleFingerScroll,
-            contentPadding = PaddingValues(top = 2.dp, bottom = 68.dp),
+            contentPadding = PaddingValues(top = 0.dp, bottom = 68.dp),
             verticalArrangement = Arrangement.spacedBy(pageSpacingDp),
             modifier = Modifier
                 .fillMaxSize()
@@ -2291,6 +2295,7 @@ private fun PdfViewerContinuousReadingList(
                     totalPages = safeTotalPages,
                     basePageWidthDp = basePageWidthDp,
                     basePageWidthPx = basePageWidthPx.roundToInt().coerceAtLeast(720),
+                    fullResolution = pageNum in readerWindow.fullPages,
                     pdfLocalFile = effectivePdfLocalFile,
                     pdfPageRenderer = pdfPageRenderer,
                     pageEntity = pagesByNumber[pageNum],
@@ -2970,6 +2975,8 @@ private fun PdfViewerFloatingOverlays(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(14.dp)
                         )
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = performSingleUndo,
                             enabled = canUndoAnnotation,
@@ -2995,6 +3002,8 @@ private fun PdfViewerFloatingOverlays(
                                 contentDescription = if (isAr) "إعادة" else com.example.core.uiLabel("Redo"),
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                            }
                         }
                     }
                 }
