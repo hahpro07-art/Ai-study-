@@ -85,10 +85,10 @@ internal fun drawStickyNoteOnAndroidCanvas(
         canvas.drawRect(0f, 0f, width, height, paint)
         paint.color = 0xafffffff.toInt()
         canvas.drawRect(0f, height*.105f, width, height, paint)
-        val content = listOf(title, text).filter { it.isNotBlank() }.joinToString("\n")
+        val content = listOf(StickyNoteStyle.title(title), text).filter { it.isNotBlank() }.joinToString("\n")
         val pad = unit*.065f
         val pen = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xff24221d.toInt()
+            color = StickyNoteStyle.textColor(title).toInt()
             textSize = unit*.105f
         }
         val layout = StaticLayout.Builder.obtain(content, 0, content.length, pen, (width-2*pad).toInt().coerceAtLeast(1))

@@ -152,10 +152,10 @@ class PdfLiveDrawingState {
 
     fun tryHoldShape(nowMs: Long = inkUptimeMillis()): Boolean {
         if (!holdSnapActive || holdAttempted || heldShapePreview != null ||
-            nowMs - lastMotionAtMs < HOLD_TIME_MS || inProgressPoints.size < 4) return false
+            nowMs - lastMotionAtMs < HOLD_TIME_MS || rawShapeSamples.size < 4) return false
         holdAttempted = true
-        val box = inProgressPoints
-        val span = hypot(box.maxOf { it.x } - box.minOf { it.x }, box.maxOf { it.y } - box.minOf { it.y })
+        val box = rawShapeSamples
+        val span = hypot((box.maxOf { it.x } - box.minOf { it.x }) * livePageAspectRatio, box.maxOf { it.y } - box.minOf { it.y })
         if (span < .035f) return false  // never correct an accidental tap or a tiny letter
         val raw = rawShapeSamples.toList().ifEmpty { box.toList() }
         val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(raw, livePageAspectRatio) ?: return false
@@ -677,7 +677,7 @@ class PdfLiveDrawingState {
             rawShapeSamples.add(point)
         }
         val anchor = lastMotionAnchor
-        if (anchor == null || hypot(point.x - anchor.x, point.y - anchor.y) >= .0028f) {
+        if (anchor == null || hypot(point.x - anchor.x, point.y - anchor.y) >= (if (heldShapePreview != null) .009f else .0028f)) {
             lastMotionAtMs = nowMs
             holdAttempted = false
             lastMotionAnchor = point

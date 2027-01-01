@@ -870,7 +870,7 @@ fun PdfAnnotationEditorDialog(
     onDismiss: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
-    var noteTitle by remember(annotation.id) { mutableStateOf(annotation.noteTitle) }
+    var noteTitle by remember(annotation.id) { mutableStateOf(if (annotation.isStickyNote) com.example.domain.pdf.StickyNoteStyle.title(annotation.noteTitle) else annotation.noteTitle) }
     var noteBody by remember(annotation.id) { mutableStateOf(annotation.textOverlay) }
     var selectedColor by remember(annotation.id) { mutableLongStateOf(annotation.colorArgb) }
 
@@ -981,7 +981,7 @@ fun PdfAnnotationEditorDialog(
                 onClick = {
                     onSave(
                         annotation.copy(
-                            noteTitle = noteTitle.trim(),
+                            noteTitle = if (annotation.isStickyNote) com.example.domain.pdf.StickyNoteStyle.encode(noteTitle.trim(), com.example.domain.pdf.StickyNoteStyle.textColor(annotation.noteTitle)) else noteTitle.trim(),
                             textOverlay = noteBody.trim(),
                             colorArgb = selectedColor,
                             updatedAtMillis = System.currentTimeMillis()

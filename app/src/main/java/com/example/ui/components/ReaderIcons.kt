@@ -60,6 +60,11 @@ internal object ReaderIcons {
             )
         }.build()
 
+    val Recordings by lazy { lineIcon("recordings", "M9 4a3 3 0 0 1 6 0v8a3 3 0 0 1-6 0Z", "M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6") }
+    val Video by lazy { lineIcon("video", "M3 5h12v14H3Z", "M15 9l6-3v12l-6-3") }
+    val Layers by lazy { lineIcon("layers", "M12 3 22 9 12 15 2 9Z", "M2 13l10 6 10-6M2 17l10 6 10-6") }
+    val Pages by lazy { lineIcon("pages", "M3 3h18v18H3Z", "M9 3v18M5 7h2M5 12h2M5 17h2") }
+    val PageDesign by lazy { lineIcon("page-design", "M4 3h11l5 5v13H4Z", "M15 3v5h5M8 15h8M12 11v8") }
     val Chat by lazy { lineIcon("chat", "M4 4H20Q22 4 22 6V15Q22 17 20 17H10L4 21V17Q2 17 2 15V6Q2 4 4 4Z", "M7 9H17M7 13H13") }
     val Prompt by lazy { lineIcon("prompt", "M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4Z", "M19 2V8M16 5H22") }
     val Send by lazy { lineIcon("send", "M2 3L22 12L2 21L5 12Z", "M5 12H21") }
