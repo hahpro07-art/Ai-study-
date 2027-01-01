@@ -38,6 +38,25 @@ class PdfReaderExtendedToolsTest {
         }
     }
 
+    @Test fun penAndPageStyleRoundTripPreservesOldNotes() {
+        val pen = PenToolSettings(PdfAnnotationTool.BRUSH_PEN, stabilization = .72f, pressureGain = 1.2f,
+            nibAngle = 32f, inkFlow = .8f, nibContrast = .65f, predictInk = false)
+        assertEquals(pen, PenToolSettings.fromJsonObject(pen.toJsonObject()))
+        val layer = customInkLayer("s", "doc_test", "Equations")
+        val stroke = PdfPageAnnotation(subjectId = "s", pdfFileId = "doc_test", pageNumber = 1,
+            tool = PdfAnnotationTool.TECHNICAL_PEN, customLayerId = layer.id, pattern = InkPattern.DASH,
+            dashGap = 4.5f, dashLength = 7f, points = listOf(NormalizedStrokePoint(.2f,.2f), NormalizedStrokePoint(.4f,.4f)))
+        val restored = stroke.toEntity().toDomainModel()!!
+        assertEquals(stroke, restored)
+        val old = stroke.copy(isStickyNote = true, textOverlay = "ملاحظة", pattern = InkPattern.SOLID,
+            points = listOf(stroke.points.first())).toEntity().toDomainModel()!!
+        assertTrue(old.boundingBox.width > .1f)
+        assertEquals("ملاحظة",old.textOverlay)
+        val video = ReaderMediaAttachment.linkedVideo("s","doc_test",1,"Test","https://youtu.be/abcdefghijk")
+        assertEquals(video,video.toEntity().toDomainModel())
+        assertNull(ReaderMediaAttachment.resolve(context,video))
+    }
+
     @Test fun metadataAndCustomLayerRoundTripInExistingRoomFormat() {
         val layer = customInkLayer("s", "doc_test", "Important")
         val bookmark = pageBookmark("s", "doc_test", 1)

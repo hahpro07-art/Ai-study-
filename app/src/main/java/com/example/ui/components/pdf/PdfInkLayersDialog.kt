@@ -23,7 +23,7 @@ import com.example.ui.components.KnowraAlert
 internal fun PdfInkLayersDialog(
     isAr: Boolean, customLayers: List<PdfPageAnnotation>, hidden: Set<String>, activeLayer: String,
     contents: List<PdfPageAnnotation>, locked: Set<String>, onLock: (String) -> Unit,
-    onRemove: (PdfPageAnnotation, Boolean) -> Unit, onDuplicate: (PdfPageAnnotation) -> Unit,
+    onReorder: (Int, Int) -> Unit, onRemove: (PdfPageAnnotation, Boolean) -> Unit, onDuplicate: (PdfPageAnnotation) -> Unit,
     hasSelection: Boolean, onVisibility: (String, Boolean) -> Unit, onSelect: (String) -> Unit,
     onCreate: (String) -> Unit, onRename: (PdfPageAnnotation, String) -> Unit,
     onMoveSelection: (String) -> Unit, onShowAll: () -> Unit, onDismiss: () -> Unit
@@ -57,7 +57,7 @@ internal fun PdfInkLayersDialog(
                 }
                 HorizontalDivider()
                 Text(if (isAr) "طبقاتك الخاصة" else "Custom layers", style = MaterialTheme.typography.labelLarge)
-                customLayers.forEach { layer ->
+                customLayers.forEachIndexed { index, layer ->
                     val frozen = layer.id in locked
                     val selected = layer.id == activeLayer
                     var menu by remember(layer.id) { mutableStateOf(false) }
@@ -91,6 +91,8 @@ internal fun PdfInkLayersDialog(
                                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, if (isAr) "خيارات" else "Options") }
                                 DropdownMenu(menu, { menu = false }) {
                                     DropdownMenuItem({ Text(if (isAr) "تسمية" else "Rename") }, { menu = false; editing = layer; name = layer.anchoredText }, enabled = !frozen)
+                                    DropdownMenuItem({ Text(if (isAr) "للأمام" else "Bring forward") }, { menu = false; onReorder(index, index+1) }, enabled = !frozen && index < customLayers.lastIndex)
+                                    DropdownMenuItem({ Text(if (isAr) "للخلف" else "Send backward") }, { menu = false; onReorder(index, index-1) }, enabled = !frozen && index > 0)
                                     DropdownMenuItem({ Text(if (isAr) "نسخ" else "Duplicate") }, { menu = false; onDuplicate(layer) })
                                     if (hasSelection) DropdownMenuItem({ Text(if (isAr) "نقل التحديد" else "Move selection") }, { menu = false; onMoveSelection(layer.id) }, enabled = !frozen)
                                     DropdownMenuItem({ Text(if (isAr) "دمج مع الافتراضية" else "Merge into default") }, { menu = false; onRemove(layer,true) }, enabled = !frozen)

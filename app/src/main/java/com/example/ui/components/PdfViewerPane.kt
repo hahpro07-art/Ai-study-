@@ -466,6 +466,9 @@ fun PdfViewerPane(
     var lockedLayers by remember(lockKey) { mutableStateOf(locks.getStringSet(lockKey, null).orEmpty().toSet()) }
     LaunchedEffect(liveDrawingState, lockedLayers) { liveDrawingState.lockedLayers = lockedLayers }
     val customLayers = remember(fileAnnotations) { fileAnnotations.filter { it.isInkLayerDefinition } }
+    LaunchedEffect(customLayers, lockedLayers) {
+        if (selectedCustomLayer in lockedLayers) selectedCustomLayer = ""
+    }
     val hiddenCustom = remember(layerNames) { layerNames.filter { it.startsWith("layer_") }.toSet() }
     val addReaderAnnotation: (PdfPageAnnotation) -> Unit = { annotation ->
         val layer = selectedCustomLayer
@@ -1119,6 +1122,10 @@ fun PdfViewerPane(
                 if (selectedCustomLayer == id) selectedCustomLayer = ""
                 ui.lassoSelection = null
             },
+            onReorder = { from, to ->
+                val arranged = customLayers.toMutableList().apply { add(to, removeAt(from)) }
+                onReplaceAnnotations(customLayers, arranged.mapIndexed { index, layer -> layer.copy(textOverlay = "order:$index") })
+            },
             onRemove = { definition, keep ->
                 val members = fileAnnotations.filter { it.customLayerId == definition.id && !it.isReaderMetadata }
                 if (keep && members.isNotEmpty()) {
@@ -1256,7 +1263,14 @@ fun PdfViewerPane(
         onDismissInDocSearchDialog = { ui.showInDocSearchDialog = false },
         showClearPageConfirmDialog = ui.showClearPageConfirmDialog,
         onDismissClearPageConfirmDialog = { ui.showClearPageConfirmDialog = false },
-        onConfirmClearPageAnnotations = { onClearPageAnnotations(currentPageNumber) },
+        onConfirmClearPageAnnotations = {
+            if (lockedLayers.isEmpty() && layerNames.isEmpty()) onClearPageAnnotations(currentPageNumber)
+            else {
+                val editable = liveDrawingState.resolveEffectivePageAnnotations(currentPageNumber,
+                    fileAnnotations.filter { it.pageNumber == currentPageNumber }).filter { liveDrawingState.canEdit(it) }
+                if (editable.isNotEmpty()) onDeleteAnnotations(editable)
+            }
+        },
         onShowToast = { msg -> ui.stylusToastMessage = msg }
     )
 }
@@ -2698,6 +2712,7 @@ private fun PdfViewerFloatingOverlays(
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
+                    savedPens = toolSettingsMap,
                     onTrayMeasured = { trayPx = it },
                     dockActions = dockActions,
                     interactionMode = gestureState.interactionMode,

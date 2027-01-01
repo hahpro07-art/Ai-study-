@@ -202,6 +202,7 @@ class RtlDragAndPenDockTest {
         pen.performScrollTo().performTouchInput { doubleClick() }
         composeTestRule.onNodeWithTag("pdf_pen_settings_panel").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_pen_width_slider").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_pen_stabilization_slider").performScrollTo().assertIsDisplayed()
     }
 
     @Test

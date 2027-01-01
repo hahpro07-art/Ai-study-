@@ -74,7 +74,8 @@ fun PdfViewerSheetsHost(
     val isAr = language == AppLanguage.AR
 
     if (showClearPageConfirmDialog && selectedFile != null) {
-        val countOnPage = fileAnnotations.count { it.pageNumber == currentPageNumber }
+        val countOnPage = liveDrawingState.resolveEffectivePageAnnotations(currentPageNumber,
+            fileAnnotations.filter { it.pageNumber == currentPageNumber }).count { liveDrawingState.canEdit(it) }
         AlertDialog(
             onDismissRequest = onDismissClearPageConfirmDialog,
             title = {

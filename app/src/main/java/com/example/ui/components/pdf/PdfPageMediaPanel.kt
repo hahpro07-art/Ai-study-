@@ -22,11 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +43,6 @@ import com.example.ui.components.KnowraAlert
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private class PageRecorder {
@@ -126,6 +123,7 @@ internal fun PdfPageMediaPanel(
         if (granted) start() else error = if (isAr) "تحتاج إذن الميكروفون للتسجيل." else "Microphone permission is required."
     }
     var pausedAt by remember { mutableLongStateOf(0L) }
+    var requesting by remember { mutableStateOf(mode == "record") }
     var name by remember { mutableStateOf("") }
     var link by remember { mutableStateOf("") }
     fun begin() {
@@ -133,7 +131,10 @@ internal fun PdfPageMediaPanel(
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
         else permission.launch(Manifest.permission.RECORD_AUDIO)
     }
-    LaunchedEffect(Unit) { if (mode == "record") begin() }
+    LaunchedEffect(Unit) {
+        if (mode == "record") begin()
+        requesting = false
+    }
     LaunchedEffect(recording) {
         while (recording) {
             elapsed = ((if (pausedAt > 0L) pausedAt else android.os.SystemClock.elapsedRealtime()) - started) / 1000
@@ -166,7 +167,7 @@ internal fun PdfPageMediaPanel(
                 }
             }
         }
-    } else if (play == null) Popup(alignment = androidx.compose.ui.AbsoluteAlignment.CenterRight, onDismissRequest = onDismiss,
+    } else if (play == null && !requesting) Popup(alignment = androidx.compose.ui.AbsoluteAlignment.CenterRight, onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
         Surface(Modifier.padding(12.dp).widthIn(max = 346.dp).fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge, shadowElevation = 8.dp) {
@@ -193,11 +194,11 @@ internal fun PdfPageMediaPanel(
                 }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 val items = annotations.filter { it.isReaderMedia && (ReaderMediaAttachment.kind(it) == ReaderMediaKind.AUDIO) != videoMode }
-                if (items.isEmpty() && !recording) Text(if (isAr) "لا توجد عناصر محفوظة." else "No saved items.")
+                if (items.isEmpty()) Text(if (isAr) "لا توجد عناصر محفوظة." else "No saved items.")
                 items.forEachIndexed { index, item ->
                     val audio = ReaderMediaAttachment.kind(item) == ReaderMediaKind.AUDIO
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { if (!recording) play = item }, enabled = !recording) { Icon(Icons.Rounded.PlayArrow, if (isAr) "تشغيل" else "Play") }
+                        IconButton(onClick = { play = item }) { Icon(Icons.Rounded.PlayArrow, if (isAr) "تشغيل" else "Play") }
                         Text(item.textOverlay.ifBlank { (if (audio) { if (isAr) "تسجيل" else "Audio" } else "Video") + " ${index + 1}" } + " · ${item.pageNumber}", Modifier.weight(1f))
                         var more by remember(item.id) { mutableStateOf(false) }
                         Box {

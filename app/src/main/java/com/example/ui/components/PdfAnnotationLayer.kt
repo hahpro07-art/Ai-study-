@@ -1559,8 +1559,8 @@ internal fun drawAnnotationToAndroidCanvas(
 
         PdfAnnotationTool.HIGHLIGHTER -> {
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            paint.alpha = (annotation.opacity.coerceIn(0.16f, 0.46f) * 255f).roundToInt()
-            paint.strokeWidth = max(baseWidthPx, 14f)
+            paint.alpha = (annotation.opacity.coerceIn(.12f, 1f) * 255f).roundToInt()
+            paint.strokeWidth = baseWidthPx
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.BEVEL
             paint.xfermode = HIGHLIGHTER_XFERMODE
@@ -1930,9 +1930,9 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
         PdfAnnotationTool.HIGHLIGHTER -> {
             drawPath(
                 path = entry.path,
-                color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.16f, 0.46f)),
+                color = baseColor.copy(alpha = annotation.opacity.coerceIn(.12f, 1f)),
                 blendMode = BlendMode.Darken,
-                style = Stroke(width = max(entry.baseWidthPx, 14f), cap = StrokeCap.Butt, join = StrokeJoin.Bevel)
+                style = Stroke(width = entry.baseWidthPx, cap = StrokeCap.Butt, join = StrokeJoin.Bevel)
             )
         }
         PdfAnnotationTool.MARKER -> {
@@ -2133,10 +2133,10 @@ private fun DrawScope.drawLivePdfAnnotation(
             fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.16f, 0.46f)),
+                color = baseColor.copy(alpha = annotation.opacity.coerceIn(.12f, 1f)),
                 blendMode = BlendMode.Darken,
                 style = Stroke(
-                    width = max(baseWidthPx, 14f),
+                    width = baseWidthPx,
                     cap = StrokeCap.Butt,
                     join = StrokeJoin.Bevel
                 )
