@@ -87,6 +87,38 @@ fun PdfPenSettingsPopover(
                             }
                         }
                     }
+                    val ink = activeToolSettings
+                    Canvas(Modifier.fillMaxWidth().height(56.dp).background(Color(0xfff4f5f8), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
+                        var previous = NormalizedStrokePoint(.06f, .5f)
+                        for (i in 1..90) {
+                            val x = i / 90f
+                            val next = StrokeStabilizer.smoothLivePoint(previous,
+                                NormalizedStrokePoint(.06f + .88f*x, .5f + .24f*sin(x*6.28f) + .022f*sin(i*2f)), ink.stabilization)
+                            drawLine(Color(ink.colorArgb).copy(alpha = ink.opacity),
+                                androidx.compose.ui.geometry.Offset(previous.x*size.width,previous.y*size.height),
+                                androidx.compose.ui.geometry.Offset(next.x*size.width,next.y*size.height),
+                                ink.strokeWidthDp.dp.toPx() * (if (ink.pressureSensitive) .75f + .4f*sin(x*6.28f) else 1f), StrokeCap.Round)
+                            previous = next
+                        }
+                    }
+                    if (activeTool in PdfAnnotationTool.PEN_FAMILY || activeTool in PdfAnnotationTool.HIGHLIGHT_FAMILY) {
+                        PenSlider(if (isAr) "تثبيت الخط" else "Stability", ink.stabilization, 0f..1f, "pdf_pen_stabilization_slider") {
+                            onUpdateToolSettings(ink.copy(stabilization = it))
+                        }
+                    }
+                    if (activeTool in PdfAnnotationTool.HIGHLIGHT_FAMILY) {
+                        PenSwitch(if (isAr) "تظليل مستقيم" else "Straight highlight", ink.autoShapeEnabled) {
+                            onUpdateToolSettings(ink.copy(autoShapeEnabled = it))
+                        }
+                    }
+                    if (activeTool == PdfAnnotationTool.LASER_POINTER) {
+                        PenSwitch(if (isAr) "ذيل الليزر" else "Laser trail", ink.laserTrail) {
+                            onUpdateToolSettings(ink.copy(laserTrail = it))
+                        }
+                        PenSlider(if (isAr) "التلاشي (ث)" else "Fade (s)", ink.fadeMillis / 1000f, .25f..5f, "laser_fade") {
+                            onUpdateToolSettings(ink.copy(fadeMillis = (it * 1000).toLong()))
+                        }
+                    }
                     key(activeTool) {
                         InkColors(activeToolSettings.colorArgb, isAr) {
                             onUpdateToolSettings(activeToolSettings.copy(colorArgb = it))
@@ -110,18 +142,8 @@ fun PdfPenSettingsPopover(
                                 { onUpdateToolSettings(activeToolSettings.copy(autoShapeEnabled = it)) },
                                 modifier = Modifier.testTag("pdf_draw_hold_shape_switch"))
                         }
-                        val correction = handwritingSettings.beautification
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isAr) "تثبيت الخط ومحاذاته" else com.example.core.uiLabel("Steady & align"), Modifier.weight(1f))
-                            Switch(correction.enabled, { onUpdateHandwritingSettings(handwritingSettings.copy(
-                                beautification = correction.copy(enabled = it, unifySizeAndSpacing = it))) })
-                        }
-                        if (correction.enabled) {
-                            PenSlider(if (isAr) "الثبات" else com.example.core.uiLabel("Stability"), correction.clampedIntensity,
-                                0.15f..0.95f, "pdf_pen_stabilization_slider") {
-                                onUpdateHandwritingSettings(handwritingSettings.copy(
-                                    beautification = correction.copy(snappingIntensity = it, unifySizeAndSpacing = true)))
-                            }
+                        PenSwitch(if (isAr) "توقّع حركة القلم" else "Predict pen motion", activeToolSettings.predictInk) {
+                            onUpdateToolSettings(activeToolSettings.copy(predictInk = it))
                         }
                         if (activeTool.supportsPressure) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -144,6 +166,47 @@ fun PdfPenSettingsPopover(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
+    update: (HandwritingToolSettings) -> Unit, close: () -> Unit) {
+    val current = settings.beautification
+    fun set(value: HandwritingBeautificationSettings) = update(settings.copy(beautification = value))
+    KnowraAlert(onDismissRequest = close, title = { Text(if (ar) "تحسين الخط" else "Handwriting") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                PenSwitch(if (ar) "تحسين أثناء الكتابة" else "Real-time smoothing", current.enabled) { set(current.copy(enabled = it)) }
+                if (current.enabled) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        HandwritingStylePreset.entries.forEach { font ->
+                            FilterChip(current.writingFont == font, { set(current.copy(writingFont = font)) },
+                                { Text(if (ar) font.titleAr else font.titleEn) })
+                        }
+                    }
+                    PenSwitch(if (ar) "سماكة متغيرة" else "Dynamic weight", current.dynamicBold) { set(current.copy(dynamicBold = it)) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        HandwritingLanguageMode.entries.forEach { language ->
+                            FilterChip(current.writingLanguage == language, { set(current.copy(writingLanguage = language)) },
+                                { Text(if (ar) language.titleAr else language.titleEn) })
+                        }
+                    }
+                    PenSwitch(if (ar) "محاذاة الكتابة" else "Align handwriting", current.unifySizeAndSpacing) { set(current.copy(unifySizeAndSpacing = it)) }
+                    PenSlider(if (ar) "القوة" else "Strength", current.clampedIntensity, .15f.. .95f, "ink_alignment_strength") {
+                        set(current.copy(snappingIntensity = it))
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = close) { Text(if (ar) "تم" else "Done") } })
+}
+
+@Composable
+private fun PenSwitch(label: String, value: Boolean, update: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(value, update)
+    }
+}
+
 @Composable
 private fun PenSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, tag: String, update: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -153,12 +216,13 @@ private fun PenSlider(title: String, value: Float, range: ClosedFloatingPointRan
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InkColors(selected: Long, ar: Boolean, pick: (Long) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var hex by remember(selected) { mutableStateOf("%06X".format(selected and 0xffffffL)) }
-    val colors = listOf(0xff151922L, 0xff2563ebL, 0xffdc303bL)
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val colors = listOf(0xff151922L, 0xff2563ebL, 0xffdc303bL, 0xff16875aL, 0xff8049c5L, 0xffed9824L)
+    FlowRow {
         colors.forEach { color ->
             IconButton(onClick = { pick(color); open = false }) {
                 Box(Modifier.size(26.dp).background(Color(color), CircleShape)

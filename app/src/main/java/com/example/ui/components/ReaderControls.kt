@@ -47,12 +47,12 @@ internal fun DockAction(icon: ImageVector, label: String, modifier: Modifier = M
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState()
     ) {
-        IconButton(onClick = onClick, modifier = modifier.size(44.dp)) {
+        IconButton(onClick = onClick, modifier = modifier.size(38.dp)) {
             Box(Modifier.size(34.dp).background(
                 if (active) MaterialTheme.colorScheme.primaryContainer
                 else Color.Transparent, CircleShape),
                 contentAlignment = Alignment.Center) {
-                Icon(icon, label, Modifier.size(20.dp), tint = if (active) MaterialTheme.colorScheme.primary
+                Icon(icon, label, Modifier.size(17.dp), tint = if (active) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurface)
             }
         }

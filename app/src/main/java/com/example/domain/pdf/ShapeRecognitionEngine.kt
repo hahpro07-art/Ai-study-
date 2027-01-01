@@ -216,7 +216,7 @@ object ShapeRecognitionEngine {
 
         // 2. CLOSED SHAPE CHECK (Circle / Ellipse / Rectangle / Triangle)
         val isClosed = startEndDist <= diag * 0.30f && pathLen >= diag * 1.9f
-        if (!isClosed || boxW < 0.003f || boxH < 0.0005f) return null
+        if (!isClosed || pathLen > 3.65f * diag || boxW < 0.003f || boxH < 0.0005f) return null
 
         val cx = (minX + maxX) * 0.5f
         val cy = (minY + maxY) * 0.5f
@@ -244,8 +244,11 @@ object ShapeRecognitionEngine {
         }
         val avgRectErr = rectErrSum / rawPoints.size
 
+        val areaFraction = abs(computePolygonArea(rawPoints)) / (boxW * boxH)
+        if (areaFraction < .29f || areaFraction > 1.04f) return null
+        // Require meaningful enclosed area even when many samples lie near an edge.
         // Check circle/ellipse vs rectangle
-        if (avgEllipseErr < 0.17f && avgEllipseErr < avgRectErr * 1.15f) {
+        if (areaFraction in .65f.. .9f && avgEllipseErr < 0.13f && avgEllipseErr < avgRectErr * 1.15f) {
             // If nearly circular in physical page aspect ratio, snap to a true circle!
             val physicalW = boxW * pageAspectRatio
             val physicalH = boxH
@@ -263,10 +266,24 @@ object ShapeRecognitionEngine {
             }
         }
 
-        // Test the occupied area before accepting a bounding box with many samples along its base.
-        val areaFraction = abs(computePolygonArea(rawPoints)) / (boxW * boxH)
-        if (areaFraction in 0.35f..0.61f) return buildTriangle(minX, minY, maxX, maxY)
-        if (avgRectErr < 0.12f && areaFraction > 0.68f) {
+        if (areaFraction in .30f.. .61f) {
+            // Estimate three corners in bounding-box space, preserving the drawn orientation.
+            fun distance(a: NormalizedStrokePoint, b: NormalizedStrokePoint) =
+                hypot((a.x - b.x) / boxW, (a.y - b.y) / boxH)
+            val a = rawPoints.maxBy { distance(it, first) }
+            val b = rawPoints.maxBy { distance(it, a) }
+            fun cross(p: NormalizedStrokePoint, q: NormalizedStrokePoint, r: NormalizedStrokePoint) =
+                abs((q.x-p.x)*(r.y-p.y) - (q.y-p.y)*(r.x-p.x)) / (boxW * boxH)
+            val c = rawPoints.maxBy { cross(a, b, it) }
+            val triangleArea = cross(a, b, c) * .5f
+            if (triangleArea < .27f || abs(triangleArea - areaFraction) > .095f) return null
+            val error = rawPoints.sumOf {
+                minOf(cross(a,b,it), cross(b,c,it), cross(c,a,it)).toDouble()
+            } / rawPoints.size
+            if (error > .065) return null
+            return listOf(a, b, c, a)
+        }
+        if (avgRectErr < 0.067f && areaFraction > 0.76f) {
             val aspect = pageAspectRatio.coerceIn(.3f, 3f)
             val physicalRatio = boxW * aspect / boxH
             if (physicalRatio in .84f..1.19f) {

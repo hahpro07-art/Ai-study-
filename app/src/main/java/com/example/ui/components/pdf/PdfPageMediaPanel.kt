@@ -1,6 +1,12 @@
 package com.example.ui.components.pdf
 
 import android.Manifest
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalUriHandler
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
@@ -64,6 +70,9 @@ private class PageRecorder {
             engine.start()
         } catch (e: Exception) { cancel(); throw e }
     }
+    fun pause(value: Boolean) {
+        if (value) recorder?.pause() else recorder?.resume()
+    }
     fun stop(): File? {
         val engine = recorder ?: return null
         recorder = null
@@ -83,17 +92,15 @@ private class PageRecorder {
 /** Media stays attached to the page selected when recording/import starts. There is no transcription. */
 @Composable
 internal fun PdfPageMediaPanel(
-    file: PdfFileEntity, page: Int, annotations: List<PdfPageAnnotation>, isAr: Boolean,
+    file: PdfFileEntity, page: Int, annotations: List<PdfPageAnnotation>, isAr: Boolean, mode: String,
     onAdd: (PdfPageAnnotation) -> Unit, onDelete: (List<PdfPageAnnotation>) -> Unit, onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val scope = rememberCoroutineScope()
     val recorder = remember(file.id, page) { PageRecorder() }
     var recording by remember { mutableStateOf(false) }
     var started by remember { mutableLongStateOf(0L) }
     var elapsed by remember { mutableLongStateOf(0L) }
-    var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var play by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     var remove by remember { mutableStateOf<PdfPageAnnotation?>(null) }
@@ -116,19 +123,18 @@ internal fun PdfPageMediaPanel(
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) start() else error = if (isAr) "تحتاج إذن الميكروفون للتسجيل." else "Microphone permission is required."
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            loading = true; error = ""
-            try {
-                attach(ReaderMediaAttachment.importVideo(context, file.id, uri))
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { error = if (isAr) "تعذّر إضافة الفيديو. الحد الأقصى 100 ميغابايت." else "Could not add video. Maximum size is 100 MB." }
-            finally { loading = false }
-        }
+    var pausedAt by remember { mutableLongStateOf(0L) }
+    var name by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    fun begin() {
+        pausedAt = 0L
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
+        else permission.launch(Manifest.permission.RECORD_AUDIO)
     }
+    LaunchedEffect(Unit) { if (mode == "record") begin() }
     LaunchedEffect(recording) {
         while (recording) {
-            elapsed = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            elapsed = ((if (pausedAt > 0L) pausedAt else android.os.SystemClock.elapsedRealtime()) - started) / 1000
             if (elapsed >= 1800L) stop()
             delay(250L)
         }
@@ -138,52 +144,106 @@ internal fun PdfPageMediaPanel(
     DisposableEffect(lifecycle, recorder) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) latestStop() }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); recorder.cancel() }
+        onDispose { lifecycle.removeObserver(observer); latestStop(); recorder.cancel() }
     }
-    KnowraAlert(
-        onDismissRequest = { if (!loading) { stop(); onDismiss() } },
-        title = { Text(if (isAr) "وسائط الصفحة $page" else "Page $page media") },
-        text = {
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        if (recording) stop()
-                        else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
-                        else permission.launch(Manifest.permission.RECORD_AUDIO)
-                    }, enabled = !loading, modifier = Modifier.weight(1f).testTag("reader_record_audio")) {
-                        Icon(Icons.Rounded.Mic, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp))
-                        Text(if (recording) { if (isAr) "إيقاف" else "Stop" } else { if (isAr) "تسجيل" else "Record" })
-                    }
-                    OutlinedButton(onClick = { picker.launch(arrayOf("video/*")) }, enabled = !recording && !loading,
-                        modifier = Modifier.weight(1f).testTag("reader_insert_video")) {
-                        Icon(Icons.Rounded.Videocam, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp))
-                        Text(if (isAr) "فيديو" else "Video")
-                    }
+    val videoMode = mode == "video"
+    if (recording) {
+        Popup(alignment = Alignment.BottomCenter) {
+            Surface(Modifier.padding(16.dp), shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp) {
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Mic, null, tint = MaterialTheme.colorScheme.error)
+                    Text(" ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')}")
+                    TextButton(onClick = {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        try {
+                            recorder.pause(pausedAt == 0L)
+                            if (pausedAt == 0L) pausedAt = now else { started += now - pausedAt; pausedAt = 0L }
+                        } catch (_: IllegalStateException) { stop() }
+                    }) { Text(if (pausedAt == 0L) (if (isAr) "إيقاف مؤقت" else "Pause") else (if (isAr) "متابعة" else "Resume")) }
+                    TextButton(onClick = { stop() }) { Text(if (isAr) "إنهاء وحفظ" else "Finish") }
                 }
-                if (recording) Text("${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')}", color = MaterialTheme.colorScheme.error)
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+    } else if (play == null) Popup(alignment = Alignment.CenterRight, onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        Surface(Modifier.padding(12.dp).widthIn(max = 346.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge, shadowElevation = 8.dp) {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (videoMode) (if (isAr) "فيديو" else "Video") else (if (isAr) "التسجيلات" else "Recordings"),
+                        Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
+                }
+                if (videoMode) {
+                    OutlinedTextField(name, { name = it.take(100) }, label = { Text(if (isAr) "اسم الفيديو" else "Video name") }, singleLine = true)
+                    val valid = ReaderMediaAttachment.embedUrl(link) != null
+                    OutlinedTextField(link, { link = it.take(2048) }, label = { Text("YouTube / Telegram") }, singleLine = true,
+                        isError = link.isNotEmpty() && !valid)
+                    Button(onClick = {
+                        val item = ReaderMediaAttachment.linkedVideo(file.subjectId, file.id, page, name, link)
+                        latestAdd(item)
+                        name = ""; link = ""; play = item
+                    }, enabled = name.isNotBlank() && valid, modifier = Modifier.testTag("reader_insert_video")) {
+                        Text(if (isAr) "حفظ وفتح" else "Save and open")
+                    }
+                } else Button(onClick = { begin() }, modifier = Modifier.testTag("reader_record_audio")) {
+                    Text(if (isAr) "تسجيل" else "Record")
+                }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-                val items = annotations.filter { it.pageNumber == page && it.isReaderMedia }
-                if (items.isEmpty() && !recording) Text(if (isAr) "لا توجد تسجيلات أو فيديوهات لهذه الصفحة." else "No recordings or videos on this page.")
+                val items = annotations.filter { it.isReaderMedia && (ReaderMediaAttachment.kind(it) == ReaderMediaKind.AUDIO) != videoMode }
+                if (items.isEmpty() && !recording) Text(if (isAr) "لا توجد عناصر محفوظة." else "No saved items.")
                 items.forEachIndexed { index, item ->
                     val audio = ReaderMediaAttachment.kind(item) == ReaderMediaKind.AUDIO
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { if (!recording && !loading) play = item }, enabled = !recording && !loading) { Icon(Icons.Rounded.PlayArrow, if (isAr) "تشغيل" else "Play") }
-                        Text((if (audio) { if (isAr) "تسجيل صوتي" else "Audio recording" } else { if (isAr) "فيديو" else "Video" }) + " ${index + 1}", Modifier.weight(1f))
-                        IconButton(onClick = { remove = item }, enabled = !recording && !loading) { Icon(Icons.Rounded.Delete, if (isAr) "إزالة" else "Remove") }
+                        IconButton(onClick = { if (!recording) play = item }, enabled = !recording) { Icon(Icons.Rounded.PlayArrow, if (isAr) "تشغيل" else "Play") }
+                        Text(item.textOverlay.ifBlank { (if (audio) { if (isAr) "تسجيل" else "Audio" } else "Video") + " ${index + 1}" } + " · ${item.pageNumber}", Modifier.weight(1f))
+                        IconButton(onClick = { remove = item }, enabled = !recording) { Icon(Icons.Rounded.Delete, if (isAr) "إزالة" else "Remove") }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { stop(); onDismiss() }, enabled = !loading) { Text(if (isAr) "تم" else "Done") } }
-    )
+        }
+    }
     remove?.let { item ->
         KnowraAlert(onDismissRequest = { remove = null }, title = { Text(if (isAr) "إزالة الوسائط من الصفحة؟" else "Remove media from page?") },
             text = { Text(if (isAr) "يمكن استعادتها بالتراجع؛ تُحذف الملفات عند حذف المستند نهائيًا." else "You can undo this; the files are removed when the document is permanently deleted.") },
             confirmButton = { TextButton(onClick = { onDelete(listOf(item)); remove = null }) { Text(if (isAr) "إزالة" else "Remove") } },
             dismissButton = { TextButton(onClick = { remove = null }) { Text(if (isAr) "إلغاء" else "Cancel") } })
     }
-    play?.let { item -> MediaPlayback(item, isAr) { play = null } }
+    play?.let { item ->
+        val embed = ReaderMediaAttachment.embedUrl(item.anchoredText)
+        if (embed == null) MediaPlayback(item, isAr) { play = null }
+        else {
+            val handler = LocalUriHandler.current
+            var delta by remember { mutableStateOf(Offset.Zero) }
+            var mini by remember { mutableStateOf(false) }
+            Popup(alignment = Alignment.Center, offset = IntOffset(delta.x.toInt(), delta.y.toInt())) {
+                Surface(Modifier.width(if (mini) 230.dp else 370.dp), shape = MaterialTheme.shapes.large, shadowElevation = 8.dp) {
+                    Column {
+                        Row(Modifier.padding(start = 12.dp).pointerInput(Unit) {
+                            detectDragGestures { change, drag -> change.consume(); delta += drag }
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.textOverlay, Modifier.weight(1f), maxLines = 1)
+                            TextButton(onClick = { runCatching { handler.openUri(item.anchoredText) } }) { Text(if (isAr) "خارجي" else "Open") }
+                            TextButton(onClick = { mini = !mini }) { Text(if (mini) "+" else "−") }
+                            IconButton(onClick = { play = null }) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
+                        }
+                        AndroidView(factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.javaScriptEnabled = true
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest) = request.isForMainFrame
+                                }
+                                loadUrl(embed)
+                            }
+                        }, modifier = Modifier.fillMaxWidth().height(if (mini) 1.dp else 214.dp),
+                            onRelease = { it.stopLoading(); it.destroy() })
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -487,7 +487,6 @@ fun PdfSelectionActionToolbar(
     onSearchInDocument: () -> Unit,
     onExtractToNotes: () -> Unit,
     onDismiss: () -> Unit,
-    onFlipArabic: (() -> Unit)? = null,
     onCompareSelected: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -576,13 +575,6 @@ fun PdfSelectionActionToolbar(
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onCopy,
                     testTag = "pdf_sel_copy"
-                )
-                if (onFlipArabic != null) SelectionActionChip(
-                    icon = Icons.Default.SwapHoriz,
-                    label = if (isAr) "عكس الحروف" else "Reverse Arabic letters",
-                    tint = MaterialTheme.colorScheme.primary,
-                    onClick = onFlipArabic,
-                    testTag = "pdf_sel_arabic_order"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.Highlight,

@@ -113,6 +113,8 @@ class PdfLiveDrawingState {
     val inProgressPoints: MutableList<NormalizedStrokePoint> = ArrayList(256)
     val inProgressLassoPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
     val inProgressLaserPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
+    var laserStyle = com.example.domain.pdf.PenToolSettings(PdfAnnotationTool.LASER_POINTER)
+    var predictInk = true
     var eraserCursorPoint: NormalizedStrokePoint? = null
     var inProgressMarkupRect: NormalizedPdfRect? = null
 
@@ -747,6 +749,10 @@ class PdfLiveDrawingState {
                 isShapeSnapped = snapped != null
                 snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization.coerceAtLeast(0.25f))
             }
+            autoShapeEnabled && meta.tool in PdfAnnotationTool.HIGHLIGHT_FAMILY -> {
+                isShapeSnapped = true
+                listOf(rawPts.first(), rawPts.last())
+            }
             autoShapeEnabled && meta.tool !in PdfAnnotationTool.PEN_FAMILY -> {
                 val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts, livePageAspectRatio)
                 isShapeSnapped = snapped != null
@@ -1170,7 +1176,7 @@ fun Modifier.drawDirectPdfInk(
                     if (first != null && last != null) drawRulerGuide(first, last, w, h)
                 } else if (liveDrawingState.heldShapePreview == null && meta.tool in PdfAnnotationTool.PEN_FAMILY) {
                     val points = liveDrawingState.inProgressPoints
-                    val tip = com.example.domain.pdf.InkMotionPrediction.tip(points)
+                    val tip = if (liveDrawingState.predictInk) com.example.domain.pdf.InkMotionPrediction.tip(points) else null
                     if (tip != null) {
                         val last = points.last()
                         drawLine(Color(meta.colorArgb).copy(alpha = meta.opacity * .7f),
@@ -1225,13 +1231,8 @@ fun Modifier.drawDirectPdfInk(
             val eraserPt = liveDrawingState.eraserCursorPoint
             if (eraserPt != null) {
                 val baseDim = min(w, h)
-                val radiusPx = (eraserRadiusNorm * baseDim).coerceIn(10f, 54f)
+                val radiusPx = (eraserRadiusNorm * baseDim).coerceAtLeast(1f)
                 val center = Offset(eraserPt.x * w, eraserPt.y * h)
-                drawCircle(
-                    color = Color(0xFFE53935).copy(alpha = 0.16f),
-                    radius = radiusPx,
-                    center = center
-                )
                 drawCircle(
                     color = Color(0xFFE53935).copy(alpha = 0.88f),
                     radius = radiusPx,
@@ -1243,7 +1244,7 @@ fun Modifier.drawDirectPdfInk(
 
         // 7b. Stylus Hover Cursor (Huawei M-Pencil / S-Pen precision nib ring)
         val hoverPt = liveDrawingState.hoverPoint
-        if (hoverPt != null && liveDrawingState.hoverPageNumber == pageNumber) {
+        if (!liveDrawingState.hoverIsEraser && liveDrawingState.eraserCursorPoint == null && hoverPt != null && liveDrawingState.hoverPageNumber == pageNumber) {
             val center = Offset(hoverPt.x * w, hoverPt.y * h)
             val hoverColor = if (liveDrawingState.hoverIsEraser) Color(0xFFE53935) else Color(0xFF2563EB)
             drawCircle(
@@ -1300,7 +1301,7 @@ fun Modifier.drawDirectPdfInk(
                 val alpha = laser.computeAlpha(frameNowMillis)
                 if (alpha > 0.02f) {
                     drawLaserTrail(
-                        points = laser.points,
+                        points = laser.points, style = laser.style,
                         alpha = alpha,
                         canvasW = w,
                         canvasH = h,
@@ -1311,7 +1312,7 @@ fun Modifier.drawDirectPdfInk(
         }
         if (isActivePage && liveDrawingState.inProgressLaserPoints.isNotEmpty()) {
             drawLaserTrail(
-                points = liveDrawingState.inProgressLaserPoints,
+                points = liveDrawingState.inProgressLaserPoints, style = liveDrawingState.laserStyle,
                 alpha = 1f,
                 canvasW = w,
                 canvasH = h,
@@ -1447,7 +1448,7 @@ internal fun drawAnnotationToAndroidCanvas(
     if (annotation.isMultiSegmentLineMarkup) {
         if (annotation.isAnchoredHighlightMarkup) {
             paint.alpha = (annotation.opacity.coerceIn(0.16f, 0.45f) * 255f).roundToInt()
-            paint.strokeWidth = (annotation.strokeWidthNormalized * canvasH).coerceIn(10f, 54f)
+            paint.strokeWidth = (annotation.strokeWidthNormalized * canvasH).coerceAtLeast(1f)
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.BEVEL
             paint.xfermode = HIGHLIGHTER_XFERMODE
@@ -1689,7 +1690,7 @@ private class PageVectorStrokeCache {
                 underlineStart = Offset(pts.first().x * canvasW, pts.first().y * canvasH),
                 underlineEnd = Offset(pts[1].x * canvasW, pts[1].y * canvasH),
                 baseWidthPx = if (annotation.isAnchoredHighlightMarkup) {
-                    (annotation.strokeWidthNormalized * canvasH).coerceIn(10f, 54f)
+                    (annotation.strokeWidthNormalized * canvasH).coerceAtLeast(1f)
                 } else {
                     baseWidthPx
                 },
@@ -1985,7 +1986,7 @@ private fun DrawScope.drawLivePdfAnnotation(
         val pts = pointsOverride
         if (annotation.isAnchoredHighlightMarkup) {
             val bandAlpha = annotation.opacity.coerceIn(0.16f, 0.45f)
-            val bandWidth = (annotation.strokeWidthNormalized * canvasH).coerceIn(10f, 54f)
+            val bandWidth = (annotation.strokeWidthNormalized * canvasH).coerceAtLeast(1f)
             var i = 0
             while (i + 1 < pts.size) {
                 val p0 = pts[i]
@@ -2144,40 +2145,42 @@ private fun DrawScope.drawLivePdfAnnotation(
 
 private fun DrawScope.drawLaserTrail(
     points: List<NormalizedStrokePoint>,
+    style: com.example.domain.pdf.PenToolSettings,
     alpha: Float,
     canvasW: Float,
     canvasH: Float,
     reusablePath: Path
 ) {
     if (points.isEmpty()) return
+    val thickness = style.strokeWidthDp / style.tool.defaultWidthDp.coerceAtLeast(.1f)
     fillSmoothComposePath(reusablePath, points, canvasW, canvasH)
 
     drawPath(
         path = reusablePath,
-        color = Color(0xFFFF1744).copy(alpha = 0.28f * alpha),
-        style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        color = Color(style.colorArgb).copy(alpha = 0.28f * alpha * style.opacity),
+        style = Stroke(width = 18f * thickness, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
     drawPath(
         path = reusablePath,
-        color = Color(0xFFFF5252).copy(alpha = 0.65f * alpha),
-        style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        color = Color(style.colorArgb).copy(alpha = 0.65f * alpha * style.opacity),
+        style = Stroke(width = 9f * thickness, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
     drawPath(
         path = reusablePath,
-        color = Color(0xFFFFEBEE).copy(alpha = 0.95f * alpha),
-        style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        color = Color(0xFFFFEBEE).copy(alpha = 0.95f * alpha * style.opacity),
+        style = Stroke(width = 3.5f * thickness, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 
     val tip = points.last()
     val tipCenter = Offset(tip.x * canvasW, tip.y * canvasH)
     drawCircle(
-        color = Color(0xFFFF1744).copy(alpha = 0.45f * alpha),
-        radius = 12f,
+        color = Color(style.colorArgb).copy(alpha = 0.45f * alpha * style.opacity),
+        radius = 12f * thickness,
         center = tipCenter
     )
     drawCircle(
-        color = Color.White.copy(alpha = 0.98f * alpha),
-        radius = 4.5f,
+        color = Color.White.copy(alpha = 0.98f * alpha * style.opacity),
+        radius = 4.5f * thickness,
         center = tipCenter
     )
 }

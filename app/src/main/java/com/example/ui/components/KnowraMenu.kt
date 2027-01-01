@@ -122,30 +122,8 @@ internal val LocalReaderSection = compositionLocalOf { ReaderSection.PAGE }
 
 @Composable
 internal fun ReaderSections(isAr: Boolean, content: @Composable (ReaderSection) -> Unit) {
-    var current by remember { mutableStateOf(ReaderSection.PAGE) }
-    val menuSurface = MaterialTheme.colorScheme.surfaceContainerLow
-    Row(
-        Modifier.padding(horizontal = 8.dp, vertical = 5.dp).fillMaxWidth()
-            .background(menuSurface, RoundedCornerShape(16.dp))
-            .padding(4.dp)
-    ) {
-        ReaderSection.entries.forEach { section ->
-            val active = current == section
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .selectable(active, role = Role.Tab) { current = section }
-                    .heightIn(min = 42.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(if (isAr) section.ar else section.en, style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
-            }
-        }
-    }
-    CompositionLocalProvider(LocalReaderSection provides current) {
-        Column(Modifier.fillMaxWidth().readerEntrance(current)) { content(current) }
+    CompositionLocalProvider(LocalReaderSection provides ReaderSection.FILE) {
+        Column(Modifier.fillMaxWidth().readerEntrance(ReaderSection.FILE)) { content(ReaderSection.FILE) }
     }
 }
 
