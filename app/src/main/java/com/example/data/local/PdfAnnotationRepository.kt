@@ -313,6 +313,7 @@ class PdfAnnotationRepository(
             if (pts.isEmpty()) continue
 
             if (com.example.domain.pdf.drawInlineImage(canvas, annotation, widthPx, heightPx)) continue
+            if (com.example.domain.pdf.drawPattern(canvas, annotation, pts, widthPx, heightPx)) continue
             val rawArgb = annotation.colorArgb.toInt()
             val effectiveAlpha = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).toInt().coerceIn(15, 255)
             val colorWithAlpha = Color.argb(
@@ -348,7 +349,7 @@ class PdfAnnotationRepository(
                     canvas = canvas,
                     title = annotation.noteTitle,
                     text = annotation.textOverlay.ifBlank { annotation.anchoredText },
-                    anchor = pts.first(),
+                    bounds = annotation.boundingBox,
                     colorArgb = rawArgb,
                     canvasW = widthPx,
                     canvasH = heightPx,
@@ -518,7 +519,7 @@ class PdfAnnotationRepository(
     }
 
     companion object {
-        fun encodePointsToJson(points: List<NormalizedStrokePoint>, customLayerId: String = ""): String {
+        fun encodePointsToJson(points: List<NormalizedStrokePoint>, customLayerId: String = "", ink: PdfPageAnnotation? = null): String {
             val arr = JSONArray()
             val layer = validCustomLayerId(customLayerId)
             for ((index, pt) in points.withIndex()) {
@@ -530,6 +531,11 @@ class PdfAnnotationRepository(
                     item.put((pt.tilt * 100f).toInt() / 100.0)
                 }
                 if (index == 0 && layer.isNotBlank()) item.put(layer)
+                if (index == 0 && ink != null && (ink.pattern != com.example.domain.pdf.InkPattern.SOLID || ink.pressureSensitive != ink.tool.supportsPressure)) {
+                    if (item.length() == 3) item.put(pt.tilt.toDouble())
+                    if (item.length() == 4) item.put(layer)
+                    item.put(ink.pattern.name).put(ink.dashLength.toDouble()).put(ink.dashGap.toDouble()).put(ink.pressureSensitive)
+                }
                 arr.put(item)
             }
             return arr.toString()
@@ -580,7 +586,7 @@ fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
         colorArgb = colorArgb,
         strokeWidthNorm = strokeWidthNormalized,
         opacity = opacity,
-        pointsJson = PdfAnnotationRepository.encodePointsToJson(points, customLayerId),
+        pointsJson = PdfAnnotationRepository.encodePointsToJson(points, customLayerId, this),
         isUnderlineMarkup = isUnderlineMarkup,
         isStrikethroughMarkup = isStrikethroughMarkup,
         isStickyNote = isStickyNote,
@@ -595,6 +601,8 @@ fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
 fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
     val parsedTool = runCatching { PdfAnnotationTool.valueOf(toolType) }.getOrNull() ?: return null
     val pts = PdfAnnotationRepository.decodePointsFromJson(pointsJson)
+    val style = if (pointsJson.contains("true") || pointsJson.contains("false"))
+        runCatching { JSONArray(pointsJson).optJSONArray(0) }.getOrNull() else null
     val result = PdfPageAnnotation(
         id = id,
         subjectId = subjectId,
@@ -604,7 +612,10 @@ fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
         colorArgb = colorArgb,
         strokeWidthNormalized = strokeWidthNorm,
         opacity = opacity,
-        pressureSensitive = parsedTool.supportsPressure,
+        pressureSensitive = style?.optBoolean(8, parsedTool.supportsPressure) ?: parsedTool.supportsPressure,
+        pattern = com.example.domain.pdf.InkPattern.entries.firstOrNull { it.name == style?.optString(5) } ?: com.example.domain.pdf.InkPattern.SOLID,
+        dashLength = style?.optDouble(6,4.0)?.toFloat()?.coerceIn(1f,12f) ?: 4f,
+        dashGap = style?.optDouble(7,3.0)?.toFloat()?.coerceIn(1f,12f) ?: 3f,
         points = pts,
         isUnderlineMarkup = isUnderlineMarkup,
         isStrikethroughMarkup = isStrikethroughMarkup,

@@ -1,6 +1,12 @@
 package com.example.ui.components.pdf
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -16,10 +22,19 @@ import com.example.ui.components.KnowraAlert
 @Composable
 internal fun PdfInkLayersDialog(
     isAr: Boolean, customLayers: List<PdfPageAnnotation>, hidden: Set<String>, activeLayer: String,
+    contents: List<PdfPageAnnotation>, locked: Set<String>, onLock: (String) -> Unit,
+    onRemove: (PdfPageAnnotation, Boolean) -> Unit, onDuplicate: (PdfPageAnnotation) -> Unit,
     hasSelection: Boolean, onVisibility: (String, Boolean) -> Unit, onSelect: (String) -> Unit,
     onCreate: (String) -> Unit, onRename: (PdfPageAnnotation, String) -> Unit,
     onMoveSelection: (String) -> Unit, onShowAll: () -> Unit, onDismiss: () -> Unit
 ) {
+    var deleting by remember { mutableStateOf<PdfPageAnnotation?>(null) }
+    deleting?.let { target ->
+        KnowraAlert(onDismissRequest = { deleting = null }, title = { Text(target.anchoredText) },
+            text = { Text(if (isAr) "حذف الطبقة وكل محتوياتها من الملف؟" else "Delete this layer and all its contents from the document?") },
+            confirmButton = { TextButton(onClick = { onRemove(target, false); deleting = null }) { Text(if (isAr) "حذف" else "Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(if (isAr) "إلغاء" else "Cancel") } })
+    }
     var name by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     fun validName() = name.trim().isNotEmpty() && name.length <= 60 &&
@@ -43,12 +58,46 @@ internal fun PdfInkLayersDialog(
                 HorizontalDivider()
                 Text(if (isAr) "طبقاتك الخاصة" else "Custom layers", style = MaterialTheme.typography.labelLarge)
                 customLayers.forEach { layer ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(activeLayer == layer.id, { onSelect(layer.id) })
-                        Text(layer.anchoredText, Modifier.weight(1f))
-                        Switch(layer.id !in hidden, { onVisibility(layer.id, it) })
-                        TextButton(onClick = { editing = layer; name = layer.anchoredText }) { Text(if (isAr) "اسم" else "Name") }
-                        if (hasSelection) TextButton(onClick = { onMoveSelection(layer.id) }) { Text(if (isAr) "نقل" else "Move") }
+                    val frozen = layer.id in locked
+                    val selected = layer.id == activeLayer
+                    var menu by remember(layer.id) { mutableStateOf(false) }
+                    val here = remember(contents, layer.id) { contents.filter { it.customLayerId == layer.id } }
+                    Surface(shape = MaterialTheme.shapes.medium, color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Canvas(Modifier.padding(5.dp).size(34.dp,44.dp)) {
+                                drawRect(Color.White)
+                                here.forEach { mark ->
+                                    val b = mark.boundingBox
+                                    if (mark.isStickyNote || mark.isInlineImage) {
+                                        drawRect(Color(mark.colorArgb), Offset(b.x*size.width,b.y*size.height),
+                                            androidx.compose.ui.geometry.Size(b.width*size.width,b.height*size.height))
+                                    } else {
+                                        for (i in 1 until mark.points.size) {
+                                            val a = mark.points[i-1]
+                                            val p = mark.points[i]
+                                            drawLine(Color(mark.colorArgb), Offset(a.x*size.width,a.y*size.height), Offset(p.x*size.width,p.y*size.height))
+                                        }
+                                    }
+                                }
+                            }
+                            Text(layer.anchoredText, Modifier.weight(1f).clickable(enabled = !frozen) { onSelect(layer.id) }.padding(vertical = 12.dp))
+                            IconButton(onClick = { onLock(layer.id) }) {
+                                Icon(if (frozen) Icons.Default.Lock else Icons.Default.LockOpen, if (isAr) "قفل الطبقة" else "Lock layer")
+                            }
+                            IconButton(onClick = { onVisibility(layer.id, layer.id in hidden) }) {
+                                Icon(if (layer.id in hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility, if (isAr) "إظهار الطبقة" else "Visibility")
+                            }
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, if (isAr) "خيارات" else "Options") }
+                                DropdownMenu(menu, { menu = false }) {
+                                    DropdownMenuItem({ Text(if (isAr) "تسمية" else "Rename") }, { menu = false; editing = layer; name = layer.anchoredText }, enabled = !frozen)
+                                    DropdownMenuItem({ Text(if (isAr) "نسخ" else "Duplicate") }, { menu = false; onDuplicate(layer) })
+                                    if (hasSelection) DropdownMenuItem({ Text(if (isAr) "نقل التحديد" else "Move selection") }, { menu = false; onMoveSelection(layer.id) }, enabled = !frozen)
+                                    DropdownMenuItem({ Text(if (isAr) "دمج مع الافتراضية" else "Merge into default") }, { menu = false; onRemove(layer,true) }, enabled = !frozen)
+                                    DropdownMenuItem({ Text(if (isAr) "حذف" else "Delete") }, { menu = false; deleting = layer }, enabled = !frozen)
+                                }
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("new_ink_layer_name"),

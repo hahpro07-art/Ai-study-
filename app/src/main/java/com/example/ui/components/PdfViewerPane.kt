@@ -461,6 +461,10 @@ fun PdfViewerPane(
 
     var layerNames by rememberSaveable(selectedFile?.id) { mutableStateOf(arrayListOf<String>()) }
     var selectedCustomLayer by rememberSaveable(selectedFile?.id) { mutableStateOf("") }
+    val locks = remember(context) { context.getSharedPreferences("reader_layer_locks", android.content.Context.MODE_PRIVATE) }
+    val lockKey = selectedFile?.id.orEmpty()
+    var lockedLayers by remember(lockKey) { mutableStateOf(locks.getStringSet(lockKey, null).orEmpty().toSet()) }
+    LaunchedEffect(liveDrawingState, lockedLayers) { liveDrawingState.lockedLayers = lockedLayers }
     val customLayers = remember(fileAnnotations) { fileAnnotations.filter { it.isInkLayerDefinition } }
     val hiddenCustom = remember(layerNames) { layerNames.filter { it.startsWith("layer_") }.toSet() }
     val addReaderAnnotation: (PdfPageAnnotation) -> Unit = { annotation ->
@@ -1107,6 +1111,29 @@ fun PdfViewerPane(
         com.example.ui.components.pdf.PdfInkLayersDialog(
             isAr = isAr, customLayers = customLayers, hidden = layerNames.toSet(),
             activeLayer = selectedCustomLayer, hasSelection = ui.lassoSelection != null,
+            contents = fileAnnotations.filter { it.pageNumber == currentPageNumber && !it.isReaderMetadata },
+            locked = lockedLayers,
+            onLock = { id ->
+                lockedLayers = if (id in lockedLayers) lockedLayers - id else lockedLayers + id
+                locks.edit().putStringSet(lockKey, lockedLayers).apply()
+                if (selectedCustomLayer == id) selectedCustomLayer = ""
+                ui.lassoSelection = null
+            },
+            onRemove = { definition, keep ->
+                val members = fileAnnotations.filter { it.customLayerId == definition.id && !it.isReaderMetadata }
+                if (keep && members.isNotEmpty()) {
+                    onReplaceAnnotations(members + definition, members.map { it.copy(customLayerId = "") })
+                } else onDeleteAnnotations(members + definition)
+                if (selectedCustomLayer == definition.id) selectedCustomLayer = ""
+                ui.lassoSelection = null
+            },
+            onDuplicate = { definition ->
+                val copy = customInkLayer(selectedFile.subjectId, selectedFile.id, definition.anchoredText.take(48) + if (isAr) " (نسخة)" else " (copy)")
+                val members = fileAnnotations.filter { it.customLayerId == definition.id && !it.isReaderMetadata }
+                onReplaceAnnotations(emptyList(), listOf(copy) + members.map { it.copy(
+                    id = "ann_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12), customLayerId = copy.id
+                ) })
+            },
             onVisibility = { id, shown ->
                 layerNames = ArrayList(if (shown) layerNames - id else (layerNames + id).distinct())
                 if (!shown && selectedCustomLayer == id) selectedCustomLayer = ""
@@ -2095,6 +2122,10 @@ private fun PdfViewerContinuousReadingList(
                         onDeleteAnnotations = onDeleteAnnotations,
                         onReplaceAnnotations = onReplaceAnnotations
                     )
+                    if (toolNow == PdfAnnotationTool.ERASER && latestActiveToolSettings.returnAfterErase &&
+                        latestActiveTool == PdfAnnotationTool.ERASER) {
+                        ui.activeTool = ui.previousTool.takeIf { it != PdfAnnotationTool.ERASER } ?: PdfAnnotationTool.FOUNTAIN_PEN
+                    }
                 },
                 onStrokeCancel = {
                     liveDrawingState.cancelAllActive()
@@ -2250,7 +2281,7 @@ private fun PdfViewerContinuousReadingList(
                         if (listState.isScrollInProgress) return@PdfContinuousPageSurface
                         val images = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
                         val hit = images.lastOrNull { item ->
-                            item.isInlineImage && item.boundingBox.let { b ->
+                            liveDrawingState.canEdit(item) && (item.isInlineImage || item.isStickyNote) && item.boundingBox.let { b ->
                                 normX in b.x..(b.x + b.width) && normY in b.y..(b.y + b.height)
                             }
                         }

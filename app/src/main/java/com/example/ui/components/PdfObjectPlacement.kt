@@ -125,6 +125,8 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                 var start = image
                 var delta = Offset.Zero
                 var frame: PageViewportRect? = null
+                var horizontal = false
+                var vertical = false
                 var resize = false
                 var left = false
                 var top = false
@@ -143,13 +145,24 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                         top = y < h / 2
                         val distance = Offset(if (left) x else x - w, if (top) y else y - h).getDistance()
                         resize = distance <= r && (distance < minOf(w, h) * .40f || x !in 0f..w || y !in 0f..h)
-                        resize || (x in 0f..w && y in 0f..h)
+                        horizontal = !resize && Offset(if (left) x else x-w, y-h/2).getDistance() < minOf(r,w*.24f)
+                        vertical = !resize && !horizontal && Offset(x-w/2, if (top) y else y-h).getDistance() < minOf(r,h*.24f)
+                        resize || horizontal || vertical || (x in 0f..w && y in 0f..h)
                     }
                 }, onDragCancel = { state.draft = start }) { change, movement ->
                     change.consume()
                     frame?.let {
                         delta += movement
-                        state.draft = transformImage(start, delta.x / it.widthPx, delta.y / it.heightPx, resize, left, top)
+                        val dx = delta.x / it.widthPx
+                        val dy = delta.y / it.heightPx
+                        state.draft = if (horizontal || vertical) {
+                            val b = start.boundingBox
+                            val w = if (!horizontal) b.width else (b.width + if (left) -dx else dx)
+                                .coerceIn(minOf(.045f,b.width), if (left) b.right else 1f-b.x)
+                            val h = if (!vertical) b.height else (b.height + if (top) -dy else dy)
+                                .coerceIn(minOf(.035f,b.height), if (top) b.bottom else 1f-b.y)
+                            start.copy(points = imageFrame(if (left) b.right-w else b.x, if (top) b.bottom-h else b.y, w,h))
+                        } else transformImage(start,dx,dy,resize,left,top)
                     }
                 }
             }) {
@@ -162,13 +175,17 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                     c.save()
                     try {
                         c.translate(page.leftPx, page.topPx)
-                        drawInlineImage(c, image, page.widthPx, page.heightPx)
+                        if (image.isStickyNote) com.example.domain.pdf.drawStickyNoteOnAndroidCanvas(
+                            c, image.noteTitle, image.textOverlay.ifBlank { image.anchoredText }, b, image.colorArgb,
+                            page.widthPx, page.heightPx, android.graphics.Paint()
+                        ) else drawInlineImage(c, image, page.widthPx, page.heightPx)
                     } finally { c.restore() }
                 }
                 drawRect(Color.White, origin, extent, style = Stroke(4.dp.toPx()))
                 drawRect(accent, origin, extent, style = Stroke(2.dp.toPx()))
-                for (x in 0..1) for (y in 0..1) {
-                    val handle = origin + Offset(extent.width * x, extent.height * y)
+                for (x in 0..2) for (y in 0..2) {
+                    if (x == 1 && y == 1) continue
+                    val handle = origin + Offset(extent.width * x/2, extent.height * y/2)
                     drawCircle(Color.White, 9.dp.toPx(), handle)
                     drawCircle(accent, 6.dp.toPx(), handle)
                 }
@@ -180,11 +197,11 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { state.reset() }) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel")) }
                 if (image != null) {
-                    Text(if (isAr) "اسحب الصورة أو أي زاوية" else com.example.core.uiLabel("Drag image or any corner"),
+                    Text(if (isAr) "اسحب العنصر أو إحدى الحواف" else com.example.core.uiLabel("Drag object or edge"),
                         Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium)
                     state.original?.let { old ->
                         IconButton(onClick = { delete(old); state.reset() }) {
-                            Icon(ReaderIcons.Trash, if (isAr) "حذف الصورة" else com.example.core.uiLabel("Delete image"), tint = MaterialTheme.colorScheme.error)
+                            Icon(ReaderIcons.Trash, if (isAr) "حذف العنصر" else com.example.core.uiLabel("Delete object"), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                     IconButton(onClick = { save(image.copy(updatedAtMillis = System.currentTimeMillis())); state.reset() }) {

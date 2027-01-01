@@ -164,7 +164,7 @@ internal fun PdfPageMediaPanel(
                 }
             }
         }
-    } else if (play == null) Popup(alignment = Alignment.CenterRight, onDismissRequest = onDismiss,
+    } else if (play == null) Popup(alignment = androidx.compose.ui.AbsoluteAlignment.CenterRight, onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
         Surface(Modifier.padding(12.dp).widthIn(max = 346.dp).fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge, shadowElevation = 8.dp) {

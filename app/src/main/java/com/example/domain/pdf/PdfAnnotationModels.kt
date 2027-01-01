@@ -261,6 +261,11 @@ enum class MarkupSubTool(val arLabel: String, val enLabel: String) {
  * Includes Goodnotes/Samsung Notes controls: color, thickness, opacity, pressure, tilt,
  * real-time stabilization/smoothing, and auto-shape snapping.
  */
+enum class InkPattern(val ar: String, val en: String) {
+    SOLID("متصل", "Solid"), DASH("متقطع", "Dashed"), DOT("منقّط", "Dotted"),
+    WAVE("متموّج", "Wave"), ZIGZAG("متعرّج", "Zigzag"), DOUBLE("مزدوج", "Double")
+}
+
 data class PenToolSettings(
     val tool: PdfAnnotationTool,
     val colorArgb: Long = tool.defaultColorArgb,
@@ -272,7 +277,14 @@ data class PenToolSettings(
     val autoShapeEnabled: Boolean = tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL,
     val predictInk: Boolean = true,
     val laserTrail: Boolean = true,
-    val fadeMillis: Long = 1450L
+    val fadeMillis: Long = 1450L,
+    val eraseHighlightsOnly: Boolean = false,
+    val returnAfterErase: Boolean = false,
+    val rectangularLasso: Boolean = false,
+    val lassoMask: Int = 15,
+    val pattern: InkPattern = InkPattern.SOLID,
+    val dashLength: Float = 4f,
+    val dashGap: Float = 3f
 ) {
     val strokeWidthNorm: Float
         get() = (strokeWidthDp / 420f).coerceIn(0.0010f, 0.068f)
@@ -290,6 +302,13 @@ data class PenToolSettings(
         put("stabilization", stabilization.toDouble())
         put("autoShape", autoShapeEnabled)
         put("predictInk", predictInk)
+        put("eraseHighlightsOnly", eraseHighlightsOnly)
+        put("returnAfterErase", returnAfterErase)
+        put("rectangularLasso", rectangularLasso)
+        put("lassoMask", lassoMask)
+        put("pattern", pattern.name)
+        put("dashLength", dashLength.toDouble())
+        put("dashGap", dashGap.toDouble())
         put("laserTrail", laserTrail)
         put("fadeMillis", fadeMillis)
     }
@@ -318,6 +337,13 @@ data class PenToolSettings(
                     if (tool == PdfAnnotationTool.FOUNTAIN_PEN || tool == PdfAnnotationTool.BRUSH_PEN) 0.35 else 0.18
                 ).toFloat().coerceIn(0f, 1f),
                 predictInk = obj.optBoolean("predictInk", true),
+                eraseHighlightsOnly = obj.optBoolean("eraseHighlightsOnly", false),
+                returnAfterErase = obj.optBoolean("returnAfterErase", false),
+                rectangularLasso = obj.optBoolean("rectangularLasso", false),
+                pattern = InkPattern.entries.firstOrNull { it.name == obj.optString("pattern") } ?: InkPattern.SOLID,
+                dashLength = obj.optDouble("dashLength", 4.0).toFloat().coerceIn(1f,12f),
+                dashGap = obj.optDouble("dashGap", 3.0).toFloat().coerceIn(1f,12f),
+                lassoMask = obj.optInt("lassoMask", 15),
                 laserTrail = obj.optBoolean("laserTrail", true),
                 fadeMillis = obj.optLong("fadeMillis", 1450L).coerceIn(250L, 5000L),
                 autoShapeEnabled = obj.optBoolean(
@@ -495,7 +521,10 @@ data class PdfPageAnnotation(
     val textOverlay: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val customLayerId: String = ""
+    val customLayerId: String = "",
+    val pattern: InkPattern = InkPattern.SOLID,
+    val dashLength: Float = 4f,
+    val dashGap: Float = 3f
 ) {
     constructor(
         id: String = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
@@ -564,10 +593,17 @@ data class PdfPageAnnotation(
 
     fun computeBoundingBox(): NormalizedPdfRect {
         if (points.isEmpty()) return NormalizedPdfRect(0f, 0f, 0.02f, 0.02f)
+        if (isStickyNote && points.size >= 2) {
+            val a = points.first()
+            val b = points.last()
+            val w = kotlin.math.abs(b.x - a.x).coerceIn(.045f, 1f)
+            val h = kotlin.math.abs(b.y - a.y).coerceIn(.035f, 1f)
+            return NormalizedPdfRect(minOf(a.x,b.x).coerceIn(0f,1f-w), minOf(a.y,b.y).coerceIn(0f,1f-h), w,h)
+        }
         if (isStickyNote || textOverlay.isNotBlank()) {
             val p = points.first()
-            val w = if (isStickyNote) 0.075f else 0.24f
-            val h = if (isStickyNote) 0.058f else 0.09f
+            val w = if (isStickyNote) .24f else 0.24f
+            val h = if (isStickyNote) .145f else 0.09f
             val x = (p.x - w * 0.2f).coerceIn(0f, 1f - w)
             val y = (p.y - h * 0.2f).coerceIn(0f, 1f - h)
             return NormalizedPdfRect(x, y, w, h)

@@ -236,7 +236,7 @@ fun PdfViewerSheetsHost(
                     noteTitle = title,
                     textOverlay = body,
                     anchoredText = quotedText,
-                    points = listOf(notePt)
+                    points = com.example.ui.components.imageFrame(notePt.x - .05f, notePt.y - .03f, .24f, .145f)
                 )
                 liveDrawingState.commitStrokeOptimistically(stickyAnn)
                 onAddAnnotation(stickyAnn)

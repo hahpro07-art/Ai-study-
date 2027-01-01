@@ -66,10 +66,29 @@ fun PdfPenSettingsPopover(
                         "toolbar_eraser_sensitivity_slider") {
                         onUpdateHandwritingSettings(handwritingSettings.copy(eraserSensitivity = it))
                     }
+                    PenSwitch(if (isAr) "مسح التظليل فقط" else "Highlights only", activeToolSettings.eraseHighlightsOnly) {
+                        onUpdateToolSettings(activeToolSettings.copy(eraseHighlightsOnly = it))
+                    }
+                    PenSwitch(if (isAr) "عودة للقلم بعد المسح" else "Return after erasing", activeToolSettings.returnAfterErase) {
+                        onUpdateToolSettings(activeToolSettings.copy(returnAfterErase = it))
+                    }
+                    PenSwitch(if (isAr) "المسح بالضغط" else "Pressure eraser", handwritingSettings.pressureEraserEnabled) {
+                        onUpdateHandwritingSettings(handwritingSettings.copy(pressureEraserEnabled = it))
+                    }
                     TextButton(onClick = onClearCurrentPageAnnotations) {
                         Text(if (isAr) "مسح حبر الصفحة" else com.example.core.uiLabel("Clear page ink"))
                     }
-                } else if (activeTool != PdfAnnotationTool.LASSO) {
+                } else if (activeTool == PdfAnnotationTool.LASSO) {
+                    PenSwitch(if (isAr) "تحديد مستطيل" else "Rectangular selection", activeToolSettings.rectangularLasso) {
+                        onUpdateToolSettings(activeToolSettings.copy(rectangularLasso = it))
+                    }
+                    PdfInkLayer.entries.forEach { layer ->
+                        val mask = 1 shl layer.ordinal
+                        PenSwitch(if (isAr) layer.ar else layer.en, (activeToolSettings.lassoMask and mask) != 0) {
+                            onUpdateToolSettings(activeToolSettings.copy(lassoMask = activeToolSettings.lassoMask xor mask))
+                        }
+                    }
+                } else {
                     if (activeTool in PdfAnnotationTool.INK_STYLES) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             PdfAnnotationTool.INK_STYLES.forEach { ink ->
@@ -104,6 +123,21 @@ fun PdfPenSettingsPopover(
                     if (activeTool in PdfAnnotationTool.PEN_FAMILY || activeTool in PdfAnnotationTool.HIGHLIGHT_FAMILY) {
                         PenSlider(if (isAr) "تثبيت الخط" else "Stability", ink.stabilization, 0f..1f, "pdf_pen_stabilization_slider") {
                             onUpdateToolSettings(ink.copy(stabilization = it))
+                        }
+                    }
+                    if (activeTool in listOf(PdfAnnotationTool.TECHNICAL_PEN, PdfAnnotationTool.BALLPOINT_PEN,
+                            PdfAnnotationTool.HIGHLIGHTER, PdfAnnotationTool.MARKER, PdfAnnotationTool.SHAPE_TOOL)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            InkPattern.entries.forEach { pattern ->
+                                FilterChip(ink.pattern == pattern, { onUpdateToolSettings(ink.copy(pattern = pattern)) },
+                                    { Text(if (isAr) pattern.ar else pattern.en) })
+                            }
+                        }
+                        if (ink.pattern == InkPattern.DASH) PenSlider(if (isAr) "طول الشرطة" else "Dash", ink.dashLength, 1f..12f, "pen_dash") {
+                            onUpdateToolSettings(ink.copy(dashLength = it))
+                        }
+                        if (ink.pattern != InkPattern.SOLID) PenSlider(if (isAr) "التباعد" else "Spacing", ink.dashGap, 1f..12f, "pen_gap") {
+                            onUpdateToolSettings(ink.copy(dashGap = it))
                         }
                     }
                     if (activeTool in PdfAnnotationTool.HIGHLIGHT_FAMILY) {
