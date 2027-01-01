@@ -58,6 +58,51 @@ class PdfDrawHoldTest {
         assertEquals(PdfAnnotationTool.FOUNTAIN_PEN, disabled.finishStroke(nowMs = later + 750)!!.tool)
     }
 
+    @Test fun imperfectPhysicalSquareSurvivesHeldTipJitterOnPortraitAndLandscape() {
+        for (aspect in listOf(.707f, 1.414f)) {
+            val left = .25f
+            val top = .25f
+            val width = .22f / aspect
+            val vertices = listOf(
+                NormalizedStrokePoint(left, top),
+                NormalizedStrokePoint(left + width, top + .006f),
+                NormalizedStrokePoint(left + width - .008f, top + .227f),
+                NormalizedStrokePoint(left - .006f, top + .22f),
+                NormalizedStrokePoint(left + .022f, top + .012f)
+            )
+            val points = vertices.zipWithNext().flatMap { (a, b) ->
+                (0..10).map { n ->
+                    val f = n / 10f
+                    NormalizedStrokePoint(a.x + (b.x-a.x)*f, a.y + (b.y-a.y)*f)
+                }
+            }
+            val state = PdfLiveDrawingState()
+            state.startStroke(PdfPageAnnotation(subjectId = "s", pdfFileId = "f", pageNumber = 1,
+                tool = PdfAnnotationTool.FOUNTAIN_PEN), points.first(), true, aspect, 100L)
+            var now = 100L
+            points.drop(1).forEach { now += 20; state.appendStrokePoint(it, stabilization = .8f, nowMs = now) }
+            assertTrue(state.tryHoldShape(now + 500L))
+            val preview = state.heldShapePreview!!
+            val last = points.last()
+            state.appendStrokePoint(last.copy(x = last.x + .004f), nowMs = now + 510)
+            assertEquals(preview, state.heldShapePreview)
+            val result = state.finishStroke(nowMs = now + 520)!!
+            assertEquals(preview, result.points)
+            val bounds = result.boundingBox
+            assertEquals(bounds.width * aspect, bounds.height, .0001f)
+        }
+    }
+
+    @Test fun stickyNoteColorsUseExistingStorageAndPreserveLegacyTitles() {
+        val legacy = "ملاحظتي: Chapter 1"
+        assertEquals(legacy, StickyNoteStyle.title(legacy))
+        assertEquals(StickyNoteStyle.DEFAULT_TEXT_COLOR, StickyNoteStyle.textColor(legacy))
+        val encoded = StickyNoteStyle.encode(legacy, 0xff1e40afL)
+        assertEquals(legacy, StickyNoteStyle.title(encoded))
+        assertEquals(0xff1e40afL, StickyNoteStyle.textColor(encoded))
+        assertEquals(legacy, StickyNoteStyle.encode(legacy, StickyNoteStyle.DEFAULT_TEXT_COLOR))
+    }
+
     @Test fun predictionDoesNotChangeInputAndAvoidsSharpCorners() {
         val p = listOf(NormalizedStrokePoint(.1f,.1f), NormalizedStrokePoint(.12f,.1f), NormalizedStrokePoint(.14f,.1f))
         val tip = InkMotionPrediction.tip(p)!!

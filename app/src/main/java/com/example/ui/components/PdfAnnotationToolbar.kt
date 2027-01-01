@@ -2,6 +2,9 @@ package com.example.ui.components
 
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
@@ -82,7 +85,7 @@ import com.example.ui.theme.ScholarElevation
 import com.example.ui.theme.ScholarRadius
 
 internal class ReaderExtras(val layers: () -> Unit, val video: () -> Unit, val audio: () -> Unit,
-    val page: (() -> Unit)?)
+    val page: (() -> Unit)?, val pages: () -> Unit, val pagesVisible: Boolean)
 internal val LocalExtras = androidx.compose.runtime.staticCompositionLocalOf<ReaderExtras?> { null }
 internal val LocalDockSettings = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalHiddenDockTools = androidx.compose.runtime.compositionLocalOf { emptySet<String>() }
@@ -102,7 +105,7 @@ private fun EditDock(language: AppLanguage, hidden: Set<String>, order: List<Pdf
             "image" to if (ar) "الصورة" else com.example.core.uiLabel("Image", language), "layers" to if (ar) "الطبقات" else com.example.core.uiLabel("Layers", language), "search" to if (ar) "البحث" else com.example.core.uiLabel("Search", language),
             "create" to if (ar) "الإضافة" else com.example.core.uiLabel("Create", language), "fullscreen" to if (ar) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen", language),
             "snapshot" to readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), "settings" to if (ar) "الإعدادات" else com.example.core.uiLabel("Settings", language),
-            "awake" to if (ar) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake", language), "night" to if (ar) "القراءة الليلية" else com.example.core.uiLabel("Night reading", language))
+            "pages" to if (ar) "الصفحات" else com.example.core.uiLabel("Pages", language), "awake" to if (ar) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake", language), "night" to if (ar) "القراءة الليلية" else com.example.core.uiLabel("Night reading", language))
     DockPanel(
         onDismissRequest = close,
         title = { Text(readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language)) },
@@ -141,6 +144,7 @@ private fun EditDock(language: AppLanguage, hidden: Set<String>, order: List<Pdf
 }
 
 /** The dock keeps tools visible and opens detailed settings only on a double tap. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PdfAnnotationToolbar(
     interactionMode: PdfInteractionMode,
@@ -219,13 +223,12 @@ fun PdfAnnotationToolbar(
     }, { editDock = false })
     val openSettings = LocalDockSettings.current ?: onOpenStylusSettings
     var beauty by remember { mutableStateOf(false) }
-    if (beauty) InkCorrectionDialog(isAr, handwritingSettings, onUpdateHandwritingSettings) { beauty = false }
     var quickActions by remember { mutableStateOf(false) }
     var internalShowSettings by remember { mutableStateOf(false) }
     val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
     val setSettingsExpanded: (Boolean) -> Unit = { next ->
         if (onToggleSettingsPanel != null) onToggleSettingsPanel(next) else internalShowSettings = next
-        if (next) quickActions = false
+        if (next) { quickActions = false; beauty = false }
     }
     var inkStyle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
     val chosenInk = if (activeTool in PdfAnnotationTool.INK_STYLES) activeTool else inkStyle
@@ -234,7 +237,7 @@ fun PdfAnnotationToolbar(
 
     val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
     val anchor = LocalDockAnchor.current
-    val anyPopoverOpen = quickActions || isSettingsExpanded
+    val anyPopoverOpen = quickActions || isSettingsExpanded || beauty
 
     val obsidianSurface = ScholarSurfaces.toolbar
     val obsidianRim = if (anyPopoverOpen) MaterialTheme.colorScheme.primary.copy(alpha = .48f)
@@ -251,28 +254,36 @@ fun PdfAnnotationToolbar(
             ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            AnimatedVisibility(
-                visible = quickActions,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)),
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(80))
-            ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
+            if (quickActions) DockPopup({ quickActions = false }) {
+                Surface(
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large, color = ScholarSurfaces.overlay,
+                    shadowElevation = ScholarElevation.floating,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                FlowRow(
+                    modifier = Modifier.heightIn(max = maxPopoverHeightDp)
+                        .verticalScroll(rememberScrollState()).padding(16.dp)
                         .testTag("pdf_dock_quick_actions_strip"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     LocalExtras.current?.let { extra ->
-                        QuickTool(Icons.Rounded.Videocam, if (isAr) "فيديو" else "Video") { quickActions = false; extra.video() }
-                        QuickTool(Icons.Default.VolumeUp, if (isAr) "الصوت" else "Audio") { quickActions = false; extra.audio() }
-                        if ("layers" !in hidden) QuickTool(Icons.Rounded.Layers, if (isAr) "الطبقات" else "Layers") { quickActions = false; extra.layers() }
+                        QuickTool(ReaderIcons.Video, if (isAr) "فيديو" else "Video") { quickActions = false; extra.video() }
+                        QuickTool(ReaderIcons.Recordings, readerCopy(ReaderCopy.RECORDINGS, language)) { quickActions = false; extra.audio() }
+                        if ("layers" !in hidden) QuickTool(ReaderIcons.Layers, if (isAr) "الطبقات" else "Layers") { quickActions = false; extra.layers() }
+                        if ("pages" !in hidden) QuickTool(ReaderIcons.Pages,
+                            if (isAr) "الصفحات" else com.example.core.uiLabel("Pages", language),
+                            Modifier.testTag("pdf_quick_pages"), active = extra.pagesVisible) {
+                            quickActions = false; extra.pages()
+                        }
                         extra.page?.let { add ->
-                            QuickTool(Icons.Default.Add, if (isAr) "تصميم الصفحة" else "Page design") { quickActions = false; add() }
+                            QuickTool(ReaderIcons.PageDesign, if (isAr) "تصميم الصفحة" else com.example.core.uiLabel("Page design", language)) { quickActions = false; add() }
                         }
                     }
                     QuickTool(ReaderIcons.Grid2x2, readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language),
-                        Modifier.testTag("pdf_edit_dock")) { editDock = true }
-                    if ("settings" !in hidden) QuickTool(Icons.Rounded.Settings,
+                        Modifier.testTag("pdf_edit_dock")) { quickActions = false; editDock = true }
+                    if ("settings" !in hidden) QuickTool(ReaderIcons.Settings2,
                         if (isAr) "الإعدادات" else com.example.core.uiLabel("Settings", language),
                         Modifier.testTag("pdf_open_stylus_settings_button")) {
                         quickActions = false
@@ -297,6 +308,7 @@ fun PdfAnnotationToolbar(
                         if (isAr) "القراءة الليلية" else com.example.core.uiLabel("Night reading"),
                         active = night, click = onNight)
                 }
+            }
             }
 
             // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
@@ -370,6 +382,7 @@ fun PdfAnnotationToolbar(
                 }
             }
 
+            if (beauty) InkCorrectionDialog(isAr, handwritingSettings, onUpdateHandwritingSettings) { beauty = false }
             // Expandable Auto-Closing Contextual Pen Settings Popover
             if (isSettingsExpanded) DockPopup({ setSettingsExpanded(false) }) {
                 PdfPenSettingsPopover(
@@ -489,6 +502,7 @@ fun PdfAnnotationToolbar(
                                 val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && (!rulerActive || onToggleRuler != null)
                                 fun select(double: Boolean) {
                                     quickActions = false
+                                    beauty = false
                                     if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)
                                         onSelectShapeKind(ShapeToolKind.AUTO)
                                     if (!selected) onSelectTool(tool)
@@ -515,8 +529,8 @@ fun PdfAnnotationToolbar(
                             }
                             Spacer(Modifier.padding(horizontal = 6.dp).size(1.dp, 24.dp)
                                 .background(MaterialTheme.colorScheme.outlineVariant))
-                            if ("beauty" !in hidden) DockAction(Icons.Default.AutoFixHigh, if (isAr) "تحسين الخط" else "Handwriting",
-                                active = handwritingSettings.beautification.enabled) { beauty = true }
+                            if ("beauty" !in hidden) DockAction(ReaderIcons.PenGesture, if (isAr) "تحسين الخط" else "Handwriting",
+                                active = handwritingSettings.beautification.enabled) { setSettingsExpanded(false); quickActions = false; beauty = !beauty }
                             if ("text" !in hidden && onAddTextNote != null) DockAction(ReaderIcons.Type,
                                 if (isAr) "إضافة نص" else com.example.core.uiLabel("Add text"), Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
                             if ("image" !in hidden && onInsertImage != null) DockAction(ReaderIcons.Image,
@@ -526,6 +540,7 @@ fun PdfAnnotationToolbar(
                         DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
                             Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {
                             setSettingsExpanded(false)
+                            beauty = false
                             quickActions = !quickActions
                         }
                         Box(
@@ -537,6 +552,7 @@ fun PdfAnnotationToolbar(
                                     .clickable(onClickLabel = if (isAr) "تصغير" else com.example.core.uiLabel("Minimize")) {
                                         setSettingsExpanded(false)
                                         quickActions = false
+                                        beauty = false
                                         onMinimizeToolbar?.invoke()
                                     }.semantics {
                                         contentDescription = if (isAr) "اضغط للتصغير أو اسحب لليمين للتكبير"
@@ -560,16 +576,16 @@ private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
                       modifier: Modifier = Modifier, active: Boolean? = null, click: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val enabled = active == true
-    Surface(onClick = click, modifier = modifier.width(80.dp).semantics {
+    Surface(onClick = click, modifier = modifier.width(96.dp).semantics {
         if (active != null) selected = active
     }, shape = MaterialTheme.shapes.large,
-        color = if (enabled) scheme.primaryContainer else scheme.surfaceContainerHigh) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp),
+        color = if (enabled) scheme.primaryContainer else scheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xxs)) {
         Box(Modifier.size(ScholarSizes.iconLg), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (enabled) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp))
+                modifier = Modifier.size(24.dp))
             if (enabled) Icon(ReaderIcons.Check, null, tint = scheme.primary,
                 modifier = Modifier.size(8.dp).align(Alignment.BottomEnd))
         }

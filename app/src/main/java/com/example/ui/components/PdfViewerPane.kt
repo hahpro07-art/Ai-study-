@@ -19,6 +19,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -1034,7 +1036,8 @@ fun PdfViewerPane(
 
                 CompositionLocalProvider(LocalDockAnchor provides dockAnchor, LocalExtras provides if (selectedFile == null) null else ReaderExtras(
                     layers = { showLayers = true }, video = { openMedia("video") }, audio = { openMedia("audio") },
-                    page = if (editablePdf && onAppendPdfPage != null) ({ showPageEdit = "append" }) else null
+                    page = if (editablePdf && onAppendPdfPage != null) ({ showPageEdit = "append" }) else null,
+                    pages = { ui.showPageNavigatorSheet = !ui.showPageNavigatorSheet }, pagesVisible = ui.showPageNavigatorSheet
                 )) {
                 if (!placement.active) PdfViewerFloatingOverlays(
                     readingList = listState, spacingPx = pageSpacingPx,
@@ -2519,6 +2522,7 @@ private fun PdfViewerFloatingOverlays(
 
     // Use the grip position, independent of the height of the settings popover.
     var dockBelowCenter by remember { mutableStateOf(false) }
+    val dockPreferences = LocalContext.current.getSharedPreferences("reader_dock", 0)
     with(scope) {
         if (isAnnotationToolbarVisible) {
             val fold = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -2526,16 +2530,15 @@ private fun PdfViewerFloatingOverlays(
             val parentDirection = LocalLayoutDirection.current
             val edgeMarginPx = with(density) { 8.dp.toPx() }
             var toolbarWidth by remember { mutableIntStateOf(0) }
+            var toolbarHeight by remember { mutableIntStateOf(0) }
             val maxAllowedWidthDp = with(density) {
                 (viewportWidthPx - edgeMarginPx * 2f).coerceAtLeast(1f).toDp()
             }
             val context = LocalContext.current
             val prefs = remember(context) { context.getSharedPreferences("reader_dock", 0) }
             var barPx by remember { mutableStateOf(0) }
-            var trayPx by remember { mutableStateOf(0) }
             // Fixed controls: grip, utilities, resize dot, row spacing and padding.
-            val contentLimit = if (trayPx > 0) with(density) { trayPx.toDp() + 110.dp } else 760.dp
-            val maxWidthDp = minOf(maxAllowedWidthDp, contentLimit)
+            val maxWidthDp = maxAllowedWidthDp
             val minWidthDp = minOf(maxWidthDp, (maxAllowedWidthDp * .45f).coerceIn(248.dp, 340.dp))
             val targetWidthDp = if (ui.floatingToolbarInitialized) {
                 (maxAllowedWidthDp * ui.penDockWidthFraction).coerceIn(minWidthDp, maxWidthDp)
@@ -2564,7 +2567,7 @@ private fun PdfViewerFloatingOverlays(
                     ui.penDockScale = prefs.getFloat("scale", 1f).coerceIn(.85f, 1.25f)
                     ui.floatingToolbarInitialized = true
                 }
-                if (firstLayout || prefs.contains("x")) {
+                if (firstLayout || prefs.contains("x") || prefs.contains("y")) {
                     val travelX = (viewportWidthPx - actualW - 2 * edgeMarginPx).coerceAtLeast(0f)
                     val travelY = (viewportHeightPx - actualH - 2 * edgeMarginPx).coerceAtLeast(0f)
                     ui.floatingToolbarOffsetX = edgeMarginPx + prefs.getFloat("x", .5f) * travelX
@@ -2725,34 +2728,30 @@ private fun PdfViewerFloatingOverlays(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .width(targetWidthDp)
-                            .layout { measurable, constraints ->
-                                val child = measurable.measure(constraints)
-                                layout(child.width, child.height) {
-                                    // Use this frame's height even while the panel is expanding upward.
-                                    val shift = if (preferExpandUpward) (child.height - actualH).coerceAtLeast(0f) else 0f
-                                    val top = (clampedY - shift).coerceIn(edgeMarginPx,
-                                        (viewportHeightPx - child.height - edgeMarginPx).coerceAtLeast(edgeMarginPx))
-                                    child.place(clampedX.roundToInt(), top.roundToInt())
-                                }
+                            .offset {
+                                val shift = if (preferExpandUpward) (toolbarHeight - actualH).coerceAtLeast(0f) else 0f
+                                val top = (clampedY - shift).coerceIn(edgeMarginPx,
+                                    (viewportHeightPx - toolbarHeight - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+                                IntOffset(clampedX.roundToInt(), top.roundToInt())
                             }
                             .graphicsLayer {
                                 val progress = fold.value
                                 val inset = 35.dp.toPx()
-                                val targetX = if (ui.localPenCorner == PdfFloatingCorner.BOTTOM_LEFT)
+                                val targetX = if (ui.localPenCorner in setOf(PdfFloatingCorner.BOTTOM_LEFT, PdfFloatingCorner.TOP_LEFT))
                                     inset else viewportWidthPx - inset
                                 translationX = (targetX - clampedX - size.width / 2f) * progress
-                                translationY = (viewportHeightPx - inset - clampedY - size.height / 2f) * progress
+                                val targetY = if (ui.localPenCorner in setOf(PdfFloatingCorner.TOP_LEFT, PdfFloatingCorner.TOP_RIGHT)) inset else viewportHeightPx - inset
+                                translationY = (targetY - clampedY - size.height / 2f) * progress
                                 scaleX = 1f - progress * .92f
                                 scaleY = 1f - progress * .65f
                                 alpha = 1f - progress * .8f
                             }
                             .tourAnchor(StudyTour.PEN, isAr)
-                            .onSizeChanged { toolbarWidth = it.width }
+                            .onSizeChanged { toolbarWidth = it.width; toolbarHeight = it.height }
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
                     savedPens = toolSettingsMap,
-                    onTrayMeasured = { trayPx = it },
                     dockActions = dockActions,
                     interactionMode = gestureState.interactionMode,
                     activeTool = ui.activeTool,
@@ -2852,10 +2851,15 @@ private fun PdfViewerFloatingOverlays(
                     onAddTextNote = onPlaceText,
                     onInsertImage = onInsertImage,
                     onMinimizeToolbar = {
-                        val bottom = if (ui.floatingToolbarOffsetX + toolbarWidth / 2f < viewportWidthPx / 2f)
-                            PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT
-                        ui.localPenCorner = bottom
-                        onPenFloatingCornerChanged(bottom)
+                        val left = clampedX + toolbarWidth / 2f < viewportWidthPx / 2f
+                        val top = clampedY + actualH / 2f < viewportHeightPx / 2f
+                        val corner = if (top) {
+                            if (left) PdfFloatingCorner.TOP_LEFT else PdfFloatingCorner.TOP_RIGHT
+                        } else {
+                            if (left) PdfFloatingCorner.BOTTOM_LEFT else PdfFloatingCorner.BOTTOM_RIGHT
+                        }
+                        ui.localPenCorner = corner
+                        onPenFloatingCornerChanged(corner)
                         if (!fold.isRunning) foldScope.launch {
                             fold.animateTo(1f, androidx.compose.animation.core.tween(260))
                             ui.showPenStripExpanded = false
@@ -2893,6 +2897,9 @@ private fun PdfViewerFloatingOverlays(
                 onCornerSnapped = { snapped ->
                     ui.localPenCorner = snapped
                     onPenFloatingCornerChanged(snapped)
+                    val left = snapped.isLeft
+                    val top = snapped.isTop
+                    dockPreferences.edit().putFloat("x", if (left) 0f else 1f).putFloat("y", if (top) 0f else 1f).apply()
                 }
             ) { dragMod ->
                 Surface(

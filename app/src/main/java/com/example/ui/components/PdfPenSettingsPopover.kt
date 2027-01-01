@@ -53,7 +53,8 @@ fun PdfPenSettingsPopover(
     Surface(modifier = Modifier.widthIn(max = ScholarSizes.maxPopoverWidth).fillMaxWidth(), color = ScholarSurfaces.overlay, shape = MaterialTheme.shapes.large, shadowElevation = ScholarElevation.floating, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
-                .verticalScroll(rememberScrollState()).padding(horizontal = ScholarSpacing.md)) {
+                .verticalScroll(rememberScrollState()).padding(horizontal = ScholarSpacing.lg, vertical = ScholarSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isAr) activeTool.titleAr else com.example.core.uiLabel(activeTool.titleEn), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     IconButton(onClick = onDismiss) { Icon(ReaderIcons.X, if (isAr) "إغلاق" else com.example.core.uiLabel("Close")) }
@@ -262,11 +263,14 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
     update: (HandwritingToolSettings) -> Unit, close: () -> Unit) {
     val current = settings.beautification
     fun set(value: HandwritingBeautificationSettings) = update(settings.copy(beautification = value))
-    DockPanel(onDismissRequest = close, title = { Text(if (ar) "تحسين الخط" else "Handwriting") },
+    DockPanel(onDismissRequest = close, maxWidth = ScholarSizes.maxPopoverWidth, title = { Text(if (ar) "تحسين الخط" else com.example.core.uiLabel("Handwriting")) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
                 PenSwitch(if (ar) "تحسين أثناء الكتابة" else "Real-time smoothing", current.enabled) { set(current.copy(enabled = it)) }
                 if (current.enabled) {
+                    HorizontalDivider()
+                    Text(if (ar) "نمط الكتابة" else com.example.core.readerCopy(com.example.core.ReaderCopy.WRITING_STYLE), style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                         HandwritingStylePreset.entries.forEach { font ->
                             FilterChip(current.writingFont == font, { set(current.copy(writingFont = font)) },
@@ -274,6 +278,8 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
                         }
                     }
                     PenSwitch(if (ar) "سماكة متغيرة" else "Dynamic weight", current.dynamicBold) { set(current.copy(dynamicBold = it)) }
+                    HorizontalDivider()
+                    Text(if (ar) "لغة الكتابة" else com.example.core.readerCopy(com.example.core.ReaderCopy.WRITING_LANGUAGE), style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                         HandwritingLanguageMode.entries.forEach { language ->
                             FilterChip(current.writingLanguage == language, { set(current.copy(writingLanguage = language)) },

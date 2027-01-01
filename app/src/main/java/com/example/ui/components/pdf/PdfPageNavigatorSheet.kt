@@ -216,6 +216,9 @@ fun PdfPageNavigatorSheet(
                         tint = if (marked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            IconButton(onClick = onDismiss, modifier = Modifier.testTag("pdf_close_pages")) {
+                Icon(com.example.ui.components.ReaderIcons.X, if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
+            }
             }
 
             // Recently Visited Pages Quick Strip
@@ -537,7 +540,7 @@ fun PdfPageNavigatorSheet(
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold
                                             )
-                                            val preview = stickyNote?.noteTitle?.takeIf { it.isNotBlank() }
+                                            val preview = stickyNote?.noteTitle?.let(com.example.domain.pdf.StickyNoteStyle::title)?.takeIf { it.isNotBlank() }
                                                 ?: stickyNote?.textOverlay?.takeIf { it.isNotBlank() }
                                                 ?: anns.firstOrNull { it.anchoredText.isNotBlank() }?.anchoredText
                                             if (!preview.isNullOrBlank()) {

@@ -181,7 +181,7 @@ internal fun PdfPageMediaPanel(
             shape = MaterialTheme.shapes.extraLarge, shadowElevation = 8.dp) {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (videoMode) (if (isAr) "فيديو" else "Video") else (if (isAr) "التسجيلات" else "Recordings"),
+                    Text(if (videoMode) (if (isAr) "فيديو" else "Video") else (if (isAr) "التسجيلات" else com.example.core.readerCopy(com.example.core.ReaderCopy.RECORDINGS)),
                         Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
                 }
@@ -213,19 +213,22 @@ internal fun PdfPageMediaPanel(
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 val items = annotations.filter { it.isReaderMedia && (ReaderMediaAttachment.kind(it) == ReaderMediaKind.AUDIO) != videoMode }
                 if (items.isEmpty()) Text(if (isAr) "لا توجد عناصر محفوظة." else "No saved items.")
+                var moreId by remember { mutableStateOf<String?>(null) }
                 items.forEachIndexed { index, item ->
                     val audio = ReaderMediaAttachment.kind(item) == ReaderMediaKind.AUDIO
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { play = item }) { Icon(Icons.Rounded.PlayArrow, if (isAr) "تشغيل" else "Play") }
-                        Text(item.textOverlay.ifBlank { (if (audio) { if (isAr) "تسجيل" else "Audio" } else "Video") + " ${index + 1}" } + " · ${item.pageNumber}", Modifier.weight(1f))
-                        var more by remember(item.id) { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات" else "Options") }
-                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-                            DropdownMenu(more, { more = false }) {
-                                DropdownMenuItem({ Text(if (isAr) "تعديل الاسم" else "Rename") }, { more = false; renaming = item })
+                        Text(item.textOverlay.ifBlank { (if (audio) { if (isAr) "تسجيل" else com.example.core.readerCopy(com.example.core.ReaderCopy.RECORDING) } else "Video") + " ${index + 1}" } + " · ${item.pageNumber}", Modifier.weight(1f))
+                        IconButton(onClick = { moreId = if (moreId == item.id) null else item.id }, modifier = Modifier.testTag("reader_media_more_${item.id}")) { Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات" else "Options") }
+                    }
+                    // Keep the actions within the same popup window as their row.
+                    // A nested Android Popup can resolve its anchor against the activity window.
+                    if (moreId == item.id) {
+                        Column(Modifier.fillMaxWidth().padding(start = 48.dp).testTag("reader_media_menu_${item.id}"),
+                            horizontalAlignment = Alignment.End) {
+                                DropdownMenuItem({ Text(if (isAr) "تعديل الاسم" else "Rename") }, { moreId = null; renaming = item })
                                 if (audio) DropdownMenuItem({ Text(if (isAr) "مشاركة" else "Share") }, {
-                                    more = false
+                                    moreId = null
                                     runCatching {
                                         val source = requireNotNull(ReaderMediaAttachment.resolve(context, item))
                                         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", source)
@@ -237,10 +240,8 @@ internal fun PdfPageMediaPanel(
                                         context.startActivity(android.content.Intent.createChooser(share, null))
                                     }.onFailure { error = if (isAr) "تعذّرت مشاركة التسجيل" else "Unable to share recording" }
                                 })
-                                DropdownMenuItem({ Text(if (isAr) "إزالة" else "Remove") }, { more = false; remove = item })
+                                DropdownMenuItem({ Text(if (isAr) "إزالة" else "Remove") }, { moreId = null; remove = item })
                             }
-                            }
-                        }
                     }
                 }
             }

@@ -206,6 +206,44 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
+    fun pagesQuickToolDispatchesInTabletLtrAndRtl() {
+        val ar = androidx.compose.runtime.mutableStateOf(false)
+        val visible = androidx.compose.runtime.mutableStateOf(false)
+        composeTestRule.setContent {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (ar.value) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                com.example.ui.components.LocalExtras provides com.example.ui.components.ReaderExtras(
+                    layers = {}, video = {}, audio = {}, page = null,
+                    pages = { visible.value = !visible.value }, pagesVisible = visible.value
+                )
+            ) {
+                StudyCompanionTheme(darkTheme = false) {
+                    Box(Modifier.size(720.dp, 600.dp)) {
+                        PdfAnnotationToolbar(
+                            interactionMode = PdfInteractionMode.PEN,
+                            activeTool = PdfAnnotationTool.FOUNTAIN_PEN,
+                            activeToolSettings = PenToolSettings.defaultFor(PdfAnnotationTool.FOUNTAIN_PEN),
+                            handwritingSettings = HandwritingToolSettings(),
+                            eraserBehaviorMode = EraserBehaviorMode.PARTIAL_SPLIT,
+                            hasActiveLassoSelection = false,
+                            onSelectTool = {}, onUpdateToolSettings = {}, onUpdateHandwritingSettings = {},
+                            onSelectEraserBehavior = {}, onClearCurrentPageAnnotations = {},
+                            onDeleteLassoSelection = {}, onClearLassoSelection = {}, onOpenStylusSettings = {},
+                            language = if (ar.value) AppLanguage.AR else AppLanguage.EN
+                        )
+                    }
+                }
+            }
+        }
+        for (rtl in listOf(false, true)) {
+            composeTestRule.runOnIdle { ar.value = rtl }
+            composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
+            composeTestRule.onNodeWithTag("pdf_quick_pages").performScrollTo().assertIsDisplayed().performClick()
+            composeTestRule.runOnIdle { assertEquals(!rtl, visible.value) }
+        }
+    }
+
+    @Test
     fun shapeSettingsPopoverRendersAllModernShapeTiles() {
         var selectedShape: ShapeToolKind? = null
         composeTestRule.setContent {

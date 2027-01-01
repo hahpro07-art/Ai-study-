@@ -10,6 +10,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.Canvas
@@ -300,8 +304,9 @@ private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: ()
 internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewportRect>, ar: Boolean,
     cancel: () -> Unit, remove: (() -> Unit)?, save: (PdfPageAnnotation) -> Unit) {
     val focus = remember { FocusRequester() }
-    var text by remember(note.id) { mutableStateOf(listOf(note.noteTitle, note.textOverlay).filter { it.isNotBlank() }.joinToString("\n")) }
+    var text by remember(note.id) { mutableStateOf(listOf(StickyNoteStyle.title(note.noteTitle), note.textOverlay.ifBlank { note.anchoredText }).filter { it.isNotBlank() }.joinToString("\n")) }
     var ink by remember(note.id) { mutableLongStateOf(note.colorArgb) }
+    var textInk by remember(note.id) { mutableLongStateOf(StickyNoteStyle.textColor(note.noteTitle)) }
     BackHandler { cancel() }
     BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
         val page = pages().firstOrNull { it.pageNumber == note.pageNumber }
@@ -309,7 +314,7 @@ internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewport
         val density = androidx.compose.ui.platform.LocalDensity.current
         val x = page?.let { it.leftPx + bounds.x * it.widthPx } ?: 0f
         val y = page?.let { it.topPx + bounds.y * it.heightPx } ?: 0f
-        val w = with(density) { (bounds.width * (page?.widthPx ?: 0f)).toDp() }.coerceIn(244.dp, 430.dp)
+        val w = with(density) { (bounds.width * (page?.widthPx ?: 0f)).toDp() }.coerceIn(280.dp, 480.dp).coerceAtMost(maxWidth)
         val maxW = constraints.maxWidth
         val maxH = constraints.maxHeight
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures {} })
@@ -322,35 +327,63 @@ internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewport
         }) {
             Surface(Modifier.width(w), color = Color(ink), shadowElevation = 5.dp, shape = RoundedCornerShape(16.dp)) {
             Column {
-                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf(0xfffacc15L,0xff65dcb2L,0xff76ccffL,0xffff879dL,0xffc09affL).forEach { value ->
-                        Surface(onClick = { ink = value }, modifier = Modifier.size(32.dp),
-                            border = androidx.compose.foundation.BorderStroke(if (ink == value) 2.dp else 1.dp, Color.White),
-                            color = Color(value), shape = androidx.compose.foundation.shape.CircleShape) {}
-                    }
-                }
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    .background(MaterialTheme.colorScheme.surface).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NoteColorRow(if (ar) "لون الخلفية" else com.example.core.readerCopy(com.example.core.ReaderCopy.NOTE_BACKGROUND),
+                        listOf(0xfffacc15L, 0xff65dcb2L, 0xff76ccffL, 0xffff879dL, 0xffc09affL),
+                        ink, "note_background") { ink = it }
+                    NoteColorRow(if (ar) "لون النص" else com.example.core.readerCopy(com.example.core.ReaderCopy.NOTE_TEXT),
+                        listOf(StickyNoteStyle.DEFAULT_TEXT_COLOR, 0xff1e40afL, 0xff991b1bL, 0xff166534L, 0xff581c87L),
+                        textInk, "note_text") { textInk = it }
                 androidx.compose.foundation.text.BasicTextField(text, { text = it.take(4000) },
-                    Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 100.dp, max = 210.dp)
-                        .background(Color.White.copy(alpha = .68f)).padding(12.dp).focusRequester(focus)
+                    Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 210.dp)
+                        .background(androidx.compose.ui.graphics.lerp(Color.White, Color(ink), .32f)).padding(12.dp).focusRequester(focus)
                         .testTag("pdf_sticky_note_body_input"),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.Black),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.Black),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(textInk)),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(textInk)),
                     decorationBox = { field ->
                         Box {
                             if (text.isEmpty()) Text(if (ar) "اكتب ملاحظتك…" else "Write a note…", color = Color.DarkGray)
                             field()
                         }
                     })
+                }
                 Row(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .68f)), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = cancel) { Text(if (ar) "إلغاء" else "Cancel", color = Color.Black) }
                     if (remove != null) TextButton(onClick = remove) { Text(if (ar) "حذف" else "Delete", color = Color.Black) }
                     TextButton(enabled = text.isNotBlank(), onClick = {
-                        save(note.copy(textOverlay = text.trim(), noteTitle = "", colorArgb = ink))
+                        save(note.copy(textOverlay = text.trim(), noteTitle = StickyNoteStyle.encode("", textInk), colorArgb = ink, updatedAtMillis = System.currentTimeMillis()))
                     }) { Text(if (ar) "حفظ" else "Save", color = Color.Black) }
                 }
             }
         }
     }
     }
-    LaunchedEffect(note.id) { focus.requestFocus() }
+    LaunchedEffect(note.id) { if (remove == null) focus.requestFocus() }
+}
+
+
+@Composable
+internal fun NoteColorRow(label: String, colors: List<Long>, chosen: Long, tag: String, pick: (Long) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (colors + chosen).distinct().forEach { value ->
+                Surface(onClick = { pick(value) },
+                    modifier = Modifier.size(40.dp).testTag("${tag}_${value.toString(16)}").semantics {
+                        selected = chosen == value
+                        contentDescription = "$label #${(value and 0xffffffL).toString(16)}"
+                    },
+                    color = Color(value), shape = androidx.compose.foundation.shape.CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(if (chosen == value) 3.dp else 1.dp,
+                        MaterialTheme.colorScheme.outline)) {
+                    if (chosen == value) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(ReaderIcons.Check, null, tint = if (tag == "note_text") Color.White else Color.Black, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
 }

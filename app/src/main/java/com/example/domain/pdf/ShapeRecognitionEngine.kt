@@ -185,6 +185,7 @@ object ShapeRecognitionEngine {
         var maxX = 0f
         var minY = 1f
         var maxY = 0f
+        val aspect = pageAspectRatio.coerceIn(.3f, 3f)
         var pathLen = 0f
         for (i in rawPoints.indices) {
             val p = rawPoints[i]
@@ -193,22 +194,22 @@ object ShapeRecognitionEngine {
             if (p.y < minY) minY = p.y
             if (p.y > maxY) maxY = p.y
             if (i > 0) {
-                pathLen += hypot(p.x - rawPoints[i - 1].x, p.y - rawPoints[i - 1].y)
+                pathLen += hypot((p.x - rawPoints[i - 1].x) * aspect, p.y - rawPoints[i - 1].y)
             }
         }
 
         val boxW = maxX - minX
         val boxH = maxY - minY
-        val diag = hypot(boxW, boxH)
+        val diag = hypot(boxW * aspect, boxH)
         if (diag < 0.008f || pathLen < 0.012f) return null
 
         val first = rawPoints.first()
         val last = rawPoints.last()
-        val startEndDist = hypot(last.x - first.x, last.y - first.y)
+        val startEndDist = hypot((last.x - first.x) * aspect, last.y - first.y)
 
         // 1. STRAIGHT LINE CHECK: path length closely matches direct endpoint distance
         if (startEndDist >= 0.035f && pathLen / startEndDist <= 1.14f) {
-            val maxPerp = maxDistanceFromLine(rawPoints, first, last)
+            val maxPerp = maxDistanceFromLine(rawPoints.map { it.copy(x = it.x * aspect) }, first.copy(x = first.x * aspect), last.copy(x = last.x * aspect))
             if (maxPerp <= startEndDist * 0.075f) {
                 return buildStraightLine(first.x, first.y, last.x, last.y)
             }
@@ -217,13 +218,12 @@ object ShapeRecognitionEngine {
         if (rawPoints.size < 4) return null
 
         // A single-stroke arrow has a straight shaft followed by two short wings on opposite sides.
-        val aspect = pageAspectRatio.coerceIn(.3f, 3f)
         fun length(p: NormalizedStrokePoint, q: NormalizedStrokePoint) = hypot((p.x-q.x)*aspect,p.y-q.y)
         val endIndex = rawPoints.indices.maxBy { length(first, rawPoints[it]) }
         val tip = rawPoints[endIndex]
         val shaft = length(first,tip)
         if (shaft > .055f && endIndex in 1..rawPoints.size-4 &&
-            maxDistanceFromLine(rawPoints.subList(0,endIndex+1), first,tip) < shaft*.07f) {
+            maxDistanceFromLine(rawPoints.subList(0,endIndex+1).map { it.copy(x = it.x * aspect) }, first.copy(x = first.x * aspect), tip.copy(x = tip.x * aspect)) < shaft*.07f) {
             val dx = (tip.x-first.x)*aspect/shaft
             val dy = (tip.y-first.y)/shaft
             var left = false
@@ -246,7 +246,7 @@ object ShapeRecognitionEngine {
         }
 
         // 2. CLOSED SHAPE CHECK (Circle / Ellipse / Rectangle / Triangle)
-        val isClosed = startEndDist <= diag * 0.30f && pathLen >= diag * 1.9f
+        val isClosed = startEndDist <= diag * 0.35f && pathLen >= diag * 1.75f
         if (!isClosed || pathLen > 3.65f * diag || boxW < 0.003f || boxH < 0.0005f) return null
 
         val cx = (minX + maxX) * 0.5f
@@ -277,6 +277,27 @@ object ShapeRecognitionEngine {
 
         val areaFraction = abs(computePolygonArea(rawPoints)) / (boxW * boxH)
         if (areaFraction < .29f || areaFraction > 1.04f) return null
+        // A roughly closed box must visit all four edges, not just cluster near one.
+        val edgeCoverage = (0..3).count { edge ->
+            rawPoints.any { p ->
+                val distances = listOf(abs(p.x - minX) / boxW, abs(p.x - maxX) / boxW,
+                    abs(p.y - minY) / boxH, abs(p.y - maxY) / boxH)
+                distances[edge] < .10f
+            }
+        }
+        if (avgRectErr < .105f && areaFraction > .70f && edgeCoverage == 4 &&
+            (areaFraction > .87f || avgRectErr < avgEllipseErr * .72f)) {
+            val physicalRatio = boxW * aspect / boxH
+            if (physicalRatio in .78f..1.28f) {
+                // Make an approximately square sketch a true square in document coordinates.
+                val side = ((boxW * aspect + boxH) * .5f)
+                    .coerceAtMost(2f * minOf(cx * aspect, (1f - cx) * aspect, cy, 1f - cy))
+                return buildRectangle(cx - side / (2f * aspect), cy - side / 2f,
+                    cx + side / (2f * aspect), cy + side / 2f)
+            }
+            return buildRectangle(minX, minY, maxX, maxY)
+        }
+
         // Require meaningful enclosed area even when many samples lie near an edge.
         // Check circle/ellipse vs rectangle
         if (areaFraction in .65f.. .9f && avgEllipseErr < 0.13f && avgEllipseErr < avgRectErr * 1.15f) {
@@ -313,18 +334,6 @@ object ShapeRecognitionEngine {
             } / rawPoints.size
             if (error > .065) return null
             return listOf(a, b, c, a)
-        }
-        if (avgRectErr < 0.067f && areaFraction > 0.76f) {
-            val aspect = pageAspectRatio.coerceIn(.3f, 3f)
-            val physicalRatio = boxW * aspect / boxH
-            if (physicalRatio in .84f..1.19f) {
-                // Make an approximately square sketch a true square in document coordinates.
-                val side = ((boxW * aspect + boxH) * .5f)
-                    .coerceAtMost(2f * minOf(cx * aspect, (1f - cx) * aspect, cy, 1f - cy))
-                return buildRectangle(cx - side / (2f * aspect), cy - side / 2f,
-                    cx + side / (2f * aspect), cy + side / 2f)
-            }
-            return buildRectangle(minX, minY, maxX, maxY)
         }
 
         return null

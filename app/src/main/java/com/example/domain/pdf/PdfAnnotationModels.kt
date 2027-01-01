@@ -528,9 +528,25 @@ internal enum class PdfInkLayer(val ar: String, val en: String) {
     }
 }
 
-/**
- * Persistent document-relative annotation on a specific PDF page.
- */
+/** Sticky-note text styling is stored in the existing noteTitle string, like text-note styles.
+ * Legacy titles remain unmodified and use the original dark text color. */
+internal object StickyNoteStyle {
+    const val DEFAULT_TEXT_COLOR = 0xff24221dL
+    private const val PREFIX = "knowra_sticky_ink_v1:"
+    private fun encodedColor(value: String): Long? {
+        if (!value.startsWith(PREFIX)) return null
+        val hex = value.removePrefix(PREFIX).substringBefore(':')
+        if (hex.length != 8 || ':' !in value.removePrefix(PREFIX)) return null
+        return hex.toLongOrNull(16)?.takeIf { it ushr 24 == 0xffL }
+    }
+    fun title(value: String): String =
+        if (encodedColor(value) != null) value.removePrefix(PREFIX).substringAfter(':') else value
+    fun textColor(value: String): Long = encodedColor(value) ?: DEFAULT_TEXT_COLOR
+    fun encode(title: String, color: Long): String =
+        if (color == DEFAULT_TEXT_COLOR) title else PREFIX + (color and 0xffffffffL).toString(16).padStart(8, '0') + ":" + title
+}
+
+/** Persistent document-relative annotation on a specific PDF page. */
 data class PdfPageAnnotation(
     val id: String = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
     val subjectId: String,
