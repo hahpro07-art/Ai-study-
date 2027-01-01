@@ -102,6 +102,7 @@ class PdfGestureState(
 ) {
     var interactionMode by mutableStateOf(initialMode)
     var zoomScale by mutableFloatStateOf(initialZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, MAX_ZOOM) ?: com.example.core.PdfReadingZoom.FIT)
+    var writableMargins by mutableStateOf(false)
     var panOffsetX by mutableFloatStateOf(0f)
     var panOffsetY by mutableFloatStateOf(0f)
     var viewportWidthPx by mutableFloatStateOf(0f)
@@ -129,9 +130,10 @@ class PdfGestureState(
      * zoomed PDF page remain completely reachable inside the viewport with zero cut-off.
      */
     fun computeMaxPanX(targetZoom: Float = zoomScale): Float {
-        if (targetZoom <= 1.005f || viewportWidthPx <= 0f) return 0f
+        if (viewportWidthPx <= 0f || (!writableMargins && targetZoom <= 1.005f)) return 0f
         val effectiveBaseW = if (basePageWidthPx > 0f) basePageWidthPx else viewportWidthPx
         val zoomedW = effectiveBaseW * targetZoom
+        if (writableMargins) return com.example.domain.pdf.PdfInkWorkspace.maxPan(zoomedW, viewportWidthPx)
         return max(0f, (zoomedW - viewportWidthPx) * 0.5f)
     }
 
@@ -151,7 +153,7 @@ class PdfGestureState(
         val actualRatio = if (oldZoom > 0f) newZoom / oldZoom else 1f
         zoomScale = newZoom
 
-        if (newZoom <= 1.01f) {
+        if (!writableMargins && newZoom <= 1.01f) {
             panOffsetX = 0f
             panOffsetY = 0f
         } else {
@@ -166,7 +168,7 @@ class PdfGestureState(
     }
 
     fun applyHorizontalPan(panDeltaX: Float): Float {
-        if (zoomScale <= 1.01f) return 0f
+        if (!writableMargins && zoomScale <= 1.01f) return 0f
         val oldX = panOffsetX
         panOffsetX += panDeltaX
         clampPanOffsets()
@@ -203,7 +205,7 @@ class PdfGestureState(
     }
 
     fun clampPanOffsets() {
-        if (zoomScale <= 1.005f || viewportWidthPx <= 0f) {
+        if ((!writableMargins && zoomScale <= 1.005f) || viewportWidthPx <= 0f) {
             panOffsetX = 0f
             panOffsetY = 0f
             return
@@ -475,17 +477,14 @@ fun Modifier.pdfViewportZoomPanRouter(
                             singleTouchMaxTravel = max(singleTouchMaxTravel, d)
                         }
 
-                        if (gestureState.zoomScale > 1.01f && !gestureState.isSelectingTextOrHandle) {
+                        if (gestureState.computeMaxPanX() > 0f && !gestureState.isSelectingTextOrHandle) {
                             val prevPos = prevSingleTouchPos
                             if (prevPos != null && primary.positionChanged()) {
                                 val dx = primary.position.x - prevPos.x
                                 val dy = primary.position.y - prevPos.y
-                                if (abs(dx) > 0.25f) {
+                                if (abs(dx) > 0.25f && abs(dx) > abs(dy) * 1.35f) {
                                     gestureState.applyHorizontalPan(dx)
-                                    // Consume only when predominantly horizontal so LazyColumn keeps smooth vertical scroll
-                                    if (abs(dx) > abs(dy) * 1.35f) {
-                                        primary.consume()
-                                    }
+                                    primary.consume()
                                 }
                             }
                             prevSingleTouchPos = primary.position
@@ -1255,7 +1254,7 @@ private fun processStylusPointerEvent(
         return
     }
 
-    if (isStylus && mode == PdfInteractionMode.READ) {
+    if (isStylus && (mode == PdfInteractionMode.READ || isHardwareEraser)) {
         tracker.gestureState.interactionMode = PdfInteractionMode.PEN
     }
     val effectiveMode = tracker.gestureState.interactionMode
@@ -1365,6 +1364,8 @@ private fun processStylusPointerEvent(
                 effectiveEraserActive = effectiveEraserActive,
                 rects = rects,
                 tracker = tracker,
+                allowCrossPage = allowCrossPage,
+                onStrokeEnd = onStrokeEnd,
                 onHardwareEraser = onHardwareEraser,
                 onPageActivated = onPageActivated,
                 onStrokeStart = onStrokeStart,
@@ -1386,6 +1387,8 @@ private fun processStylusPointerEvent(
             effectiveEraserActive = effectiveEraserActive,
             rects = rects,
             tracker = tracker,
+                allowCrossPage = allowCrossPage,
+                onStrokeEnd = onStrokeEnd,
             onHardwareEraser = onHardwareEraser,
             onPageActivated = onPageActivated,
             onStrokeStart = onStrokeStart,
@@ -1405,6 +1408,8 @@ private fun processStylusPointerEvent(
             effectiveEraserActive = effectiveEraserActive,
             rects = rects,
             tracker = tracker,
+                allowCrossPage = allowCrossPage,
+                onStrokeEnd = onStrokeEnd,
             onHardwareEraser = onHardwareEraser,
             onPageActivated = onPageActivated,
             onStrokeStart = onStrokeStart,
@@ -1607,6 +1612,8 @@ private fun dispatchStylusSample(
     effectiveEraserActive: Boolean,
     rects: List<PageViewportRect>,
     tracker: StylusStrokeTracker,
+    allowCrossPage: Boolean,
+    onStrokeEnd: (pageNumber: Int) -> Unit,
     onHardwareEraser: (Boolean) -> Unit,
     onPageActivated: (pageNumber: Int) -> Unit,
     onStrokeStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
@@ -1628,7 +1635,7 @@ private fun dispatchStylusSample(
     if (effectiveMode == PdfInteractionMode.MARKUP) {
         val anchorPage = hintPage ?: mapped.pageNumber
         val anchorRect = rects.firstOrNull { it.pageNumber == anchorPage } ?: return
-        val pt = anchorRect.toNormalizedPoint(vx, vy, samplePressure, tilt = currentTilt)
+        val pt = anchorRect.copy(writableMargins = false).toNormalizedPoint(vx, vy, samplePressure, tilt = currentTilt)
         if (!tracker.activeMarkupStarted) {
             tracker.activeMarkupStarted = true
             tracker.gestureState.isStylusWritingActive = isStylus
@@ -1674,6 +1681,22 @@ private fun dispatchStylusSample(
     val prevPageNum = tracker.currentPageNumber
     if (prevPageNum != null && mapped.pageNumber != prevPageNum) {
         val stayRect = rects.firstOrNull { it.pageNumber == prevPageNum }
+        val nextRect = rects.firstOrNull { it.pageNumber == mapped.pageNumber }
+        val previous = tracker.lastNormalizedPt
+        if (allowCrossPage && !effectiveEraserActive && stayRect?.writableMargins == true &&
+            nextRect != null && previous != null) {
+            val split = ContinuousPdfStylusMapper.computeBoundarySplit(stayRect, nextRect,
+                tracker.lastViewportPos.x, tracker.lastViewportPos.y, previous, vx, vy, mapped.point)
+            onStrokeMove(prevPageNum, split.exitPoint)
+            onStrokeEnd(prevPageNum)
+            tracker.currentPageNumber = mapped.pageNumber
+            onPageActivated(mapped.pageNumber)
+            onStrokeStart(mapped.pageNumber, split.entryPoint)
+            onStrokeMove(mapped.pageNumber, mapped.point)
+            tracker.lastViewportPos = Offset(vx, vy)
+            tracker.lastNormalizedPt = mapped.point
+            return
+        }
         if (stayRect != null) {
             val stayPt = stayRect.toNormalizedPoint(vx, vy, samplePressure, tilt = currentTilt)
             onStrokeMove(prevPageNum, stayPt)
@@ -1681,6 +1704,8 @@ private fun dispatchStylusSample(
             tracker.lastNormalizedPt = stayPt
             return
         }
+        // Never store a neighbouring page's normalized coordinates under the original page ID.
+        return
     }
 
     val targetPage = tracker.currentPageNumber ?: mapped.pageNumber

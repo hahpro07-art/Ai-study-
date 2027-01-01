@@ -66,6 +66,29 @@ internal fun drawTextNoteOnAndroidCanvas(
     canvas.restore()
 }
 
+/** Fit the whole note, including RTL text and explicit line breaks, without an ellipsis. */
+internal fun fitStickyNoteLayout(content: String, color: Int, width: Int, height: Float, preferredSize: Float): StaticLayout {
+    fun layout(size: Float): StaticLayout {
+        val pen = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; textSize = size }
+        return StaticLayout.Builder.obtain(content, 0, content.length, pen, width.coerceAtLeast(1))
+            .setIncludePad(false).build()
+    }
+    var low = .05f
+    var high = preferredSize.coerceAtLeast(low)
+    val preferred = layout(high)
+    if (preferred.height <= height) return preferred
+    var best = layout(low)
+    repeat(12) {
+        val mid = (low + high) / 2f
+        val candidate = layout(mid)
+        if (candidate.height <= height) { best = candidate; low = mid } else high = mid
+    }
+    return best
+}
+
+private data class StickyLayoutKey(val text: String, val color: Int, val width: Int, val height: Int, val font: Float)
+private val stickyLayouts = android.util.LruCache<StickyLayoutKey, StaticLayout>(32)
+
 internal fun drawStickyNoteOnAndroidCanvas(
     canvas: AndroidCanvas, title: String, text: String, bounds: NormalizedPdfRect,
     colorArgb: Int, canvasW: Float, canvasH: Float, paint: Paint
@@ -87,12 +110,10 @@ internal fun drawStickyNoteOnAndroidCanvas(
         canvas.drawRect(0f, height*.105f, width, height, paint)
         val content = listOf(StickyNoteStyle.title(title), text).filter { it.isNotBlank() }.joinToString("\n")
         val pad = unit*.065f
-        val pen = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = StickyNoteStyle.textColor(title).toInt()
-            textSize = unit*.105f
-        }
-        val layout = StaticLayout.Builder.obtain(content, 0, content.length, pen, (width-2*pad).toInt().coerceAtLeast(1))
-            .setIncludePad(false).setMaxLines((height * .78f / (pen.textSize * 1.2f)).toInt().coerceAtLeast(1)).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+        val key = StickyLayoutKey(content, StickyNoteStyle.textColor(title).toInt(),
+            (width - 2 * pad).toInt().coerceAtLeast(1), (height * .78f).toInt().coerceAtLeast(1), unit * .105f)
+        val layout = stickyLayouts.get(key) ?: fitStickyNoteLayout(content, key.color, key.width,
+            key.height.toFloat(), key.font).also { stickyLayouts.put(key, it) }
         canvas.clipRect(0f,0f,width,height)
         canvas.translate(pad, height*.15f)
         layout.draw(canvas)

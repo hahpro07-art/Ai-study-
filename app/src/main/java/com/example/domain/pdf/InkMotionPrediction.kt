@@ -17,7 +17,7 @@ internal object InkMotionPrediction {
         // Avoid overshooting sharp corners, reversal or sudden stopping.
         if ((dx * px + dy * py) / (speed * previous) < .78f || speed < previous * .38f) return null
         val distance = (speed * .52f).coerceAtMost(.008f)
-        return c.copy(x = (c.x + dx / speed * distance).coerceIn(0f, 1f),
+        return c.copy(x = PdfInkWorkspace.clampX((c.x + dx / speed * distance)),
             y = (c.y + dy / speed * distance).coerceIn(0f, 1f))
     }
 }

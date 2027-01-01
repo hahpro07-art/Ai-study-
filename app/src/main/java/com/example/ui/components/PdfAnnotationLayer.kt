@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -532,7 +533,8 @@ class PdfLiveDrawingState {
 
         while (iterator.hasNext()) {
             val ann = iterator.next()
-            if (!canEdit(ann) || (eraseHighlightsOnly && PdfInkLayer.of(ann) != PdfInkLayer.HIGHLIGHTS)) continue
+            // Sticky notes are paper objects, not erasable ink. Delete them explicitly in the editor.
+            if (ann.isStickyNote || !canEdit(ann) || (eraseHighlightsOnly && PdfInkLayer.of(ann) != PdfInkLayer.HIGHLIGHTS)) continue
             if (!PdfAnnotationGeometry.hitTestStroke(
                     annotation = ann,
                     testX = point.x,
@@ -1039,7 +1041,8 @@ fun Modifier.drawDirectPdfInk(
     onExpireLaserStrokes: (Long) -> Unit,
     bakedInkCachePool: DocumentBakedInkCachePool? = null,
     smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
-    documentSize: Size? = null
+    documentSize: Size? = null,
+    pageOriginX: (() -> Float)? = null
 ): Modifier = composed {
     var frameNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val localFallbackCache = remember(pageNumber, bakedInkCachePool) {
@@ -1113,6 +1116,8 @@ fun Modifier.drawDirectPdfInk(
         val w = documentSize?.width ?: size.width
         val h = documentSize?.height ?: size.height
         if (w <= 1f || h <= 1f) return@drawWithContent
+        val pageLeft = pageOriginX?.invoke() ?: 0f
+        translate(left = pageLeft) {
 
         // 2. AI Source Anchor highlight boxes (drawn softly below user ink)
         if (hasActiveHighlightOnThisPage) {
@@ -1153,7 +1158,8 @@ fun Modifier.drawDirectPdfInk(
         //    baked GPU bitmap blit for dense handwritten pages >= 14 strokes — 0ms per-frame CPU outline math!)
         val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, savedAnnotations)
         if (effectiveAnnotations.isNotEmpty()) {
-            if (effectiveAnnotations.size < 64 || documentSize != null || !InkRasterQuality.canBake(w, h) ||
+            if (effectiveAnnotations.size < 64 || (documentSize != null && pageOriginX == null) || !InkRasterQuality.canBake(w, h) ||
+                effectiveAnnotations.any { ann -> ann.points.any { it.x < 0f || it.x > 1f } } ||
                 liveDrawingState.inProgressStrokeMeta?.pageNumber == pageNumber) {
                 // Zero bitmap allocation, zero GC pause, cached Path geometry, 100% vector-sharp at any zoom!
                 bakedInkCachePool?.releaseForPage(pageNumber)
@@ -1322,9 +1328,9 @@ fun Modifier.drawDirectPdfInk(
             val bounds = lassoSelection.selectionBounds
             if (bounds != null) {
                 val pad = 8f
-                val left = (bounds.x * w - pad).coerceAtLeast(2f)
+                val left = bounds.x * w - pad
                 val top = (bounds.y * h - pad).coerceAtLeast(2f)
-                val boxW = (bounds.width * w + pad * 2f).coerceAtMost(w - left - 2f)
+                val boxW = bounds.width * w + pad * 2f
                 val boxH = (bounds.height * h + pad * 2f).coerceAtMost(h - top - 2f)
 
                 drawRoundRect(
@@ -1370,6 +1376,7 @@ fun Modifier.drawDirectPdfInk(
                 canvasH = h,
                 reusablePath = reusableLivePath
             )
+        }
         }
     }
 }

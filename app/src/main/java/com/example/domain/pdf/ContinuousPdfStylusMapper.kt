@@ -2,6 +2,14 @@ package com.example.domain.pdf
 
 import kotlin.math.abs
 
+/** Side writing is bounded to half a page on either side; original PDF coordinates never change. */
+object PdfInkWorkspace {
+    const val SIDE = 0.5f
+    fun clampX(x: Float): Float = if (x.isFinite()) x.coerceIn(-SIDE, 1f + SIDE) else 0f
+    fun maxPan(pageWidth: Float, viewportWidth: Float): Float =
+        ((pageWidth * (1f + 2f * SIDE) - viewportWidth) / 2f).coerceAtLeast(0f)
+}
+
 /**
  * Live geometric bounds of a visible PDF page expressed in the outer PDF viewport's local pixel coordinates.
  * Already reflects current zoom scale, horizontal pan offset, and LazyColumn vertical scroll position.
@@ -11,10 +19,16 @@ data class PageViewportRect(
     val leftPx: Float,
     val topPx: Float,
     val widthPx: Float,
-    val heightPx: Float
+    val heightPx: Float,
+    val writableMargins: Boolean = false
 ) {
     val rightPx: Float get() = leftPx + widthPx
     val bottomPx: Float get() = topPx + heightPx
+
+    fun inkX(x: Float): Float = if (writableMargins) PdfInkWorkspace.clampX(x) else x.coerceIn(0f, 1f)
+    fun containsWritableX(vx: Float, tolerance: Float): Boolean =
+        vx in (leftPx - (if (writableMargins) widthPx * PdfInkWorkspace.SIDE else tolerance))..
+            (rightPx + (if (writableMargins) widthPx * PdfInkWorkspace.SIDE else tolerance))
 
     fun containsY(vy: Float): Boolean = vy in topPx..bottomPx
 
@@ -30,7 +44,7 @@ data class PageViewportRect(
         val safeW = widthPx.coerceAtLeast(1f)
         val safeH = heightPx.coerceAtLeast(1f)
         return NormalizedStrokePoint(
-            x = ((vx - leftPx) / safeW).coerceIn(0f, 1f),
+            x = inkX((vx - leftPx) / safeW),
             y = ((vy - topPx) / safeH).coerceIn(0f, 1f),
             pressure = pressure.coerceIn(0.15f, 1.6f),
             tilt = tilt.coerceIn(0f, 1f)
@@ -101,7 +115,7 @@ object ContinuousPdfStylusMapper {
         // 1. Exact vertical band containment (fast path — covers >99% of samples)
         val exactVertical = ordered.firstOrNull { it.containsY(vy) }
         if (exactVertical != null) {
-            val insideHorizontal = vx in (exactVertical.leftPx - horizontalTolerancePx)..(exactVertical.rightPx + horizontalTolerancePx)
+            val insideHorizontal = exactVertical.containsWritableX(vx, horizontalTolerancePx)
             if (activePageHint == null && !insideHorizontal) {
                 // Reject initial touch down far outside the horizontal page margin
                 return null
@@ -124,6 +138,7 @@ object ContinuousPdfStylusMapper {
                     lower.pageNumber -> if (vy >= midpoint) lower else upper
                     else -> if (abs(vy - upper.bottomPx) <= abs(vy - lower.topPx)) upper else lower
                 }
+                if (activePageHint == null && !target.containsWritableX(vx, horizontalTolerancePx)) return null
                 return MappedViewportPoint(
                     pageNumber = target.pageNumber,
                     point = target.toNormalizedPoint(vx, vy, pressure, tilt),
@@ -190,13 +205,13 @@ object ContinuousPdfStylusMapper {
         val entryTilt = lerp(prevPoint.tilt, currPoint.tilt, tEntry)
 
         val exitNorm = NormalizedStrokePoint(
-            x = ((exitVx - fromPage.leftPx) / fromPage.widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f),
+            x = fromPage.inkX((exitVx - fromPage.leftPx) / fromPage.widthPx.coerceAtLeast(1f)),
             y = if (movingDown) 1f else 0f,
             pressure = exitPressure.coerceIn(0.15f, 1.6f),
             tilt = exitTilt.coerceIn(0f, 1f)
         )
         val entryNorm = NormalizedStrokePoint(
-            x = ((entryVx - toPage.leftPx) / toPage.widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f),
+            x = toPage.inkX((entryVx - toPage.leftPx) / toPage.widthPx.coerceAtLeast(1f)),
             y = if (movingDown) 0f else 1f,
             pressure = entryPressure.coerceIn(0.15f, 1.6f),
             tilt = entryTilt.coerceIn(0f, 1f)

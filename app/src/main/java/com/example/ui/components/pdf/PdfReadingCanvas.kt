@@ -12,6 +12,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -305,10 +306,28 @@ internal fun PdfContinuousPageSurface(
         }
     }
 
+    val inkSize = with(androidx.compose.ui.platform.LocalDensity.current) {
+        androidx.compose.ui.geometry.Size(zoomedPageWidthDp.toPx(), zoomedPageHeightDp.toPx())
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(zoomedPageHeightDp),
+            .height(zoomedPageHeightDp)
+            .clipToBounds()
+            .drawDirectPdfInk(
+                pageNumber = pageNumber,
+                savedAnnotations = pageAnnotations,
+                liveDrawingState = liveDrawingState,
+                bakedInkCachePool = bakedInkCachePool,
+                lassoSelection = lassoSelection,
+                eraserRadiusNorm = eraserRadiusNorm,
+                laserStrokes = laserStrokes,
+                activeSourceHighlight = activeSourceHighlight,
+                onExpireLaserStrokes = onExpireLaserStrokes,
+                smoothingLevel = handwritingSettings.smoothingLevel,
+                documentSize = inkSize,
+                pageOriginX = { (gestureState.viewportWidthPx - inkSize.width) / 2f + gestureState.panOffsetX }
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
         Box(
@@ -347,20 +366,7 @@ internal fun PdfContinuousPageSurface(
                 }
                 .testTag("pdf_page_surface_$pageNumber")
         ) {
-            val directInkModifier = Modifier
-                .fillMaxSize()
-                .drawDirectPdfInk(
-                    pageNumber = pageNumber,
-                    savedAnnotations = pageAnnotations,
-                    liveDrawingState = liveDrawingState,
-                    bakedInkCachePool = bakedInkCachePool,
-                    lassoSelection = lassoSelection,
-                    eraserRadiusNorm = eraserRadiusNorm,
-                    laserStrokes = laserStrokes,
-                    activeSourceHighlight = activeSourceHighlight,
-                    onExpireLaserStrokes = onExpireLaserStrokes,
-                    smoothingLevel = handwritingSettings.smoothingLevel
-                )
+            val directInkModifier = Modifier.fillMaxSize()
 
             val displayImageBitmap = remember(displayBitmap) {
                 displayBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
@@ -569,19 +575,19 @@ internal fun handlePenStrokeStart(
             if (activeSel != null && bounds != null) {
                 val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
                 val selectedOriginals = effectiveAnnotations.filter { it.id in activeSel.selectedAnnotationIds }
-                val handleDist = hypot(point.x - bounds.right, point.y - bounds.bottom)
+                val handleDist = hypot(point.x - (bounds.x + bounds.width), point.y - bounds.bottom)
                 if (handleDist <= 0.055f && selectedOriginals.isNotEmpty()) {
                     liveDrawingState.beginLassoDragSession(pageNumber, selectedOriginals)
                     onSetLassoDragState(false, true, point)
                     return
                 }
                 val expanded = NormalizedPdfRect(
-                    x = (bounds.x - 0.02f).coerceAtLeast(0f),
+                    x = bounds.x - 0.02f,
                     y = (bounds.y - 0.02f).coerceAtLeast(0f),
-                    width = (bounds.width + 0.04f).coerceAtMost(1f),
+                    width = bounds.width + 0.04f,
                     height = (bounds.height + 0.04f).coerceAtMost(1f)
                 )
-                if (expanded.contains(point.x, point.y) && selectedOriginals.isNotEmpty()) {
+                if (point.x in expanded.x..(expanded.x + expanded.width) && point.y in expanded.y..expanded.bottom && selectedOriginals.isNotEmpty()) {
                     liveDrawingState.beginLassoDragSession(pageNumber, selectedOriginals)
                     onSetLassoDragState(true, false, point)
                     return
@@ -670,7 +676,7 @@ internal fun handlePenStrokeMove(
                 if (isDraggingLassoMove) {
                     val moved = currentSelected.map { it.translated(dx, dy) }
                     liveDrawingState.updateLassoDragPreview(moved)
-                    val newBounds = NormalizedPdfRect.unionAll(moved.map { it.boundingBox })
+                    val newBounds = PdfAnnotationGeometry.unionAnnotationBounds(moved)
                     onUpdateLassoSelection(activeSel.copy(selectionBounds = newBounds))
                     onUpdateLassoDragLastPoint(point)
                 } else if (isDraggingLassoResize) {
@@ -682,7 +688,7 @@ internal fun handlePenStrokeMove(
                     val pivot = NormalizedPdfRect(bounds.x, bounds.y, 0.01f, 0.01f)
                     val resized = currentSelected.map { it.scaled(pivot, scaleX, scaleY) }
                     liveDrawingState.updateLassoDragPreview(resized)
-                    val newBounds = NormalizedPdfRect.unionAll(resized.map { it.boundingBox })
+                    val newBounds = PdfAnnotationGeometry.unionAnnotationBounds(resized)
                     onUpdateLassoSelection(activeSel.copy(selectionBounds = newBounds))
                     onUpdateLassoDragLastPoint(point)
                 }
@@ -750,7 +756,7 @@ internal fun handlePenStrokeEnd(
                 val path = liveDrawingState.inProgressLassoPoints
                 if (path.size >= 3) {
                     val erased = liveDrawingState.resolveEffectivePageAnnotations(pageNumber,pageAnnotations).filter {
-                        liveDrawingState.canEdit(it) && (!liveDrawingState.eraseHighlightsOnly ||
+                        !it.isStickyNote && liveDrawingState.canEdit(it) && (!liveDrawingState.eraseHighlightsOnly ||
                             com.example.domain.pdf.PdfInkLayer.of(it) == com.example.domain.pdf.PdfInkLayer.HIGHLIGHTS) &&
                             PdfAnnotationGeometry.isAnnotationSelectedByLasso(it, path)
                     }
@@ -786,7 +792,7 @@ internal fun handlePenStrokeEnd(
                         PdfAnnotationGeometry.isAnnotationSelectedByLasso(ann, polygon)
                 }
                 if (matching.isNotEmpty()) {
-                    val unionBounds = NormalizedPdfRect.unionAll(matching.map { it.boundingBox })
+                    val unionBounds = PdfAnnotationGeometry.unionAnnotationBounds(matching)
                     onSetLassoSelection(
                         LassoSelectionState(
                             pageNumber = pageNumber,

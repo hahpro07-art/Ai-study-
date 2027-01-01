@@ -10,6 +10,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Bitmap
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.util.Matrix
 import com.example.domain.pdf.FreehandInkEngine
@@ -286,22 +287,54 @@ class PdfAnnotationRepository(
                         val w = if (rotated) crop.height else crop.width
                         val h = if (rotated) crop.width else crop.height
                         require(w > 0 && h > 0)
-                        val scale = 2400f / max(w, h)
-                        val bitmap = Bitmap.createBitmap((w * scale).toInt().coerceAtLeast(1),
+                        // Expand only pages with actual side ink, preserving the original PDF text and vectors.
+                        val sideInk = annotations.filterNot { it.isReaderMetadata }.flatMap { it.points }
+                        val left = if (sideInk.any { it.x < 0f }) com.example.domain.pdf.PdfInkWorkspace.SIDE * w else 0f
+                        val right = if (sideInk.any { it.x > 1f }) com.example.domain.pdf.PdfInkWorkspace.SIDE * w else 0f
+                        val expanded = left > 0f || right > 0f
+                        val expandedW = w + left + right
+                        val scale = 2400f / max(expandedW, h)
+                        val bitmap = Bitmap.createBitmap((expandedW * scale).toInt().coerceAtLeast(1),
                             (h * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                         try {
-                            drawAnnotationsOnAndroidCanvas(Canvas(bitmap), annotations, bitmap.width.toFloat(), bitmap.height.toFloat())
+                            val canvas = Canvas(bitmap)
+                            canvas.translate(left * scale, 0f)
+                            drawAnnotationsOnAndroidCanvas(canvas, annotations, w * scale, h * scale)
+                            if (expanded) {
+                                val x = crop.lowerLeftX
+                                val y = crop.lowerLeftY
+                                val (dx, dy, dw, dh) = when (rotation) {
+                                    90 -> floatArrayOf(0f, -left, 0f, left + right)
+                                    180 -> floatArrayOf(-right, 0f, left + right, 0f)
+                                    270 -> floatArrayOf(0f, -right, 0f, left + right)
+                                    else -> floatArrayOf(-left, 0f, left + right, 0f)
+                                }
+                                // Hide any original content that was outside the original crop.
+                                PDPageContentStream(document, page, PDPageContentStream.AppendMode.PREPEND, true, false).use { stream ->
+                                    stream.saveGraphicsState()
+                                    stream.addRect(x, y, crop.width, crop.height)
+                                    stream.clip()
+                                }
+                                val newCrop = PDRectangle(x + dx, y + dy, crop.width + dw, crop.height + dh)
+                                val media = page.mediaBox
+                                val mx = min(media.lowerLeftX, newCrop.lowerLeftX)
+                                val my = min(media.lowerLeftY, newCrop.lowerLeftY)
+                                page.mediaBox = PDRectangle(mx, my, max(media.upperRightX, newCrop.upperRightX) - mx,
+                                    max(media.upperRightY, newCrop.upperRightY) - my)
+                                page.cropBox = newCrop
+                            }
                             val image = LosslessFactory.createFromImage(document, bitmap)
                             val x = crop.lowerLeftX
                             val y = crop.lowerLeftY
-                            PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
+                            PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, !expanded).use { stream ->
+                                if (expanded) stream.restoreGraphicsState()
                                 stream.transform(when (rotation) {
                                     90 -> Matrix(0f, 1f, -1f, 0f, x + crop.width, y)
                                     180 -> Matrix(-1f, 0f, 0f, -1f, x + crop.width, y + crop.height)
                                     270 -> Matrix(0f, -1f, 1f, 0f, x, y + crop.height)
                                     else -> Matrix(1f, 0f, 0f, 1f, x, y)
                                 })
-                                stream.drawImage(image, 0f, 0f, w, h)
+                                stream.drawImage(image, -left, 0f, expandedW, h)
                             }
                         } finally { bitmap.recycle() }
                     }
@@ -570,14 +603,14 @@ class PdfAnnotationRepository(
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONArray(i)
                     if (item != null && item.length() >= 2) {
-                        val x = item.optDouble(0, 0.0).toFloat().coerceIn(0f, 1f)
+                        val x = com.example.domain.pdf.PdfInkWorkspace.clampX(item.optDouble(0, 0.0).toFloat())
                         val y = item.optDouble(1, 0.0).toFloat().coerceIn(0f, 1f)
                         val p = item.optDouble(2, 1.0).toFloat().coerceIn(0.15f, 1.6f)
                         val t = item.optDouble(3, 0.0).toFloat().coerceIn(0f, 1f)
                         list.add(NormalizedStrokePoint(x = x, y = y, pressure = p, tilt = t))
                     } else {
                         val obj = arr.optJSONObject(i) ?: continue
-                        val x = obj.optDouble("x", 0.0).toFloat().coerceIn(0f, 1f)
+                        val x = com.example.domain.pdf.PdfInkWorkspace.clampX(obj.optDouble("x", 0.0).toFloat())
                         val y = obj.optDouble("y", 0.0).toFloat().coerceIn(0f, 1f)
                         val p = obj.optDouble("p", 1.0).toFloat().coerceIn(0.15f, 1.6f)
                         val t = obj.optDouble("t", 0.0).toFloat().coerceIn(0f, 1f)
