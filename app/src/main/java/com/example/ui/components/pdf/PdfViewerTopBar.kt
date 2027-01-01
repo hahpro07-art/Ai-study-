@@ -662,6 +662,35 @@ fun PdfFullscreenCornerControls(
 }
 
 
+/**
+ * Reader-only feedback attached to the current zoom percentage. A newer keyed effect cancels
+ * the preceding timeout, so a stale timeout cannot hide the current percentage.
+ */
+internal class ReaderZoomFeedback(initialPercent: Int) {
+    var observedPercent by mutableStateOf(initialPercent)
+        private set
+    var visible by mutableStateOf(false)
+        private set
+
+    fun shouldDisplay(percent: Int): Boolean = visible || percent != observedPercent
+
+    suspend fun onScaleChanged(
+        percent: Int,
+        awaitTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
+    ) {
+        if (percent == observedPercent) return
+        observedPercent = percent
+        visible = true
+        awaitTimeout(VISIBLE_MILLIS)
+        // The effect is keyed by the percentage and is cancelled on a newer change.
+        if (observedPercent == percent) visible = false
+    }
+
+    companion object {
+        const val VISIBLE_MILLIS = 1300L
+    }
+}
+
 /** Fixed reader capsule. Only document navigation belongs here; ink controls remain independent. */
 @Composable
 internal fun PdfFocusReaderHeader(
@@ -673,19 +702,18 @@ internal fun PdfFocusReaderHeader(
     onBack: (() -> Unit)?,
     onOpenFiles: (() -> Unit)?,
     onOpenPageNavigator: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    awaitZoomTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
 ) {
     val zoomPercent = (zoomScale() * 100f).roundToInt()
-    var previousZoom by remember { mutableStateOf(zoomPercent) }
-    var zoomVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(zoomPercent) {
-        if (zoomPercent != previousZoom) {
-            previousZoom = zoomPercent
-            zoomVisible = true
-            kotlinx.coroutines.delay(1300L)
-            zoomVisible = false
-        }
+    val feedback = remember(documentTitle) { ReaderZoomFeedback(zoomPercent) }
+    val latestTimeout = androidx.compose.runtime.rememberUpdatedState(awaitZoomTimeout)
+    LaunchedEffect(feedback, zoomPercent) {
+        feedback.onScaleChanged(zoomPercent, latestTimeout.value)
     }
+    // Display a newly observed percent on the very first recomposition, even before the
+    // coroutine starts. Only the deferred dismissal requires the effect.
+    val zoomVisible = feedback.shouldDisplay(zoomPercent)
     Column(modifier.widthIn(max = 300.dp).testTag("reader_focus_header"),
         horizontalAlignment = androidx.compose.ui.AbsoluteAlignment.Right,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
