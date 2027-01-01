@@ -286,8 +286,7 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
                                 { Text(if (ar) language.titleAr else language.titleEn) })
                         }
                     }
-                    PenSwitch(if (ar) "محاذاة الكتابة" else "Align handwriting", current.unifySizeAndSpacing) { set(current.copy(unifySizeAndSpacing = it)) }
-                    PenSlider(if (ar) "القوة" else "Strength", current.clampedIntensity, .15f.. .95f, "ink_alignment_strength") {
+                    PenSlider(if (ar) "القوة" else "Strength", current.clampedIntensity, .15f.. .95f, "ink_smoothing_strength") {
                         set(current.copy(snappingIntensity = it))
                     }
                 }
@@ -317,7 +316,7 @@ private fun PenSlider(title: String, value: Float, range: ClosedFloatingPointRan
             "pen_dash" -> "طول كل جزء من الخط المتقطع." to "Length of each dash."
             "pen_gap" -> "المسافة بين الشرطات أو النقاط." to "Space between dashes or dots."
             "laser_fade" -> "زمن اختفاء أثر الليزر بالثواني." to "Seconds before laser marks fade."
-            "ink_alignment_strength" -> "مقدار تنعيم الخط وتقريبه من السطر." to "Strength of smoothing and alignment."
+            "ink_smoothing_strength" -> "مقدار تنعيم اهتزازات الخط دون محاذاته." to "Strength of tremor smoothing without aligning handwriting."
             else -> when {
                 tag.contains("pressure") -> "تأثير ضغط اليد على سمك الخط." to "How strongly pressure affects width."
                 tag.contains("eraser") -> "عرض المنطقة التي تمسحها الحركة." to "Width of the erased area."
