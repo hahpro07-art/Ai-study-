@@ -108,6 +108,35 @@ class PdfReaderExtendedToolsTest {
         } finally { db.close() }
     }
 
+    @Test fun pageAndStrokeHistoryReplayInRevisionOrder() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StudyLocalDatabase::class.java).allowMainThreadQueries().build()
+        val first = File.createTempFile("before", ".pdf", context.cacheDir).apply { writeBytes(ByteArray(100)) }
+        val second = File.createTempFile("after", ".pdf", context.cacheDir).apply { writeBytes(ByteArray(150)) }
+        try {
+            val dao = db.studyLocalDao()
+            val repo = PdfAnnotationRepository(context, dao, PdfPageRenderer())
+            val original = PdfFileEntity("history", "s", "Test.pdf", first.path, 1, 100, 0, contentHash = "old")
+            dao.upsertPdfFile(original)
+            dao.insertPages(listOf(PdfPageEntity(subjectId = "s", pdfFileId = original.id,
+                fileName = original.displayName, pageNumber = 1, extractedText = "original")))
+            val ink = PdfPageAnnotation(subjectId = "s", pdfFileId = original.id, pageNumber = 1,
+                points = listOf(NormalizedStrokePoint(.2f, .2f)))
+            repo.addAnnotation(ink)
+            assertTrue(repo.insertPage(original, second.path, 150, "new", 1))
+            repo.addAnnotation(ink.copy(id = "new_ink"))
+            assertTrue(repo.undo(original.id))
+            assertTrue(dao.getAnnotationsForPage(original.id, 1).isEmpty())
+            assertTrue(repo.undo(original.id))
+            assertEquals(first.path, dao.getPdfFileById(original.id)!!.localPath)
+            assertEquals("original", dao.getPage(original.id, 1)!!.extractedText)
+            assertEquals(ink.id, dao.getAnnotationsForPage(original.id, 1).single().id)
+            assertTrue(repo.undo(original.id))
+            repeat(3) { assertTrue(repo.redo(original.id)) }
+            assertEquals("new_ink", dao.getAnnotationsForPage(original.id, 1).single().id)
+            assertEquals(ink.id, dao.getAnnotationsForPage(original.id, 2).single().id)
+        } finally { db.close(); first.delete(); second.delete() }
+    }
+
     @Test fun insertBeforePageMovesExistingInkAndBookmarkButNotLayerDefinition() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(context, StudyLocalDatabase::class.java).allowMainThreadQueries().build()
         try {
