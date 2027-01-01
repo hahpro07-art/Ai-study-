@@ -518,7 +518,7 @@ fun Explanation3DSceneCard(
                         .height(290.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
-                            Brush.linearGradient(listOf(Color(0xFF0B1730), Color(0xFF15345B)))
+                            Color(0xFF0B1730)
                         )
                         .testTag("adaptive_2d_diagram_stage")
                 ) {

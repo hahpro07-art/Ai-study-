@@ -17,6 +17,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.*
 import com.example.core.AppLanguage
 import com.example.domain.pdf.*
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarElevation
+import com.example.ui.theme.ScholarSurfaces
 import kotlin.math.*
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -46,16 +50,16 @@ fun PdfPenSettingsPopover(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    Surface(modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(), color = readerSurface, shape = MaterialTheme.shapes.large, shadowElevation = 6.dp) {
+    Surface(modifier = Modifier.widthIn(max = ScholarSizes.maxPopoverWidth).fillMaxWidth(), color = ScholarSurfaces.overlay, shape = MaterialTheme.shapes.large, shadowElevation = ScholarElevation.floating, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
-                .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+                .verticalScroll(rememberScrollState()).padding(horizontal = ScholarSpacing.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isAr) activeTool.titleAr else com.example.core.uiLabel(activeTool.titleEn), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     IconButton(onClick = onDismiss) { Icon(ReaderIcons.X, if (isAr) "إغلاق" else com.example.core.uiLabel("Close")) }
                 }
                 if (activeTool == PdfAnnotationTool.ERASER) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                         EraserBehaviorMode.entries.forEach { mode ->
                             FilterChip(!activeToolSettings.areaErase && eraserBehaviorMode == mode, {
                                 onUpdateToolSettings(activeToolSettings.copy(areaErase = false))
@@ -96,7 +100,7 @@ fun PdfPenSettingsPopover(
                     }
                 } else {
                     if (activeTool in PdfAnnotationTool.INK_STYLES) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                             PdfAnnotationTool.INK_STYLES.forEach { ink ->
                                 FilterChip(activeTool == ink, { onSelectInk(ink) },
                                     { Text(if (isAr) ink.titleAr else com.example.core.uiLabel(ink.titleEn)) })
@@ -104,7 +108,7 @@ fun PdfPenSettingsPopover(
                         }
                     }
                     if (activeTool == PdfAnnotationTool.SHAPE_TOOL) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                             ShapeToolKind.entries.forEach { kind ->
                                 FilterChip(activeShapeKind == kind, { onSelectShapeKind(kind) },
                                     { Text(if (isAr) kind.titleAr else com.example.core.uiLabel(kind.titleEn)) },
@@ -263,14 +267,14 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 PenSwitch(if (ar) "تحسين أثناء الكتابة" else "Real-time smoothing", current.enabled) { set(current.copy(enabled = it)) }
                 if (current.enabled) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                         HandwritingStylePreset.entries.forEach { font ->
                             FilterChip(current.writingFont == font, { set(current.copy(writingFont = font)) },
                                 { Text(if (ar) font.titleAr else font.titleEn) })
                         }
                     }
                     PenSwitch(if (ar) "سماكة متغيرة" else "Dynamic weight", current.dynamicBold) { set(current.copy(dynamicBold = it)) }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                         HandwritingLanguageMode.entries.forEach { language ->
                             FilterChip(current.writingLanguage == language, { set(current.copy(writingLanguage = language)) },
                                 { Text(if (ar) language.titleAr else language.titleEn) })

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.ScholarSurfaces
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.rounded.Settings
 import com.example.ui.components.KnowraAlert as AlertDialog
@@ -592,7 +593,7 @@ fun MaterialsLibraryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(ScholarSurfaces.canvas)
             .onGloballyPositioned { coords ->
                 dragDropState.rootOriginInRoot = coords.positionInRoot()
             }
@@ -912,7 +913,7 @@ fun MaterialsLibraryScreen(
                             Button(
                                 onClick = { showCreateMenu = true },
                                 shape = RoundedCornerShape(ScholarRadius.md),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs),
                                 modifier = Modifier
                                     .heightIn(min = ScholarSizes.minTouchTarget)
                                     .tourAnchor(StudyTour.ADD, isAr)
@@ -1043,15 +1044,15 @@ fun MaterialsLibraryScreen(
                     if (searchQuery.trim().length >= 2 && (isGlobalSearching || !globalSearchResults?.items.isNullOrEmpty())) {
                         Surface(
                             shape = RoundedCornerShape(ScholarRadius.md),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = ScholarSurfaces.supporting,
                             border = studioHairlineBorder(0.65f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("library_global_search_results")
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.padding(ScholarSpacing.xs),
+                                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1082,12 +1083,12 @@ fun MaterialsLibraryScreen(
                                     Surface(
                                         onClick = { onOpenGlobalSearchResult(hit) },
                                         shape = RoundedCornerShape(ScholarRadius.sm),
-                                        color = MaterialTheme.colorScheme.surface,
+                                        color = ScholarSurfaces.content,
                                         border = studioHairlineBorder(0.45f),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = ScholarSpacing.xs, vertical = ScholarSpacing.xs),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text(
@@ -1159,8 +1160,8 @@ fun MaterialsLibraryScreen(
                                 .testTag("library_ingestion_progress")
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.padding(ScholarSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                             ) {
                                 Text(
                                     text = "${ingestionProgress.currentFileName} (${ingestionProgress.currentFileIndex}/${ingestionProgress.totalFiles}) • $stageTitle",
@@ -1189,7 +1190,7 @@ fun MaterialsLibraryScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -1235,8 +1236,8 @@ fun MaterialsLibraryScreen(
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 168.dp),
                             contentPadding = PaddingValues(ScholarSpacing.md),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("library_documents_grid")
@@ -1304,7 +1305,7 @@ fun MaterialsLibraryScreen(
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(ScholarSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("library_documents_list")
@@ -1607,7 +1608,7 @@ private fun MoveDocumentToSubjectDialog(
         icon = { DialogBadge(ReaderIcons.FolderInput) },
         tonalElevation = 0.dp,
         shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = ScholarSurfaces.content,
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -1628,7 +1629,7 @@ private fun MoveDocumentToSubjectDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                 ) {
                     item(key = UNFILED_SUBJECT_ID) {
                         val isCurrent = currentSubjectId == UNFILED_SUBJECT_ID
@@ -1637,7 +1638,7 @@ private fun MoveDocumentToSubjectDialog(
                             color = if (isCurrent) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
+                                ScholarSurfaces.supporting
                             },
                             border = studioHairlineBorder(0.6f),
                             modifier = Modifier
@@ -1650,9 +1651,9 @@ private fun MoveDocumentToSubjectDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.BookmarkBorder,
@@ -1685,7 +1686,7 @@ private fun MoveDocumentToSubjectDialog(
                             color = if (isCurrent) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
+                                ScholarSurfaces.supporting
                             },
                             border = studioHairlineBorder(0.6f),
                             modifier = Modifier
@@ -1698,9 +1699,9 @@ private fun MoveDocumentToSubjectDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                             ) {
                                 Icon(
                                     imageVector = ReaderIcons.Folder,

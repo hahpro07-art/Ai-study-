@@ -11,27 +11,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * KNOWRA Modern Academic spacing grid (strict 4/8dp rhythm).
+ * KNOWRA layout grid. 8dp increments for layout, 4dp solely for tight inline details.
  */
 object ScholarSpacing {
     val xxs = 4.dp
     val xs = 8.dp
-    val sm = 12.dp
+    val sm = 16.dp
     val md = 16.dp
-    val lg = 20.dp
+    val lg = 24.dp
     val xl = 24.dp
     val xxl = 32.dp
+    val section = 40.dp
+    val page = 48.dp
 }
 
 /**
  * Soft, modern rounded-rectangle geometry across buttons, chips, and containers.
  */
 object ScholarRadius {
-    val xs = 12.dp
-    val sm = 16.dp
-    val md = 18.dp
-    val lg = 22.dp
-    val xl = 26.dp
+    val xs = 8.dp
+    val sm = 12.dp
+    val md = 16.dp
+    val lg = 24.dp
+    val xl = 24.dp
     val pill = 999.dp
 }
 
@@ -42,7 +44,7 @@ object ScholarElevation {
     val flat = 0.dp
     val subtle = 1.dp
     val raised = 2.dp
-    val floating = 6.dp
+    val floating = 8.dp
 }
 
 /**
@@ -52,14 +54,26 @@ object ScholarSizes {
     val minTouchTarget = 48.dp
     val buttonHeight = 48.dp
     val compactButtonHeight = 40.dp
-    val inputMinHeight = 52.dp
+    val inputMinHeight = 56.dp
     val iconXs = 16.dp
-    val iconSm = 18.dp
-    val iconMd = 20.dp
+    val iconSm = 16.dp
+    val iconMd = 24.dp
     val iconLg = 24.dp
     val dividerThickness = 1.dp
     val maxReadableWidth = 760.dp
+    val maxPopoverWidth = 680.dp
+    val maxUtilityWidth = 544.dp
     val maxDashboardWidth = 1140.dp
+}
+
+const val SCHOLAR_LAYOUT_GRID_DP = 8
+
+object ScholarSurfaces {
+    val canvas: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
+    val supporting: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerLow
+    val content: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
+    val toolbar: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainer
+    val overlay: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerHigh
 }
 
 val ScholarShapes = Shapes(

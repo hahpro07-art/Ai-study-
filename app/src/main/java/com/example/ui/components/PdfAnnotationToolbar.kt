@@ -75,6 +75,10 @@ import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.pdf.ShapeToolKind
 import com.example.ui.components.pdf.StationeryPenItem
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.ScholarSurfaces
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarElevation
 import com.example.ui.theme.ScholarRadius
 
 internal class ReaderExtras(val layers: () -> Unit, val video: () -> Unit, val audio: () -> Unit,
@@ -232,7 +236,7 @@ fun PdfAnnotationToolbar(
     val anchor = LocalDockAnchor.current
     val anyPopoverOpen = quickActions || isSettingsExpanded
 
-    val obsidianSurface = readerSurface
+    val obsidianSurface = ScholarSurfaces.toolbar
     val obsidianRim = if (anyPopoverOpen) MaterialTheme.colorScheme.primary.copy(alpha = .48f)
         else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)
     val iconMutedOnDark = MaterialTheme.colorScheme.onSurfaceVariant
@@ -416,7 +420,7 @@ fun PdfAnnotationToolbar(
                 color = obsidianRim
             ),
             tonalElevation = 0.dp,
-            shadowElevation = 3.dp
+            shadowElevation = ScholarElevation.raised
         ) {
             Column(
                 modifier = Modifier
@@ -556,19 +560,19 @@ private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
                       modifier: Modifier = Modifier, active: Boolean? = null, click: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val enabled = active == true
-    Column(modifier.width(58.dp)
-        .clip(RoundedCornerShape(10.dp))
+    Column(modifier.width(64.dp)
+        .clip(MaterialTheme.shapes.small)
         .background(if (enabled) scheme.primaryContainer else scheme.surfaceVariant)
         .semantics { if (active != null) selected = active }
         .clickable(onClickLabel = label, onClick = click)
-        .padding(horizontal = 2.dp, vertical = 3.dp),
+        .padding(ScholarSpacing.xxs),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Box(Modifier.size(21.dp), contentAlignment = Alignment.Center) {
+        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xxs)) {
+        Box(Modifier.size(ScholarSizes.iconLg), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (enabled) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp))
+                modifier = Modifier.size(ScholarSizes.iconSm))
             if (enabled) Icon(ReaderIcons.Check, null, tint = scheme.primary,
-                modifier = Modifier.size(10.dp).align(Alignment.BottomEnd))
+                modifier = Modifier.size(8.dp).align(Alignment.BottomEnd))
         }
         Text(label, style = MaterialTheme.typography.labelSmall,
             color = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
