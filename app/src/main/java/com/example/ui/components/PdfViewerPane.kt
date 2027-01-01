@@ -871,7 +871,8 @@ fun PdfViewerPane(
                 val viewportHeightPx = with(density) { viewportHeightDp.toPx().coerceAtLeast(1f) }
                 val basePageWidthPx = with(density) { basePageWidthDp.toPx().coerceAtLeast(1f) }
 
-                LaunchedEffect(viewportWidthPx, viewportHeightPx, basePageWidthPx) {
+                LaunchedEffect(viewportWidthPx, viewportHeightPx, basePageWidthPx, isOfficeVisualFormat) {
+                    gestureState.writableMargins = !isOfficeVisualFormat
                     val prevWidth = doc.lastAnchoredViewportWidthPx
                     gestureState.updateViewportSize(viewportWidthPx, viewportHeightPx, basePageWidthPx)
                     if (prevWidth > 1f && abs(viewportWidthPx - prevWidth) > 24f) {
@@ -1998,7 +1999,6 @@ private fun PdfViewerContinuousReadingList(
         }
     }
     val allowCrossPageForTool = effectiveTool.isDrawingTool ||
-        effectiveTool == PdfAnnotationTool.ERASER ||
         effectiveTool == PdfAnnotationTool.LASER_POINTER
     val onExpireLaserStrokesCallback = remember(ui.laserStrokes) {
         { nowMillis: Long ->
@@ -2032,7 +2032,8 @@ private fun PdfViewerContinuousReadingList(
                     leftPx = pageLeft,
                     topPx = item.offset.toFloat() + listState.layoutInfo.beforeContentPadding,
                     widthPx = pageW,
-                    heightPx = item.size.toFloat().coerceAtLeast(1f)
+                    heightPx = item.size.toFloat().coerceAtLeast(1f),
+                    writableMargins = true
                 )
             }
         } else emptyList()
@@ -2312,7 +2313,8 @@ private fun PdfViewerContinuousReadingList(
                     isScrollInProgress = { listState.isScrollInProgress },
                     nightMode = doc.pdfNightMode,
                     onLongPressSelectWord = { targetPage, normX, normY ->
-                        if (listState.isScrollInProgress) return@PdfContinuousPageSurface
+                        if (listState.isScrollInProgress || latestEffectiveTool == PdfAnnotationTool.ERASER &&
+                            gestureState.interactionMode == PdfInteractionMode.PEN) return@PdfContinuousPageSurface
                         val images = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
                         val hit = images.lastOrNull { item ->
                             liveDrawingState.canEdit(item) && (item.isInlineImage || item.isStickyNote) && item.boundingBox.let { b ->
@@ -2388,6 +2390,10 @@ private fun PdfViewerContinuousReadingList(
                     onFingerTapPage = { targetPage, normX, normY ->
                         val effectivePageAnns = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
                         val tappedAnnotation = PdfAnnotationGeometry.hitTestTapAnnotation(effectivePageAnns, normX, normY)
+                        if (latestEffectiveTool == PdfAnnotationTool.ERASER && gestureState.interactionMode == PdfInteractionMode.PEN) {
+                            // The eraser never deletes or opens sticky notes by tapping.
+                            return@PdfContinuousPageSurface
+                        }
                         when {
                             tappedAnnotation != null && !liveDrawingState.canEdit(tappedAnnotation) -> doc.activeSelection = null
                             tappedAnnotation?.isInlineImage == true -> doc.activeSelection = null
@@ -2838,7 +2844,7 @@ private fun PdfViewerFloatingOverlays(
                                 pageNumber = currentPageNumber,
                                 lassoPolygon = emptyList(),
                                 selectedAnnotationIds = pastedList.map { it.id }.toSet(),
-                                selectionBounds = NormalizedPdfRect.unionAll(pastedList.map { it.boundingBox })
+                                selectionBounds = PdfAnnotationGeometry.unionAnnotationBounds(pastedList)
                             )
                             ui.stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "${com.example.core.uiLabel("Pasted on p")}.$currentPageNumber"
                         }
@@ -2970,7 +2976,7 @@ private fun PdfViewerFloatingOverlays(
                             modifier = Modifier.testTag("pdf_floating_undo_button")
                         ) {
                             Icon(
-                                if (isAr) ReaderIcons.Redo else ReaderIcons.Undo,
+                                ReaderIcons.Undo,
                                 contentDescription = if (isAr) "تراجع" else com.example.core.uiLabel("Undo"),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2985,7 +2991,7 @@ private fun PdfViewerFloatingOverlays(
                             modifier = Modifier.testTag("pdf_floating_redo_button")
                         ) {
                             Icon(
-                                if (isAr) ReaderIcons.Undo else ReaderIcons.Redo,
+                                ReaderIcons.Redo,
                                 contentDescription = if (isAr) "إعادة" else com.example.core.uiLabel("Redo"),
                                 modifier = Modifier.size(18.dp)
                             )

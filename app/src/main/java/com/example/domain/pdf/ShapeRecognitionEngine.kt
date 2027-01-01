@@ -59,7 +59,7 @@ object StrokeStabilizer {
         val motion = ((travel - .002f) / .018f).coerceIn(0f, 1f)
         val alpha = (1f - s * .62f * (1f - motion * .72f)).coerceIn(.32f, 1f)
         return NormalizedStrokePoint(
-            x = (previous.x + (incoming.x - previous.x) * alpha).coerceIn(0f, 1f),
+            x = PdfInkWorkspace.clampX((previous.x + (incoming.x - previous.x) * alpha)),
             y = (previous.y + (incoming.y - previous.y) * alpha).coerceIn(0f, 1f),
             pressure = (previous.pressure + (incoming.pressure - previous.pressure) * 0.55f).coerceIn(0.15f, 1.6f),
             tilt = (previous.tilt + (incoming.tilt - previous.tilt) * 0.5f).coerceIn(0f, 1f)
@@ -88,7 +88,7 @@ object StrokeStabilizer {
             val avgY = (prev.y + next.y) * 0.5f
             out.add(
                 NormalizedStrokePoint(
-                    x = (curr.x * (1f - weight) + avgX * weight).coerceIn(0f, 1f),
+                    x = PdfInkWorkspace.clampX((curr.x * (1f - weight) + avgX * weight)),
                     y = (curr.y * (1f - weight) + avgY * weight).coerceIn(0f, 1f),
                     pressure = curr.pressure,
                     tilt = curr.tilt
@@ -119,9 +119,9 @@ object ShapeRecognitionEngine {
         end: NormalizedStrokePoint,
         pageAspectRatio: Float = 0.707f
     ): List<NormalizedStrokePoint> {
-        val sx = start.x.coerceIn(0f, 1f)
+        val sx = PdfInkWorkspace.clampX(start.x)
         val sy = start.y.coerceIn(0f, 1f)
-        val ex = end.x.coerceIn(0f, 1f)
+        val ex = PdfInkWorkspace.clampX(end.x)
         val ey = end.y.coerceIn(0f, 1f)
 
         return when (kind) {
@@ -181,8 +181,8 @@ object ShapeRecognitionEngine {
     ): List<NormalizedStrokePoint>? {
         if (rawPoints.size < 2) return null
 
-        var minX = 1f
-        var maxX = 0f
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
         var minY = 1f
         var maxY = 0f
         val aspect = pageAspectRatio.coerceIn(.3f, 3f)
@@ -382,7 +382,7 @@ object ShapeRecognitionEngine {
         return (0..steps).map { i ->
             val t = i.toFloat() / steps
             NormalizedStrokePoint(
-                x = (sx + (ex - sx) * t).coerceIn(0f, 1f),
+                x = PdfInkWorkspace.clampX((sx + (ex - sx) * t)),
                 y = (sy + (ey - sy) * t).coerceIn(0f, 1f),
                 pressure = 1f
             )
@@ -403,9 +403,9 @@ object ShapeRecognitionEngine {
         val headLen = (len * 0.22f).coerceIn(0.018f, 0.055f)
         val spread = 0.52 // ~30 degrees
 
-        val wing1X = (ex - (headLen * cos(angle - spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val wing1X = PdfInkWorkspace.clampX((ex - (headLen * cos(angle - spread).toFloat()) / aspectRatio))
         val wing1Y = (ey - headLen * sin(angle - spread).toFloat()).coerceIn(0f, 1f)
-        val wing2X = (ex - (headLen * cos(angle + spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val wing2X = PdfInkWorkspace.clampX((ex - (headLen * cos(angle + spread).toFloat()) / aspectRatio))
         val wing2Y = (ey - headLen * sin(angle + spread).toFloat()).coerceIn(0f, 1f)
 
         val out = ArrayList<NormalizedStrokePoint>(14)
@@ -462,14 +462,14 @@ object ShapeRecognitionEngine {
         val headLen = (len * 0.2f).coerceIn(0.016f, 0.05f)
         val spread = 0.52
 
-        val startW1X = (sx + (headLen * cos(angle - spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val startW1X = PdfInkWorkspace.clampX((sx + (headLen * cos(angle - spread).toFloat()) / aspectRatio))
         val startW1Y = (sy + headLen * sin(angle - spread).toFloat()).coerceIn(0f, 1f)
-        val startW2X = (sx + (headLen * cos(angle + spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val startW2X = PdfInkWorkspace.clampX((sx + (headLen * cos(angle + spread).toFloat()) / aspectRatio))
         val startW2Y = (sy + headLen * sin(angle + spread).toFloat()).coerceIn(0f, 1f)
 
-        val endW1X = (ex - (headLen * cos(angle - spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val endW1X = PdfInkWorkspace.clampX((ex - (headLen * cos(angle - spread).toFloat()) / aspectRatio))
         val endW1Y = (ey - headLen * sin(angle - spread).toFloat()).coerceIn(0f, 1f)
-        val endW2X = (ex - (headLen * cos(angle + spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val endW2X = PdfInkWorkspace.clampX((ex - (headLen * cos(angle + spread).toFloat()) / aspectRatio))
         val endW2Y = (ey - headLen * sin(angle + spread).toFloat()).coerceIn(0f, 1f)
 
         val out = ArrayList<NormalizedStrokePoint>(20)
@@ -504,7 +504,7 @@ object ShapeRecognitionEngine {
                 val theta = startAngle + (endAngle - startAngle) * (i.toDouble() / arcSteps)
                 out.add(
                     NormalizedStrokePoint(
-                        x = (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f),
+                        x = PdfInkWorkspace.clampX((cx + rx * cos(theta).toFloat())),
                         y = (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f),
                         pressure = 1f
                     )
@@ -546,7 +546,7 @@ object ShapeRecognitionEngine {
         val corners = (0..6).map { i ->
             val theta = (2.0 * PI * i) / 6.0 - PI / 2.0
             NormalizedStrokePoint(
-                x = (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f),
+                x = PdfInkWorkspace.clampX((cx + rx * cos(theta).toFloat())),
                 y = (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f),
                 pressure = 1f
             )
@@ -565,7 +565,7 @@ object ShapeRecognitionEngine {
             val theta = (PI * i) / 5.0 - PI / 2.0
             val scale = if (i % 2 == 0) 1f else innerRatio
             NormalizedStrokePoint(
-                x = (cx + rx * scale * cos(theta).toFloat()).coerceIn(0f, 1f),
+                x = PdfInkWorkspace.clampX((cx + rx * scale * cos(theta).toFloat())),
                 y = (cy + ry * scale * sin(theta).toFloat()).coerceIn(0f, 1f),
                 pressure = 1f
             )
@@ -583,7 +583,7 @@ object ShapeRecognitionEngine {
         val out = ArrayList<NormalizedStrokePoint>(segments + 1)
         for (i in 0..segments) {
             val theta = (2.0 * PI * i) / segments
-            val px = (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f)
+            val px = PdfInkWorkspace.clampX((cx + rx * cos(theta).toFloat()))
             val py = (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f)
             out.add(NormalizedStrokePoint(px, py, 1f))
         }
@@ -602,7 +602,7 @@ object ShapeRecognitionEngine {
                 val t = s.toFloat() / stepsPerEdge
                 out.add(
                     NormalizedStrokePoint(
-                        x = (a.x + (b.x - a.x) * t).coerceIn(0f, 1f),
+                        x = PdfInkWorkspace.clampX((a.x + (b.x - a.x) * t)),
                         y = (a.y + (b.y - a.y) * t).coerceIn(0f, 1f),
                         pressure = 1f
                     )

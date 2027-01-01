@@ -473,7 +473,7 @@ data class CustomPenPreset(
 }
 
 /**
- * Normalized point `[0.0 .. 1.0]` relative to page width and height, with optional stylus pressure
+ * Normalized point relative to page width and height; ink x may lie in the side workspace, y remains [0..1], with optional stylus pressure
  * `[0.15 .. 1.6]` and stylus tilt `[0.0 .. 1.0]` (`0` = vertical, `1` = strongly tilted for shading).
  */
 data class NormalizedStrokePoint(
@@ -483,7 +483,7 @@ data class NormalizedStrokePoint(
     val tilt: Float = 0.0f
 ) {
     fun clamped(): NormalizedStrokePoint = NormalizedStrokePoint(
-        x = x.coerceIn(0f, 1f),
+        x = PdfInkWorkspace.clampX(x),
         y = y.coerceIn(0f, 1f),
         pressure = pressure.coerceIn(0.15f, 1.6f),
         tilt = tilt.coerceIn(0f, 1f)
@@ -653,9 +653,9 @@ data class PdfPageAnnotation(
             val y = (p.y - h * 0.2f).coerceIn(0f, 1f - h)
             return NormalizedPdfRect(x, y, w, h)
         }
-        var minX = 1f
+        var minX = Float.POSITIVE_INFINITY
         var minY = 1f
-        var maxX = 0f
+        var maxX = Float.NEGATIVE_INFINITY
         var maxY = 0f
         for (p in points) {
             if (p.x < minX) minX = p.x
@@ -668,9 +668,12 @@ data class PdfPageAnnotation(
             return NormalizedPdfRect(minX, minY, maxX - minX, maxY - minY)
         }
         val pad = (strokeWidthNormalized * 0.6f).coerceAtLeast(0.004f)
-        val x = (minX - pad).coerceIn(0f, 0.98f)
+        val hasMarginInk = minX < 0f || maxX > 1f
+        val leftLimit = if (hasMarginInk) -PdfInkWorkspace.SIDE else 0f
+        val rightLimit = if (hasMarginInk) 1f + PdfInkWorkspace.SIDE else 1f
+        val x = (minX - pad).coerceIn(leftLimit, rightLimit - .02f)
         val y = (minY - pad).coerceIn(0f, 0.98f)
-        val w = ((maxX + pad) - x).coerceIn(0.015f, 1f - x)
+        val w = ((maxX + pad) - x).coerceIn(0.015f, rightLimit - x)
         val h = ((maxY + pad) - y).coerceIn(0.01f, 1f - y)
         return NormalizedPdfRect(x, y, w, h)
     }
@@ -680,7 +683,7 @@ data class PdfPageAnnotation(
     fun translatedBy(dxNorm: Float, dyNorm: Float): PdfPageAnnotation = copy(
         points = points.map { p ->
             NormalizedStrokePoint(
-                x = (p.x + dxNorm).coerceIn(0f, 1f),
+                x = if (isInlineImage || isStickyNote || textOverlay.isNotBlank()) (p.x + dxNorm).coerceIn(0f, 1f) else PdfInkWorkspace.clampX(p.x + dxNorm),
                 y = (p.y + dyNorm).coerceIn(0f, 1f),
                 pressure = p.pressure,
                 tilt = p.tilt
@@ -699,7 +702,7 @@ data class PdfPageAnnotation(
             strokeWidthNormalized = (strokeWidthNormalized * factor).coerceIn(0.001f, 0.055f),
             points = points.map { p ->
                 NormalizedStrokePoint(
-                    x = (pivot.x + (p.x - pivot.x) * scaleX).coerceIn(0f, 1f),
+                    x = if (isInlineImage || isStickyNote || textOverlay.isNotBlank()) (pivot.x + (p.x - pivot.x) * scaleX).coerceIn(0f, 1f) else PdfInkWorkspace.clampX(pivot.x + (p.x - pivot.x) * scaleX),
                     y = (pivot.y + (p.y - pivot.y) * scaleY).coerceIn(0f, 1f),
                     pressure = p.pressure,
                     tilt = p.tilt
@@ -722,7 +725,7 @@ data class PdfPageAnnotation(
                 val relX = ((p.x - oldBounds.x) / safeOldW).coerceIn(0f, 1f)
                 val relY = ((p.y - oldBounds.y) / safeOldH).coerceIn(0f, 1f)
                 NormalizedStrokePoint(
-                    x = (newBounds.x + relX * newBounds.width).coerceIn(0f, 1f),
+                    x = if (isInlineImage || isStickyNote || textOverlay.isNotBlank()) (newBounds.x + relX * newBounds.width).coerceIn(0f, 1f) else PdfInkWorkspace.clampX(newBounds.x + relX * newBounds.width),
                     y = (newBounds.y + relY * newBounds.height).coerceIn(0f, 1f),
                     pressure = p.pressure,
                     tilt = p.tilt
@@ -872,12 +875,12 @@ object PdfAnnotationGeometry {
         eraserRadiusNorm: Float = 0.026f
     ): Boolean {
         val pts = annotation.points
-        if (pts.isEmpty()) return false
         if (annotation.isInlineImage || annotation.isStickyNote || annotation.textOverlay.isNotBlank()) {
             val box = annotation.computeBoundingBox()
             return eraserPoint.x in (box.x - eraserRadiusNorm)..(box.x + box.width + eraserRadiusNorm) &&
                 eraserPoint.y in (box.y - eraserRadiusNorm)..(box.y + box.height + eraserRadiusNorm)
         }
+        if (pts.isEmpty()) return false
         val threshold = eraserRadiusNorm + annotation.strokeWidthNormalized * 0.55f
         if (annotation.isMultiSegmentLineMarkup) {
             var i = 0
@@ -923,8 +926,8 @@ object PdfAnnotationGeometry {
         eraserPoints: List<NormalizedStrokePoint>,
         eraserRadiusNorm: Float = 0.022f
     ): List<PdfPageAnnotation> {
-        if (eraserPoints.isEmpty() || annotation.points.isEmpty()) return listOf(annotation)
-        if (annotation.isInlineImage || annotation.isStickyNote || annotation.textOverlay.isNotBlank() || annotation.isMultiSegmentLineMarkup) {
+        if (annotation.isStickyNote || eraserPoints.isEmpty() || annotation.points.isEmpty()) return listOf(annotation)
+        if (annotation.isInlineImage || annotation.textOverlay.isNotBlank() || annotation.isMultiSegmentLineMarkup) {
             val hit = eraserPoints.any { ep -> hitsStroke(annotation, ep, eraserRadiusNorm) }
             return if (hit) emptyList() else listOf(annotation)
         }
@@ -1007,7 +1010,7 @@ object PdfAnnotationGeometry {
         val insideCount = annotation.points.count { pt -> isPointInPolygon(pt, lassoPolygon) }
         if (insideCount * 2 >= annotation.points.size.coerceAtLeast(1)) return true
         val box = annotation.computeBoundingBox()
-        return isPointInPolygon(NormalizedStrokePoint(box.centerX, box.centerY), lassoPolygon)
+        return isPointInPolygon(NormalizedStrokePoint(box.x + box.width / 2f, box.centerY), lassoPolygon)
     }
 
     fun isPointInPolygon(
@@ -1043,5 +1046,13 @@ object PdfAnnotationGeometry {
     }
 
     fun unionAnnotationBounds(annotations: List<PdfPageAnnotation>): NormalizedPdfRect? =
-        NormalizedPdfRect.unionAll(annotations.map { it.computeBoundingBox() })
+        annotations.takeIf { it.isNotEmpty() }?.map { it.computeBoundingBox() }?.let { boxes ->
+            if (boxes.all { it.x >= 0f && it.x + it.width <= 1f }) {
+                NormalizedPdfRect.unionAll(boxes)
+            } else {
+                val x = boxes.minOf { it.x }
+                val y = boxes.minOf { it.y }
+                NormalizedPdfRect(x, y, boxes.maxOf { it.x + it.width } - x, boxes.maxOf { it.y + it.height } - y)
+            }
+        }
 }
