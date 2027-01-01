@@ -159,8 +159,8 @@ fun PdfPageNavigatorSheet(
     var pageInput by remember(currentPageNumber) { mutableStateOf(currentPageNumber.coerceIn(1, safeTotal).toString()) }
     var pdfOutline by remember(pdfLocalFile?.absolutePath) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
 
-    LaunchedEffect(pdfLocalFile?.absolutePath) {
-        pdfOutline = PdfOutlineExtractor.extractOutline(pdfLocalFile)
+    LaunchedEffect(pdfLocalFile?.absolutePath, activeTab) {
+        if (activeTab == PageNavigatorTab.OUTLINE) pdfOutline = PdfOutlineExtractor.extractOutline(pdfLocalFile)
     }
 
     val annotationsByPage = remember(fileAnnotations) {
@@ -714,28 +714,20 @@ private fun PdfPageThumbnailTile(
     onClick: () -> Unit
 ) {
     val thumbBitmap by produceState<Bitmap?>(
-        initialValue = pdfLocalFile?.takeIf { it.exists() }?.let { file ->
-            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 220, 1.0f)
-        },
+        initialValue = null,
         pdfLocalFile?.absolutePath,
         pageNumber
     ) {
         val file = pdfLocalFile
         val renderer = pdfPageRenderer
-        if (file != null && renderer != null && file.exists()) {
-            val rendered = renderer.renderPageToBitmap(
-                file = file,
-                pageNumber = pageNumber,
-                maxDimension = 220,
-                zoomScale = 1.0f
-            )
+        if (file != null && renderer != null) {
+            kotlinx.coroutines.delay(140L)
+            val rendered = renderer.renderThumbnailBitmap(file, maxWidthPx = 220, pageNumber = pageNumber)
             if (rendered != null && !rendered.isRecycled) {
                 value = rendered
             }
         }
     }
-
-    LaunchedEffect(thumbBitmap) { /* keep reactive */ }
 
     Surface(
         shape = RoundedCornerShape(ScholarRadius.sm),

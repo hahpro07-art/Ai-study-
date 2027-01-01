@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -257,12 +256,9 @@ fun PdfAnnotationToolbar(
     SideEffect { onMinimumTrayWidth(minimumTrayPx) }
 
     val contextualPanels: @Composable () -> Unit = {
-        // Keep a persistent slot so opening, closing and switching tools share one size animation.
+        // Popup surfaces animate independently; do not remeasure the floating tray.
         Column(
-            modifier = Modifier.fillMaxWidth().animateContentSize(
-                animationSpec = androidx.compose.animation.core.tween(200),
-                alignment = if (preferExpandUpward) Alignment.BottomCenter else Alignment.TopCenter
-            ),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (quickActions) DockPopup({ quickActions = false }) {

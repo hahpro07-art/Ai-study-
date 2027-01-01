@@ -21,7 +21,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -212,9 +212,11 @@ class PdfLiveDrawingState {
 
     // Per-page draw invalidation counters so 120-240Hz M-Pencil hover/ink on page N
     // NEVER invalidates or redraws neighboring visible pages!
-    private val pageDrawTicks = mutableStateMapOf<Int, Int>()
+    private val pageDrawTicks = HashMap<Int, MutableIntState>()
 
-    fun pageDrawTick(pageNumber: Int): Int = (pageDrawTicks[pageNumber] ?: 0) + drawTick
+    private fun pageCounter(pageNumber: Int) = pageDrawTicks.getOrPut(pageNumber) { mutableIntStateOf(0) }
+
+    fun pageDrawTick(pageNumber: Int): Int = pageCounter(pageNumber).intValue + drawTick
 
     fun invalidateDraw() {
         drawTick++
@@ -224,7 +226,7 @@ class PdfLiveDrawingState {
         if (pageNumber < 0) {
             drawTick++
         } else {
-            pageDrawTicks[pageNumber] = (pageDrawTicks[pageNumber] ?: 0) + 1
+            pageCounter(pageNumber).intValue++
         }
     }
 
@@ -775,7 +777,7 @@ class PdfLiveDrawingState {
                 rawPts
             }
             meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.AUTO -> {
-                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts, livePageAspectRatio)
+                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(recognitionSamples.ifEmpty { rawPts }, livePageAspectRatio)
                 isShapeSnapped = snapped != null
                 snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization.coerceAtLeast(0.25f))
             }
@@ -792,7 +794,7 @@ class PdfLiveDrawingState {
                 snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
             }
             autoShapeEnabled && meta.tool !in PdfAnnotationTool.PEN_FAMILY -> {
-                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts, livePageAspectRatio)
+                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(recognitionSamples.ifEmpty { rawPts }, livePageAspectRatio)
                 isShapeSnapped = snapped != null
                 snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
             }

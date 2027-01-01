@@ -97,7 +97,7 @@ class PdfPageRenderer(
     private val activeForegroundRenders = AtomicInteger(0)
     private val thumbnailSemaphore = Semaphore(permits = 2)
 
-    // Bounded 6 MB LRU cache strictly for lightweight library page-1 thumbnails
+    // Bounded 6 MB LRU cache strictly for lightweight page thumbnails
     private val thumbnailLock = Any()
     private val thumbnailBudgetBytes: Long = 6L * 1024L * 1024L
     private var thumbnailUsageBytes: Long = 0L
@@ -475,7 +475,7 @@ class PdfPageRenderer(
         val renderKey = "$key#$pageIndexZeroBased#$bucketWidth"
         if (useCache) {
             inFlightRenders[renderKey]?.let { existingDeferred ->
-                val awaited = runCatching { existingDeferred.await() }.getOrNull()
+                val awaited = existingDeferred.await()
                 if (awaited != null && !awaited.isRecycled) {
                     return@withContext awaited
                 }
@@ -490,7 +490,7 @@ class PdfPageRenderer(
         if (ownDeferred != null) {
             val racer = inFlightRenders.putIfAbsent(renderKey, ownDeferred)
             if (racer != null) {
-                val awaited = runCatching { racer.await() }.getOrNull()
+                val awaited = racer.await()
                 if (awaited != null && !awaited.isRecycled) {
                     return@withContext awaited
                 }
@@ -567,6 +567,7 @@ class PdfPageRenderer(
             }
 
             // Never poison a high-resolution cache bucket with an OOM-degraded half-res / RGB_565 bitmap
+            currentCoroutineContext().ensureActive()
             if (rendered != null && useCache && !wasDegradedForOom) {
                 renderCache.put(key, pageIndexZeroBased, bucketWidth, rendered)
             }
@@ -582,18 +583,19 @@ class PdfPageRenderer(
     }
 
     /**
-     * Lightweight, concurrency-throttled page-1 thumbnail renderer for document library grids.
+     * Lightweight, concurrency-throttled page thumbnail renderer for library grids and page navigation.
      * Renders directly at [maxWidthPx] (default 280px) in RGB_565 without evicting active reading
      * sessions or inflating [PdfRenderCache] with oversized 720px bitmaps.
      */
     suspend fun renderThumbnailBitmap(
         file: File,
-        maxWidthPx: Int = 280
+        maxWidthPx: Int = 280,
+        pageNumber: Int = 1
     ): Bitmap? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         if (!file.exists() || file.length() < 16L) return@withContext null
         val clampedWidth = maxWidthPx.coerceIn(120, 400)
-        val thumbKey = "${fileVersionKey(file)}#$clampedWidth"
+        val thumbKey = "${fileVersionKey(file)}#$pageNumber#$clampedWidth"
         getCachedThumbnail(thumbKey)?.let { return@withContext it }
 
         thumbnailSemaphore.withPermit {
@@ -613,7 +615,7 @@ class PdfPageRenderer(
                     if (pooledSession.isClosed.get() || pooledSession.renderer.pageCount <= 0) {
                         null
                     } else {
-                        renderPageZeroThumbnail(pooledSession.renderer, clampedWidth)
+                        renderPageThumbnail(pooledSession.renderer, clampedWidth, pageNumber - 1)
                     }
                 }
             } else {
@@ -623,7 +625,7 @@ class PdfPageRenderer(
                     pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                     renderer = PdfRenderer(pfd)
                     if (renderer.pageCount <= 0) null
-                    else renderPageZeroThumbnail(renderer, clampedWidth)
+                    else renderPageThumbnail(renderer, clampedWidth, pageNumber - 1)
                 } catch (_: Exception) {
                     null
                 } finally {
@@ -638,15 +640,17 @@ class PdfPageRenderer(
         }
     }
 
-    private fun renderPageZeroThumbnail(renderer: PdfRenderer, clampedWidth: Int): Bitmap? {
+    private fun renderPageThumbnail(renderer: PdfRenderer, clampedWidth: Int, pageIndex: Int): Bitmap? {
+        if (pageIndex !in 0 until renderer.pageCount) return null
         var scratch: Bitmap? = null
         return try {
-            renderer.openPage(0).use { page ->
+            renderer.openPage(pageIndex).use { page ->
                 val rawW = page.width.coerceAtLeast(1)
                 val rawH = page.height.coerceAtLeast(1)
                 val aspect = rawH.toFloat() / rawW.toFloat()
-                val height = (clampedWidth * aspect).toInt().coerceIn(120, 560)
-                scratch = Bitmap.createBitmap(clampedWidth, height, Bitmap.Config.ARGB_8888)
+                val width = minOf(clampedWidth, (560f / aspect).toInt().coerceAtLeast(1))
+                val height = (width * aspect).toInt().coerceIn(1, 560)
+                scratch = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(scratch)
                 canvas.drawColor(Color.WHITE)
                 page.render(scratch, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -661,47 +665,59 @@ class PdfPageRenderer(
         }
     }
 
-    /**
-     * Pre-renders nearby pages (`currentPage - 1`, `currentPage + 1`) at base resolution
-     * in the background when not already cached so page scrolling feels instantaneous.
-     */
+    /** Bounds active-reader raster memory and warms the nearby pages without delaying visible renders. */
+    internal suspend fun prepareReaderWindow(
+        file: File,
+        window: ReaderPageWindow,
+        baseWidthPx: Int,
+        zoom: Float,
+        shouldPause: () -> Boolean
+    ) = withContext(Dispatchers.IO) {
+        if (!file.exists()) return@withContext
+        val key = fileVersionKey(file)
+        val fullBucket = PdfRenderCache.quantizeTargetWidthPx(baseWidthPx, zoom)
+        renderCache.retainReaderWindow(key, window, fullBucket)
+        val candidates = window.fullPages.drop(1).map { it to fullBucket } +
+            window.previewPages.map { it to ReaderPageWindow.PREVIEW_WIDTH }
+        for ((page, bucket) in candidates) {
+            currentCoroutineContext().ensureActive()
+            if (shouldPause()) return@withContext
+            while (activeForegroundRenders.get() > 0) {
+                kotlinx.coroutines.delay(35)
+                if (shouldPause()) return@withContext
+            }
+            if (renderCache.getExact(key, page - 1, bucket, recordStats = false) == null) {
+                renderPageBitmap(file, page - 1, bucket, 1f, useCache = true, isPrefetch = true)
+            }
+            kotlinx.coroutines.yield()
+        }
+    }
+
     suspend fun prefetchNearbyPages(
         file: File,
         centerPageZeroBased: Int,
         totalPages: Int,
         baseWidthPx: Int = 1080
-    ) = withContext(Dispatchers.IO) {
-        if (!file.exists() || totalPages <= 1) return@withContext
-        val key = fileVersionKey(file)
-        val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(baseWidthPx, 1f)
-        val neighbors = listOf(centerPageZeroBased + 1, centerPageZeroBased - 1)
-            .filter { it in 0 until totalPages }
-        for (neighborIdx in neighbors) {
-            currentCoroutineContext().ensureActive()
-            if (renderCache.getExact(key, neighborIdx, bucketWidth, recordStats = false) == null) {
-                if (activeForegroundRenders.get() > 0) continue
-                renderPageBitmap(
-                    file = file,
-                    pageIndexZeroBased = neighborIdx,
-                    targetWidthPx = bucketWidth,
-                    zoomScale = 1f,
-                    useCache = true,
-                    isPrefetch = true
-                )
-            }
-        }
-    }
+    ) = prefetchNearbyPages(file, centerPageZeroBased + 1, totalPages, baseWidthPx, radius = 1)
 
     suspend fun prefetchNearbyPages(
         file: File,
         centerPageNumber: Int,
         totalPages: Int,
         baseDimension: Int = 1080,
-        @Suppress("UNUSED_PARAMETER") radius: Int = 1
-    ) = prefetchNearbyPages(
-        file = file,
-        centerPageZeroBased = (centerPageNumber - 1).coerceAtLeast(0),
-        totalPages = totalPages,
-        baseWidthPx = baseDimension
-    )
+        radius: Int = 1
+    ) = withContext(Dispatchers.IO) {
+        if (!file.exists() || totalPages <= 1) return@withContext
+        val key = fileVersionKey(file)
+        val bucket = PdfRenderCache.quantizeTargetWidthPx(baseDimension, 1f)
+        for (delta in 1..radius.coerceIn(0, ReaderPageWindow.RADIUS)) {
+            for (page in listOf(centerPageNumber + delta, centerPageNumber - delta)) {
+                currentCoroutineContext().ensureActive()
+                if (page in 1..totalPages && activeForegroundRenders.get() == 0 &&
+                    renderCache.getExact(key, page - 1, bucket, recordStats = false) == null) {
+                    renderPageBitmap(file, page - 1, bucket, 1f, useCache = true, isPrefetch = true)
+                }
+            }
+        }
+    }
 }
