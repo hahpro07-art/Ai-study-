@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -1974,7 +1976,7 @@ object GeminiDirectRestClient {
         taskLabel: String = "GeminiStream",
         onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null,
         onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
-    ): Flow<String> = flow {
+    ): Flow<String> = flow<String> {
         val orderedKeys = orderKeysForAttempt(parseApiKeys(apiKey))
         if (orderedKeys.isEmpty()) {
             throw IllegalArgumentException("Gemini API key is empty.")
@@ -2057,7 +2059,16 @@ object GeminiDirectRestClient {
         if (!session.succeeded) {
             throw session.lastError ?: IllegalStateException("Gemini API streaming failed.")
         }
-    }.flowOn(Dispatchers.IO)
+    }
+        // A producer exception can cancel flowOn before the collector sees the last
+        // buffered snapshot. Deliver interruptions in order, then rethrow downstream.
+        .map { Result.success(it) }
+        .catch { error ->
+            if (error !is AiStreamingInterruptedException) throw error
+            emit(Result.failure(error))
+        }
+        .flowOn(Dispatchers.IO)
+        .map { it.getOrThrow() }
 
     private suspend fun FlowCollector<String>.tryStreamWithKey(
         session: RestStreamSession,
