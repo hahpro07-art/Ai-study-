@@ -2537,13 +2537,19 @@ private fun PdfViewerFloatingOverlays(
             val context = LocalContext.current
             val prefs = remember(context) { context.getSharedPreferences("reader_dock", 0) }
             var barPx by remember { mutableStateOf(0) }
-            // Fixed controls: grip, utilities, resize dot, row spacing and padding.
-            val maxWidthDp = maxAllowedWidthDp
-            val minWidthDp = minOf(maxWidthDp, (maxAllowedWidthDp * .45f).coerceIn(248.dp, 340.dp))
+            // The scroll viewport is not the content width. Measure the unbounded tool strip
+            // and cap the dock at the final control, with all visible pen slots retained when possible.
+            var naturalTrayPx by remember { mutableIntStateOf(0) }
+            var minimumTrayPx by remember { mutableIntStateOf(0) }
+            val fixedChrome = 118.dp // grip 24 + quick tools 40 + resize 40 + padding 8 + gaps 6
+            val maxWidthDp = minOf(maxAllowedWidthDp,
+                if (naturalTrayPx > 0) with(density) { naturalTrayPx.toDp() } + fixedChrome else maxAllowedWidthDp)
+            val minWidthDp = minOf(maxWidthDp, if (minimumTrayPx > 0)
+                with(density) { minimumTrayPx.toDp() } + fixedChrome else 340.dp)
             val targetWidthDp = if (ui.floatingToolbarInitialized) {
                 (maxAllowedWidthDp * ui.penDockWidthFraction).coerceIn(minWidthDp, maxWidthDp)
             } else (maxAllowedWidthDp * prefs.getFloat("width", .9f))
-                .coerceIn(minWidthDp, if (prefs.contains("width")) maxWidthDp else minOf(maxWidthDp, 580.dp))
+                .coerceIn(minWidthDp, if (prefs.contains("width")) maxWidthDp else minOf(maxWidthDp, maxOf(minWidthDp, 580.dp)))
             val actualW = toolbarWidth.toFloat().coerceAtLeast(1f)
             // Persist the pen row position independently of the popover above/below it.
             val actualH = with(density) { barPx + 13.dp.toPx() }
@@ -2683,7 +2689,7 @@ private fun PdfViewerFloatingOverlays(
                                 change.consume()
                                 if (resizing) {
                                     val next = FloatingToolbarViewportMath.computeResizeState(
-                                        startFraction, startScale, startOffsetX, startWidth, dx, dy / density.density,
+                                        startFraction, startScale, startOffsetX, startWidth, dx, 0f,
                                         latestViewportW, latestEdgeMarginPx,
                                         isRtl = false,
                                         minFraction = 0f, maxFraction = latestMaxFraction,
@@ -2752,6 +2758,8 @@ private fun PdfViewerFloatingOverlays(
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
                     savedPens = toolSettingsMap,
+                    onTrayMeasured = { naturalTrayPx = it },
+                    onMinimumTrayWidth = { minimumTrayPx = it },
                     dockActions = dockActions,
                     interactionMode = gestureState.interactionMode,
                     activeTool = ui.activeTool,

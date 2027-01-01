@@ -6,6 +6,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderInkRegressionTest {
+    @Test fun inkRasterNeverUpscalesOnTabletOrZoom() {
+        val quality = com.example.ui.components.InkRasterQuality
+        assertTrue(quality.canBake(720f, 1080f))
+        assertFalse(quality.canBake(1080f, 1920f))
+        assertFalse(quality.canBake(1920f, 1080f))
+        assertFalse(quality.canBake(720f, 1120.1f))
+        assertFalse(quality.canBake(Float.NaN, 500f))
+    }
+
+    @Test fun videoEdgesResizeWithoutMovingOppositeEdgesOrLeavingViewport() {
+        val initial = com.example.ui.components.pdf.ReaderVideoBounds(100f, 80f, 400f, 300f)
+        val resized = initial.resize(-1, -1, 1000f, 1000f, 1000f, 700f, 240f, 190f)
+        assertEquals(240f, resized.width, .001f)
+        assertEquals(190f, resized.height, .001f)
+        assertEquals(500f, resized.x + resized.width, .001f)
+        assertEquals(380f, resized.y + resized.height, .001f)
+        val expanded = initial.resize(1, 1, 1000f, 1000f, 1000f, 700f, 240f, 190f)
+        assertEquals(1000f, expanded.x + expanded.width, .001f)
+        assertEquals(700f, expanded.y + expanded.height, .001f)
+    }
+
+
     @Test fun penAngleChangesPressureWithoutMovingTheTip() {
         val pen = PenToolSettings(PdfAnnotationTool.BRUSH_PEN, nibContrast = 1f, nibAngle = 0f)
         val a = NormalizedStrokePoint(.3f,.4f)

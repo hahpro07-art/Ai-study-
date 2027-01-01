@@ -2,6 +2,9 @@ package com.example.ui.components.pdf
 
 import android.Manifest
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.unit.IntOffset
@@ -108,6 +111,7 @@ internal fun PdfPageMediaPanel(
     var play by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     var renaming by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     var remove by remember { mutableStateOf<PdfPageAnnotation?>(null) }
+    var editingVideo by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     val latestAdd by rememberUpdatedState(onAdd)
     fun attach(target: File) { latestAdd(ReaderMediaAttachment.annotation(file.subjectId, file.id, page, target)) }
     fun stop() {
@@ -227,6 +231,9 @@ internal fun PdfPageMediaPanel(
                         Column(Modifier.fillMaxWidth().padding(start = 48.dp).testTag("reader_media_menu_${item.id}"),
                             horizontalAlignment = Alignment.End) {
                                 DropdownMenuItem({ Text(if (isAr) "تعديل الاسم" else "Rename") }, { moreId = null; renaming = item })
+                                if (!audio && ReaderMediaAttachment.embedUrl(item.anchoredText) != null)
+                                    DropdownMenuItem({ Text(if (isAr) "تغيير رابط الفيديو" else "Change video link") },
+                                        { moreId = null; editingVideo = item })
                                 if (audio) DropdownMenuItem({ Text(if (isAr) "مشاركة" else "Share") }, {
                                     moreId = null
                                     runCatching {
@@ -256,6 +263,19 @@ internal fun PdfPageMediaPanel(
                 renaming = null
             }, enabled = draft.isNotBlank()) { Text(if (isAr) "حفظ" else "Save") } })
     }
+    editingVideo?.let { item ->
+        var draft by remember(item.id) { mutableStateOf(item.anchoredText) }
+        val valid = ReaderMediaAttachment.embedUrl(draft) != null
+        KnowraAlert(onDismissRequest = { editingVideo = null },
+            title = { Text(if (isAr) "تغيير رابط الفيديو" else "Change video link") },
+            text = { OutlinedTextField(draft, { draft = it.take(2048) }, label = { Text("YouTube / Telegram") },
+                singleLine = true, isError = draft.isNotBlank() && !valid) },
+            confirmButton = { TextButton(enabled = valid, onClick = {
+                onEdit(item.copy(anchoredText = draft.trim(), updatedAtMillis = System.currentTimeMillis()))
+                editingVideo = null
+            }) { Text(if (isAr) "حفظ" else "Save") } },
+            dismissButton = { TextButton(onClick = { editingVideo = null }) { Text(if (isAr) "إلغاء" else "Cancel") } })
+    }
     remove?.let { item ->
         KnowraAlert(onDismissRequest = { remove = null }, title = { Text(if (isAr) "إزالة الوسائط من الصفحة؟" else "Remove media from page?") },
             text = { Text(if (isAr) "يمكن استعادتها بالتراجع؛ تُحذف الملفات عند حذف المستند نهائيًا." else "You can undo this; the files are removed when the document is permanently deleted.") },
@@ -265,52 +285,135 @@ internal fun PdfPageMediaPanel(
     play?.let { item ->
         val embed = ReaderMediaAttachment.embedUrl(item.anchoredText)
         if (embed == null) MediaPlayback(item, isAr) { play = null }
-        else {
-            val handler = LocalUriHandler.current
-            var delta by remember { mutableStateOf(Offset.Zero) }
-            var scale by remember { mutableFloatStateOf(1f) }
-            val screen = LocalConfiguration.current
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val panelWidth = (370 * scale).dp.coerceAtMost((screen.screenWidthDp - 16).dp)
-            val panelHeight = (214 * scale).dp.coerceAtMost((screen.screenHeightDp - 100).dp.coerceAtLeast(120.dp))
-            val limitX = with(density) { ((screen.screenWidthDp.dp - panelWidth) / 2).toPx().coerceAtLeast(0f) }
-            val limitY = with(density) { ((screen.screenHeightDp.dp - panelHeight - 64.dp) / 2).toPx().coerceAtLeast(0f) }
-            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-            Popup(alignment = Alignment.Center, offset = IntOffset(delta.x.coerceIn(-limitX, limitX).toInt(), delta.y.coerceIn(-limitY, limitY).toInt())) {
-                Surface(Modifier.width(panelWidth), shape = MaterialTheme.shapes.large, shadowElevation = 8.dp) {
-                    Column {
-                        Row(Modifier.padding(start = 12.dp).pointerInput(limitX, limitY) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                delta = Offset((delta.x + drag.x).coerceIn(-limitX, limitX), (delta.y + drag.y).coerceIn(-limitY, limitY))
+        else ReaderVideoWindow(item, embed, isAr, close = { play = null })
+
+    }
+}
+
+/** Coordinates in physical pixels, independent of reading direction. */
+internal data class ReaderVideoBounds(val x: Float, val y: Float, val width: Float, val height: Float) {
+    fun move(dx: Float, dy: Float, maxW: Float, maxH: Float) = copy(
+        x = (x + dx).coerceIn(0f, (maxW - width).coerceAtLeast(0f)),
+        y = (y + dy).coerceIn(0f, (maxH - height).coerceAtLeast(0f)))
+    fun resize(edgeX: Int, edgeY: Int, dx: Float, dy: Float, maxW: Float, maxH: Float,
+        minW: Float, minH: Float): ReaderVideoBounds {
+        val left = if (edgeX < 0) (x + dx).coerceIn(0f, (x + width - minW).coerceAtLeast(0f)) else x
+        val right = if (edgeX > 0) (x + width + dx).coerceIn((x + minW).coerceAtMost(maxW), maxW) else x + width
+        val top = if (edgeY < 0) (y + dy).coerceIn(0f, (y + height - minH).coerceAtLeast(0f)) else y
+        val bottom = if (edgeY > 0) (y + height + dy).coerceIn((y + minH).coerceAtMost(maxH), maxH) else y + height
+        return ReaderVideoBounds(left, top, right - left, bottom - top)
+    }
+}
+
+@Composable
+private fun ReaderVideoWindow(item: PdfPageAnnotation, embed: String, isAr: Boolean, close: () -> Unit) {
+    val handler = LocalUriHandler.current
+    val density = LocalDensity.current
+    val screen = LocalConfiguration.current
+    val maxW = with(density) { (screen.screenWidthDp.dp - 16.dp).coerceAtLeast(1.dp).toPx() }
+    val maxH = with(density) { (screen.screenHeightDp.dp - 40.dp).coerceAtLeast(1.dp).toPx() }
+    val minW = minOf(maxW, with(density) { 240.dp.toPx() })
+    val minH = minOf(maxH, with(density) { 190.dp.toPx() })
+    val initialW = minOf(maxW, with(density) { 420.dp.toPx() })
+    val initialH = minOf(maxH, with(density) { 300.dp.toPx() })
+    var bounds by remember(item.id, maxW, maxH) {
+        mutableStateOf(ReaderVideoBounds((maxW - initialW) / 2, (maxH - initialH) / 2, initialW, initialH))
+    }
+    var pinned by remember(item.id) { mutableStateOf(false) }
+    var webView by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, webView) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) webView?.onPause()
+            if (event == Lifecycle.Event.ON_START) webView?.onResume()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    fun handle(edgeX: Int, edgeY: Int): Modifier = Modifier.pointerInput(pinned, maxW, maxH) {
+        if (!pinned) detectDragGestures { change, drag ->
+            change.consume()
+            bounds = bounds.resize(edgeX, edgeY, drag.x, drag.y, maxW, maxH, minW, minH)
+        }
+    }
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+        val margin = with(density) { 8.dp.roundToPx() }
+        val position = remember(bounds.x, bounds.y, margin) {
+            object : androidx.compose.ui.window.PopupPositionProvider {
+                override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect,
+                    windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                    popupContentSize: androidx.compose.ui.unit.IntSize): IntOffset =
+                    IntOffset((bounds.x.toInt() + margin).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                        bounds.y.toInt().coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+            }
+        }
+        Popup(popupPositionProvider = position,
+            properties = PopupProperties(focusable = false, dismissOnClickOutside = false)) {
+            Surface(Modifier.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() }),
+                shape = MaterialTheme.shapes.large, shadowElevation = 8.dp) {
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().padding(10.dp)) {
+                        Row(Modifier.fillMaxWidth().pointerInput(pinned, maxW, maxH) {
+                            if (!pinned) detectDragGestures { change, drag ->
+                                change.consume(); bounds = bounds.move(drag.x, drag.y, maxW, maxH)
                             }
                         }, verticalAlignment = Alignment.CenterVertically) {
                             Text(item.textOverlay, Modifier.weight(1f), maxLines = 1)
-                            TextButton(onClick = { runCatching { handler.openUri(item.anchoredText) } }) { Text(if (isAr) "خارجي" else "Open") }
-                            TextButton(onClick = { scale = (scale - .25f).coerceAtLeast(.65f) }) { Text("−") }
-                            TextButton(onClick = { scale = (scale + .25f).coerceAtMost(2f) }) { Text("+") }
-                            IconButton(onClick = { play = null }) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
-                        }
-                        AndroidView(factory = { ctx ->
-                            android.webkit.WebView(ctx).apply {
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                webChromeClient = android.webkit.WebChromeClient()
-                                webViewClient = object : android.webkit.WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest) = request.isForMainFrame
-                                }
-                                // YouTube needs a referrer identifying the embedding application.
-                                if (embed.startsWith("https://www.youtube-nocookie.com/")) {
-                                    loadUrl(embed + "?controls=1&playsinline=1", mapOf("Referer" to "https://${ctx.packageName}/"))
-                                } else loadUrl(embed)
+                            IconButton(onClick = { pinned = !pinned }, modifier = Modifier.testTag("reader_video_pin")) {
+                                Icon(Icons.Rounded.PushPin, if (pinned) {
+                                    if (isAr) "فك التثبيت" else "Unpin"
+                                } else if (isAr) "تثبيت" else "Pin",
+                                    tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        }, modifier = Modifier.fillMaxWidth().height(panelHeight),
-                            onRelease = { it.stopLoading(); it.destroy() })
+                            TextButton(onClick = { runCatching { handler.openUri(item.anchoredText) } }) {
+                                Text(if (isAr) "خارجي" else "Open")
+                            }
+                            IconButton(onClick = close) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
+                        }
+                        key(embed) {
+                            AndroidView(factory = { ctx ->
+                                android.webkit.WebView(ctx).apply {
+                                    setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                                    setBackgroundColor(android.graphics.Color.BLACK)
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.mediaPlaybackRequiresUserGesture = true
+                                    settings.javaScriptCanOpenWindowsAutomatically = false
+                                    settings.setSupportMultipleWindows(false)
+                                    webChromeClient = android.webkit.WebChromeClient()
+                                    webViewClient = object : android.webkit.WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
+                                            request: android.webkit.WebResourceRequest) = request.isForMainFrame
+                                    }
+                                    if (embed.startsWith("https://www.youtube-nocookie.com/")) {
+                                        // A real iframe supplies the embedding origin and exposes the standard
+                                        // YouTube play/pause, timeline, quality and volume controls.
+                                        val base = "https://${ctx.packageName}/"
+                                        val src = embed + "?controls=1&amp;playsinline=1&amp;origin=" +
+                                            android.net.Uri.encode(base.trimEnd('/'))
+                                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"></head><body style="margin:0;background:#000"><iframe title="Video" src="$src" style="position:fixed;inset:0;width:100%;height:100%;border:0" allow="encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>"""
+                                        loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+                                    } else loadUrl(embed)
+                                    webView = this
+                                }
+                            }, modifier = Modifier.fillMaxWidth().weight(1f),
+                                onRelease = { it.stopLoading(); it.destroy(); if (webView === it) webView = null })
+                        }
+                    }
+                    if (!pinned) {
+                        // Leave the video itself fully interactive. Edges and corners are independent hit targets.
+                        Box(Modifier.align(Alignment.CenterStart).width(10.dp).fillMaxHeight().then(handle(-1, 0)).testTag("reader_video_resize_left"))
+                        Box(Modifier.align(Alignment.CenterEnd).width(10.dp).fillMaxHeight().then(handle(1, 0)).testTag("reader_video_resize_right"))
+                        Box(Modifier.align(Alignment.TopCenter).height(10.dp).fillMaxWidth().then(handle(0, -1)).testTag("reader_video_resize_top"))
+                        Box(Modifier.align(Alignment.BottomCenter).height(10.dp).fillMaxWidth().then(handle(0, 1)).testTag("reader_video_resize_bottom"))
+                        for ((alignment, edges) in listOf(Alignment.TopStart to (-1 to -1),
+                            Alignment.TopEnd to (1 to -1), Alignment.BottomStart to (-1 to 1), Alignment.BottomEnd to (1 to 1))) {
+                            Box(Modifier.align(alignment).size(18.dp).then(handle(edges.first, edges.second)))
+                        }
                     }
                 }
-            }
             }
         }
     }
