@@ -459,8 +459,7 @@ fun PdfAnnotationToolbar(
                                     if (tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.LINE)
                                         onSelectShapeKind(ShapeToolKind.AUTO)
                                     if (!selected) onSelectTool(tool)
-                                    setSettingsExpanded(tool != PdfAnnotationTool.LASSO &&
-                                        if (selected) !isSettingsExpanded else double)
+                                    setSettingsExpanded(if (selected) !isSettingsExpanded else double)
                                 }
                                 StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
                                     selected, if (isAr) tool.titleAr else com.example.core.uiLabel(tool.titleEn), dockScale,

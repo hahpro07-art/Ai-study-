@@ -535,6 +535,7 @@ internal fun handlePenStrokeStart(
                 colorArgb = toolSettings.colorArgb,
                 strokeWidthNormalized = normWidth,
                 opacity = toolSettings.opacity,
+                pattern = toolSettings.pattern, dashLength = toolSettings.dashLength, dashGap = toolSettings.dashGap,
                 pressureSensitive = toolSettings.pressureSensitive,
                 points = emptyList()
             )
@@ -544,6 +545,7 @@ internal fun handlePenStrokeStart(
         activeTool == PdfAnnotationTool.ERASER -> {
             onClearLasso()
             val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
+            liveDrawingState.eraseHighlightsOnly = toolSettings.eraseHighlightsOnly
             liveDrawingState.beginEraserSession(pageNumber, effectiveAnnotations)
             liveDrawingState.applyLiveEraseAt(
                 point = point,
@@ -578,6 +580,8 @@ internal fun handlePenStrokeStart(
             }
             onClearLasso()
             onSetLassoDragState(false, false, null)
+            liveDrawingState.rectangularLasso = toolSettings.rectangularLasso
+            liveDrawingState.lassoMask = toolSettings.lassoMask
             liveDrawingState.inProgressLassoPoints.clear()
             liveDrawingState.inProgressLassoPoints.add(point)
             liveDrawingState.invalidateDraw()
@@ -671,7 +675,16 @@ internal fun handlePenStrokeMove(
             } else {
                 val last = liveDrawingState.inProgressLassoPoints.lastOrNull()
                 if (last == null || hypot(point.x - last.x, point.y - last.y) >= 0.0025f) {
-                    liveDrawingState.inProgressLassoPoints.add(point)
+                    val path = liveDrawingState.inProgressLassoPoints
+                    if (liveDrawingState.rectangularLasso && path.isNotEmpty()) {
+                        val origin = path.first()
+                        path.clear()
+                        path.add(origin)
+                        path.add(origin.copy(x = point.x))
+                        path.add(point)
+                        path.add(origin.copy(y = point.y))
+                        path.add(origin)
+                    } else path.add(point)
                     liveDrawingState.invalidateDraw()
                 }
             }
@@ -739,7 +752,9 @@ internal fun handlePenStrokeEnd(
                 val polygon = liveDrawingState.inProgressLassoPoints.toList()
                 val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
                 val matching = effectiveAnnotations.filter { ann ->
-                    PdfAnnotationGeometry.isAnnotationSelectedByLasso(ann, polygon)
+                    liveDrawingState.canEdit(ann) &&
+                        (liveDrawingState.lassoMask and (1 shl com.example.domain.pdf.PdfInkLayer.of(ann).ordinal)) != 0 &&
+                        PdfAnnotationGeometry.isAnnotationSelectedByLasso(ann, polygon)
                 }
                 if (matching.isNotEmpty()) {
                     val unionBounds = NormalizedPdfRect.unionAll(matching.map { it.boundingBox })

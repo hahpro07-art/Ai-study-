@@ -315,9 +315,17 @@ internal fun FloatingStudyWindow(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = openLabel, modifier = Modifier.size(25.dp))
                 }
             }
-        } else {
+        }
+        val lastExpanded = remember { mutableStateOf(windowModifier) }
+        if (open) androidx.compose.runtime.SideEffect { lastExpanded.value = windowModifier }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = open,
+            modifier = if (open) windowModifier else lastExpanded.value,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = .93f),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = .93f)
+        ) {
             Surface(
-                modifier = windowModifier.testTag("floating_study_window"),
+                modifier = Modifier.fillMaxSize().testTag("floating_study_window"),
                 shape = RoundedCornerShape(if (split != null) 0.dp else 20.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -369,8 +377,10 @@ internal fun FloatingStudyWindow(
                     }
                     WorkspaceAssistantTabs(activeDestination = activeTab, onSelectDestination = onTabChange, language = language)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        stateHolder.SaveableStateProvider(activeTab.name) {
-                            content(activeTab, Modifier.fillMaxSize())
+                        androidx.compose.animation.Crossfade(targetState = activeTab, label = "study tab") { tab ->
+                            stateHolder.SaveableStateProvider(tab.name) {
+                                content(tab, Modifier.fillMaxSize())
+                            }
                         }
                     }
                     if (!expanded && split == null) {

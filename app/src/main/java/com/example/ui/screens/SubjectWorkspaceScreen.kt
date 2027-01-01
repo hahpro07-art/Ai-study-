@@ -577,7 +577,7 @@ fun SubjectWorkspaceScreen(
                 .background(MaterialTheme.colorScheme.background)
 
         ) {
-            if (workspace.ingestionProgress != null && showProgressCard) {
+            if (workspace.ingestionProgress != null && workspace.ingestionProgress.stage != com.example.domain.pdf.IngestionStage.COMPLETE && showProgressCard) {
                 IngestionProgressCard(
                     strings = strings,
                     progress = workspace.ingestionProgress,

@@ -114,6 +114,11 @@ class PdfLiveDrawingState {
     val inProgressLassoPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
     val inProgressLaserPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
     var laserStyle = com.example.domain.pdf.PenToolSettings(PdfAnnotationTool.LASER_POINTER)
+    var eraseHighlightsOnly = false
+    var rectangularLasso = false
+    var lassoMask = 15
+    var lockedLayers = emptySet<String>()
+    fun canEdit(ann: PdfPageAnnotation) = ann.customLayerId !in lockedLayers
     var predictInk = true
     var eraserCursorPoint: NormalizedStrokePoint? = null
     var inProgressMarkupRect: NormalizedPdfRect? = null
@@ -522,6 +527,7 @@ class PdfLiveDrawingState {
 
         while (iterator.hasNext()) {
             val ann = iterator.next()
+            if (!canEdit(ann) || (eraseHighlightsOnly && PdfInkLayer.of(ann) != PdfInkLayer.HIGHLIGHTS)) continue
             if (!PdfAnnotationGeometry.hitTestStroke(
                     annotation = ann,
                     testX = point.x,
@@ -1404,6 +1410,7 @@ internal fun drawAnnotationToAndroidCanvas(
     val alphaInt = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).roundToInt().coerceIn(18, 255)
 
     if (com.example.domain.pdf.drawInlineImage(canvas, annotation, canvasW, canvasH)) return
+    if (com.example.domain.pdf.drawPattern(canvas,annotation,pts,canvasW,canvasH)) return
 
     // Render Sticky Notes or inline Text Notes directly on the PDF page
     if (annotation.isStickyNote) {
@@ -1411,7 +1418,7 @@ internal fun drawAnnotationToAndroidCanvas(
             canvas = canvas,
             title = annotation.noteTitle,
             text = annotation.textOverlay.ifBlank { annotation.anchoredText },
-            anchor = pts.first(),
+            bounds = annotation.boundingBox,
             colorArgb = rawArgb,
             canvasW = canvasW,
             canvasH = canvasH,
@@ -1776,6 +1783,10 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
 ) {
     val pts = annotation.points
     if (pts.isEmpty()) return
+    if (annotation.pattern != com.example.domain.pdf.InkPattern.SOLID && pts.size > 1) {
+        drawIntoCanvas { com.example.domain.pdf.drawPattern(it.nativeCanvas, annotation, pts, canvasW, canvasH) }
+        return
+    }
 
     if (annotation.isInlineImage) {
         drawIntoCanvas { com.example.domain.pdf.drawInlineImage(it.nativeCanvas, annotation, canvasW, canvasH) }
@@ -1787,7 +1798,7 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
                 canvas = canvas.nativeCanvas,
                 title = annotation.noteTitle,
                 text = annotation.textOverlay.ifBlank { annotation.anchoredText },
-                anchor = pts.first(),
+                bounds = annotation.boundingBox,
                 colorArgb = annotation.colorArgb.toInt(),
                 canvasW = canvasW,
                 canvasH = canvasH,
@@ -1940,6 +1951,10 @@ private fun DrawScope.drawLivePdfAnnotation(
     isComplete: Boolean = true
 ) {
     if (pointsOverride.isEmpty()) return
+    if (annotation.pattern != com.example.domain.pdf.InkPattern.SOLID && pointsOverride.size > 1) {
+        drawIntoCanvas { com.example.domain.pdf.drawPattern(it.nativeCanvas, annotation, pointsOverride, canvasW, canvasH) }
+        return
+    }
 
     if (annotation.isInlineImage) {
         drawIntoCanvas { com.example.domain.pdf.drawInlineImage(it.nativeCanvas, annotation.copy(points = pointsOverride), canvasW, canvasH) }
@@ -1952,7 +1967,7 @@ private fun DrawScope.drawLivePdfAnnotation(
                 canvas = canvas.nativeCanvas,
                 title = annotation.noteTitle,
                 text = annotation.textOverlay.ifBlank { annotation.anchoredText },
-                anchor = pointsOverride.first(),
+                bounds = annotation.copy(points = pointsOverride).boundingBox,
                 colorArgb = annotation.colorArgb.toInt(),
                 canvasW = canvasW,
                 canvasH = canvasH,
