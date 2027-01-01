@@ -8,6 +8,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSurfaces
+import com.example.ui.theme.ScholarElevation
+import androidx.compose.foundation.BorderStroke
 
 internal class DockAnchor {
     var bounds by mutableStateOf(Rect.Zero)
@@ -17,7 +22,8 @@ internal val LocalDockAnchor = staticCompositionLocalOf<DockAnchor?> { null }
 @Composable
 internal fun DockPopup(close: () -> Unit, right: Boolean = false, content: @Composable () -> Unit) {
     val bar = LocalDockAnchor.current?.bounds ?: Rect.Zero
-    val position = remember(bar, right) {
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { ScholarSpacing.xs.roundToPx() }
+    val position = remember(bar, right, gap) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
                 layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
@@ -25,7 +31,7 @@ internal fun DockPopup(close: () -> Unit, right: Boolean = false, content: @Comp
                 val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
                 val x = if (right) maxX else if (bar.isEmpty) maxX / 2 else bar.center.x.toInt() - popupContentSize.width / 2
                 val y = if (bar.isEmpty) maxY else if (bar.top > windowSize.height - bar.bottom)
-                    bar.top.toInt() - popupContentSize.height - 8 else bar.bottom.toInt() + 8
+                    bar.top.toInt() - popupContentSize.height - gap else bar.bottom.toInt() + gap
                 return IntOffset(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
             }
         }
@@ -39,11 +45,11 @@ internal fun DockPanel(onDismissRequest: () -> Unit, title: @Composable () -> Un
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit,
     dismissButton: @Composable () -> Unit = {}) {
     DockPopup(onDismissRequest) {
-        Surface(Modifier.padding(6.dp).widthIn(max = 540.dp).fillMaxWidth()
+        Surface(Modifier.padding(ScholarSpacing.xs).widthIn(max = ScholarSizes.maxUtilityWidth).fillMaxWidth()
             .heightIn(max = (LocalConfiguration.current.screenHeightDp * .72f).dp),
-            shape = MaterialTheme.shapes.extraLarge, shadowElevation = 7.dp) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ProvideTextStyle(MaterialTheme.typography.titleMedium, title)
+            shape = MaterialTheme.shapes.large, color = ScholarSurfaces.overlay, shadowElevation = ScholarElevation.floating, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Column(Modifier.padding(ScholarSpacing.md), verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
+                ProvideTextStyle(MaterialTheme.typography.titleLarge, title)
                 Box(Modifier.weight(1f, fill = false)) { text() }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     dismissButton()

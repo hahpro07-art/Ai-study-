@@ -1,50 +1,38 @@
-# KNOWRA — DESIGN.md (Midnight Navy × Calm Sky Blue Academic Studio)
+# KNOWRA — Design system
 
-Unified visual language for **KNOWRA** across Android phones, large tablets, Arabic (RTL), and English (LTR) — preserving all existing backend logic, Room v15 schema, and AI/PDF/Smartboard capabilities.
+The theme and shared UI components define the visual language across Android phones, tablets, Arabic and English. Existing document colors and annotation data are preserved.
 
-## Visual Theme & Atmosphere
-- **Identity:** Midnight Navy (`#0F2547` / `#091221`) anchored by restrained **Calm Sky Blue** (`#0066C4` / `#67B7FA`) accents.
-- **Mood:** Modern, academic, calm, intelligent, uncluttered — hierarchy comes from typography, whitespace, and hairline dividers rather than nested cards or loud gradients.
-- **Dual Mode Harmony:** Crisp alabaster & white reading sheets in Light Mode; deep Midnight Navy with layered Navy-Slate surfaces in Dark Mode.
+## Six design principles
 
-## Color Palette & Roles
+| Principle | Implementation |
+|---|---|
+| Solid colors | One navy and electric-blue brand palette, neutral surfaces, semantic status colors and solid UI accents. No decorative gradients on interface chrome. Document artwork, pen illustrations, color pickers and educational visualizations retain their own rendering. |
+| 8-point grid | Use 8, 16, 24, 32, 40 and 48 dp for layout. A 4 dp half-step is reserved for compact inline controls. Dividers, radius, touch and drawing measurements use their own tokens. |
+| Typographic hierarchy | Display 32–40 sp; headings 18–28 sp; titles 14–18 sp; body 12–16 sp; labels 11–14 sp. Use the shared typography styles, with 4/8 dp line-height rhythm and natural system text scaling. |
+| Surface hierarchy | Canvas, supporting pane, content, toolbar and overlay are distinct Material color roles. Use one subdued outline and controlled elevation for menus and floating tools. |
+| Negative space | Use 24 dp for separating sections, 16 dp for component interiors and 8 dp for related controls. The dock remains compact. Reading content occupies available space. |
+| Component consistency | Shared shapes, text styles, menus, alerts, sliders, cards, dock panels, icon sizing and selected states. Touch targets are 48 dp for ordinary controls with a compact 40 dp dock option. |
 
-### Light Mode (Default)
-| Token Role | Hex | Usage |
+## Color roles
+
+The canonical palette lives in `ui/theme/Color.kt` and is mapped to Material colors in `Theme.kt`. Use `ScholarSurfaces` and `MaterialTheme.colorScheme` for UI chrome.
+
+| Role | Light | Dark |
 |---|---|---|
-| `background` | `#FAF9F5` | Calm alabaster canvas |
-| `surface` | `#FFFFFF` | Pure white reading sheets, PDF canvas, grouped sections |
-| `surfaceContainerLow` | `#F3F6FA` | Navigation rail, supporting panes, subtle fills |
-| `surfaceContainer` | `#EBF0F6` | Toolbars, chips, composer background |
-| `outlineVariant` | `#DCE3ED` | Crisp cool-slate hairline dividers (`0.75dp`) |
-| `onBackground` / `onSurface` | `#0D1726` | Deep navy-charcoal primary ink (WCAG AAA) |
-| `onSurfaceVariant` | `#475569` | Cool slate secondary text (WCAG AA+) |
-| `primary` | `#0F2547` | Midnight Navy primary buttons & authoritative ink (WCAG AAA 14.8:1 with white) |
-| `secondary` / accent | `#0066C4` | Calm Sky Blue interactive accents & links (WCAG AA+ 5.4:1 with white) |
-| `primaryContainer` | `#E7EFFA` | Soft Navy-Sky active indicator tint |
-| `secondaryContainer` | `#E6F1FC` | Whisper-soft Sky Blue highlight container |
-| `success` / `warning` / `error` | `#0D6E52` / `#B45309` / `#B42318` | Always paired with icon + text label |
+| Canvas | #F7F9FC | #0B1730 |
+| Content | #FFFFFF | #101F3D |
+| Supporting | #F1F5FA | #0E1B34 |
+| Toolbar | #EBEEF5 | #15284A |
+| Overlay | #E2E8F2 | #1B3259 |
+| Primary ink | #14233D | #F1F5FA |
+| Secondary ink | #56657D | #B4C2D6 |
+| Primary action | #0B1730 | #65D5F5 |
+| Interactive accent | #1A6FC4 | #4FA8F5 |
+| Outline variant | #E5EAF2 | #223759 |
 
-### Dark Mode (Midnight Navy)
-| Token Role | Hex | Usage |
-|---|---|---|
-| `background` | `#091221` | Deep Midnight Navy canvas |
-| `surface` | `#101C30` | Primary elevated Navy-Slate surface |
-| `surfaceContainerLow` | `#0C1728` | Sidebars, navigation rail & dock |
-| `surfaceContainer` | `#16253D` | Elevated toolbars & sheets |
-| `outlineVariant` | `#223550` | Subtle navy hairline border |
-| `onBackground` / `onSurface` | `#F1F5F9` | Crisp slate-white ink (WCAG AAA) |
-| `onSurfaceVariant` | `#B4C2D6` | Calm blue-slate metadata |
-| `primary` | `#7CC4FA` | Calm Sky Blue accessible primary |
-| `primaryContainer` | `#142A4A` | Soft Navy-Sky active pill |
+Use semantic green, amber, red and blue for meaningful statuses. Retain a text label or icon alongside color. Radius tokens are 8, 12, 16 and 24 dp. Default elevation levels are 0, 1, 2 and 8 dp. Avoid redundant cards, use whitespace and separators, and keep document artwork independent of app theme.
 
-## Geometry, Depth & Layout Rules
-- **Spacing Grid:** Strict `4/8dp` rhythm (`4, 8, 12, 16, 20, 24, 32dp`).
-- **Corner Radius:** Disciplined academic geometry (`8dp` xs, `10dp` sm, `12dp` md, `16dp` lg, `20dp` xl) — pills reserved strictly for status dots/badges.
-- **Anti-Card-Soup Rule:** Prefer grouped rows separated by `0.75dp` hairline dividers over stacking bordered cards inside cards.
-- **Accessibility:** Every interactive element maintains at least **`48dp × 48dp`** touch target, RTL-safe `Icons.AutoMirrored` icons, and clear content descriptions.
-- **Performance:** Byte-sized `LruCache`, stable `key`/`contentType` in lazy containers, `collectAsStateWithLifecycle()`.
-- **Backend Preservation:** Room v15 schema and migrations, Firebase, Gemini, WorkManager, PDFBox, Drive/OneDrive, Smartboard drawing engine, and SM-2 logic remain completely intact.
+Verify light/dark mode, Arabic/English, larger system fonts and both tablet and phone widths on a real device. Reader overlays share the dock-anchor position provider and common panel components.
 
 ## Android study workspace
 

@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import com.example.ui.components.readerEntrance
 import androidx.activity.compose.BackHandler
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.ScholarSurfaces
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -574,14 +576,14 @@ fun SubjectWorkspaceScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(ScholarSurfaces.canvas)
 
         ) {
             if (!isPdfFullscreen && workspace.ingestionProgress != null && workspace.ingestionProgress.stage != com.example.domain.pdf.IngestionStage.COMPLETE && showProgressCard) {
                 IngestionProgressCard(
                     strings = strings,
                     progress = workspace.ingestionProgress,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 4.dp)
                 )
             }
 
@@ -615,7 +617,7 @@ fun SubjectWorkspaceScreen(
                         )
                         Surface(
                             shape = RoundedCornerShape(ScholarRadius.md),
-                            color = MaterialTheme.colorScheme.surface,
+                            color = ScholarSurfaces.content,
                             shadowElevation = 8.dp,
                             border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder),
                             modifier = Modifier
@@ -693,7 +695,7 @@ fun SubjectWorkspaceScreen(
                 .align(Alignment.TopCenter)
                 .padding(top = 8.dp, start = 16.dp, end = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
         ) {
             AnimatedVisibility(
                 visible = !workspace.statusBannerMessage.isNullOrBlank(),

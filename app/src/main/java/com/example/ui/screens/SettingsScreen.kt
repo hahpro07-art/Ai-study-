@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.ui.components.KnowraAlert as AlertDialog
+import com.example.ui.theme.ScholarSurfaces
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.*
 import com.example.ui.components.ReaderIcons
@@ -217,14 +218,14 @@ fun SettingsScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(ScholarSurfaces.canvas)
     ) {
         val isWideTablet = maxWidth >= 840.dp
 
         if (isWideTablet) {
             Row(modifier = Modifier.fillMaxSize()) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = ScholarSurfaces.supporting,
                     modifier = Modifier
                         .width(288.dp)
                         .fillMaxHeight()
@@ -234,7 +235,7 @@ fun SettingsScreen(
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = ScholarSpacing.sm, vertical = ScholarSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                     ) {
                         Text(
                             text = strings.settingsTitle,
@@ -382,14 +383,14 @@ fun SettingsScreen(
 
             Column(modifier = Modifier.fillMaxSize().readerEntrance(currentPage)) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = ScholarSurfaces.content,
                     border = studioHairlineBorder(0.6f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = ScholarSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -484,7 +485,7 @@ fun SettingsScreen(
                     testTag = "settings_category_appearance"
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                     SettingsCategoryRailRow(
                         icon = ReaderIcons.Bell,
                         title = copy.notifications,
@@ -633,14 +634,14 @@ private fun GeminiKeySetting(repo: PreferencesRepository, language: AppLanguage,
         icon = { androidx.compose.material3.Icon(ReaderIcons.KeyRound, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)) },
         title = { Text(copy.key, style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(Modifier.readerEntrance(owner).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.readerEntrance(owner).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {
                 androidx.compose.material3.Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .48f),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
                 ) {
                     Text(if (active) (if (ar) "المفتاح الشخصي مفعّل" else com.example.core.uiLabel("Personal key active"))
                         else (if (ar) "حاليًا تستخدم Firebase AI Logic" else com.example.core.uiLabel("Currently using Firebase AI Logic")),
-                        modifier = Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.labelLarge)
+                        modifier = Modifier.fillMaxWidth().padding(ScholarSpacing.md), style = MaterialTheme.typography.labelLarge)
                 }
                 androidx.compose.material3.OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),

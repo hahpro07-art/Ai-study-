@@ -23,14 +23,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarElevation
+import com.example.ui.theme.ScholarSurfaces
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DialogBadge(icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primaryContainer,
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-        Icon(icon, contentDescription = null, modifier = Modifier.padding(11.dp).size(23.dp))
+        Icon(icon, contentDescription = null, modifier = Modifier.padding(ScholarSpacing.xs).size(ScholarSizes.iconLg))
     }
 }
 
@@ -42,15 +46,15 @@ internal fun KnowraMenu(
     focusable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val menuSurface = MaterialTheme.colorScheme.surfaceContainerLow
+    val menuSurface = ScholarSurfaces.overlay
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
         properties = androidx.compose.ui.window.PopupProperties(focusable = focusable),
-        modifier = modifier.widthIn(min = 216.dp, max = 312.dp),
-        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.widthIn(min = 224.dp, max = 320.dp),
+        shape = MaterialTheme.shapes.large,
         containerColor = menuSurface,
         tonalElevation = 0.dp,
-        shadowElevation = 4.dp,
+        shadowElevation = ScholarElevation.raised,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         content = {
             Column(Modifier.fillMaxWidth().readerEntrance(Unit)) { content() }
@@ -67,10 +71,10 @@ internal fun KnowraMenuItem(
     trailingIcon: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     colors: MenuItemColors = MenuDefaults.itemColors(leadingIconColor = MaterialTheme.colorScheme.onSurface),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 3.dp)
+    contentPadding: PaddingValues = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xxs)
 ) {
     DropdownMenuItem(
-        modifier = modifier.padding(horizontal = 5.dp).clip(RoundedCornerShape(12.dp)).heightIn(min = 48.dp),
+        modifier = modifier.padding(horizontal = ScholarSpacing.xs).clip(MaterialTheme.shapes.small).heightIn(min = ScholarSizes.minTouchTarget),
         text = { ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() } },
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon, enabled = enabled, colors = colors,
@@ -143,10 +147,7 @@ private fun OverlayTheme(content: @Composable () -> Unit) {
     val surface = readerSurface
     MaterialTheme(
         colorScheme = remember(palette, surface) { palette.copy(surface = surface) },
-        shapes = remember(shapes) {
-            shapes.copy(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp),
-                large = RoundedCornerShape(22.dp), extraLarge = KnowraDialogShape)
-        },
+        shapes = shapes,
         content = content
     )
 }

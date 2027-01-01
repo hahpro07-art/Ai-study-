@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.ui.components.KnowraAlert as AlertDialog
+import com.example.ui.theme.ScholarSurfaces
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -206,7 +207,7 @@ fun HomeDashboardScreen(
                                         color = if (showActivityPanel) {
                                             MaterialTheme.colorScheme.secondaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.surface
+                                            ScholarSurfaces.content
                                         },
                                         border = studioHairlineBorder(0.7f),
                                         modifier = Modifier
@@ -214,7 +215,7 @@ fun HomeDashboardScreen(
                                             .testTag("home_toggle_activity_sidebar_button")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -334,7 +335,7 @@ fun HomeDashboardScreen(
                                 Button(
                                     onClick = onAddSubjectClick,
                                     shape = RoundedCornerShape(ScholarRadius.sm),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = 8.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("add_subject_button")
@@ -378,7 +379,7 @@ fun HomeDashboardScreen(
                                     Button(
                                         onClick = onAddSubjectClick,
                                         shape = RoundedCornerShape(ScholarRadius.sm),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = 8.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("add_subject_button")
@@ -417,7 +418,7 @@ fun HomeDashboardScreen(
                             val isArSearch = language == AppLanguage.AR
                             Surface(
                                 shape = RoundedCornerShape(ScholarRadius.lg),
-                                color = MaterialTheme.colorScheme.surface,
+                                color = ScholarSurfaces.content,
                                 border = studioHairlineBorder(0.75f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -489,14 +490,14 @@ fun HomeDashboardScreen(
                                             Surface(
                                                 onClick = { onOpenGlobalSearchResult(hit) },
                                                 shape = RoundedCornerShape(ScholarRadius.md),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                color = ScholarSurfaces.supporting,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .heightIn(min = 48.dp)
                                                     .testTag("global_search_hit_${hit.fileId}_p${hit.pageNumber}")
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(10.dp),
+                                                    modifier = Modifier.padding(ScholarSpacing.xs),
                                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
                                                     Text(
@@ -587,7 +588,7 @@ fun HomeDashboardScreen(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
                         )
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = ScholarSurfaces.supporting,
                             modifier = Modifier
                                 .width(304.dp)
                                 .fillMaxHeight()

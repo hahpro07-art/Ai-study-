@@ -41,7 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,6 +57,8 @@ import com.example.R
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarElevation
+import com.example.ui.theme.ScholarSurfaces
 import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
@@ -147,7 +148,7 @@ fun ScholarArchitecturalMasthead(
         shape = RoundedCornerShape(ScholarRadius.lg),
         color = semantic.obsidianSurface,
         border = BorderStroke(1.dp, semantic.obsidianBorder),
-        shadowElevation = 4.dp,
+        shadowElevation = ScholarElevation.raised,
         modifier = modifier.fillMaxWidth()
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -159,36 +160,9 @@ fun ScholarArchitecturalMasthead(
                     modifier = Modifier.matchParentSize()
                 )
             }
-            // Calibrated dark gradient scrim guaranteeing ultra-high text legibility in both RTL and LTR
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                semantic.obsidianSurface.copy(alpha = 0.88f),
-                                semantic.obsidianSurface.copy(alpha = 0.72f),
-                                semantic.obsidianSurface.copy(alpha = 0.56f)
-                            )
-                        )
-                    )
-            )
-            // Signature top burnished brass precision rule (2dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                semantic.brassOnDark,
-                                semantic.brassOnDark.copy(alpha = 0.35f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
+            // One uniform scrim preserves text contrast over optional illustration.
+            Box(Modifier.matchParentSize().background(semantic.obsidianSurface.copy(alpha = .86f)))
+            Box(Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter).background(semantic.skyOnDark))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -414,7 +388,7 @@ fun ScholarSectionHeader(
 @Composable
 fun ScholarGroupedContainer(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = ScholarSurfaces.content,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
@@ -464,7 +438,7 @@ fun ScholarInlineMetricItem(
 @Composable
 fun ScholarSurfaceCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = ScholarSurfaces.content,
     border: BorderStroke? = studioHairlineBorder(0.85f),
     cornerRadius: Dp = ScholarRadius.md,
     contentPadding: Dp = ScholarSpacing.md,

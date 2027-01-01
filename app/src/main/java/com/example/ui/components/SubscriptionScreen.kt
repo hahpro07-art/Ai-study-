@@ -13,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -45,21 +44,20 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
     val muted = scheme.onSurfaceVariant
-    val gradient = Brush.horizontalGradient(listOf(accent, scheme.tertiary))
     val shape = MaterialTheme.shapes.large
     val ready = state.status == PlayStatus.READY && selected != null && context is Activity
     val cycle = if (yearly) (if (ar) "سنوياً" else com.example.core.uiLabel("yearly")) else (if (ar) "شهرياً" else com.example.core.uiLabel("monthly"))
     Box(Modifier.fillMaxSize().background(scheme.background), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Canvas(Modifier.size(60.dp)) {
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Canvas(Modifier.size(64.dp)) {
                 val w = size.width
                 val h = size.height
                 val points = listOf(.04f to .39f, .25f to .15f, .75f to .15f, .96f to .39f,
                     .5f to .94f, .04f to .39f, .96f to .39f, .75f to .39f, .5f to .94f,
                     .25f to .39f, .5f to .15f, .75f to .39f)
                 points.zipWithNext { a, b ->
-                    drawLine(gradient, androidx.compose.ui.geometry.Offset(a.first*w,a.second*h),
+                    drawLine(accent, androidx.compose.ui.geometry.Offset(a.first*w,a.second*h),
                         androidx.compose.ui.geometry.Offset(b.first*w,b.second*h), 2.dp.toPx())
                 }
             }
@@ -69,12 +67,12 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
                 listOf(false, true).forEach { annual ->
                     val title = if (annual) (if (ar) "سنوي" else com.example.core.uiLabel("Yearly")) else (if (ar) "شهري" else com.example.core.uiLabel("Monthly"))
                     Box(Modifier.weight(1f).clip(shape).background(if (annual == yearly) scheme.surface else Color.Transparent)
-                        .selectable(annual == yearly, role = Role.RadioButton) { yearly = annual }.padding(13.dp),
+                        .selectable(annual == yearly, role = Role.RadioButton) { yearly = annual }.padding(16.dp),
                         contentAlignment = Alignment.Center) { Text(title, color = scheme.onSurface) }
                 }
             }
             Surface(shape = shape, color = scheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Knowra Free", style = MaterialTheme.typography.titleLarge)
                     Text(if (ar) "بدون اشتراك مدفوع" else com.example.core.uiLabel("No paid subscription"), color = muted)
                 }
@@ -84,9 +82,9 @@ internal fun SubscriptionScreen(ar: Boolean, uid: String?) {
                 val chosen = tier == name
                 Column(Modifier.fillMaxWidth().clip(shape)
                     .background(if (chosen) scheme.primaryContainer else scheme.surfaceContainerLow)
-                    .then(if (chosen) Modifier.border(2.dp, gradient, shape) else Modifier.border(1.dp, scheme.outlineVariant, shape))
-                    .selectable(chosen, role = Role.RadioButton) { tier = name }.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    .then(if (chosen) Modifier.border(2.dp, accent, shape) else Modifier.border(1.dp, scheme.outlineVariant, shape))
+                    .selectable(chosen, role = Role.RadioButton) { tier = name }.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text((if (chosen) "✓  " else "") + "Knowra " + name.replaceFirstChar { it.uppercase() },
                         color = if (chosen) scheme.onPrimaryContainer else scheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Text(offer?.let { "${it.price} / $cycle" } ?: if (ar) "السعر غير متاح" else com.example.core.uiLabel("Price unavailable"),

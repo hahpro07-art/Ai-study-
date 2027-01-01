@@ -15,12 +15,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSurfaces
 
 internal val readerSurface: Color
-    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < .45f) Color(0xFF172134) else Color.White
+    @Composable get() = ScholarSurfaces.overlay
 
 @Composable
 internal fun Modifier.readerEntrance(key: Any?): Modifier {
@@ -47,12 +49,12 @@ internal fun DockAction(icon: ImageVector, label: String, modifier: Modifier = M
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState()
     ) {
-        IconButton(onClick = onClick, modifier = modifier.size(38.dp)) {
-            Box(Modifier.size(34.dp).background(
+        IconButton(onClick = onClick, modifier = modifier.size(ScholarSizes.compactButtonHeight)) {
+            Box(Modifier.size(32.dp).background(
                 if (active) MaterialTheme.colorScheme.primaryContainer
                 else Color.Transparent, CircleShape),
                 contentAlignment = Alignment.Center) {
-                Icon(icon, label, Modifier.size(17.dp), tint = if (active) MaterialTheme.colorScheme.primary
+                Icon(icon, label, Modifier.size(ScholarSizes.iconSm), tint = if (active) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurface)
             }
         }
@@ -70,13 +72,13 @@ internal fun KnowraSlider(
     Slider(value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
         valueRange = valueRange, steps = steps, onValueChangeFinished = onValueChangeFinished,
         thumb = {
-            Box(Modifier.size(22.dp).shadow(3.dp, CircleShape).background(Color.White, CircleShape)
-                .border(3.dp, accent, CircleShape))
+            Box(Modifier.size(24.dp).background(ScholarSurfaces.content, CircleShape)
+                .border(2.dp, accent, CircleShape))
         },
         track = { state ->
             val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(.0001f)
             val fraction = ((state.value - valueRange.start) / span).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(accent.copy(alpha = .14f))) {
+            Box(Modifier.fillMaxWidth().height(ScholarSpacing.xs).clip(CircleShape).background(accent.copy(alpha = .14f))) {
                 Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent, CircleShape))
             }
         })
