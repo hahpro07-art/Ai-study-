@@ -63,7 +63,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +81,6 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
-import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
 /** A text-only switcher. Back is available inside the same menu. */
@@ -677,15 +675,12 @@ internal fun PdfFocusReaderHeader(
     onOpenPageNavigator: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var zoomPercent by remember { mutableStateOf((zoomScale() * 100f).roundToInt()) }
+    val zoomPercent = (zoomScale() * 100f).roundToInt()
+    var previousZoom by remember { mutableStateOf(zoomPercent) }
     var zoomVisible by remember { mutableStateOf(false) }
-    val latestZoom = androidx.compose.runtime.rememberUpdatedState(zoomScale)
-    LaunchedEffect(Unit) {
-        var previous = zoomPercent
-        snapshotFlow { (latestZoom.value() * 100f).roundToInt() }.collectLatest { percent ->
-            if (percent == previous) return@collectLatest
-            previous = percent
-            zoomPercent = percent
+    LaunchedEffect(zoomPercent) {
+        if (zoomPercent != previousZoom) {
+            previousZoom = zoomPercent
             zoomVisible = true
             kotlinx.coroutines.delay(1300L)
             zoomVisible = false
@@ -721,7 +716,7 @@ internal fun PdfFocusReaderHeader(
                 }
             }
         }
-        AnimatedVisibility(visible = zoomVisible, enter = fadeIn(), exit = fadeOut()) {
+        if (zoomVisible) {
             Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = readerSurface,
                 border = studioHairlineBorder(.75f), shadowElevation = 2.dp,
                 modifier = Modifier.testTag("reader_focus_zoom")) {

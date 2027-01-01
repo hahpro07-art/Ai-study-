@@ -54,8 +54,10 @@ class ReaderFocusAndContextualInkTest {
         compose.mainClock.autoAdvance = false
         compose.runOnIdle { zoom.floatValue = 1.5f }
         compose.mainClock.advanceTimeBy(350)
+        compose.waitForIdle()
         compose.onNodeWithTag("reader_focus_zoom").assertIsDisplayed()
         compose.mainClock.advanceTimeBy(2000)
+        compose.waitForIdle()
         compose.onNodeWithTag("reader_focus_zoom").assertDoesNotExist()
     }
 

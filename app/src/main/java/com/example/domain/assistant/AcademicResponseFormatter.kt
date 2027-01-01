@@ -60,6 +60,37 @@ object AcademicResponseFormatter {
     }
 
 
+    private val externalHeading = Regex(
+        """(?i)[ \t]*(?:\*{1,2}|\[)*(إثراء علمي خارجي|معرفة علمية خارجية|External Scientific Knowledge|External Scientific Context|Supplementary External Scientific Context)(?:\*{1,2}|])*(?:[ \t]*[:：](?:\*{1,2})?|(?<=\])|(?<=\*\*))[ \t]*"""
+    )
+    private val stockClosing = Regex(
+        """(?im)^\s*(?:هل (?:تود|ترغب) (?:معرفة|أن أشرح|في معرفة|في شرح)[^\n]*[؟?]|Would you like (?:me to explain|to know|to learn)[^\n]*\?)\s*$"""
+    )
+
+    internal fun presentationProse(raw: String, completed: Boolean = true): String {
+        val text = directOpening(raw)
+        var inCode = false
+        var inMath = false
+        val formatted = text.lineSequence().joinToString("\n") { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("```") -> { inCode = !inCode; line }
+                inCode -> line
+                trimmed.startsWith("$$") -> { if (trimmed == "$$" || !trimmed.endsWith("$$")) inMath = !inMath; line }
+                inMath -> line
+                trimmed.startsWith("#") -> line
+                else -> externalHeading.replace(line) { match ->
+                    "\n\n### ${match.groupValues[1]}\n\n"
+                }
+            }
+        }.trim()
+        if (!completed) return formatted
+        // Only strip a stock invitation when it is the entire last line, not a requested exercise.
+        val last = formatted.substringAfterLast('\n')
+        return if (stockClosing.matches(last) && formatted.contains('\n')) formatted.substringBeforeLast('\n').trimEnd()
+            else formatted
+    }
+
     private val thinkBlockRegex = Regex("""<think\b[^>]*>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
     private val internalBlockRegex = Regex(
         """<\s*(system|prompt|instruction|internal|tool_call|analysis|meta)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>""",
@@ -147,6 +178,11 @@ object AcademicResponseFormatter {
 
         // 3. Extract inline citations cleanly so body prose reads like a university lecture
         val refs = LinkedHashMap<String, ExtractedCitationRef>()
+        text = AcademicCitation.replaceInline(text) { ref ->
+            val key = "${ref.file.lowercase()}|${ref.page}"
+            refs.putIfAbsent(key, ExtractedCitationRef(ref.label(isArabic), ref.file, ref.page))
+            ""
+        }
         text = inlineCitationRegex.replace(text) { m ->
             val file = m.groupValues[1].trim().trim('"', '\'', '`')
             val page = m.groupValues[2].toIntOrNull()
@@ -515,7 +551,7 @@ object AcademicResponseFormatter {
     internal fun studentTopic(markdown: String): String {
         var inFence = false
         var inMath = false
-        return markdown.lineSequence().map { line ->
+        return presentationProse(markdown).lineSequence().map { line ->
             val trimmed = line.trimStart()
             when {
                 trimmed.startsWith("```") -> { inFence = !inFence; line }

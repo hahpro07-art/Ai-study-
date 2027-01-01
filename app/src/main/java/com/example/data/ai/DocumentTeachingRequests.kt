@@ -14,6 +14,9 @@ import kotlinx.coroutines.delay
 internal const val directTeachingOpening =
     "Start directly with the subject or the requested heading. No greeting, self-introduction, praise, nicknames, " +
         "university affiliation, assumptions about education level, or restatement of the request. " +
+        "Use one coherent idea per paragraph, meaningful headings, and no unnecessary closing invitation. " +
+        "Put any essential outside knowledge in its own clearly labeled section, never at the end of a source sentence. " +
+        "Keep exact page citations in the provided machine-readable syntax so the renderer can collect references at the end. " +
         "ابدأ بالفكرة أو عنوانها مباشرة، دون تحية أو تعريف بنفسك أو مناداة المتعلّم أو افتراض مرحلته الدراسية."
 
 internal const val topicComparisonGuide =
