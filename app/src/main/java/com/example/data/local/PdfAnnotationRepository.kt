@@ -361,6 +361,7 @@ class PdfAnnotationRepository(
 
             if (annotation.textOverlay.isNotBlank()) {
                 drawTextNoteOnAndroidCanvas(
+                    style = annotation.noteTitle,
                     canvas = canvas,
                     text = annotation.textOverlay,
                     anchor = pts.first(),

@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -153,19 +155,24 @@ internal fun PdfPageMediaPanel(
     }
     val videoMode = mode == "video"
     if (recording) {
-        Popup(alignment = Alignment.BottomCenter) {
-            Surface(Modifier.padding(16.dp), shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp) {
-                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Popup(alignment = androidx.compose.ui.AbsoluteAlignment.BottomLeft) {
+            Surface(Modifier.navigationBarsPadding().imePadding().padding(12.dp), shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp) {
+                Row(Modifier.padding(horizontal = 8.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Mic, null, tint = MaterialTheme.colorScheme.error)
-                    Text(" ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')}")
-                    TextButton(onClick = {
+                    Text((if (isAr) " ص$page · " else " p$page · ") + "${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')}")
+                    IconButton(onClick = {
                         val now = android.os.SystemClock.elapsedRealtime()
                         try {
                             recorder.pause(pausedAt == 0L)
                             if (pausedAt == 0L) pausedAt = now else { started += now - pausedAt; pausedAt = 0L }
                         } catch (_: IllegalStateException) { stop() }
-                    }) { Text(if (pausedAt == 0L) (if (isAr) "إيقاف مؤقت" else "Pause") else (if (isAr) "متابعة" else "Resume")) }
-                    TextButton(onClick = { stop() }) { Text(if (isAr) "إنهاء وحفظ" else "Finish") }
+                    }) {
+                        Icon(if (pausedAt == 0L) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (pausedAt == 0L) (if (isAr) "إيقاف مؤقت" else "Pause") else (if (isAr) "متابعة" else "Resume"))
+                    }
+                    IconButton(onClick = { stop() }) {
+                        Icon(Icons.Rounded.Stop, if (isAr) "إنهاء وحفظ" else "Finish", tint = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }

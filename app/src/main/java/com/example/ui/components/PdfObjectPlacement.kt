@@ -9,6 +9,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -33,6 +36,8 @@ internal class ObjectPlacement {
     var pending by mutableStateOf<PdfPageAnnotation?>(null)
     var aspect = 1f
     var text by mutableStateOf(false)
+    var textInk: Long? = null
+    var textStyle = ""
     var anchor by mutableStateOf<Pair<Int, NormalizedStrokePoint>?>(null)
     var original by mutableStateOf<PdfPageAnnotation?>(null)
     var draft by mutableStateOf<PdfPageAnnotation?>(null)
@@ -41,6 +46,8 @@ internal class ObjectPlacement {
         anchor = null
         pending = null
         text = false
+        textInk = null
+        textStyle = ""
         original = null
         draft = null
     }
@@ -92,7 +99,9 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
     val accent = MaterialTheme.colorScheme.primary
     val anchor = state.anchor
     if (anchor != null) {
-        InlinePageEditor(anchor, pages, ink, isAr, { state.reset() }) { value ->
+        InlinePageEditor(anchor, pages, ink, isAr, { state.reset() }) { value, color, style ->
+            state.textInk = color
+            state.textStyle = style
             onCommitText(value)
             state.reset()
         }
@@ -215,12 +224,15 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
 
 @Composable
 private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: () -> List<PageViewportRect>,
-                             ink: Color, isAr: Boolean, cancel: () -> Unit, save: (String) -> Unit) {
+                             ink: Color, isAr: Boolean, cancel: () -> Unit, save: (String, Long, String) -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var value by remember(anchor) { mutableStateOf("") }
+    var scale by remember(anchor) { mutableIntStateOf(100) }
+    var bold by remember(anchor) { mutableStateOf(false) }
+    var color by remember(anchor) { mutableLongStateOf(ink.toArgb().toLong() and 0xffffffffL) }
     fun finish() {
-        if (value.isBlank()) cancel() else save(value.trim())
+        if (value.isBlank()) cancel() else save(value.trim(), color, "knowra_text_v1:$scale:$bold")
     }
     BoxWithConstraints(Modifier.fillMaxSize().imePadding().clipToBounds()) {
         val frame = pages().firstOrNull { it.pageNumber == anchor.first }
@@ -231,8 +243,10 @@ private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: ()
         val y = frame?.let { it.topPx + anchor.second.y * it.heightPx } ?: 0f
         val density = androidx.compose.ui.platform.LocalDensity.current
         val sizePx = frame?.let { (minOf(it.widthPx, it.heightPx) * .021f).coerceIn(13f, 28f) } ?: 24f
-        val style = MaterialTheme.typography.bodyMedium.copy(color = ink,
-            fontSize = with(density) { sizePx.toSp() }, lineHeight = with(density) { (sizePx * 1.2f).toSp() })
+        val scaled = sizePx * scale / 100f
+        val style = MaterialTheme.typography.bodyMedium.copy(color = Color(color),
+            fontWeight = if (bold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+            fontSize = with(density) { scaled.toSp() }, lineHeight = with(density) { (scaled * 1.2f).toSp() })
         val accent = MaterialTheme.colorScheme.primary
         Box(Modifier.fillMaxSize().pointerInput(value) { detectTapGestures { finish() } })
         androidx.compose.foundation.text.BasicTextField(
@@ -251,7 +265,24 @@ private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: ()
             }.widthIn(max = with(density) { fieldWidth.toDp() }).focusRequester(focus).testTag("page_inline_text")
         )
         Row(Modifier.align(if (y < height / 2) Alignment.BottomEnd else Alignment.TopEnd)
-            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp))) {
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(22.dp)),
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ scale -= 10 }, enabled = scale > 70) { Text("A−") }
+                Text("$scale%", style = MaterialTheme.typography.labelMedium)
+                IconButton({ scale += 10 }, enabled = scale < 200) { Text("A+") }
+                IconToggleButton(bold, { bold = it }) {
+                    Text("B", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = if (bold) accent else MaterialTheme.colorScheme.onSurface)
+                }
+                listOf(0xff111827L, 0xff2563ebL, 0xffdc2626L, 0xff15803dL, 0xffffffffL).forEach { swatch ->
+                    Surface(onClick = { color = swatch }, modifier = Modifier.padding(4.dp).size(32.dp),
+                        color = Color(swatch), shape = androidx.compose.foundation.shape.CircleShape,
+                        border = androidx.compose.foundation.BorderStroke(if (swatch == color) 3.dp else 1.dp,
+                            if (swatch == color) accent else MaterialTheme.colorScheme.outlineVariant)) {}
+                }
+            }
             IconButton(onClick = cancel) { Icon(ReaderIcons.X, if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel")) }
             IconButton(onClick = { finish() }, enabled = value.isNotBlank(),
                 modifier = Modifier.testTag("confirm_add_text_note_button")) {
@@ -282,13 +313,14 @@ internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewport
         val maxW = constraints.maxWidth
         val maxH = constraints.maxHeight
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures {} })
-        Surface(Modifier.width(w).layout { measurable, c ->
-            val child = measurable.measure(c)
-            layout(child.width, child.height) {
+        Box(Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopLeft).layout { measurable, c ->
+            val child = measurable.measure(c.copy(minWidth = 0, minHeight = 0))
+            layout(maxW, maxH) {
                 child.place(x.roundToInt().coerceIn(0, (maxW-child.width).coerceAtLeast(0)),
                     y.roundToInt().coerceIn(0, (maxH-child.height).coerceAtLeast(0)))
             }
-        }, color = Color(ink), shadowElevation = 5.dp, shape = RoundedCornerShape(3.dp)) {
+        }) {
+            Surface(Modifier.width(w), color = Color(ink), shadowElevation = 5.dp, shape = RoundedCornerShape(16.dp)) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     listOf(0xfffacc15L,0xff65dcb2L,0xff76ccffL,0xffff879dL,0xffc09affL).forEach { value ->
@@ -301,7 +333,14 @@ internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewport
                     Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 100.dp, max = 210.dp)
                         .background(Color.White.copy(alpha = .68f)).padding(12.dp).focusRequester(focus)
                         .testTag("pdf_sticky_note_body_input"),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.Black))
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.Black),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.Black),
+                    decorationBox = { field ->
+                        Box {
+                            if (text.isEmpty()) Text(if (ar) "اكتب ملاحظتك…" else "Write a note…", color = Color.DarkGray)
+                            field()
+                        }
+                    })
                 Row(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .68f)), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = cancel) { Text(if (ar) "إلغاء" else "Cancel", color = Color.Black) }
                     if (remove != null) TextButton(onClick = remove) { Text(if (ar) "حذف" else "Delete", color = Color.Black) }
@@ -311,6 +350,7 @@ internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewport
                 }
             }
         }
+    }
     }
     LaunchedEffect(note.id) { focus.requestFocus() }
 }

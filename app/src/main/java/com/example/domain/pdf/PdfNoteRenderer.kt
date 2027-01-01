@@ -20,12 +20,15 @@ internal fun drawTextNoteOnAndroidCanvas(
     colorArgb: Int,
     canvasW: Float,
     canvasH: Float,
-    paint: Paint
+    paint: Paint,
+    style: String = ""
 ) {
     val cleanText = text.trim()
     if (cleanText.isEmpty()) return
     val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
-    val textSizePx = (baseDim * 0.021f).coerceIn(13f, 28f)
+    val parts = style.takeIf { it.startsWith("knowra_text_v1:") }?.split(':')
+    val scale = parts?.getOrNull(1)?.toIntOrNull()?.coerceIn(70, 200) ?: 100
+    val textSizePx = (baseDim * 0.021f).coerceIn(13f, 28f) * scale / 100f
     val maxBoxWidth = (canvasW * 0.44f).coerceIn(120f, 380f)
     val padH = 0f
     val padV = 0f
@@ -38,7 +41,7 @@ internal fun drawTextNoteOnAndroidCanvas(
             AndroidColor.blue(colorArgb)
         )
         textSize = textSizePx
-        isFakeBoldText = false
+        isFakeBoldText = parts?.getOrNull(2) == "true"
     }
 
     val measuredSingleLine = textPaint.measureText(cleanText)
