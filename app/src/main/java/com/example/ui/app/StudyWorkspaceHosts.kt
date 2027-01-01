@@ -269,6 +269,7 @@ internal fun ActiveSubjectWorkspaceHost(
         onUpdateAnnotation = { viewModel.updatePdfAnnotation(it) },
         onDeleteAnnotations = { viewModel.deletePdfAnnotations(it) },
         onReplaceAnnotations = { oldList, newList -> viewModel.replacePdfAnnotations(oldList, newList) },
+        onRefineRecognizedInk = viewModel::refineRecognizedInk,
         onClearPageAnnotations = { pageNum -> viewModel.clearPageAnnotations(pageNum) },
         onUpdatePenToolSettings = { viewModel.updatePenToolSettings(it) },
         onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },

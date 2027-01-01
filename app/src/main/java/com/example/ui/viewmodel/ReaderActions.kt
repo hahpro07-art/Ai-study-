@@ -412,6 +412,14 @@ internal fun StudySession.replacePdfAnnotations(
     }
 }
 
+internal fun StudySession.refineRecognizedInk(old: List<PdfPageAnnotation>, updated: List<PdfPageAnnotation>) {
+    val repo = annotationRepository ?: return
+    if (old.firstOrNull()?.pdfFileId != _workspace.value.selectedPdfFileId) return
+    viewModelScope.launch(Dispatchers.IO) {
+        if (repo.refineUnchangedInk(old, updated)) scheduleDebouncedAnnotationMutationNotice()
+    }
+}
+
 internal fun StudySession.clearPageAnnotations(pageNumber: Int) {
     val repo = annotationRepository ?: return
     val fileId = _workspace.value.selectedPdfFileId ?: return

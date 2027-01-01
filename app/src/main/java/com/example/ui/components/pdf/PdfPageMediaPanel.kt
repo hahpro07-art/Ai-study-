@@ -381,21 +381,70 @@ private fun ReaderVideoWindow(item: PdfPageAnnotation, embed: String, isAr: Bool
                                     settings.domStorageEnabled = true
                                     settings.mediaPlaybackRequiresUserGesture = true
                                     settings.javaScriptCanOpenWindowsAutomatically = false
-                                    settings.setSupportMultipleWindows(false)
-                                    webChromeClient = android.webkit.WebChromeClient()
+                                    val isYoutube = embed.startsWith("https://www.youtube-nocookie.com/")
+                                    settings.setSupportMultipleWindows(isYoutube)
+                                    val player = this
+                                    val base = "https://${ctx.packageName}/"
+                                    fun showYoutube(target: String, autoplay: Boolean) {
+                                        val src = target + "?controls=1&amp;playsinline=1&amp;autoplay=" +
+                                            (if (autoplay) "1" else "0") + "&amp;origin=" +
+                                            android.net.Uri.encode(base.trimEnd('/'))
+                                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"></head><body style="margin:0;background:#000"><iframe title="Video" src="$src" style="position:fixed;inset:0;width:100%;height:100%;border:0" allow="autoplay; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>"""
+                                        player.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+                                    }
+                                    fun openRecommendation(url: String): Boolean {
+                                        val target = ReaderMediaAttachment.recommendedVideoEmbed(url) ?: return false
+                                        player.post { if (webView === player) showYoutube(target, autoplay = true) }
+                                        return true
+                                    }
                                     webViewClient = object : android.webkit.WebViewClient() {
                                         override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
-                                            request: android.webkit.WebResourceRequest) = request.isForMainFrame
+                                            request: android.webkit.WebResourceRequest): Boolean {
+                                            if (isYoutube && (request.isForMainFrame || request.hasGesture()) &&
+                                                openRecommendation(request.url.toString())) return true
+                                            // Never turn the embedded player into a general-purpose browser.
+                                            return request.isForMainFrame
+                                        }
                                     }
-                                    if (embed.startsWith("https://www.youtube-nocookie.com/")) {
-                                        // A real iframe supplies the embedding origin and exposes the standard
-                                        // YouTube play/pause, timeline, quality and volume controls.
-                                        val base = "https://${ctx.packageName}/"
-                                        val src = embed + "?controls=1&amp;playsinline=1&amp;origin=" +
-                                            android.net.Uri.encode(base.trimEnd('/'))
-                                        val html = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"></head><body style="margin:0;background:#000"><iframe title="Video" src="$src" style="position:fixed;inset:0;width:100%;height:100%;border:0" allow="encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>"""
-                                        loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
-                                    } else loadUrl(embed)
+                                    webChromeClient = object : android.webkit.WebChromeClient() {
+                                        override fun onCreateWindow(view: android.webkit.WebView, isDialog: Boolean,
+                                            isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+                                            if (!isYoutube || !isUserGesture) return false
+                                            // YouTube recommendations can use target=_blank. Capture their destination
+                                            // into the same player rather than silently blocking a new tab.
+                                            val child = android.webkit.WebView(ctx)
+                                            child.settings.allowFileAccess = false
+                                            child.settings.allowContentAccess = false
+                                            child.settings.javaScriptEnabled = false
+                                            var closed = false
+                                            fun closeChild() {
+                                                if (closed) return
+                                                closed = true
+                                                android.os.Handler(android.os.Looper.getMainLooper()).post { child.stopLoading(); child.destroy() }
+                                            }
+                                            child.webViewClient = object : android.webkit.WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(view: android.webkit.WebView,
+                                                    request: android.webkit.WebResourceRequest): Boolean {
+                                                    if (!request.isForMainFrame) return true
+                                                    openRecommendation(request.url.toString())
+                                                    closeChild()
+                                                    return true
+                                                }
+                                                override fun onPageStarted(view: android.webkit.WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                                    if (url == "about:blank") return
+                                                    openRecommendation(url)
+                                                    closeChild()
+                                                }
+                                            }
+                                            val transport = resultMsg.obj as? android.webkit.WebView.WebViewTransport
+                                            if (transport == null) { closeChild(); return false }
+                                            transport.webView = child
+                                            resultMsg.sendToTarget()
+                                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ closeChild() }, 5000L)
+                                            return true
+                                        }
+                                    }
+                                    if (isYoutube) showYoutube(embed, autoplay = false) else loadUrl(embed)
                                     webView = this
                                 }
                             }, modifier = Modifier.fillMaxWidth().weight(1f),

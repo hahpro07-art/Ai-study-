@@ -46,11 +46,17 @@ internal object ReaderMediaAttachment {
                 path.startsWith("shorts/") || path.startsWith("embed/") -> path.substringAfter('/')
                 else -> null
             }
+            "youtube-nocookie.com", "www.youtube-nocookie.com" -> if (path.startsWith("embed/")) path.substringAfter('/') else null
             "t.me" -> return if (path.matches(Regex("[A-Za-z][A-Za-z0-9_]{3,31}/[0-9]+"))) "https://t.me/$path?embed=1" else null
             else -> null
         } ?: return null
         return if (id.matches(Regex("[A-Za-z0-9_-]{11}"))) "https://www.youtube-nocookie.com/embed/$id" else null
     }
+
+    /** Recommended videos may navigate to watch, shorts, youtu.be or embed URLs.
+     * Only first-party HTTPS video destinations are accepted inside the player. */
+    fun recommendedVideoEmbed(link: String): String? =
+        embedUrl(link)?.takeIf { it.startsWith("https://www.youtube-nocookie.com/embed/") }
 
     suspend fun fetchTitle(link: String): String? = withContext(Dispatchers.IO) {
         val embed = embedUrl(link) ?: return@withContext null

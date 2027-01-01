@@ -4,6 +4,33 @@ import android.graphics.Bitmap
 import com.example.core.PerformanceMonitor
 import java.util.LinkedHashMap
 
+/** Three-page lookahead in either direction, with at most seven display-quality pages. */
+internal data class ReaderPageWindow(val fullPages: List<Int>, val previewPages: List<Int>) {
+    companion object {
+        const val RADIUS = 3
+        const val MAX_FULL_PAGES = 7
+        const val PREVIEW_WIDTH = 720
+        fun around(center: Int, totalPages: Int): ReaderPageWindow {
+            if (totalPages <= 0) return ReaderPageWindow(emptyList(), emptyList())
+            val current = center.coerceIn(1, totalPages)
+            val ordered = buildList {
+                add(current)
+                for (delta in 1..RADIUS) {
+                    if (current + delta <= totalPages) add(current + delta)
+                    if (current - delta >= 1) add(current - delta)
+                }
+            }
+            return ReaderPageWindow(ordered.take(MAX_FULL_PAGES), ordered.drop(MAX_FULL_PAGES))
+        }
+        fun zoomBucket(scale: Float): Float = when {
+            scale < 1.25f -> 1f
+            scale < 1.75f -> 1.45f
+            scale < 2.40f -> 2f
+            else -> 2.5f
+        }
+    }
+}
+
 /**
  * Thread-safe LRU Bitmap cache for rendered PDF pages with a configurable memory budget
  * and adaptive zoom-tier resolution quantization.
@@ -27,10 +54,41 @@ class PdfRenderCache(
         val bitmap: Bitmap,
         val sizeBytes: Long,
         val widthPx: Int,
-        val heightPx: Int
+        val heightPx: Int,
+        val fileKey: String,
+        val pageIndex: Int,
+        val bucketWidthPx: Int
     )
 
     private val lruMap = LinkedHashMap<String, CacheEntry>(24, 0.75f, true)
+    private data class ReaderRetention(val fileKey: String, val bucketsByPageIndex: Map<Int, Int>)
+    private var readerRetention: ReaderRetention? = null
+
+    /** Keep one requested raster tier per nearby page; never recycle a displayed bitmap. */
+    internal fun retainReaderWindow(fileKey: String, window: ReaderPageWindow, fullBucket: Int) {
+        synchronized(lock) {
+            val previous = readerRetention
+            val buckets = buildMap {
+                window.fullPages.forEach { put(it - 1, fullBucket) }
+                window.previewPages.forEach { put(it - 1, ReaderPageWindow.PREVIEW_WIDTH) }
+            }
+            readerRetention = ReaderRetention(fileKey, buckets)
+            val iter = lruMap.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next().value
+                val target = buckets[entry.pageIndex]
+                val isPromotedPreview = target != null && target > ReaderPageWindow.PREVIEW_WIDTH &&
+                    entry.bucketWidthPx == ReaderPageWindow.PREVIEW_WIDTH &&
+                    !lruMap.containsKey(buildKey(fileKey, entry.pageIndex, target))
+                val obsolete = entry.fileKey == fileKey && target != entry.bucketWidthPx && !isPromotedPreview
+                val previousFile = previous != null && previous.fileKey != fileKey && entry.fileKey == previous.fileKey
+                if (obsolete || previousFile) {
+                    iter.remove()
+                    currentBytes = (currentBytes - entry.sizeBytes).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
 
     fun setMemoryBudgetBytes(newBudgetBytes: Long) {
         synchronized(lock) {
@@ -130,6 +188,18 @@ class PdfRenderCache(
         val w = runCatching { bitmap.width }.getOrDefault(bucketWidthPx)
         val h = runCatching { bitmap.height }.getOrDefault(bucketWidthPx)
         synchronized(lock) {
+            val retention = readerRetention
+            if (retention?.fileKey == fileKey) {
+                if (retention.bucketsByPageIndex[pageIndexZeroBased] != bucketWidthPx) return
+                val iter = lruMap.entries.iterator()
+                while (iter.hasNext()) {
+                    val entry = iter.next().value
+                    if (entry.fileKey == fileKey && entry.pageIndex == pageIndexZeroBased && entry.bucketWidthPx != bucketWidthPx) {
+                        iter.remove()
+                        currentBytes = (currentBytes - entry.sizeBytes).coerceAtLeast(0L)
+                    }
+                }
+            }
             val previous = lruMap.remove(key)
             if (previous != null) {
                 currentBytes = (currentBytes - previous.sizeBytes).coerceAtLeast(0L)
@@ -139,7 +209,10 @@ class PdfRenderCache(
                 bitmap = bitmap,
                 sizeBytes = size,
                 widthPx = w,
-                heightPx = h
+                heightPx = h,
+                fileKey = fileKey,
+                pageIndex = pageIndexZeroBased,
+                bucketWidthPx = bucketWidthPx
             )
             currentBytes += size
             trimToBudgetLocked()

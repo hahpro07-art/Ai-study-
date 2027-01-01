@@ -203,6 +203,7 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation("com.google.mlkit:text-recognition:16.0.1")
+  implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
   debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

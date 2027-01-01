@@ -97,7 +97,7 @@ fun SubjectWorkspaceScreen(
     val language = data.language
     val isArabic = language == AppLanguage.AR
 
-    var isPdfFullscreen by remember(workspace.selectedPdfFileId) { mutableStateOf(false) }
+    val isPdfFullscreen = data.pdfFiles.isNotEmpty()
     var showFilesDrawer by rememberSaveable { mutableStateOf(false) }
     var showNotebookDialog by rememberSaveable { mutableStateOf(false) }
     var showWhiteboardDialog by rememberSaveable { mutableStateOf(false) }
@@ -127,7 +127,6 @@ fun SubjectWorkspaceScreen(
     BackHandler {
         when {
             showFilesDrawer -> showFilesDrawer = false
-            isPdfFullscreen -> isPdfFullscreen = false
             assistantOpen -> assistantOpen = false
             else -> chromeActions.onBack()
         }
@@ -263,6 +262,7 @@ fun SubjectWorkspaceScreen(
             onUpdateAnnotation = documentActions.onUpdateAnnotation,
             onDeleteAnnotations = documentActions.onDeleteAnnotations,
             onReplaceAnnotations = documentActions.onReplaceAnnotations,
+            onRefineRecognizedInk = documentActions.onRefineRecognizedInk,
             onClearPageAnnotations = documentActions.onClearPageAnnotations,
             onUpdateToolSettings = documentActions.onUpdatePenToolSettings,
             onUpdateHandwritingSettings = documentActions.onUpdateHandwritingSettings,
@@ -277,7 +277,7 @@ fun SubjectWorkspaceScreen(
             customPenPresets = data.customPenPresets,
             favoritePenColors = data.favoritePenColors,
             isFullscreen = isPdfFullscreen,
-            onToggleFullscreen = { isPdfFullscreen = !isPdfFullscreen },
+            onToggleFullscreen = null,
             onSaveCustomPenPreset = documentActions.onSaveCustomPenPreset,
             onDeleteCustomPenPreset = documentActions.onDeleteCustomPenPreset,
             onToggleFavoritePenColor = documentActions.onToggleFavoritePenColor,
