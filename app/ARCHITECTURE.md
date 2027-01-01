@@ -223,3 +223,11 @@ PdfAnnotationRepository serializes ink edits and PDF insertions in one per-file 
 Check Arabic and English tablet layouts with the keyboard open. Insert before and after marked pages, undo and redo across ink edits, then reopen and export. Verify dock resize in split screen, pinned layers, sticky notes near both edges and microphone controls above system navigation.
 
 The page navigator exposes editing, moving to a final one-based position and confirmed deletion. A null destination means deletion. DocumentImport verifies the expected revision before creating a new file. StudyLocalDao moves page-scoped data in one transaction and retains the detached rows for session undo. Layer definitions stay document-wide. Contiguous course ranges cover the remapped endpoints and may include intervening pages.
+
+### Academic prose and PDF exports
+Teacher and topic prompts retain explicit file/page evidence in stored Markdown for source navigation.
+AcademicResponseFormatter separates marked external context from course prose. StudyTextPdf uses
+AcademicCitation to render compact numbered in-text references and one deduplicated reference list at
+the end of the selected export; the stored text and source anchors remain unchanged. The parser
+also accepts older quoted citations that lack a page label. On-device Arabic/English mixed-script
+PDF layout still needs visual validation on a tablet.

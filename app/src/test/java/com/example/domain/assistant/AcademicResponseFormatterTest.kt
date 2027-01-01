@@ -17,6 +17,15 @@ class AcademicResponseFormatterTest {
     }
 
 
+    @Test fun separatesExternalContextAndRemovesOnlyUnsolicitedTrailingInvitation() {
+        val raw = "شرح علمي. **إثراء علمي خارجي:** معلومة إضافية.\nهل تود معرفة الفرق؟"
+        val result = AcademicResponseFormatter.presentationProse(raw)
+        assertTrue(result.contains("\n\n### إثراء علمي خارجي\n\n"))
+        assertTrue(result.endsWith("معلومة إضافية."))
+        assertEquals("سؤال: لماذا؟", AcademicResponseFormatter.presentationProse("سؤال: لماذا؟"))
+        assertEquals(result, AcademicResponseFormatter.presentationProse(result))
+    }
+
     @Test
     fun stripsThinkBlocksInternalTagsAndTechnicalIds() {
         val raw = """

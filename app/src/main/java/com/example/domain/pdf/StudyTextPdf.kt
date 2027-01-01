@@ -9,6 +9,9 @@ import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import java.io.OutputStream
+import com.example.domain.assistant.AcademicCitation
+import com.example.domain.text.EducationalTextFormatter
+import com.example.core.AppLanguage
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -23,10 +26,16 @@ internal data class StudyTextPdf(
 
     fun blocks(): Sequence<Block> = sequence {
         yield(Block(title, 22, true))
+        val sources = linkedMapOf<Any, String>()
+        fun register(ref: AcademicCitation.Reference): Int {
+            sources.putIfAbsent(ref.key, ref.label(arabic))
+            return sources.keys.indexOf(ref.key) + 1
+        }
         var code = false
+        var math = false
         var columns = emptyList<String>()
         for (raw in body.lineSequence()) {
-            val line = raw.trim()
+            var line = raw.trim()
             if (line.startsWith("\u0060\u0060\u0060")) {
                 code = !code
                 continue
@@ -35,6 +44,16 @@ internal data class StudyTextPdf(
                 yield(Block(raw, 11))
                 continue
             }
+            if (line.startsWith("$$")) {
+                if (line == "$$" || !line.endsWith("$$")) math = !math
+                if (line != "$$") yield(Block(line.removePrefix("$$").removeSuffix("$$"), 13))
+                continue
+            }
+            if (math) {
+                yield(Block(raw, 13))
+                continue
+            }
+            line = AcademicCitation.replaceInline(line) { ref -> "[${register(ref)}]" }
             if (line.isEmpty() || line == "---") {
                 columns = emptyList()
                 continue
@@ -62,10 +81,13 @@ internal data class StudyTextPdf(
                 else -> yield(Block(clean.removePrefix("> ")))
             }
         }
-        val sources = references.filter { it.isNotBlank() }.distinct()
+        references.filter { it.isNotBlank() }.forEach { label ->
+            val ref = AcademicCitation.parse(label)
+            if (ref != null) register(ref) else sources.putIfAbsent(label, label)
+        }
         if (sources.isNotEmpty()) {
             yield(Block(if (arabic) "المصادر" else "Sources", 16, true))
-            sources.forEach { yield(Block(it, 11)) }
+            sources.values.forEachIndexed { i, label -> yield(Block("[${i + 1}] $label", 11)) }
         }
     }
 
@@ -103,7 +125,10 @@ internal data class StudyTextPdf(
                         color = if (block.heading) blue else navy
                         typeface = if (block.heading) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     }
-                    val layout = StaticLayout.Builder.obtain(block.text, 0, block.text.length, paint, 507)
+                    val displayText = EducationalTextFormatter.isolateBilingualDirectionality(
+                        block.text, if (arabic) AppLanguage.AR else AppLanguage.EN
+                    ).replace(Regex("""\[(\d+)]""")) { "\u2066${it.value}\u2069" }
+                    val layout = StaticLayout.Builder.obtain(displayText, 0, displayText.length, paint, 507)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                         .setTextDirection(if (arabic) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
                         .setLineSpacing(3f, 1.15f)

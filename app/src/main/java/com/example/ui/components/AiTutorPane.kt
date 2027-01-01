@@ -455,7 +455,9 @@ fun AiTutorPane(
                                         val label = if (entry.senderRole == "USER") {
                                             if (isAr) "الطالب" else "Student"
                                         } else if (isAr) "المعلّم" else "Teacher"
-                                        "## $label\n\n${entry.content.trim()}"
+                                        val prose = if (entry.senderRole == "USER") entry.content.trim()
+                                        else com.example.domain.assistant.AcademicResponseFormatter.presentationProse(entry.content)
+                                    "## $label\n\n$prose"
                                     }
                                     val references = history.flatMap { it.citations }.mapNotNull { PdfSourceAnchor.fromStorageString(it) }
                                         .filter { it.pageNumber > 0 }.map { it.documentName + (if (isAr) " · ص " else " · p. ") + it.pageNumber }.distinct()
@@ -794,7 +796,7 @@ fun AiTutorPane(
                                 color = MaterialTheme.colorScheme.error
                             )
                             BilingualEducationalText(
-                                rawText = streamingReply,
+                                rawText = com.example.domain.assistant.AcademicResponseFormatter.presentationProse(streamingReply, completed = false),
                                 language = language,
                                 bodyStyle = MaterialTheme.typography.bodyMedium,
                                 pdfFiles = pdfFiles,
@@ -1451,7 +1453,7 @@ private fun TutorMessageBubble(
                         }) { Text(if (language == AppLanguage.AR) "نسخ" else com.example.core.uiLabel("Copy")) }
                     }
                     BilingualEducationalText(
-                        rawText = message.content,
+                        rawText = com.example.domain.assistant.AcademicResponseFormatter.presentationProse(message.content),
                         language = language,
                         bodyStyle = MaterialTheme.typography.bodyLarge,
                         textColor = MaterialTheme.colorScheme.onSurface,

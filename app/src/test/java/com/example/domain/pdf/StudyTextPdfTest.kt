@@ -9,9 +9,24 @@ class StudyTextPdfTest {
     @Test fun independentExportsAndPageReferences() {
         val topic = StudyTextPdf("القلب", "## القلب\n## البطين\n- **الأيسر**", true, listOf("كتاب ص ٧", "كتاب ص ٧"))
         val answer = StudyTextPdf("Teacher reply", "First line\nLast line", false)
-        assertEquals(listOf("القلب", "البطين", "• الأيسر", "المصادر", "كتاب ص ٧"), topic.blocks().map { it.text }.toList())
+        assertEquals(listOf("القلب", "البطين", "• الأيسر", "المصادر", "[1] كتاب ص ٧"), topic.blocks().map { it.text }.toList())
         assertEquals(listOf("Teacher reply", "First line", "Last line"), answer.blocks().map { it.text }.toList())
         assertFalse(topic.blocks().any { it.text.contains("Last line") })
+    }
+
+    @Test fun quotedLegacyAndLabelledCitationsAreNumberedAndDeduplicated() {
+        val body = """
+            ## مفهوم ظاهرة الدفيئة
+            الحرارة تبقى داخل الغلاف (Greenhouse Effect) [DOC-20260427-WA0062 - 9 | "Green House Effect"].
+            شرح آخر [DOC-20260427-WA0062 - صفحة ٩].
+            غازات الدفيئة [Book.pdf - p. 10 | "greenhouse gases"].
+        """.trimIndent()
+        val blocks = StudyTextPdf("الشرح", body, true, listOf("Book.pdf · ص 10")).blocks().map { it.text }.toList()
+        assertTrue(blocks[2].endsWith("[1]."))
+        assertTrue(blocks[3].endsWith("[1]."))
+        assertTrue(blocks[4].endsWith("[2]."))
+        assertFalse(blocks.take(5).any { "DOC-20260427" in it || "Book.pdf" in it })
+        assertEquals(listOf("المصادر", "[1] DOC-20260427-WA0062 · ص 9", "[2] Book.pdf · ص 10"), blocks.drop(5))
     }
 
     @Test fun comparisonRowsKeepTheirLabels() {

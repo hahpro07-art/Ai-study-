@@ -596,17 +596,14 @@ fun DeepTopicExplanationReaderView(
                                     }
                                 }.ifBlank { chosen.fullMarkdown }
                                 val pages = sourcePages.filter { it > 0 }.distinct().sorted()
-                                val reference = buildString {
-                                    append(document)
-                                    if (pages.isNotEmpty()) {
-                                        if (isNotEmpty()) append(" · ")
-                                        append(if (isAr) "الصفحات " else "${com.example.core.uiLabel("Pages")} ")
-                                        append(pages.joinToString(", "))
+                                val references = if (document.isBlank()) emptyList()
+                                    else if (pages.isEmpty()) listOf(document)
+                                    else pages.map { page ->
+                                        document + (if (isAr) " · ص " else " · p. ") + page
                                     }
-                                }
                                 com.example.domain.pdf.StudyTextPdf(
                                     chosen.title.ifBlank { if (isAr) "شرح الموضوع" else com.example.core.uiLabel("Topic explanation") },
-                                    com.example.domain.assistant.AcademicResponseFormatter.studentTopic(body), isAr, listOf(reference)
+                                    com.example.domain.assistant.AcademicResponseFormatter.studentTopic(body), isAr, references
                                 )
                             }
                         }

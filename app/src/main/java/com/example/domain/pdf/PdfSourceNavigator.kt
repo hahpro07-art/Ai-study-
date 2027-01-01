@@ -623,7 +623,8 @@ object PdfSourceNavigator {
 
         // 2. Check legacy or semi-structured bracket/parenthetical citation:
         //    e.g., `[fileName - صفحة 3]`, `[صفحة 3]`, `(ص 3)`, `[docId | fileName - p. 3 | "quote"]`
-        val page = pageNumRegex.find(normalizedInside)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val legacyCitation = com.example.domain.assistant.AcademicCitation.parse(normalizedInside)
+        val page = legacyCitation?.page ?: pageNumRegex.find(normalizedInside)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: pipePageRegex.find(normalizedInside)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: return null
 
@@ -643,6 +644,7 @@ object PdfSourceNavigator {
 
         val docName = matchedFile?.displayName
             ?: fallbackAnchors.firstOrNull { it.pageNumber == page }?.documentName
+            ?: legacyCitation?.file
             ?: extractProbableFileNameFromBracket(normalizedInside)
             ?: return null
 
