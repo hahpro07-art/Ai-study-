@@ -1,6 +1,11 @@
 package com.example.ui.components.pdf
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import com.example.domain.pdf.NotebookPdfGenerator
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -30,10 +35,19 @@ internal fun PdfPageEditDialog(
                 if (append) {
                     Text(if (isAr) "تضاف الصفحة في نهاية هذا الملف، دون تغيير الصفحات والملاحظات السابقة."
                         else "A new page is appended without changing earlier pages or annotations.")
-                    NotebookPaperTemplate.entries.forEach { option ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(template == option, { template = option }, Modifier.testTag("append_template_${option.name}"))
-                            Text(if (isAr) option.titleAr else option.titleEn)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NotebookPaperTemplate.entries.forEach { option ->
+                            Surface(onClick = { template = option }, modifier = Modifier.width(98.dp).testTag("append_template_${option.name}"),
+                                shape = MaterialTheme.shapes.medium, border = androidx.compose.foundation.BorderStroke(
+                                    if (option == template) 2.dp else 1.dp,
+                                    if (option == template) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
+                                Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Canvas(Modifier.fillMaxWidth().aspectRatio(NotebookPdfGenerator.paperAspect(false))) {
+                                        drawIntoCanvas { NotebookPdfGenerator.drawPreview(it.nativeCanvas, size.width, false, option, paper) }
+                                    }
+                                    Text(if (isAr) option.titleAr else option.titleEn, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                     Text(if (isAr) "لون الورق" else "Paper color", style = MaterialTheme.typography.labelLarge)

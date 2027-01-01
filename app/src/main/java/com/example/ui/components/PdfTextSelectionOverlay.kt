@@ -1032,7 +1032,7 @@ fun PdfCreateStickyNoteDialog(
         listOf(0xFFFACC15L, 0xFF10B981L, 0xFF38BDF8L, 0xFFF43F5EL, 0xFF8B5CF6L)
     }
 
-    KnowraAlert(
+    AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isAr) "ملاحظة لاصقة على الصفحة $pageNumber" else "${com.example.core.uiLabel("Sticky Note • Page")} $pageNumber") },
         text = {

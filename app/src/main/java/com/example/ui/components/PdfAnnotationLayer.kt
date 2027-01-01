@@ -114,6 +114,9 @@ class PdfLiveDrawingState {
     val inProgressLassoPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
     val inProgressLaserPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
     var laserStyle = com.example.domain.pdf.PenToolSettings(PdfAnnotationTool.LASER_POINTER)
+    var straightHighlight = false
+    var areaErase = false
+    var inkStyle = com.example.domain.pdf.PenToolSettings(PdfAnnotationTool.FOUNTAIN_PEN)
     var eraseHighlightsOnly = false
     var rectangularLasso = false
     var lassoMask = 15
@@ -672,6 +675,11 @@ class PdfLiveDrawingState {
             }
         }
         if (heldShapePreview != null) return
+        if (straightHighlight && meta != null && meta.tool in PdfAnnotationTool.HIGHLIGHT_FAMILY && inProgressPoints.isNotEmpty()) {
+            if (inProgressPoints.size == 1) inProgressPoints.add(point) else inProgressPoints[1] = point
+            invalidatePage(meta.pageNumber)
+            return
+        }
         if (meta?.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind != ShapeToolKind.AUTO) {
             shapeCurrentPoint = point
             val start = shapeStartPoint ?: point
@@ -791,7 +799,7 @@ class PdfLiveDrawingState {
             (shouldBeautify && (beautificationSettings.dynamicBold ||
                 beautificationSettings.writingFont == com.example.domain.pdf.HandwritingStylePreset.CALLIGRAPHIC_NASKH))
 
-        val completed = meta.copy(
+        val completed = meta.withPencilPressure(finalPoints).copy(
             tool = if (held != null) PdfAnnotationTool.SHAPE_TOOL else meta.tool,
             points = finalPoints,
             pressureSensitive = if (held != null) false else effectivePressureSensitive
@@ -1168,7 +1176,7 @@ fun Modifier.drawDirectPdfInk(
             val meta = liveDrawingState.inProgressStrokeMeta
             if (meta != null && meta.pageNumber == pageNumber && liveDrawingState.inProgressPoints.isNotEmpty()) {
                 drawLivePdfAnnotation(
-                    annotation = if (liveDrawingState.heldShapePreview != null) meta.copy(tool = PdfAnnotationTool.SHAPE_TOOL, pressureSensitive = false) else meta,
+                    annotation = if (liveDrawingState.heldShapePreview != null) meta.copy(tool = PdfAnnotationTool.SHAPE_TOOL, pressureSensitive = false) else meta.withPencilPressure(liveDrawingState.inProgressPoints),
                     pointsOverride = liveDrawingState.heldShapePreview ?: liveDrawingState.inProgressPoints,
                     canvasW = w,
                     canvasH = h,
@@ -1391,6 +1399,14 @@ internal fun isDotStrokeInPixels(
 
 private val PENCIL_ANDROID_DASH = DashPathEffect(floatArrayOf(1.6f, 0.8f, 3.1f, 1.2f, 0.7f, 0.9f), 0f)
 private val HIGHLIGHTER_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
+
+private fun PdfPageAnnotation.withPencilPressure(samples: List<NormalizedStrokePoint>): PdfPageAnnotation {
+    if (tool != PdfAnnotationTool.PENCIL || !pressureSensitive || samples.size < 2) return this
+    var force = 0f
+    for (sample in samples) force += sample.pressure
+    val gain = (.36f + .64f * force / samples.size).coerceIn(.45f, 1.4f)
+    return copy(strokeWidthNormalized = strokeWidthNormalized * gain)
+}
 
 internal fun drawAnnotationToAndroidCanvas(
     canvas: AndroidCanvas,
@@ -2158,7 +2174,7 @@ private fun DrawScope.drawLivePdfAnnotation(
     }
 }
 
-private fun DrawScope.drawLaserTrail(
+internal fun DrawScope.drawLaserTrail(
     points: List<NormalizedStrokePoint>,
     style: com.example.domain.pdf.PenToolSettings,
     alpha: Float,

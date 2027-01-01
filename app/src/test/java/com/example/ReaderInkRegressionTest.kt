@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderInkRegressionTest {
+    @Test fun penAngleChangesPressureWithoutMovingTheTip() {
+        val pen = PenToolSettings(PdfAnnotationTool.BRUSH_PEN, nibContrast = 1f, nibAngle = 0f)
+        val a = NormalizedStrokePoint(.3f,.4f)
+        val b = a.copy(x = .5f)
+        assertTrue(pen.sample(b,a,.7f).pressure < pen.copy(nibAngle = 90f).sample(b,a,.7f).pressure)
+        assertEquals(b.x,pen.sample(b,a,.7f).x,0f)
+    }
+
+    @Test fun arrowRequiresTwoWings() {
+        val a = NormalizedStrokePoint(.1f,.4f)
+        val tip = a.copy(x = .7f)
+        val upper = NormalizedStrokePoint(.6f,.34f)
+        val lower = upper.copy(y=.46f)
+        assertNotNull(ShapeRecognitionEngine.trySnapFreehandToShape(listOf(a,tip,upper,tip,lower),1f))
+        assertNull(ShapeRecognitionEngine.trySnapFreehandToShape(listOf(a,tip,upper,tip,upper),1f))
+    }
+
     @Test fun stabilityDampsJitterWithoutDroppingEndpoints() {
         val points = (0..40).map { NormalizedStrokePoint(.2f + it*.003f, if (it%2==0) .502f else .498f) }
         val smooth = StrokeStabilizer.stabilizeCompletedStroke(points, 1f)
@@ -16,6 +33,7 @@ class ReaderInkRegressionTest {
     }
 
     @Test fun arabicOrderPreservesNumbersAndEnglish() {
+        assertEquals("اهلا", PdfTextSelectionEngine.automaticArabicOrder("اهلا"))
         assertEquals("الدرس PDF 12", PdfTextSelectionEngine.automaticArabicOrder("سردلا PDF 12"))
         assertEquals("الدرس PDF 12", PdfTextSelectionEngine.automaticArabicOrder("الدرس PDF 12"))
     }

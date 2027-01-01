@@ -1093,7 +1093,7 @@ fun PdfViewerPane(
 
     if (showPageMedia && selectedFile != null) {
         androidx.compose.runtime.key(selectedFile.id, mediaPage, mediaMode) {
-            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, mediaPage, fileAnnotations, isAr, mediaMode,
+            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, mediaPage, fileAnnotations, isAr, mediaMode, onUpdateAnnotation,
                 onAddAnnotation, onDeleteAnnotations) { showPageMedia = false }
         }
     }
@@ -2050,7 +2050,7 @@ private fun PdfViewerContinuousReadingList(
                         pdfFileId = file.id,
                         point = strokePoint,
                         activeTool = toolNow,
-                        toolSettings = latestActiveToolSettings,
+                        toolSettings = latestToolSettingsMap[toolNow] ?: latestActiveToolSettings,
                         eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
                         eraserMode = latestEraserBehavior,
                         pageAnnotations = latestAnnotationsByPage[pageNum].orEmpty(),
@@ -2069,8 +2069,9 @@ private fun PdfViewerContinuousReadingList(
                 },
                 onStrokeMove = { pageNum, pt ->
                     liveDrawingState.predictInk = latestActiveToolSettings.predictInk
-                    val effectiveLiveStab = (latestActiveToolSettings.stabilization +
-                        latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost).coerceIn(0f, 1f)
+                    val boost = if (latestActiveTool in PdfAnnotationTool.PEN_FAMILY)
+                        latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost else 0f
+                    val effectiveLiveStab = (latestActiveToolSettings.stabilization + boost).coerceIn(0f, 1f)
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
                     val strokePoint = if (rulerStrokePage == pageNum && toolNow in PdfAnnotationTool.PEN_FAMILY)
                         snapToRuler(pageNum, pt, false) else pt
@@ -2355,6 +2356,7 @@ private fun PdfViewerContinuousReadingList(
                         val effectivePageAnns = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
                         val tappedAnnotation = PdfAnnotationGeometry.hitTestTapAnnotation(effectivePageAnns, normX, normY)
                         when {
+                            tappedAnnotation != null && !liveDrawingState.canEdit(tappedAnnotation) -> doc.activeSelection = null
                             tappedAnnotation?.isInlineImage == true -> doc.activeSelection = null
                             tappedAnnotation != null -> {
                                 doc.activeSelection = null

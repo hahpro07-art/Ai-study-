@@ -19,4 +19,5 @@
     <external-cache-path
         name="external_apk_updates"
         path="apk_updates/" />
+    <files-path name="reader_recordings" path="attachments/reader_media/" />
 </paths>

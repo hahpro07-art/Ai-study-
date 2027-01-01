@@ -534,18 +534,27 @@ internal fun handlePenStrokeStart(
                 tool = activeTool,
                 colorArgb = toolSettings.colorArgb,
                 strokeWidthNormalized = normWidth,
-                opacity = toolSettings.opacity,
+                opacity = (toolSettings.opacity*toolSettings.inkFlow).coerceAtLeast(.08f),
                 pattern = toolSettings.pattern, dashLength = toolSettings.dashLength, dashGap = toolSettings.dashGap,
-                pressureSensitive = toolSettings.pressureSensitive,
+                pressureSensitive = toolSettings.pressureSensitive || toolSettings.nibContrast > 0f,
                 points = emptyList()
             )
-            liveDrawingState.startStroke(meta, point, holdShapeEnabled = toolSettings.autoShapeEnabled, pageAspectRatio = pageAspectRatio)
+            liveDrawingState.straightHighlight = toolSettings.autoShapeEnabled && activeTool in PdfAnnotationTool.HIGHLIGHT_FAMILY
+            liveDrawingState.inkStyle = toolSettings
+            liveDrawingState.startStroke(meta, toolSettings.sample(point, null, pageAspectRatio), holdShapeEnabled = toolSettings.autoShapeEnabled, pageAspectRatio = pageAspectRatio)
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
             onClearLasso()
             val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
             liveDrawingState.eraseHighlightsOnly = toolSettings.eraseHighlightsOnly
+            liveDrawingState.areaErase = toolSettings.areaErase
+            if (toolSettings.areaErase) {
+                liveDrawingState.inProgressLassoPoints.clear()
+                liveDrawingState.inProgressLassoPoints.add(point)
+                liveDrawingState.invalidateDraw()
+                return
+            }
             liveDrawingState.beginEraserSession(pageNumber, effectiveAnnotations)
             liveDrawingState.applyLiveEraseAt(
                 point = point,
@@ -618,13 +627,18 @@ internal fun handlePenStrokeMove(
     when {
         activeTool.isDrawingTool -> {
             liveDrawingState.appendStrokePoint(
-                point = point,
+                point = liveDrawingState.inkStyle.sample(point, liveDrawingState.inProgressPoints.lastOrNull(), liveDrawingState.livePageAspectRatio),
                 minDistanceNorm = strokeMinDistanceNorm,
                 stabilization = stabilization
             )
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
+            if (liveDrawingState.areaErase) {
+                liveDrawingState.inProgressLassoPoints.add(point)
+                liveDrawingState.invalidateDraw()
+                return
+            }
             if (!liveDrawingState.isErasingPage(pageNumber)) {
                 val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
                 liveDrawingState.beginEraserSession(pageNumber, effectiveAnnotations)
@@ -732,6 +746,21 @@ internal fun handlePenStrokeEnd(
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
+            if (liveDrawingState.areaErase) {
+                val path = liveDrawingState.inProgressLassoPoints
+                if (path.size >= 3) {
+                    val erased = liveDrawingState.resolveEffectivePageAnnotations(pageNumber,pageAnnotations).filter {
+                        liveDrawingState.canEdit(it) && (!liveDrawingState.eraseHighlightsOnly ||
+                            com.example.domain.pdf.PdfInkLayer.of(it) == com.example.domain.pdf.PdfInkLayer.HIGHLIGHTS) &&
+                            PdfAnnotationGeometry.isAnnotationSelectedByLasso(it, path)
+                    }
+                    if (erased.isNotEmpty()) onDeleteAnnotations(erased)
+                }
+                path.clear()
+                liveDrawingState.areaErase = false
+                liveDrawingState.invalidateDraw()
+                return
+            }
             val diff = liveDrawingState.commitEraserSession()
             if (diff != null) {
                 if (diff.createdRemainders.isEmpty() && diff.deletedOriginals.isNotEmpty()) {

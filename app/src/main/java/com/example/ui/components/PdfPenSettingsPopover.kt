@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.*
@@ -56,12 +57,17 @@ fun PdfPenSettingsPopover(
                 if (activeTool == PdfAnnotationTool.ERASER) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         EraserBehaviorMode.entries.forEach { mode ->
-                            FilterChip(eraserBehaviorMode == mode, { onSelectEraserBehavior(mode) },
+                            FilterChip(!activeToolSettings.areaErase && eraserBehaviorMode == mode, {
+                                onUpdateToolSettings(activeToolSettings.copy(areaErase = false))
+                                onSelectEraserBehavior(mode)
+                            },
                                 { Text(if (isAr) mode.titleAr else com.example.core.uiLabel(mode.titleEn)) },
                                 Modifier.testTag("pdf_eraser_mode_${mode.name.lowercase()}"))
                         }
+                        FilterChip(activeToolSettings.areaErase, { onUpdateToolSettings(activeToolSettings.copy(areaErase = true)) },
+                            { Text(if (isAr) "مسح بالتحديد" else "Area erase") })
                     }
-                    PenSlider(if (isAr) "حجم الممحاة" else com.example.core.uiLabel("Eraser"), handwritingSettings.eraserSensitivity,
+                    if (!activeToolSettings.areaErase) PenSlider(if (isAr) "حجم الممحاة" else com.example.core.uiLabel("Eraser"), handwritingSettings.eraserSensitivity,
                         HandwritingToolSettings.MIN_ERASER_SENSITIVITY..HandwritingToolSettings.MAX_ERASER_SENSITIVITY,
                         "toolbar_eraser_sensitivity_slider") {
                         onUpdateHandwritingSettings(handwritingSettings.copy(eraserSensitivity = it))
@@ -107,17 +113,25 @@ fun PdfPenSettingsPopover(
                         }
                     }
                     val ink = activeToolSettings
-                    Canvas(Modifier.fillMaxWidth().height(56.dp).background(Color(0xfff4f5f8), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
-                        var previous = NormalizedStrokePoint(.06f, .5f)
+                    val example = remember(ink) {
+                        val path = mutableListOf(NormalizedStrokePoint(.06f, .5f))
                         for (i in 1..90) {
-                            val x = i / 90f
-                            val next = StrokeStabilizer.smoothLivePoint(previous,
-                                NormalizedStrokePoint(.06f + .88f*x, .5f + .24f*sin(x*6.28f) + .022f*sin(i*2f)), ink.stabilization)
-                            drawLine(Color(ink.colorArgb).copy(alpha = ink.opacity),
-                                androidx.compose.ui.geometry.Offset(previous.x*size.width,previous.y*size.height),
-                                androidx.compose.ui.geometry.Offset(next.x*size.width,next.y*size.height),
-                                ink.strokeWidthDp.dp.toPx() * (if (ink.pressureSensitive) .75f + .4f*sin(x*6.28f) else 1f), StrokeCap.Round)
-                            previous = next
+                            val x = i/90f
+                            val point = NormalizedStrokePoint(.06f+.88f*x, .5f+.24f*sin(x*6.28f)+.028f*sin(i*2f), .68f+.31f*sin(x*6.28f))
+                            path.add(StrokeStabilizer.smoothLivePoint(path.last(), ink.sample(point, path.last(), 5f), ink.stabilization))
+                        }
+                        PdfPageAnnotation(subjectId = "", pdfFileId = "", pageNumber = 1,
+                            tool = ink.tool, points = if (ink.autoShapeEnabled && ink.tool in PdfAnnotationTool.HIGHLIGHT_FAMILY)
+                                listOf(path.first(), path.last()) else path,
+                            colorArgb = ink.colorArgb, opacity = ink.opacity*ink.inkFlow, pressureSensitive = ink.pressureSensitive || ink.nibContrast > 0f,
+                            strokeWidthNormalized = ink.strokeWidthDp/56f, pattern = ink.pattern, dashLength = ink.dashLength, dashGap = ink.dashGap)
+                    }
+                    Canvas(Modifier.fillMaxWidth().height(56.dp).background(Color(0xfff4f5f8), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
+                        if (ink.tool == PdfAnnotationTool.LASER_POINTER) {
+                            val points = if (ink.laserTrail) example.points else example.points.takeLast(1)
+                            drawLaserTrail(points, ink, 1f, size.width, size.height, Path())
+                        } else drawIntoCanvas { canvas ->
+                            drawAnnotationToAndroidCanvas(canvas.nativeCanvas, example, size.width, size.height, android.graphics.Paint(), android.graphics.Path())
                         }
                     }
                     if (activeTool in PdfAnnotationTool.PEN_FAMILY || activeTool in PdfAnnotationTool.HIGHLIGHT_FAMILY) {
@@ -154,8 +168,29 @@ fun PdfPenSettingsPopover(
                         }
                     }
                     key(activeTool) {
-                        InkColors(activeToolSettings.colorArgb, isAr) {
+                        InkColors(activeToolSettings.colorArgb, isAr, favoritePenColors) {
                             onUpdateToolSettings(activeToolSettings.copy(colorArgb = it))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val favorite = ink.colorArgb in favoritePenColors
+                        IconButton(onClick = { onToggleFavoriteColor(ink.colorArgb) }) {
+                            Icon(if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                if (isAr) "لون مفضّل" else "Favorite color")
+                        }
+                        TextButton(onClick = {
+                            val title = if (isAr) activeTool.titleAr else activeTool.titleEn
+                            onSaveCustomPenPreset(CustomPenPreset(name = "$title ${customPenPresets.size+1}", settings = ink))
+                        }) { Text(if (isAr) "حفظ القلم" else "Save preset") }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        customPenPresets.filter { it.settings.tool == activeTool }.forEach { preset ->
+                            InputChip(selected = preset.settings == ink, onClick = { onApplyCustomPenPreset(preset) },
+                                label = { Text(preset.name) }, trailingIcon = {
+                                    IconButton(onClick = { onDeleteCustomPenPreset(preset.id) }, modifier = Modifier.size(24.dp)) {
+                                        Icon(Icons.Default.Close, if (isAr) "حذف" else "Delete")
+                                    }
+                                })
                         }
                     }
                     PenSlider(if (isAr) "السمك" else com.example.core.uiLabel("Width"), activeToolSettings.strokeWidthDp,
@@ -179,6 +214,20 @@ fun PdfPenSettingsPopover(
                         PenSwitch(if (isAr) "توقّع حركة القلم" else "Predict pen motion", activeToolSettings.predictInk) {
                             onUpdateToolSettings(activeToolSettings.copy(predictInk = it))
                         }
+                        if (activeTool == PdfAnnotationTool.BRUSH_PEN || activeTool == PdfAnnotationTool.FOUNTAIN_PEN) {
+                            PenSlider(if (isAr) "تفاوت السماكة" else "Nib contrast", ink.nibContrast, 0f..1f, "nib_contrast") {
+                                onUpdateToolSettings(ink.copy(nibContrast = it))
+                            }
+                            if (ink.nibContrast > 0f) PenSlider(if (isAr) "زاوية الرأس" else "Nib angle", ink.nibAngle, 0f..180f, "nib_angle") {
+                                onUpdateToolSettings(ink.copy(nibAngle = it))
+                            }
+                            PenSlider(if (isAr) "تدفق الحبر" else "Ink flow", ink.inkFlow, .25f..1f, "ink_flow") {
+                                onUpdateToolSettings(ink.copy(inkFlow = it))
+                            }
+                        }
+                        if (activeTool.supportsTilt) PenSwitch(if (isAr) "ميل القلم" else "Stylus tilt", ink.tiltSensitive) {
+                            onUpdateToolSettings(ink.copy(tiltSensitive = it))
+                        }
                         if (activeTool.supportsPressure) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (isAr) "ضغط القلم" else com.example.core.uiLabel("Pressure"), Modifier.weight(1f))
@@ -187,10 +236,10 @@ fun PdfPenSettingsPopover(
                                 })
                             }
                             if (activeToolSettings.pressureSensitive) PenSlider(if (isAr) "الحساسية" else com.example.core.uiLabel("Sensitivity"),
-                                handwritingSettings.penSensitivity,
-                                HandwritingToolSettings.MIN_PEN_SENSITIVITY..HandwritingToolSettings.MAX_PEN_SENSITIVITY,
+                                ink.pressureGain,
+                                .5f..2f,
                                 "toolbar_pen_sensitivity_slider") {
-                                onUpdateHandwritingSettings(handwritingSettings.copy(penSensitivity = it))
+                                onUpdateToolSettings(ink.copy(pressureGain = it))
                             }
                         }
                     }
@@ -252,12 +301,12 @@ private fun PenSlider(title: String, value: Float, range: ClosedFloatingPointRan
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun InkColors(selected: Long, ar: Boolean, pick: (Long) -> Unit) {
+private fun InkColors(selected: Long, ar: Boolean, favorites: List<Long>, pick: (Long) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var hex by remember(selected) { mutableStateOf("%06X".format(selected and 0xffffffL)) }
     val colors = listOf(0xff151922L, 0xff2563ebL, 0xffdc303bL, 0xff16875aL, 0xff8049c5L, 0xffed9824L)
     FlowRow {
-        colors.forEach { color ->
+        (favorites + colors).distinct().take(18).forEach { color ->
             IconButton(onClick = { pick(color); open = false }) {
                 Box(Modifier.size(26.dp).background(Color(color), CircleShape)
                     .border(if (selected == color) 3.dp else 1.dp, MaterialTheme.colorScheme.onSurface, CircleShape))

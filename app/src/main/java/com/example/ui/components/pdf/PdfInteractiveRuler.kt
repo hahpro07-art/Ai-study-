@@ -57,12 +57,16 @@ internal fun PdfInteractiveRuler(state: PdfRulerState, isAr: Boolean, pages: () 
         val cm = page?.let { rect -> dims?.let { seg.documentCentimeters(rect, it.widthPt, it.heightPt) } }
         val ink = MaterialTheme.colorScheme.primary
         Canvas(Modifier.fillMaxSize()) {
-            val depth = 18.dp.toPx()
-            drawLine(ink.copy(alpha = .17f), a + normal * depth, b + normal * depth, depth * 2, StrokeCap.Butt)
-            drawLine(ink, a, b, 2.dp.toPx(), StrokeCap.Round)
-            for (i in 0..20) {
-                val pos = a + (b - a) * (i / 20f)
-                drawLine(ink, pos, pos + normal * (if (i % 5 == 0) 13.dp.toPx() else 6.dp.toPx()), 1.dp.toPx())
+            val depth = 48.dp.toPx()
+            drawLine(ink.copy(alpha = .09f), a + normal * (depth/2), b + normal * (depth/2), depth, StrokeCap.Butt)
+            drawLine(ink.copy(alpha = .65f), a, b, 1.dp.toPx(), StrokeCap.Butt)
+            drawLine(ink.copy(alpha = .45f), a + normal*depth, b + normal*depth, 1.dp.toPx())
+            val step = cm?.takeIf { it > 0f }?.let { seg.length / (it * 10f) } ?: 6.dp.toPx()
+            if (step > 0f) for (i in 0..(seg.length/step).toInt().coerceAtMost(1200)) {
+                val pos = a + (b-a)*(i*step/seg.length.coerceAtLeast(1f))
+                val tick = when { i % 10 == 0 -> 13.dp; i % 5 == 0 -> 9.dp; else -> 5.dp }
+                drawLine(ink, pos, pos + normal*tick.toPx(), .75.dp.toPx())
+                drawLine(ink, pos + normal*depth, pos + normal*(depth-tick.toPx()), .75.dp.toPx())
             }
         }
         val handleSize = with(density) { 44.dp.toPx() }

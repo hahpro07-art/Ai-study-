@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
@@ -92,7 +93,7 @@ private class PageRecorder {
 /** Media stays attached to the page selected when recording/import starts. There is no transcription. */
 @Composable
 internal fun PdfPageMediaPanel(
-    file: PdfFileEntity, page: Int, annotations: List<PdfPageAnnotation>, isAr: Boolean, mode: String,
+    file: PdfFileEntity, page: Int, annotations: List<PdfPageAnnotation>, isAr: Boolean, mode: String, onEdit: (PdfPageAnnotation) -> Unit,
     onAdd: (PdfPageAnnotation) -> Unit, onDelete: (List<PdfPageAnnotation>) -> Unit, onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -103,6 +104,7 @@ internal fun PdfPageMediaPanel(
     var elapsed by remember { mutableLongStateOf(0L) }
     var error by remember { mutableStateOf("") }
     var play by remember { mutableStateOf<PdfPageAnnotation?>(null) }
+    var renaming by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     var remove by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     val latestAdd by rememberUpdatedState(onAdd)
     fun attach(target: File) { latestAdd(ReaderMediaAttachment.annotation(file.subjectId, file.id, page, target)) }
@@ -197,11 +199,40 @@ internal fun PdfPageMediaPanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { if (!recording) play = item }, enabled = !recording) { Icon(Icons.Rounded.PlayArrow, if (isAr) "تشغيل" else "Play") }
                         Text(item.textOverlay.ifBlank { (if (audio) { if (isAr) "تسجيل" else "Audio" } else "Video") + " ${index + 1}" } + " · ${item.pageNumber}", Modifier.weight(1f))
-                        IconButton(onClick = { remove = item }, enabled = !recording) { Icon(Icons.Rounded.Delete, if (isAr) "إزالة" else "Remove") }
+                        var more by remember(item.id) { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات" else "Options") }
+                            DropdownMenu(more, { more = false }) {
+                                DropdownMenuItem({ Text(if (isAr) "تعديل الاسم" else "Rename") }, { more = false; renaming = item })
+                                if (audio) DropdownMenuItem({ Text(if (isAr) "مشاركة" else "Share") }, {
+                                    more = false
+                                    runCatching {
+                                        val source = requireNotNull(ReaderMediaAttachment.resolve(context, item))
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", source)
+                                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "audio/mp4"
+                                            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(android.content.Intent.createChooser(share, null))
+                                    }.onFailure { error = if (isAr) "تعذّرت مشاركة التسجيل" else "Unable to share recording" }
+                                })
+                                DropdownMenuItem({ Text(if (isAr) "إزالة" else "Remove") }, { more = false; remove = item })
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+    renaming?.let { item ->
+        var draft by remember(item.id) { mutableStateOf(item.textOverlay) }
+        KnowraAlert(onDismissRequest = { renaming = null }, title = { Text(if (isAr) "تعديل الاسم" else "Rename") },
+            text = { OutlinedTextField(draft, { draft = it.take(100) }, singleLine = true) },
+            confirmButton = { TextButton(onClick = {
+                onEdit(item.copy(textOverlay = draft.trim(), updatedAtMillis = System.currentTimeMillis()))
+                renaming = null
+            }, enabled = draft.isNotBlank()) { Text(if (isAr) "حفظ" else "Save") } })
     }
     remove?.let { item ->
         KnowraAlert(onDismissRequest = { remove = null }, title = { Text(if (isAr) "إزالة الوسائط من الصفحة؟" else "Remove media from page?") },
