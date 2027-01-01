@@ -4,6 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,7 +40,7 @@ import com.example.core.uiLabel
 /** All dimensions are density-independent, measured in physical screen coordinates. */
 internal data class StudyWindowBounds(val x: Float, val y: Float, val width: Float, val height: Float)
 
-internal enum class StudyDockEdge { LEFT, RIGHT, TOP, BOTTOM }
+internal enum class StudyDockEdge { LEFT, RIGHT }
 
 internal data class StudyDockLayout(
     val reader: StudyWindowBounds, val assistant: StudyWindowBounds, val divider: StudyWindowBounds
@@ -43,24 +49,17 @@ internal data class StudyDockLayout(
 internal object StudyWindowGeometry {
     const val DIVIDER = 8f
 
-    fun closestEdge(b: StudyWindowBounds, vw: Float, vh: Float): StudyDockEdge {
-        val horizontal = if (b.x + b.width / 2 < vw / 2) StudyDockEdge.LEFT else StudyDockEdge.RIGHT
-        val vertical = if (b.y + b.height / 2 < vh / 2) StudyDockEdge.TOP else StudyDockEdge.BOTTOM
-        if (vw < 480f && vh >= 420f) return vertical
-        if (vh < 420f && vw >= 480f) return horizontal
-        val horizontalDistance = minOf(b.x, vw - b.x - b.width) / vw
-        val verticalDistance = minOf(b.y, vh - b.y - b.height) / vh
-        return if (horizontalDistance <= verticalDistance) horizontal else vertical
-    }
+    const val DEFAULT_DOCK_FRACTION = .30f
+    const val MIN_DOCK_FRACTION = .25f
+    const val MAX_DOCK_FRACTION = .40f
+    const val UNDOCK_DISTANCE = 24f
 
-    fun dock(vw: Float, vh: Float, edge: StudyDockEdge, fraction: Float): StudyDockLayout {
-        val side = edge == StudyDockEdge.LEFT || edge == StudyDockEdge.RIGHT
-        val span = if (side) vw else vh
-        val available = (span - DIVIDER).coerceAtLeast(2f)
-        val minReader = minOf(160f, available * .40f)
-        val maxAssistant = available - minReader
-        val minAssistant = minOf(if (side) MIN_WIDTH else MIN_HEIGHT, maxAssistant, available * .60f)
-        val size = (span * fraction).coerceIn(minAssistant, maxAssistant)
+    fun closestEdge(b: StudyWindowBounds, vw: Float): StudyDockEdge =
+        if (b.x + b.width / 2 < vw / 2) StudyDockEdge.LEFT else StudyDockEdge.RIGHT
+
+    fun dock(vw: Float, vh: Float, edge: StudyDockEdge, fraction: Float = DEFAULT_DOCK_FRACTION): StudyDockLayout {
+        val available = (vw - DIVIDER).coerceAtLeast(2f)
+        val size = available * fraction.coerceIn(MIN_DOCK_FRACTION, MAX_DOCK_FRACTION)
         val rest = available - size
         return when (edge) {
             StudyDockEdge.LEFT -> StudyDockLayout(
@@ -69,14 +68,11 @@ internal object StudyWindowGeometry {
             StudyDockEdge.RIGHT -> StudyDockLayout(
                 StudyWindowBounds(0f, 0f, rest, vh), StudyWindowBounds(rest + DIVIDER, 0f, size, vh),
                 StudyWindowBounds(rest, 0f, DIVIDER, vh))
-            StudyDockEdge.TOP -> StudyDockLayout(
-                StudyWindowBounds(0f, size + DIVIDER, vw, rest), StudyWindowBounds(0f, 0f, vw, size),
-                StudyWindowBounds(0f, size, vw, DIVIDER))
-            StudyDockEdge.BOTTOM -> StudyDockLayout(
-                StudyWindowBounds(0f, 0f, vw, rest), StudyWindowBounds(0f, rest + DIVIDER, vw, size),
-                StudyWindowBounds(0f, rest, vw, DIVIDER))
         }
     }
+
+    fun shouldUndock(edge: StudyDockEdge, dx: Float): Boolean =
+        if (edge == StudyDockEdge.LEFT) dx >= UNDOCK_DISTANCE else dx <= -UNDOCK_DISTANCE
 
     const val MARGIN = 8f
     const val MIN_WIDTH = 296f
@@ -146,10 +142,13 @@ internal fun FloatingStudyWindow(
     var pinned by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var dockEdge by rememberSaveable { mutableStateOf(StudyDockEdge.RIGHT) }
-    var dockFraction by rememberSaveable { mutableFloatStateOf(.44f) }
+    var dockFraction by rememberSaveable { mutableFloatStateOf(StudyWindowGeometry.DEFAULT_DOCK_FRACTION) }
+    var previewEdge by remember { mutableStateOf<StudyDockEdge?>(null) }
+    var undockPreview by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val openLabel = if (ar) "أدوات الدراسة" else uiLabel("Study Tools", language)
-    val pinLabel = if (ar) "تقسيم مساحة الدراسة" else uiLabel("Split Screen", language)
+    val pinLabel = com.example.core.readerCopy(com.example.core.ReaderCopy.DOCK_GRIP, language)
+    val undockLabel = com.example.core.readerCopy(com.example.core.ReaderCopy.UNDOCK, language)
     val minimizeLabel = if (ar) "تصغير" else uiLabel("Minimize", language)
     val expandLabel = if (ar) "تكبير" else uiLabel("Expand", language)
     val restoreLabel = if (ar) "استعادة" else uiLabel("Restore", language)
@@ -162,11 +161,7 @@ internal fun FloatingStudyWindow(
         val availableHeight = vh - 2 * StudyWindowGeometry.MARGIN
         val floatingBounds = StudyWindowGeometry.fit(vw, vh, width, height,
             if (open) x else bubbleX, if (open) y else bubbleY, expanded, !open)
-        val effectiveEdge = if (vw < 480f && vh >= 420f && dockEdge in listOf(StudyDockEdge.LEFT, StudyDockEdge.RIGHT)) {
-            if (y < .5f) StudyDockEdge.TOP else StudyDockEdge.BOTTOM
-        } else if (vh < 420f && vw >= 480f && dockEdge in listOf(StudyDockEdge.TOP, StudyDockEdge.BOTTOM)) {
-            if (x < .5f) StudyDockEdge.LEFT else StudyDockEdge.RIGHT
-        } else dockEdge
+        val effectiveEdge = dockEdge
         val split = if (open && pinned && !expanded) StudyWindowGeometry.dock(vw, vh, effectiveEdge, dockFraction) else null
         val bounds = split?.assistant ?: floatingBounds
         fun positionModifier(b: StudyWindowBounds) = Modifier
@@ -179,8 +174,7 @@ internal fun FloatingStudyWindow(
         }
         if (split != null) {
             val latestResizeCallback by rememberUpdatedState(onReaderResizing)
-            val side = effectiveEdge == StudyDockEdge.LEFT || effectiveEdge == StudyDockEdge.RIGHT
-            val direction = if (effectiveEdge == StudyDockEdge.LEFT || effectiveEdge == StudyDockEdge.TOP) 1f else -1f
+            val direction = if (effectiveEdge == StudyDockEdge.LEFT) 1f else -1f
             Box(positionModifier(split.divider)
                 .background(MaterialTheme.colorScheme.outlineVariant)
                 .testTag("study_window_split_divider")
@@ -190,41 +184,121 @@ internal fun FloatingStudyWindow(
                             onDragEnd = { latestResizeCallback(false) },
                             onDragCancel = { latestResizeCallback(false) }) { change, delta ->
                             change.consume()
-                            val span = if (side) vw else vh
-                            val dp = with(density) { (if (side) delta.x else delta.y).toDp().value }
-                            val next = StudyWindowGeometry.dock(vw, vh, effectiveEdge, dockFraction + direction * dp / span)
-                            dockFraction = (if (side) next.assistant.width else next.assistant.height) / span
+                            val span = (vw - StudyWindowGeometry.DIVIDER).coerceAtLeast(2f)
+                            val dp = with(density) { delta.x.toDp().value }
+                            dockFraction = (dockFraction + direction * dp / span)
+                                .coerceIn(StudyWindowGeometry.MIN_DOCK_FRACTION, StudyWindowGeometry.MAX_DOCK_FRACTION)
                         }
                     } finally { latestResizeCallback(false) }
                 }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(if (side) 3.dp else 36.dp, if (side) 36.dp else 3.dp)
+                Box(Modifier.size(3.dp, 36.dp)
                     .background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
             }
         }
         val currentBounds by rememberUpdatedState(bounds)
+        fun pin(edge: StudyDockEdge) {
+            dockEdge = edge
+            dockFraction = StudyWindowGeometry.DEFAULT_DOCK_FRACTION
+            expanded = false
+            pinned = true
+        }
+        fun undock() {
+            // Return the same conversation to a floating window inside the reader.
+            x = .5f
+            y = .14f
+            expanded = false
+            pinned = false
+        }
+        val latestPin by rememberUpdatedState<(StudyDockEdge) -> Unit>(::pin)
+        val latestUndock by rememberUpdatedState<() -> Unit>(::undock)
         val dragModifier = Modifier.pointerInput(open, pinned, expanded, vw, vh, density) {
-            var dragBounds = currentBounds
-            detectDragGestures(
-                onDragStart = { dragBounds = currentBounds },
-                onDragEnd = {
-                    if (!open) bubbleX = if (bubbleX < 0.5f) 0f else 1f
-                }
-            ) { change, delta ->
-                if (!open || !pinned && !expanded) {
+            if (!open) {
+                var dragBounds = currentBounds
+                detectDragGestures(onDragStart = { dragBounds = currentBounds },
+                    onDragEnd = { bubbleX = if (bubbleX < .5f) 0f else 1f }) { change, delta ->
                     change.consume()
-                    val b = dragBounds
                     val dx = with(density) { delta.x.toDp().value }
                     val dy = with(density) { delta.y.toDp().value }
-                    val nx = StudyWindowGeometry.positionFraction(b.x + dx, vw, b.width)
-                    val ny = StudyWindowGeometry.positionFraction(b.y + dy, vh, b.height)
-                    dragBounds = b.copy(
-                        x = StudyWindowGeometry.MARGIN + (availableWidth - b.width) * nx,
-                        y = StudyWindowGeometry.MARGIN + (availableHeight - b.height) * ny
-                    )
-                    if (open) { x = nx; y = ny } else { bubbleX = nx; bubbleY = ny }
+                    bubbleX = StudyWindowGeometry.positionFraction(dragBounds.x + dx, vw, dragBounds.width)
+                    bubbleY = StudyWindowGeometry.positionFraction(dragBounds.y + dy, vh, dragBounds.height)
+                    dragBounds = dragBounds.copy(x = StudyWindowGeometry.MARGIN + (availableWidth - dragBounds.width) * bubbleX,
+                        y = StudyWindowGeometry.MARGIN + (availableHeight - dragBounds.height) * bubbleY)
+                }
+            } else if (!expanded) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var dragBounds = currentBounds
+                    var movement = Offset.Zero
+                    var held = false
+                    var moving = false
+                    var released = false
+                    var cancelled = false
+                    try {
+                        // A long press previews the side without resizing/recomposing the reader.
+                        // A normal drag still moves the floating window.
+                        val early = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) { cancelled = true; return@withTimeoutOrNull false }
+                                if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) {
+                                    cancelled = true; return@withTimeoutOrNull false
+                                }
+                                if (!change.pressed) { released = true; return@withTimeoutOrNull false }
+                                movement += change.positionChange()
+                                change.consume()
+                                if (movement.getDistance() >= viewConfiguration.touchSlop) {
+                                    moving = true; return@withTimeoutOrNull true
+                                }
+                            }
+                            @Suppress("UNREACHABLE_CODE") false
+                        }
+                        if (early == null) {
+                            held = true
+                            if (!pinned) previewEdge = StudyWindowGeometry.closestEdge(dragBounds, vw)
+                        }
+                        fun update(delta: Offset) {
+                            if (pinned) {
+                                undockPreview = StudyWindowGeometry.shouldUndock(effectiveEdge,
+                                    with(density) { movement.x.toDp().value })
+                            } else {
+                                val dx = with(density) { delta.x.toDp().value }
+                                val dy = with(density) { delta.y.toDp().value }
+                                x = StudyWindowGeometry.positionFraction(dragBounds.x + dx, vw, dragBounds.width)
+                                y = StudyWindowGeometry.positionFraction(dragBounds.y + dy, vh, dragBounds.height)
+                                dragBounds = dragBounds.copy(x = StudyWindowGeometry.MARGIN + (availableWidth - dragBounds.width) * x,
+                                    y = StudyWindowGeometry.MARGIN + (availableHeight - dragBounds.height) * y)
+                                if (held) previewEdge = StudyWindowGeometry.closestEdge(dragBounds, vw)
+                            }
+                        }
+                        if (moving) update(movement)
+                        while (!released && !cancelled) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) {
+                                cancelled = true
+                                break
+                            }
+                            if (!change.pressed) { released = true; change.consume(); break }
+                            val delta = change.positionChange()
+                            movement += delta
+                            change.consume()
+                            update(delta)
+                        }
+                        if (released && !cancelled) {
+                            if (pinned && undockPreview) latestUndock()
+                            else if (!pinned && held) previewEdge?.let(latestPin)
+                        }
+                    } finally {
+                        previewEdge = null
+                        undockPreview = false
+                    }
                 }
             }
         }
+        val preview = previewEdge?.let { StudyWindowGeometry.dock(vw, vh, it).assistant }
+            ?: if (undockPreview) StudyWindowGeometry.fit(vw, vh, width, height, .5f, .14f, false, false) else null
         val windowModifier = positionModifier(bounds)
 
         if (!open) {
@@ -249,43 +323,47 @@ internal fun FloatingStudyWindow(
                 shadowElevation = if (split != null) 0.dp else 12.dp,
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    Row(
-                        Modifier.fillMaxWidth().height(44.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Fixed physical drag handle, independent from body scroll and stylus.
+                    val narrow = bounds.width < 220f
+                    val controlSize = if (narrow) (bounds.width / 3).coerceIn(24f, 42f).dp else 42.dp
+                    val grip: @Composable (Modifier) -> Unit = { modifier ->
                         Box(
-                            Modifier.weight(1f).fillMaxHeight().then(dragModifier)
+                            modifier.then(dragModifier)
+                                .semantics {
+                                    contentDescription = if (split != null) undockLabel else pinLabel
+                                    customActions = if (split != null) listOf(CustomAccessibilityAction(undockLabel) { undock(); true })
+                                    else listOf(
+                                        CustomAccessibilityAction(com.example.core.readerCopy(com.example.core.ReaderCopy.DOCK_LEFT, language)) { pin(StudyDockEdge.LEFT); true },
+                                        CustomAccessibilityAction(com.example.core.readerCopy(com.example.core.ReaderCopy.DOCK_RIGHT, language)) { pin(StudyDockEdge.RIGHT); true }
+                                    )
+                                }
                                 .testTag("study_window_drag"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(Modifier.width(42.dp).height(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f), CircleShape))
+                            Box(Modifier.widthIn(max = 42.dp).fillMaxWidth(.7f).height(4.dp)
+                                .background(if (previewEdge != null || undockPreview) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f), CircleShape))
                         }
-                        stateHolder.SaveableStateProvider("study_timer") { StudyWindowTimer(language) }
-                        IconToggleButton(checked = pinned, onCheckedChange = { checked ->
-                            if (checked) {
-                                val proposed = StudyWindowGeometry.fit(vw, vh, width, height, x, y, false, false)
-                                dockEdge = StudyWindowGeometry.closestEdge(proposed, vw, vh)
-                                dockFraction = if (dockEdge == StudyDockEdge.LEFT || dockEdge == StudyDockEdge.RIGHT)
-                                    proposed.width / vw else proposed.height / vh
-                                expanded = false
+                    }
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                        if (narrow) grip(Modifier.fillMaxWidth().height(32.dp))
+                        Row(
+                            Modifier.fillMaxWidth().height(44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            if (!narrow) grip(Modifier.weight(1f).fillMaxHeight())
+                            stateHolder.SaveableStateProvider("study_timer") { StudyWindowTimer(language, controlSize) }
+                            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(controlSize).testTag("study_window_expand")) {
+                                Icon(if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                                    contentDescription = if (expanded) restoreLabel else expandLabel, modifier = Modifier.size(20.dp))
                             }
-                            pinned = checked
-                        }, modifier = Modifier.size(42.dp).testTag("study_window_pin")) {
-                            Icon(Icons.Rounded.PushPin, contentDescription = pinLabel,
-                                tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp))
-                        }
-                        IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(42.dp).testTag("study_window_expand")) {
-                            Icon(if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
-                                contentDescription = if (expanded) restoreLabel else expandLabel, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(onClick = {
-                            bubbleX = if (x < .5f) 0f else 1f
-                            bubbleY = y
-                            onOpenChange(false)
-                        }, modifier = Modifier.size(42.dp).testTag("study_window_minimize")) {
-                            Icon(Icons.Rounded.Remove, contentDescription = minimizeLabel, modifier = Modifier.size(22.dp))
+                            IconButton(onClick = {
+                                bubbleX = if (split != null) (if (effectiveEdge == StudyDockEdge.LEFT) 0f else 1f) else if (x < .5f) 0f else 1f
+                                bubbleY = y
+                                onOpenChange(false)
+                            }, modifier = Modifier.size(controlSize).testTag("study_window_minimize")) {
+                                Icon(Icons.Rounded.Remove, contentDescription = minimizeLabel, modifier = Modifier.size(22.dp))
+                            }
                         }
                     }
                     WorkspaceAssistantTabs(activeDestination = activeTab, onSelectDestination = onTabChange, language = language)
@@ -330,5 +408,12 @@ internal fun FloatingStudyWindow(
                 }
             }
         }
+        if (preview != null) {
+            Surface(positionModifier(preview).testTag("study_window_dock_preview"),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = .14f),
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(16.dp)) {}
+        }
+
     }
 }

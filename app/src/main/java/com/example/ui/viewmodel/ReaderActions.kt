@@ -470,7 +470,7 @@ internal fun StudySession.onReadingViewportChanged(
         scrollOffsetPx = scrollOffsetPx.coerceAtLeast(0),
         scrollOffsetFraction = scrollOffsetFraction.coerceIn(0f, 1f),
         horizontalOffsetPx = horizontalOffsetPx,
-        zoomScale = zoomScale.coerceIn(1f, 15f),
+        zoomScale = com.example.core.PdfReadingZoom.clamp(zoomScale),
         lastOpenedAtMillis = System.currentTimeMillis()
     )
     if (immediate) {

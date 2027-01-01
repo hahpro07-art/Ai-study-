@@ -83,7 +83,9 @@ internal object PlanPreview {
 // Nano-USD avoids rounding every short request up to a whole internal credit.
 internal object ProUsage {
     const val CREDIT = 10_000L
-    const val MONTH = 240_000L * CREDIT
+    const val MONTH = 360_000L * CREDIT
+    private const val LEGACY_MONTH = 240_000L * CREDIT
+    const val SIX_HOUR_MS = 21_600_000L
     const val DAY_MS = 86_400_000L
 
     // Standard Gemini API text/image/video rates. Audio generation and images are separate products.
@@ -118,10 +120,14 @@ internal object ProUsage {
         fun percent(limit: Long) = (used.coerceIn(0, limit) * 100 / limit).toInt()
     }
 
-    fun meter(elapsedDays: Int, used: Long, previousBaseRemaining: Long): Meter {
-        val day = elapsedDays.coerceIn(0, 30)
+    fun meter(elapsedMs: Long, used: Long, previousBaseRemaining: Long, periodMs: Long): Meter {
+        val elapsed = elapsedMs.coerceAtLeast(0L)
+        val day = elapsed / DAY_MS
+        val slot = elapsed / SIX_HOUR_MS
         val carry = previousBaseRemaining.coerceIn(0, MONTH) * 35 / 100
-        val released = minOf((day + 1) * 12_000L * CREDIT, (day / 7 + 1) * 60_000L * CREDIT, MONTH)
+        val released = if (elapsed >= periodMs - SIX_HOUR_MS) MONTH else
+            minOf((slot + 1) * 3_000L * CREDIT, (day + 1) * 12_000L * CREDIT,
+                (day / 7 + 1) * 84_000L * CREDIT, MONTH)
         return Meter(released + carry, MONTH + carry, used)
     }
 
@@ -135,14 +141,17 @@ internal object ProUsage {
             if (oldEnd > window.end) return null
             val previous = if (oldEnd == window.start && prefs.getLong(key + "since", 0) <= window.previousStart + DAY_MS) {
                 // Spend the expiring balance first. Never carry the same bonus twice.
-                MONTH - (prefs.getLong(key + "used", 0) - prefs.getLong(key + "bonus", 0)).coerceIn(0, MONTH)
+                val oldBase = prefs.getLong(key + "base", LEGACY_MONTH)
+                oldBase - (prefs.getLong(key + "used", 0) - prefs.getLong(key + "bonus", 0)).coerceIn(0, oldBase)
             } else 0L
             prefs.edit().putLong(key + "end", window.end).putLong(key + "since", now)
                 .putLong(key + "previous", previous).putLong(key + "bonus", previous * 35 / 100)
-                .putLong(key + "used", 0).apply()
+                .putLong(key + "used", 0).putLong(key + "base", MONTH).apply()
+        } else if (prefs.getLong(key + "base", LEGACY_MONTH) != MONTH) {
+            prefs.edit().putLong(key + "base", MONTH).apply()
         }
-        return meter(((now - window.start) / DAY_MS).toInt(), prefs.getLong(key + "used", 0),
-            prefs.getLong(key + "previous", 0))
+        return meter(now - window.start, prefs.getLong(key + "used", 0),
+            prefs.getLong(key + "previous", 0), window.end - window.start)
     }
 
     @Synchronized

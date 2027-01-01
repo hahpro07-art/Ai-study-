@@ -41,5 +41,5 @@ test('callable reserves once, settles valid responses, releases failures and nev
   assert.equal(receipts.length,2);
   assert.doesNotMatch(JSON.stringify([state, receipts]), /private-/);
   const view = await call({usageOnly:true});
-  assert.deepEqual(Object.keys(view).sort(),['daily','monthly','nextDay','nextWeek','renews','weekly']);
+  assert.deepEqual(Object.keys(view).sort(),['daily','monthly','nextDay','nextSlot','nextWeek','renews','sixHour','weekly']);
 });

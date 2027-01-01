@@ -2438,6 +2438,23 @@ class StudyEngineUnitTest {
     }
 
     @Test
+    fun pdfFitWidthCanZoomOutAndRestoreWithoutSidePan() {
+        val gesture = com.example.ui.components.PdfGestureState()
+        gesture.updateViewportSize(1200f, 800f, 1200f)
+        assertEquals(1f, gesture.zoomScale, .001f)
+        gesture.applyFocalZoomAndPanX(.75f, 300f, 900f)
+        assertEquals(.75f, gesture.zoomScale, .001f)
+        assertEquals(0f, gesture.panOffsetX, .001f)
+        gesture.applyFocalZoomAndPanX(.1f, 300f, 900f)
+        assertEquals(.65f, gesture.zoomScale, .001f)
+        gesture.setViewportTransform(.8f, 200f)
+        assertEquals(.8f, gesture.zoomScale, .001f)
+        assertEquals(0f, gesture.panOffsetX, .001f)
+        gesture.resetZoomAndPan()
+        assertEquals(1f, gesture.zoomScale, .001f)
+    }
+
+    @Test
     fun extremePdfZoomStaysMeasurableAfterPinchRestoreAndResize() {
         val gesture = com.example.ui.components.PdfGestureState()
         for (width in listOf(720f, 960f, 1440f, 2560f, 4096f)) {

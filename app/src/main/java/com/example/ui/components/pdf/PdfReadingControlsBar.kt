@@ -150,7 +150,7 @@ fun PdfReadingControlsBar(
                 )
             }
 
-            if (zoomScale > 1.05f) {
+            if (kotlin.math.abs(zoomScale - 1f) > .05f) {
                 VerticalDivider(
                     modifier = Modifier
                         .height(22.dp)

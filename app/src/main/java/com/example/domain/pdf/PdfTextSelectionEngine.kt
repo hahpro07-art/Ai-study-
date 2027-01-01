@@ -222,6 +222,9 @@ object PdfTextSelectionEngine {
                         super.writeString(text, textPositions)
                         return
                     }
+                    // PDFBox has already converted the text argument from visual glyph order to
+                    // logical Unicode. Use glyph positions for geometry, not Arabic letter order.
+                    val start = rawWords.size
                     collectWordsFromTextPositions(
                         textPositions = textPositions,
                         originX = originX,
@@ -230,6 +233,19 @@ object PdfTextSelectionEngine {
                         visHeight = visHeight,
                         outWords = rawWords
                     )
+                    val logical = nativeLogicalWord(text)
+                    if (logical != null && containsRtlChar(logical) && rawWords.size > start) {
+                        val glyphs = rawWords.subList(start, rawWords.size)
+                        val merged = RawWordToken(
+                            text = logical,
+                            left = glyphs.minOf { it.left }, top = glyphs.minOf { it.top },
+                            right = glyphs.maxOf { it.right }, bottom = glyphs.maxOf { it.bottom },
+                            baselineY = glyphs.map { it.baselineY }.average().toFloat(),
+                            isRtl = true
+                        )
+                        glyphs.clear()
+                        rawWords.add(merged)
+                    }
                     super.writeString(text, textPositions)
                 }
             }
@@ -423,10 +439,15 @@ object PdfTextSelectionEngine {
             val rtlCount = bucket.count { it.isRtl }
             val lineIsRtl = rtlCount * 2 >= bucket.size
             // Order words in natural reading direction for the line
-            val ordered = if (lineIsRtl) {
-                bucket.sortedByDescending { it.right }
-            } else {
-                bucket.sortedBy { it.left }
+            val physical = if (lineIsRtl) bucket.sortedByDescending { it.right } else bucket.sortedBy { it.left }
+            val ordered = mutableListOf<RawWordToken>()
+            var runStart = 0
+            while (runStart < physical.size) {
+                var runEnd = runStart + 1
+                while (runEnd < physical.size && physical[runEnd].isRtl == physical[runStart].isRtl) runEnd++
+                val run = physical.subList(runStart, runEnd)
+                ordered.addAll(if (physical[runStart].isRtl != lineIsRtl) run.asReversed() else run)
+                runStart = runEnd
             }
             val startIdx = finalWords.size
             var lineLeft = 1f
@@ -832,6 +853,9 @@ object PdfTextSelectionEngine {
         val typicalIdx = (gaps.size / 3).coerceIn(0, gaps.lastIndex)
         return gaps[typicalIdx].coerceAtLeast(0.005f)
     }
+
+    internal fun nativeLogicalWord(text: String?): String? =
+        text?.let(::normalizeGlyphText)?.trim()?.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
 
     private fun normalizeGlyphText(input: String): String {
         val hasArabicPresForms = input.any { ch -> ch in '\uFB50'..'\uFEFF' }

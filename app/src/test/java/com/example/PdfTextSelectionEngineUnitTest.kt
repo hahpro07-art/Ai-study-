@@ -107,6 +107,38 @@ class PdfTextSelectionEngineUnitTest {
     }
 
     @Test
+    fun nativeLogicalArabicWordDoesNotUseVisualGlyphOrder() {
+        assertEquals("اهلا", PdfTextSelectionEngine.nativeLogicalWord("اهلا"))
+        assertEquals("ATP123", PdfTextSelectionEngine.nativeLogicalWord("ATP123"))
+        assertEquals(null, PdfTextSelectionEngine.nativeLogicalWord("اهلا وسهلا"))
+    }
+
+    @Test
+    fun nativeArabicSelectionUsesPdfBoxLogicalText() = runTest {
+        val pdfFile = File(tempDir, "arabic.pdf")
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            val font = requireNotNull(javaClass.getResourceAsStream("/fonts/DejaVuSans-Arabic-subset.ttf")).use {
+                com.tom_roush.pdfbox.pdmodel.font.PDType0Font.load(doc, it)
+            }
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(font, 18f)
+                cs.newLineAtOffset(100f, 700f)
+                // PDF glyph order is visual; PDFBox delivers logical Unicode in writeString.
+                cs.showText("الها")
+                cs.endText()
+            }
+            doc.save(pdfFile)
+        }
+        val layout = PdfTextSelectionEngine.extractPageTextLayout(pdfFile, "arabic_native", 1)
+        val word = layout.words.single()
+        val selection = PdfTextSelectionEngine.expandSelection(layout, word.indexInPage, PdfSelectionScope.WORD)!!
+        assertEquals("اهلا", PdfTextSelectionEngine.extractSelectedText(layout, selection))
+    }
+
+    @Test
     fun ocrOverlayFallback_handlesArabicRtlAndScannedPages() = runTest {
         val arabicOcr = """
             التنفس الخلوي ينتج جزيئات الطاقة في الميتوكوندريا.

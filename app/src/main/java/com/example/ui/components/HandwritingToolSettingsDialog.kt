@@ -78,7 +78,8 @@ fun HandwritingToolSettingsDialog(
     settings: HandwritingToolSettings,
     language: AppLanguage = AppLanguage.AR,
     onUpdateSettings: (HandwritingToolSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    gesturesOnly: Boolean = false
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -101,7 +102,8 @@ fun HandwritingToolSettingsDialog(
                 onUpdateSettings = onUpdateSettings,
                 onDismiss = onDismiss,
                 embedded = false,
-                showHeader = true
+                showHeader = true,
+                gesturesOnly = gesturesOnly
             )
         }
     }
@@ -115,7 +117,8 @@ fun HandwritingToolSettingsContent(
     onDismiss: (() -> Unit)? = null,
     embedded: Boolean = false,
     showHeader: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gesturesOnly: Boolean = false
 ) {
     val isAr = language == AppLanguage.AR
     var pickingField by remember { mutableStateOf<StylusBindingField?>(null) }
@@ -144,8 +147,8 @@ fun HandwritingToolSettingsContent(
                 Text(
                     text = when {
                         pickingField != null -> if (isAr) "اختر الوظيفة" else com.example.core.uiLabel("Select Action")
-                        isAr -> "إعدادات القلم"
-                        else -> "Pen Settings"
+                        gesturesOnly -> com.example.core.readerCopy(com.example.core.ReaderCopy.PEN_GESTURES, language)
+                        else -> com.example.core.settingsLabels(language).pen
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -155,7 +158,17 @@ fun HandwritingToolSettingsContent(
                 )
                 if (pickingField == null) {
                     TextButton(
-                        onClick = { onUpdateSettings(HandwritingToolSettings()) },
+                        onClick = {
+                            val defaults = HandwritingToolSettings()
+                            onUpdateSettings(if (gesturesOnly) settings.copy(
+                                stylusDoubleTapAction = defaults.stylusDoubleTapAction,
+                                stylusButtonLongPressAction = defaults.stylusButtonLongPressAction,
+                                stylusMainButtonAction = defaults.stylusMainButtonAction,
+                                stylusSecondaryButtonAction = defaults.stylusSecondaryButtonAction,
+                                stylusSwipeAction = defaults.stylusSwipeAction,
+                                enableCanvasStylusDoubleTap = defaults.enableCanvasStylusDoubleTap
+                            ) else defaults)
+                        },
                         modifier = Modifier
                             .heightIn(min = ScholarSizes.minTouchTarget)
                             .testTag("handwriting_settings_reset_button")
@@ -256,6 +269,7 @@ fun HandwritingToolSettingsContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
             ) {
+                if (!gesturesOnly) {
                 // 0. Live Status Summary Banner (Pen Dash at a glance)
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.lg),
@@ -594,6 +608,7 @@ fun HandwritingToolSettingsContent(
                     }
                 }
 
+                }
                 // 3. Hardware Button & Gesture Shortcuts
                 ScholarSectionHeader(
                     title = if (isAr) "اختصارات الأزرار والإيماءات" else com.example.core.uiLabel("Button & Gesture Shortcuts")
@@ -601,7 +616,7 @@ fun HandwritingToolSettingsContent(
 
                 Text(
                     text = if (isAr) {
-                        "تعتمد هذه الاختصارات على الأزرار والإيماءات التي يدعمها قلمك (مستقلة تماماً عن شريط أدوات PDF العائم)."
+                        "اختر وظيفة لكل إيماءة أو زر يدعمه قلمك."
                     } else {
                         "${com.example.core.uiLabel("Shortcut availability depends on your stylus hardware (separate from the PDF floating dock")})."
                     },

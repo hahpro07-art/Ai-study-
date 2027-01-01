@@ -1653,7 +1653,7 @@ private fun PdfViewerScrollAndPositionEffects(
         ui.layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 340L
         try {
             gestureState.setViewportTransform(
-                targetZoom = saved.zoomScale.coerceIn(1f, PdfGestureState.MAX_ZOOM),
+                targetZoom = com.example.core.PdfReadingZoom.clamp(saved.zoomScale),
                 targetPanX = saved.horizontalOffsetPx.toFloat(),
                 targetPanY = 0f
             )
@@ -1693,7 +1693,7 @@ private fun PdfViewerScrollAndPositionEffects(
             saved.documentId == selectedFile?.id &&
             readingPositionRestoreNonce > 0L &&
             readingPositionRestoreNonce != ui.lastRestoredReadingNonce &&
-            (saved.scrollOffsetPx > 0 || saved.scrollOffsetFraction > 0f || saved.zoomScale > 1.01f || saved.horizontalOffsetPx != 0)
+            (saved.scrollOffsetPx > 0 || saved.scrollOffsetFraction > 0f || abs(saved.zoomScale - 1f) > .01f || saved.horizontalOffsetPx != 0)
         ) {
             latestOnProgrammaticSettled(explicitPageNavNonce)
             return@LaunchedEffect

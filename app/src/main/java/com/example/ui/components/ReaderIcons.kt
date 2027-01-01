@@ -95,6 +95,13 @@ internal object ReaderIcons {
         "M5 3h14q2 0 2 2v14q0 2 -2 2h-14q-2 0 -2 -2v-14q0 -2 2 -2Z",
         "M7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z",
         "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21") }
+    val PageCapture by lazy { lineIcon("scan",
+        "M4 7V5a1 1 0 0 1 1-1h2", "M17 4h2a1 1 0 0 1 1 1v2",
+        "M20 17v2a1 1 0 0 1-1 1h-2", "M7 20H5a1 1 0 0 1-1-1v-2",
+        "M8 8h8v8H8Z") }
+    val PenGesture by lazy { lineIcon("pen-gesture",
+        "M13 5l6 6", "M4 18l2-5L17 2l5 5-11 11-7 2Z",
+        "M3 6q3-4 7-2", "M2 10l1-4 4 1", "M14 21q4 1 7-3") }
     val Ellipsis by lazy { lineIcon("ellipsis",
         "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z",
         "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z",

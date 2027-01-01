@@ -119,7 +119,7 @@ object ReadingPositionValidator {
         val safePage = rawPage.coerceIn(1, safeTotal)
         val safeVisiblePage = position.visiblePageNumber.coerceIn(1, safeTotal)
         val safeZoom = if (position.zoomScale.isFinite()) {
-            position.zoomScale.coerceIn(MIN_ZOOM, MAX_PDF_ZOOM)
+            com.example.core.PdfReadingZoom.clamp(position.zoomScale)
         } else {
             1.0f
         }

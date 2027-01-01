@@ -140,6 +140,26 @@ class LandscapePenAndUnifiedLanguagesTest {
     }
 
     @Test
+    fun dockGestureDialogDoesNotExposeOrResetGeneralPenSettings() {
+        val original = HandwritingToolSettings(penSensitivity = 1.5f,
+            palmRejectionStylusOnly = true, enableCanvasStylusDoubleTap = true)
+        var updated: HandwritingToolSettings? = null
+        composeTestRule.setContent {
+            StudyCompanionTheme {
+                HandwritingToolSettingsDialog(original, AppLanguage.EN,
+                    onUpdateSettings = { updated = it }, onDismiss = {}, gesturesOnly = true)
+            }
+        }
+        composeTestRule.onNodeWithTag("pen_settings_summary_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("palm_rejection_stylus_only_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("stylus_double_tap_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("handwriting_settings_reset_button").performClick()
+        assertEquals(original.penSensitivity, updated?.penSensitivity)
+        assertEquals(true, updated?.palmRejectionStylusOnly)
+        assertEquals(false, updated?.enableCanvasStylusDoubleTap)
+    }
+
+    @Test
     fun appearanceCardHidesInlineAcademicLanguagesBehindSingleButton() {
         var openedUnifiedMenu = false
 
