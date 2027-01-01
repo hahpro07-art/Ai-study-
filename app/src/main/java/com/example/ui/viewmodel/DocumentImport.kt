@@ -525,7 +525,13 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
 /** Add a real writable page, preserving the existing document ID and all page/ink rows. */
 internal fun StudySession.appendPdfPage(
     fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor, insertAt: Int
-) {
+) = revisePdf(fileId, insertAt, template, color, null, null)
+
+internal fun StudySession.reorderPdfPage(fileId: String, from: Int, to: Int?, revision: String) =
+    revisePdf(fileId, from, null, null, to, revision)
+
+private fun StudySession.revisePdf(fileId: String, insertAt: Int, template: NotebookPaperTemplate?,
+    color: NotebookPaperColor?, to: Int?, revision: String?) {
     val sid = _workspace.value.activeSubjectId ?: return
     val req = "ingest:$sid"
     if (!requestCoordinator.tryAcquire(req)) return
@@ -543,23 +549,30 @@ internal fun StudySession.appendPdfPage(
                 val original = com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, previous)
                     ?.takeIf { it.isFile } ?: error("PDF unavailable")
                 val target = storageManager.allocateRevisionFile(fileId)
-                val donor = File.createTempFile("paper_", ".pdf", context.cacheDir)
+                if (revision != null) require(previous.localPath == revision)
+                val donor = if (template != null) File.createTempFile("paper_", ".pdf", context.cacheDir) else null
                 val stage = File(target.parentFile, target.name + ".tmp")
                 prepared = target
                 templateFile = donor
                 staging = stage
-                val count = com.example.domain.pdf.PdfPageEditing.append(original, stage, previous.pageCount, template, color, donor, insertAt)
-                check(count == previous.pageCount + 1 && stage.length() > 16L)
+                val count = if (template != null) com.example.domain.pdf.PdfPageEditing.append(
+                    original, stage, previous.pageCount, template, requireNotNull(color), requireNotNull(donor), insertAt)
+                else com.example.domain.pdf.PdfPageEditing.reorder(original, stage, previous.pageCount, insertAt, to)
+                val delta = when { template != null -> 1; to == null -> -1; else -> 0 }
+                check(count == previous.pageCount + delta && stage.length() > 16L)
                 val hash = ContentHashUtil.sha256File(stage)
                 storageManager.preserveVersion(previous)
                 // Commit DB pointer and blank page atomically: never mutate the original binary.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     check(stage.renameTo(target))
-                    check(requireNotNull(annotationRepository).insertPage(previous, target.absolutePath, target.length(), hash, insertAt))
+                    val repo = requireNotNull(annotationRepository)
+                    if (template != null) check(repo.insertPage(previous, target.absolutePath, target.length(), hash, insertAt))
+                    else repo.reorderPages(previous, previous.copy(localPath = target.absolutePath, pageCount = count,
+                        contentHash = hash, fileSizeBytes = target.length()), insertAt, to)
                     committed = true
                 }
                 // Keep both files accessible for undo and redo.
-                insertAt
+                (to ?: insertAt).coerceIn(1, count)
             }
             onLocalDataMutated()
             if (_workspace.value.selectedPdfFileId == fileId) selectPdfFile(fileId, newPage, isExplicitNavigation = true)
@@ -567,7 +580,7 @@ internal fun StudySession.appendPdfPage(
             throw cancel
         } catch (err: Exception) {
             _workspace.update { it.copy(statusBannerMessage = if (preferences.value.language == AppLanguage.AR)
-                "تعذّر إضافة الصفحة. بقي الملف الأصلي محفوظاً." else "Could not add the page. The original document is unchanged.") }
+                "تعذّر تعديل الصفحات. بقي الملف الأصلي محفوظاً." else "Could not edit pages. The original document is unchanged.") }
         } finally {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
                 templateFile?.delete()

@@ -269,6 +269,7 @@ fun PdfViewerPane(
     onCreateQuickNote: (() -> Unit)? = null,
     onOpenWhiteboardCreator: (() -> Unit)? = null,
     onOpenNotebookCreator: (() -> Unit)? = null,
+    onReorderPdfPage: ((String, Int, Int?, String) -> Unit)? = null,
     onAppendPdfPage: ((NotebookPaperTemplate, NotebookPaperColor, Int) -> Unit)? = null,
     onExpandPdfPageCopy: ((Float) -> Unit)? = null,
     onImportImages: (() -> Unit)? = null,
@@ -357,10 +358,14 @@ fun PdfViewerPane(
     val gestureState = rememberPdfGestureState(initialMode = PdfInteractionMode.READ)
     val revision = selectedFile?.localPath.orEmpty()
     val liveDrawingState = androidx.compose.runtime.key(selectedFile?.id, revision) { rememberPdfLiveDrawingState() }
-    LaunchedEffect(selectedFile?.id, revision) { ui.lassoSelection = null }
+    LaunchedEffect(selectedFile?.id, revision) {
+        ui.lassoSelection = null
+        ui.editingAnnotation = null
+        ui.pendingStickyNoteAnchor = null
+    }
     val bakedInkCachePool = rememberDocumentBakedInkCachePool(selectedFile?.id.orEmpty() + revision)
 
-    LaunchedEffect(ui.activeShapeKind) {
+    LaunchedEffect(liveDrawingState, ui.activeShapeKind) {
         liveDrawingState.activeShapeKind = ui.activeShapeKind
     }
     LaunchedEffect(selectedFile?.id) {
@@ -1217,6 +1222,17 @@ fun PdfViewerPane(
                 onSelectPage(targetPage)
             },
             onInvalidPageInput = { msg -> ui.stylusToastMessage = msg },
+            onEditPage = if (editablePdf) ({ page ->
+                doc.activeSelection = null
+                ui.lassoSelection = null
+                onSelectPage(page)
+                ui.showPenStripExpanded = true
+                ui.activeTool = PdfAnnotationTool.FOUNTAIN_PEN
+                gestureState.interactionMode = PdfInteractionMode.PEN
+            }) else null,
+            onReorder = if (editablePdf && onReorderPdfPage != null) ({ from, to ->
+                onReorderPdfPage(selectedFile.id, from, to, selectedFile.localPath)
+            }) else null,
             onToggleBookmark = { page ->
                 val existing = fileAnnotations.filter { it.isPageBookmark && it.pageNumber == page }
                 if (existing.isNotEmpty()) onDeleteAnnotations(existing)

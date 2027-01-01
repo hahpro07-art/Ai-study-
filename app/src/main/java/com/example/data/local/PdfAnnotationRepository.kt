@@ -43,6 +43,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 sealed class UndoableAnnotationCommand {
+    data class ChangeOrder(val before: PdfFileEntity, val after: PdfFileEntity, val from: Int, val to: Int?,
+        val snapshot: PageEditSnapshot) : UndoableAnnotationCommand()
     data class InsertPage(val before: PdfFileEntity, val after: PdfFileEntity, val at: Int) : UndoableAnnotationCommand()
     data class AddAnnotation(val annotation: PdfPageAnnotation) : UndoableAnnotationCommand()
     data class DeleteAnnotations(val deletedAnnotations: List<PdfPageAnnotation>) : UndoableAnnotationCommand()
@@ -212,6 +214,12 @@ class PdfAnnotationRepository(
             true
         }
 
+    internal suspend fun reorderPages(before: PdfFileEntity, after: PdfFileEntity, from: Int, to: Int?) =
+        editHistory {
+            val snapshot = localDao.changePageOrder(before, after, from, to)
+            pushUndoCommand(before.id, UndoableAnnotationCommand.ChangeOrder(before, after, from, to, snapshot))
+        }
+
     suspend fun undo(pdfFileId: String): Boolean = replay(pdfFileId, false)
     suspend fun redo(pdfFileId: String): Boolean = replay(pdfFileId, true)
 
@@ -219,6 +227,12 @@ class PdfAnnotationRepository(
         val from = (if (forward) redoStackByFile else undoStackByFile)[id] ?: return@editHistory false
         val cmd = from.lastOrNull() ?: return@editHistory false
         when (cmd) {
+            is UndoableAnnotationCommand.ChangeOrder -> {
+                val target = if (forward) cmd.after else cmd.before
+                val file = PdfStorageManager.resolveLocalPdfFile(context, target) ?: return@editHistory false
+                if (!file.isFile || file.length() != target.fileSizeBytes) return@editHistory false
+                localDao.changePageOrder(cmd.before, cmd.after, cmd.from, cmd.to, if (forward) null else cmd.snapshot)
+            }
             is UndoableAnnotationCommand.InsertPage -> {
                 val target = if (forward) cmd.after else cmd.before
                 val file = PdfStorageManager.resolveLocalPdfFile(context, target) ?: return@editHistory false

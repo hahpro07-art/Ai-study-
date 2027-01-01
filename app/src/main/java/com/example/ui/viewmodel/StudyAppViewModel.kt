@@ -262,6 +262,8 @@ class StudyAppViewModel(
         openImmediately: Boolean = true
     ) = session.createNotebook(subjectId, title, template, paperColor, pageCount, openImmediately)
 
+    fun reorderPdfPage(fileId: String, from: Int, to: Int?, revision: String) =
+        session.reorderPdfPage(fileId, from, to, revision)
     fun appendPdfPage(fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor, insertAt: Int) =
         session.appendPdfPage(fileId, template, color, insertAt)
 
