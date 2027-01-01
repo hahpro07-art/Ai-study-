@@ -222,8 +222,8 @@ object PdfTextSelectionEngine {
                         super.writeString(text, textPositions)
                         return
                     }
-                    // PDFBox has already converted the text argument from visual glyph order to
-                    // logical Unicode. Use glyph positions for geometry, not Arabic letter order.
+                    // Arabic PDF producers differ in stream order. Use physical glyph positions
+                    // when each letter has its own coordinate; preserve shaped ligatures as units.
                     val start = rawWords.size
                     collectWordsFromTextPositions(
                         textPositions = textPositions,
@@ -233,7 +233,11 @@ object PdfTextSelectionEngine {
                         visHeight = visHeight,
                         outWords = rawWords
                     )
-                    val logical = nativeLogicalWord(text)
+                    val logical = nativeLogicalWord(text)?.let { word ->
+                        if (containsRtlChar(word)) arabicByPosition(word, textPositions.map {
+                            it.xDirAdj to it.unicode.orEmpty()
+                        }) else word
+                    }
                     if (logical != null && containsRtlChar(logical) && rawWords.size > start) {
                         val glyphs = rawWords.subList(start, rawWords.size)
                         val merged = RawWordToken(
@@ -852,6 +856,23 @@ object PdfTextSelectionEngine {
         gaps.sort()
         val typicalIdx = (gaps.size / 3).coerceIn(0, gaps.lastIndex)
         return gaps[typicalIdx].coerceAtLeast(0.005f)
+    }
+
+    private val arabicRun = Regex("""[\u0620-\u063F\u0641-\u064A\u066E-\u066F\u0671-\u06D3\u06FA-\u06FC\uFB50-\uFDFF\uFE70-\uFEFC][\p{M}]*""")
+    private val arabicWord = Regex("""(?:[\u0620-\u063F\u0641-\u064A\u066E-\u066F\u0671-\u06D3\u06FA-\u06FC\uFB50-\uFDFF\uFE70-\uFEFC]\p{M}*)+""")
+
+    internal fun arabicByPosition(word: String, positions: List<Pair<Float, String>>): String {
+        if (!arabicWord.matches(word)) return word
+        val glyphs = positions.filter { it.second.isNotBlank() }
+        if (glyphs.size < 2 || glyphs.any { !it.first.isFinite() || !arabicRun.matches(it.second) } ||
+            glyphs.distinctBy { it.first }.size != glyphs.size) return word
+        val result = glyphs.sortedByDescending { it.first }.joinToString("") { normalizeGlyphText(it.second) }
+        return if (result.toList().sorted() == word.toList().sorted()) result else word
+    }
+
+    // Some PDFs have unusable coordinates or store a whole word in a single glyph.
+    fun toggleArabicOrder(text: String): String = arabicWord.replace(text) { match ->
+        arabicRun.findAll(match.value).map { it.value }.toList().asReversed().joinToString("")
     }
 
     internal fun nativeLogicalWord(text: String?): String? =

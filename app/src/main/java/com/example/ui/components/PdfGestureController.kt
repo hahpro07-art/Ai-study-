@@ -132,8 +132,7 @@ class PdfGestureState(
         if (targetZoom <= 1.005f || viewportWidthPx <= 0f) return 0f
         val effectiveBaseW = if (basePageWidthPx > 0f) basePageWidthPx else viewportWidthPx
         val zoomedW = effectiveBaseW * targetZoom
-        val edgeMargin = 12f
-        return max(0f, (zoomedW - viewportWidthPx) * 0.5f + edgeMargin)
+        return max(0f, (zoomedW - viewportWidthPx) * 0.5f)
     }
 
     /**
@@ -319,7 +318,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                                     centroidY = singleTouchDownPos.y,
                                     currentZoom = gestureState.zoomScale
                                 )
-                                val targetZoom = if (gestureState.zoomScale < .95f || gestureState.zoomScale > 1.25f) 1.0f else 2.1f
+                                val targetZoom = if (abs(gestureState.zoomScale - 1f) > .01f) 1.0f else 2.1f
                                 val mult = targetZoom / gestureState.zoomScale.coerceAtLeast(0.5f)
                                 gestureState.applyFocalZoomAndPanX(
                                     zoomMultiplier = mult,
@@ -414,7 +413,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                             gestureState.applyFocalZoomAndPanX(
                                 zoomMultiplier = zoomDelta,
                                 panDeltaX = panDelta.x,
-                                focalViewportX = centroid.x
+                                focalViewportX = oldCentroid.x
                             )
 
                             val anchor = lockedPinchAnchor ?: PdfZoomAnchorMath.captureAnchor(

@@ -107,6 +107,28 @@ class PdfTextSelectionEngineUnitTest {
     }
 
     @Test
+    fun arabicLettersFollowPageCoordinatesRegardlessOfStreamOrder() {
+        val points = listOf(30f to "ا", 20f to "ه", 10f to "ل", 0f to "ا")
+        for (order in listOf(points, points.reversed())) {
+            assertEquals("اهلا", PdfTextSelectionEngine.arabicByPosition("الها", order))
+        }
+        assertEquals("اهلا ATP 123 أهلاً", PdfTextSelectionEngine.toggleArabicOrder("الها ATP 123 اًلهأ"))
+        assertEquals("اهلا", PdfTextSelectionEngine.arabicByPosition("اهلا", listOf(1f to "اهلا")))
+    }
+
+    @Test
+    fun zoomOutRetainsFocalPageAndOffset() {
+        val anchor = com.example.domain.pdf.PdfZoomPinchAnchor(5, .6f, 1000f, 1000f, 1f)
+        val math = com.example.domain.pdf.PdfZoomAnchorMath
+        val pos = math.computeAnchoredScrollPosition(anchor, .65f, 200f)
+        assertEquals(5, pos.firstVisibleItemIndex)
+        assertEquals(190, pos.firstVisibleItemScrollOffset)
+        val previous = math.computeAnchoredScrollPosition(anchor, .65f, 1100f, 0f)
+        assertEquals(3, previous.firstVisibleItemIndex)
+        assertEquals(590, previous.firstVisibleItemScrollOffset)
+    }
+
+    @Test
     fun nativeLogicalArabicWordDoesNotUseVisualGlyphOrder() {
         assertEquals("اهلا", PdfTextSelectionEngine.nativeLogicalWord("اهلا"))
         assertEquals("ATP123", PdfTextSelectionEngine.nativeLogicalWord("ATP123"))

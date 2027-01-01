@@ -72,7 +72,7 @@ object PdfZoomAnchorMath {
         currentZoom: Float
     ): PdfZoomPinchAnchor? {
         if (visibleItems.isEmpty()) return null
-        val safeZoom = currentZoom.coerceAtLeast(0.5f)
+        val safeZoom = com.example.core.PdfReadingZoom.clamp(currentZoom)
         val focalItem = visibleItems.firstOrNull { item ->
             centroidY >= item.offsetPx.toFloat() && centroidY <= (item.offsetPx + item.sizePx).toFloat()
         } ?: visibleItems.minByOrNull { item ->
@@ -106,7 +106,7 @@ object PdfZoomAnchorMath {
         targetViewportY: Float,
         itemSpacingPx: Float = 4f
     ): AnchoredScrollPosition {
-        val safeZoom = newZoom.coerceAtLeast(1f)
+        val safeZoom = com.example.core.PdfReadingZoom.clamp(newZoom)
         val newPageHeight = (anchor.pageHeightAt1xPx * safeZoom).coerceAtLeast(1f)
         val pointInsideNewPagePx = anchor.pointFractionY * newPageHeight
 
@@ -134,22 +134,13 @@ object PdfZoomAnchorMath {
 
         val prevNewHeight = (anchor.prevPageHeightAt1xPx * safeZoom).coerceAtLeast(1f)
         val prevSpanWithGap = prevNewHeight + itemSpacingPx.coerceAtLeast(0f)
-        return if (desiredAnchorTopPx < prevSpanWithGap) {
-            val prevOffset = (prevSpanWithGap - desiredAnchorTopPx).roundToInt().coerceAtLeast(0)
-            AnchoredScrollPosition(
-                firstVisibleItemIndex = anchor.pageIndex - 1,
-                firstVisibleItemScrollOffset = prevOffset
-            )
-        } else {
-            // Even more space above -> step back cleanly without jumping to page 0
-            val stepsBack = ((desiredAnchorTopPx / prevSpanWithGap).toInt()).coerceAtMost(anchor.pageIndex)
-            val targetIdx = (anchor.pageIndex - stepsBack).coerceAtLeast(0)
-            val remainder = desiredAnchorTopPx - stepsBack * prevSpanWithGap
-            val offset = (prevSpanWithGap - remainder).roundToInt().coerceAtLeast(0)
-            AnchoredScrollPosition(
-                firstVisibleItemIndex = targetIdx,
-                firstVisibleItemScrollOffset = if (targetIdx == 0 && remainder >= prevSpanWithGap) 0 else offset
-            )
-        }
+        // Round up to include the partially visible page, including at exact boundaries.
+        val pagesBack = kotlin.math.ceil(desiredAnchorTopPx / prevSpanWithGap).toInt()
+            .coerceIn(1, anchor.pageIndex)
+        return AnchoredScrollPosition(
+            firstVisibleItemIndex = anchor.pageIndex - pagesBack,
+            firstVisibleItemScrollOffset = (pagesBack * prevSpanWithGap - desiredAnchorTopPx)
+                .roundToInt().coerceAtLeast(0)
+        )
     }
 }
