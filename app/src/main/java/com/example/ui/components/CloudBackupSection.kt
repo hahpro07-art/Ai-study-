@@ -438,7 +438,7 @@ fun CloudBackupSection(
 
                 if (backupUiState.initialRestorePending && !backupUiState.googleDriveNeedsReauth) {
                     Button(onClick = onConnectGoogleDrive, enabled = !isBusy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (isAr) "إتمام استعادة حسابك" else com.example.core.uiLabel("Complete account restore"))
+                        Text(if (isAr) "مراجعة النسخة الاحتياطية" else com.example.core.uiLabel("Review backup"))
                     }
                     Text(if (isAr) "النسخ متوقف حتى تكتمل الاستعادة حمايةً لملفاتك."
                         else "${com.example.core.uiLabel("Backups are paused until restoration is complete to protect your files")}.",
@@ -695,13 +695,15 @@ fun CloudBackupSection(
 }
 
 @Composable
-private fun RestoreBackupDialog(
+internal fun RestoreBackupDialog(
     language: AppLanguage,
     snapshots: List<BackupSnapshotEntry>,
     isLoading: Boolean,
     onRefresh: () -> Unit,
     onConfirmRestore: (BackupSnapshotEntry, ConflictResolutionStrategy) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    offer: com.example.data.backup.ScholarAIBackupManager.RestoreOffer? = null,
+    onPreview: () -> Unit = {}
 ) {
     val isAr = language == AppLanguage.AR
     val selectedSnapshot = snapshots.singleOrNull()
@@ -711,7 +713,9 @@ private fun RestoreBackupDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (isAr) "استعادة نسخة احتياطية من Google Drive" else com.example.core.uiLabel("Restore Backup from Google Drive"),
+                text = if (offer != null) {
+                    if (isAr) "ملفاتك على الجهاز الجديد" else "Your files on this device"
+                } else if (isAr) "استعادة نسخة احتياطية من Google Drive" else com.example.core.uiLabel("Restore Backup from Google Drive"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -743,6 +747,25 @@ private fun RestoreBackupDialog(
                     selectedSnapshot?.let { snap ->
                         if (snap.label.isNotBlank()) Text(snap.label, fontWeight = FontWeight.Bold)
                         Text("${formatBackupTimestamp(snap.createdAtMillis)} • ${formatBytesHuman(snap.totalBackupBytes)}")
+                        if (offer != null) {
+                            if (snap.deviceModel.isNotBlank()) Text(snap.deviceModel)
+                            Text(if (isAr) "${snap.documentCount} ملف • ${snap.conversationCount} محادثة"
+                                else "${snap.documentCount} files • ${snap.conversationCount} conversations")
+                            when {
+                                offer.loading -> CircularProgressIndicator(Modifier.size(20.dp))
+                                offer.files != null -> Text(offer.files.joinToString("\n").ifBlank {
+                                    if (isAr) "لا توجد ملفات" else "No files"
+                                }, style = MaterialTheme.typography.bodySmall)
+                                else -> OutlinedButton(onClick = onPreview) {
+                                    Text(if (offer.failed) {
+                                        if (isAr) "تعذّر العرض، حاول مجددًا" else "Preview failed, retry"
+                                    } else if (isAr) "عرض أسماء الملفات" else "Preview file names")
+                                }
+                            }
+                            Text(if (isAr) "إذا اخترت لاحقًا، يتوقف النسخ حتى تراجع النسخة من الإعدادات."
+                                else "Choosing Later pauses backups until you review this copy in Settings.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -835,7 +858,9 @@ private fun RestoreBackupDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
+                Text(if (offer != null) {
+                    if (isAr) "لاحقًا" else "Later"
+                } else if (isAr) "إغلاق" else com.example.core.uiLabel("Close"))
             }
         }
     )
@@ -998,7 +1023,7 @@ private fun StatusBadgePill(
 }
 
 private fun frequencyLabel(freq: BackupFrequency, isAr: Boolean): String = when (freq) {
-    BackupFrequency.ON_CHANGES -> if (isAr) "عند التغيير (٥ دقائق)" else com.example.core.uiLabel("On Changes") + " (5 min)"
+    BackupFrequency.ON_CHANGES -> if (isAr) "عند التغيير (١٠ دقائق)" else com.example.core.uiLabel("On Changes") + " (10 min)"
     BackupFrequency.DAILY -> if (isAr) "يومياً" else com.example.core.uiLabel("Daily")
     BackupFrequency.WEEKLY -> if (isAr) "أسبوعياً" else com.example.core.uiLabel("Weekly")
     BackupFrequency.MANUAL_ONLY -> if (isAr) "يدوي فقط" else com.example.core.uiLabel("Manual")

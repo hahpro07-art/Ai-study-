@@ -1054,6 +1054,19 @@ private fun StudyAppShell(
     }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val restoreOffer by backupManager.restoreOffer.collectAsStateWithLifecycle()
+    restoreOffer?.takeIf { it.manifest.firebaseUid == currentUser?.uid && backupUiState.initialRestorePending }?.let { review ->
+        com.example.ui.components.RestoreBackupDialog(
+            language = prefs.language,
+            snapshots = listOf(review.snapshot),
+            isLoading = false,
+            onRefresh = {},
+            onConfirmRestore = { _, strategy -> backupManager.confirmOffer(review, strategy) },
+            onDismiss = { backupManager.postpone(review) },
+            offer = review,
+            onPreview = { backupManager.preview(review) }
+        )
+    }
     if (backupUiState.initialRestorePending && backupUiState.progress.state in setOf(
             com.example.data.backup.BackupState.RESTORING, com.example.data.backup.BackupState.VERIFYING)) {
         AlertDialog(
@@ -1100,18 +1113,6 @@ private fun StudyAppShell(
                 androidx.compose.material3.Text(if (prefs.language == com.example.core.AppLanguage.AR) "لاحقاً" else com.example.core.uiLabel("Later", prefs.language))
             } }
         )
-    }
-
-    // Automatically enqueue expedited cloud backup when leaving/closing the app with unsynced changes
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, backupManager) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                backupManager.onAppBackgrounded()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val aiUsageStats by viewModel.aiUsageStats.collectAsStateWithLifecycle()

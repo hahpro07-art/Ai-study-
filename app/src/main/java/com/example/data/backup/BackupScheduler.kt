@@ -8,7 +8,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -25,44 +24,16 @@ object BackupScheduler {
     private const val WORK_PERIODIC = "scholarai_cloud_backup_periodic"
 
     const val KEY_TRIGGER_REASON = "trigger_reason"
-    private const val DEBOUNCE_DELAY_SECONDS = 300L
+    private const val DEBOUNCE_DELAY_SECONDS = 600L
 
     private fun buildConstraints(wifiOnly: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(false)
         .build()
 
-    fun enqueueImmediateBackup(
-        context: Context,
-        wifiOnly: Boolean = false,
-        reason: String = "immediate",
-        replaceExisting: Boolean = false,
-        expedited: Boolean = false
-    ) {
-        runCatching {
-            val builder = OneTimeWorkRequestBuilder<ScholarAIBackupWorker>()
-                .setConstraints(buildConstraints(wifiOnly))
-                .setInputData(workDataOf(KEY_TRIGGER_REASON to reason))
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            if (expedited) {
-                builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            }
-            val request = builder.build()
-            WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(
-                    WORK_IMMEDIATE,
-                    if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-                    request
-                )
-            Log.i(TAG, "Enqueued immediate cloud backup (reason=$reason, wifiOnly=$wifiOnly, expedited=$expedited)")
-        }.onFailure { e ->
-            Log.w(TAG, "Unable to enqueue immediate backup: ${e.javaClass.simpleName}")
-        }
-    }
-
     /**
      * Debounces rapid study edits (annotations, tutor messages, quiz answers) into a single
-     * incremental background backup five minutes after the first unbacked change.
+     * incremental background backup ten minutes after the first unbacked change.
      */
     fun scheduleDebouncedChangeBackup(
         context: Context,
@@ -92,16 +63,18 @@ object BackupScheduler {
     ) {
         runCatching {
             val wm = WorkManager.getInstance(context.applicationContext)
-            if (!enabled || frequency == BackupFrequency.MANUAL_ONLY) {
-                wm.cancelUniqueWork(WORK_PERIODIC)
+            wm.cancelUniqueWork(WORK_IMMEDIATE)
+            if (!enabled || frequency != BackupFrequency.ON_CHANGES) {
                 wm.cancelUniqueWork(WORK_DEBOUNCED)
-            wm.cancelUniqueWork(WORK_DEBOUNCED + "_next")
-                Log.i(TAG, "Cancelled automatic periodic backups (enabled=$enabled, frequency=${frequency.key})")
+                wm.cancelUniqueWork(WORK_DEBOUNCED + "_next")
+            }
+            if (!enabled || frequency == BackupFrequency.MANUAL_ONLY || frequency == BackupFrequency.ON_CHANGES) {
+                wm.cancelUniqueWork(WORK_PERIODIC)
                 return
             }
 
             val intervalHours = when (frequency) {
-                BackupFrequency.ON_CHANGES -> 24L // Daily safety net in addition to debounced change triggers
+                BackupFrequency.ON_CHANGES -> return
                 BackupFrequency.DAILY -> 24L
                 BackupFrequency.WEEKLY -> 24L * 7L
                 BackupFrequency.MANUAL_ONLY -> return
@@ -140,9 +113,15 @@ object BackupScheduler {
 }
 
 // A backup only acknowledges the revision it started with. A second queue slot lets
-// edits made while the first worker is uploading schedule their own five-minute run.
+// edits made while the first worker is uploading schedule their own ten-minute run.
 internal class BackupChanges(private val prefs: android.content.SharedPreferences) {
     @Synchronized fun pending(uid: String) = prefs.getLong(uid, 0L) != prefs.getLong("saved:$uid", 0L)
+
+    fun deferred(uid: String) = prefs.getBoolean("deferred:$uid", false)
+    fun defer(uid: String, value: Boolean) = prefs.edit().putBoolean("deferred:$uid", value).apply()
+
+    @Synchronized fun pendingSlot(uid: String): Boolean? =
+        if (pending(uid)) prefs.getBoolean("next:$uid", false) else null
 
     @Synchronized fun mark(uid: String): Boolean {
         val revision = prefs.getLong(uid, 0L) + 1

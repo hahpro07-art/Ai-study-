@@ -111,6 +111,70 @@ class BackupRestorer(
         private const val TAG = "ScholarAI_Restorer"
     }
 
+    private suspend fun readVerifiedMetadata(
+        provider: CloudStorageProvider, manifest: BackupManifest, snapshot: BackupSnapshotEntry,
+        stagingDir: File, onProgress: (BackupProgress) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        BackupVerifier.validateManifestCompatibility(manifest).getOrThrow()
+        BackupVerifier.validateSnapshotSchema(snapshot).getOrThrow()
+
+        // Step 1: Download metadata archive into staging
+        onProgress(
+            BackupProgress(
+                state = BackupState.RESTORING,
+                fraction = 0.12f,
+                messageAr = "جارٍ تنزيل أرشيف النسخة الاحتياطية...",
+                messageEn = "Downloading backup archive..."
+            )
+        )
+        val archiveFile = File(stagingDir, "downloaded_snapshot.zip")
+        provider.downloadFileStreaming(
+            remoteFileId = snapshot.archiveRemoteFileId,
+            destinationFile = archiveFile
+        ).getOrThrow()
+
+        // Step 2: Verify archive SHA-256 integrity BEFORE extracting
+        onProgress(
+            BackupProgress(
+                state = BackupState.VERIFYING,
+                fraction = 0.25f,
+                messageAr = "جارٍ التحقق من سلامة الأرشيف (SHA-256)...",
+                messageEn = "Verifying archive integrity (SHA-256)..."
+            )
+        )
+        val verification = BackupVerifier.verifyFileChecksum(archiveFile, snapshot.archiveSha256)
+        if (!verification.isValid) {
+            throw SecurityException("Backup verification failed: ${verification.errorReason}")
+        }
+
+        // Step 3: Safe extraction with strict path-traversal protection
+        val extractedDir = File(stagingDir, "extracted")
+        BackupCompressor.extractZipArchiveSafely(archiveFile, extractedDir)
+        val dbExportFile = File(extractedDir, "database_export.json")
+        if (!dbExportFile.exists()) {
+            throw IllegalStateException("Corrupted backup archive: database_export.json missing.")
+        }
+        val remoteDbSnapshot = BackupSerializer.readDatabaseSnapshotFromFile(dbExportFile)
+        check(remoteDbSnapshot.firebaseUid == manifest.firebaseUid) { "Backup belongs to a different account" }
+        remoteDbSnapshot
+    }
+
+    internal suspend fun previewFiles(
+        provider: CloudStorageProvider, manifest: BackupManifest, snapshot: BackupSnapshotEntry
+    ): List<String> = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "backup_preview_${UUID.randomUUID()}")
+        try {
+            check(dir.mkdirs())
+            val files = readVerifiedMetadata(provider, manifest, snapshot, dir) {}.pdfFiles
+            val deleted = manifest.deletedPdfIds + preferencesRepository.getDeletedPdfIdsNow()
+            val subjects = manifest.deletedSubjectIds + preferencesRepository.getDeletedSubjectIdsNow()
+            files.filterNot { it.isTrashed || it.id in deleted || it.subjectId in subjects }
+                .map { it.displayName }.sorted()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     suspend fun restoreSnapshot(
         provider: CloudStorageProvider,
         manifest: BackupManifest,
@@ -131,47 +195,8 @@ class BackupRestorer(
 
         try {
             check(isAuthorized()) { "Account changed during restore" }
-            BackupVerifier.validateManifestCompatibility(manifest).getOrThrow()
-            BackupVerifier.validateSnapshotSchema(snapshot).getOrThrow()
-
-            // Step 1: Download metadata archive into staging
-            onProgress(
-                BackupProgress(
-                    state = BackupState.RESTORING,
-                    fraction = 0.12f,
-                    messageAr = "جارٍ تنزيل أرشيف النسخة الاحتياطية...",
-                    messageEn = "Downloading backup archive..."
-                )
-            )
-            val archiveFile = File(stagingDir, "downloaded_snapshot.zip")
-            provider.downloadFileStreaming(
-                remoteFileId = snapshot.archiveRemoteFileId,
-                destinationFile = archiveFile
-            ).getOrThrow()
-
-            // Step 2: Verify archive SHA-256 integrity BEFORE extracting
-            onProgress(
-                BackupProgress(
-                    state = BackupState.VERIFYING,
-                    fraction = 0.25f,
-                    messageAr = "جارٍ التحقق من سلامة الأرشيف (SHA-256)...",
-                    messageEn = "Verifying archive integrity (SHA-256)..."
-                )
-            )
-            val verification = BackupVerifier.verifyFileChecksum(archiveFile, snapshot.archiveSha256)
-            if (!verification.isValid) {
-                throw SecurityException("Backup verification failed: ${verification.errorReason}")
-            }
-
-            // Step 3: Safe extraction with strict path-traversal protection
             val extractedDir = File(stagingDir, "extracted")
-            BackupCompressor.extractZipArchiveSafely(archiveFile, extractedDir)
-            val dbExportFile = File(extractedDir, "database_export.json")
-            if (!dbExportFile.exists()) {
-                throw IllegalStateException("Corrupted backup archive: database_export.json missing.")
-            }
-            val remoteDbSnapshot = BackupSerializer.readDatabaseSnapshotFromFile(dbExportFile)
-            check(remoteDbSnapshot.firebaseUid == manifest.firebaseUid) { "Backup belongs to a different account" }
+            val remoteDbSnapshot = readVerifiedMetadata(provider, manifest, snapshot, stagingDir, onProgress)
             val prefsExportFile = File(extractedDir, "preferences_export.json")
             val safePrefsMap = if (prefsExportFile.exists()) {
                 BackupJsonCodec.decodeStringMap(prefsExportFile.readText(Charsets.UTF_8))
