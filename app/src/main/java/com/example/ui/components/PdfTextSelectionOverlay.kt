@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
@@ -486,6 +487,7 @@ fun PdfSelectionActionToolbar(
     onSearchInDocument: () -> Unit,
     onExtractToNotes: () -> Unit,
     onDismiss: () -> Unit,
+    onFlipArabic: (() -> Unit)? = null,
     onCompareSelected: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -574,6 +576,13 @@ fun PdfSelectionActionToolbar(
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onCopy,
                     testTag = "pdf_sel_copy"
+                )
+                if (onFlipArabic != null) SelectionActionChip(
+                    icon = Icons.Default.SwapHoriz,
+                    label = if (isAr) "عكس الحروف" else "Reverse Arabic letters",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onFlipArabic,
+                    testTag = "pdf_sel_arabic_order"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.Highlight,

@@ -77,6 +77,29 @@ class FloatingStudyWindowTest {
         assertEquals(2000L, studyElapsedMillis(2000L, 4000L, 1000L))
     }
 
+    @Test fun arabicSolverOnTablet() = exerciseSolver(LayoutDirection.Rtl, AppLanguage.AR)
+    @Test fun englishSolverOnTablet() = exerciseSolver(LayoutDirection.Ltr, AppLanguage.EN)
+
+    private fun exerciseSolver(direction: LayoutDirection, language: AppLanguage) {
+        compose.setContent {
+            StudyCompanionTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    com.example.ui.screens.HomeworkSolverScreen(
+                        strings = com.example.core.stringsFor(language), language = language,
+                        solverState = com.example.ui.viewmodel.HomeworkSolverUiState(), history = emptyList(),
+                        onSolveProblem = { _, _, _ -> }, onAskFollowUp = {}, onLoadHistoryItem = {},
+                        onDeleteHistoryItem = {}, onClearSolution = {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("solver_search").assertIsDisplayed()
+        compose.onNodeWithTag("solver_problem_input").performTextInput("x")
+        compose.onNodeWithTag("solver_symbol_²").performClick()
+        compose.onNodeWithTag("solver_problem_input").assertTextContains("x²")
+        compose.onNodeWithTag("solver_submit_button").assertIsEnabled()
+    }
+
     @Test fun rtlWindowRestoresDraft() = exercise(LayoutDirection.Rtl, AppLanguage.AR)
     @Test fun ltrWindowRestoresDraft() = exercise(LayoutDirection.Ltr, AppLanguage.EN)
 

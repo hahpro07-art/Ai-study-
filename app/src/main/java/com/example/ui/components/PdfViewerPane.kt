@@ -1014,6 +1014,7 @@ fun PdfViewerPane(
                     }
                 }
                 if (!placement.active) PdfViewerFloatingOverlays(
+                    readingList = listState, spacingPx = pageSpacingPx,
                     dockActions = dockActions,
                     scope = this,
                     selectedFile = selectedFile,
@@ -2356,6 +2357,7 @@ private fun PdfViewerContinuousReadingList(
 
 @Composable
 private fun PdfViewerFloatingOverlays(
+    readingList: androidx.compose.foundation.lazy.LazyListState, spacingPx: Float,
     dockActions: @Composable () -> Unit,
     scope: androidx.compose.foundation.layout.BoxScope,
     selectedFile: PdfFileEntity?,
@@ -2931,7 +2933,19 @@ private fun PdfViewerFloatingOverlays(
                 onPreviousPage = onPreviousPage,
                 onNextPage = onNextPage,
                 onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
-                onResetZoom = { gestureState.resetZoomAndPan() },
+                onResetZoom = {
+                    val layout = readingList.layoutInfo
+                    val center = layout.viewportSize.height / 2f
+                    val anchor = com.example.domain.pdf.PdfZoomAnchorMath.captureAnchor(
+                        layout.visibleItemsInfo.map { VisiblePageSnapshot(it.index, it.offset, it.size) },
+                        center, gestureState.zoomScale)
+                    gestureState.resetZoomAndPan()
+                    if (anchor != null && !isOfficeVisualFormat) {
+                        val target = com.example.domain.pdf.PdfZoomAnchorMath.computeAnchoredScrollPosition(
+                            anchor, 1f, center, spacingPx)
+                        readingList.requestScrollToItem(target.firstVisibleItemIndex, target.firstVisibleItemScrollOffset)
+                    }
+                },
                 onToggleFullscreen = onToggleFullscreen
             )
         }
@@ -2939,12 +2953,16 @@ private fun PdfViewerFloatingOverlays(
         val currentSelSnapshot = doc.activeSelection
         val selLayout = currentSelSnapshot?.let { doc.loadedPageLayouts[it.pageNumber] }
         if (selectedFile != null && currentSelSnapshot != null && selLayout != null) {
-            val selectedTextStr = remember(selLayout, currentSelSnapshot) {
+            var flipArabic by remember(selectedFile.id) { mutableStateOf(false) }
+            val original = remember(selLayout, currentSelSnapshot) {
                 PdfTextSelectionEngine.extractSelectedText(selLayout, currentSelSnapshot)
             }
+            val alternate = remember(original) { PdfTextSelectionEngine.toggleArabicOrder(original) }
+            val selectedTextStr = if (flipArabic) alternate else original
             if (selectedTextStr.isNotBlank()) {
                 PdfSelectionActionToolbar(
                     selectedText = selectedTextStr,
+                    onFlipArabic = if (original != alternate) ({ flipArabic = !flipArabic }) else null,
                     activeScope = currentSelSnapshot.scope,
                     language = language,
                     onChangeScope = { newScope ->

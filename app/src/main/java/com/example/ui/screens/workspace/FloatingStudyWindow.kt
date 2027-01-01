@@ -1,5 +1,6 @@
 package com.example.ui.screens.workspace
 
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -169,7 +170,7 @@ internal fun FloatingStudyWindow(
             .size(b.width.dp, b.height.dp)
         // One mounted reader, remeasured in its own rectangle only while docked.
         val readerBounds = split?.reader ?: StudyWindowBounds(0f, 0f, vw, vh)
-        Box(positionModifier(readerBounds).testTag("study_reader_region")) {
+        Box(positionModifier(readerBounds).clipToBounds().testTag("study_reader_region")) {
             readerContent(Modifier.fillMaxSize())
         }
         if (split != null) {
@@ -299,7 +300,7 @@ internal fun FloatingStudyWindow(
         }
         val preview = previewEdge?.let { StudyWindowGeometry.dock(vw, vh, it).assistant }
             ?: if (undockPreview) StudyWindowGeometry.fit(vw, vh, width, height, .5f, .14f, false, false) else null
-        val windowModifier = positionModifier(bounds)
+        val windowModifier = if (split == null) positionModifier(bounds) else positionModifier(bounds).clipToBounds()
 
         if (!open) {
             Surface(

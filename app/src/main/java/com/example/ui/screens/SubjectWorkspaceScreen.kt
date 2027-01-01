@@ -109,9 +109,6 @@ fun SubjectWorkspaceScreen(
         assistantTab = destination
         assistantOpen = true
     }
-    LaunchedEffect(workspace.showBatchedExamSheet) {
-        if (workspace.showBatchedExamSheet) openAssistant(WorkspaceDestination.EXAMS)
-    }
 
     val hostView = LocalView.current
     androidx.compose.runtime.DisposableEffect(hostView, data.keepScreenOn) {
@@ -326,7 +323,7 @@ fun SubjectWorkspaceScreen(
         }
     }
 
-    val embeddedExam: @Composable () -> Unit = {
+    if (workspace.showBatchedExamSheet) {
         val subjectScopedSaved = com.example.domain.exam.BatchedInteractiveExamEngine.filterSessionsForSubject(
             workspace.savedBatchedExams,
             data.subject.id
@@ -359,13 +356,13 @@ fun SubjectWorkspaceScreen(
             onDeleteSavedExam = chromeActions.onDeleteSavedBatchedExam,
             onRegenerateSavedExam = chromeActions.onRegenerateSavedBatchedExam,
             canRegenerateExam = chromeActions.canRegenerateBatchedExam,
-            embedded = true
+            embedded = false
         )
     }
 
     val assistantContent: @Composable (WorkspaceDestination, Modifier) -> Unit = { target, contentModifier ->
         when (target) {
-            WorkspaceDestination.EXAMS -> if (workspace.showBatchedExamSheet) embeddedExam() else WorkspaceExamsPane(
+            WorkspaceDestination.EXAMS -> WorkspaceExamsPane(
                 isArabic = isArabic,
                 subjectTitle = data.subject.title,
                 selectedPdf = selectedPdf,

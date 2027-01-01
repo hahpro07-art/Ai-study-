@@ -1652,6 +1652,7 @@ private fun StudyAppShell(
                 onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
             )
         }
+        CompositionLocalProvider(com.example.ui.components.LocalDockSettings provides { showFloatingSettings = true }) {
         ActiveSubjectWorkspaceHost(
             viewModel = viewModel,
             activeSubject = currentActiveSubject,
@@ -1720,6 +1721,7 @@ private fun StudyAppShell(
                 }
             }
         )
+        }
         } else {
             BackHandler(enabled = activeNavTab != AppNavTab.LIBRARY) {
                 activeNavTab = AppNavTab.LIBRARY

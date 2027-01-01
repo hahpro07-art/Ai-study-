@@ -1,6 +1,15 @@
 package com.example.ui.screens
 
 import android.Manifest
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ExpandLess
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,13 +106,13 @@ fun HomeworkSolverScreen(
 ) {
     val context = LocalContext.current
     val isAr = language == AppLanguage.AR
-    var problemText by remember { mutableStateOf("") }
-    var selectedSubject by remember { mutableStateOf(HomeworkSubjectTag.MATH) }
-    var attachedImageUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var problemText by rememberSaveable { mutableStateOf("") }
+    var selectedSubject by rememberSaveable { mutableStateOf(HomeworkSubjectTag.MATH) }
+    var attachedImageUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
-    var followUpInput by remember { mutableStateOf("") }
-    var isComposerExpanded by remember(solverState.activeSolution != null) {
+    var followUpInput by rememberSaveable { mutableStateOf("") }
+    var isComposerExpanded by remember(solverState.activeSolutionId, solverState.activeSolution != null) {
         mutableStateOf(solverState.activeSolution == null)
     }
 
@@ -145,6 +154,7 @@ fun HomeworkSolverScreen(
     }
 
     val resetForNewProblem: () -> Unit = {
+        followUpInput = ""
         problemText = ""
         attachedImageUri = null
         cameraError = null
@@ -152,121 +162,178 @@ fun HomeworkSolverScreen(
         onClearSolution()
     }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
-    ) {
+    val listState = rememberLazyListState()
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(solverState.activeSolutionId, solverState.activeSolution != null, isComposerExpanded) {
+        listState.scrollToItem(0)
+    }
+    val archive: @Composable () -> Unit = {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = ScholarSizes.maxReadableWidth)
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize().testTag("solver_archive")
         ) {
-            // Answer-First Problem Strip (collapses composer once solution arrives)
             item {
-                val activeSol = solverState.activeSolution
-                if (activeSol != null && !isComposerExpanded) {
-                    SolverCompactQuestionBanner(
-                        language = language,
-                        subjectLabel = activeSol.detectedSubject.ifBlank {
-                            if (isAr) selectedSubject.arLabel else selectedSubject.enLabel
-                        },
-                        problemPreview = activeSol.recognizedProblem.ifBlank { problemText },
-                        hasAttachedImage = attachedImageUri != null,
-                        onExpandComposer = { isComposerExpanded = true },
-                        onNewProblem = resetForNewProblem
-                    )
-                } else {
-                    SolverProblemComposerCard(
-                        strings = strings,
-                        language = language,
-                        problemText = problemText,
-                        onProblemTextChange = { problemText = it },
-                        selectedSubject = selectedSubject,
-                        onSelectSubject = { selectedSubject = it },
-                        attachedImageUri = attachedImageUri,
-                        onClearImage = { attachedImageUri = null },
-                        cameraError = cameraError,
-                        isSolving = solverState.isSolving,
-                        hasActiveSolution = activeSol != null,
-                        onCollapseComposer = { isComposerExpanded = false },
-                        onTakePhotoClick = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) launchCameraCapture()
-                            else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        },
-                        onPickGalleryClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onSolveClick = {
-                            onSolveProblem(problemText, attachedImageUri, selectedSubject)
-                        }
-                    )
-                }
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    placeholder = { Text(if (isAr) "ابحث في المسائل" else com.example.core.uiLabel("Search", language)) },
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("solver_search")
+                )
             }
-
-            if (solverState.isSolving && solverState.activeSolution == null) {
-                item {
-                    ScholarLoadingState(label = strings.solverSolving)
-                }
-            }
-
-            if (!solverState.solverError.isNullOrBlank()) {
-                item {
-                    AiActionableErrorCard(
-                        message = solverState.solverError,
-                        language = language,
-                        onOpenAiEngineClick = onOpenAiEngineClick,
-                        onRetry = if (problemText.isNotBlank() || attachedImageUri != null) {
-                            { onSolveProblem(problemText, attachedImageUri, selectedSubject) }
-                        } else null
-                    )
-                }
-            }
-
-            // Answer-First Solution Presentation
-            solverState.activeSolution?.let { solution ->
-                item {
-                    HomeworkSolutionCard(
-                        solution = solution,
-                        strings = strings,
-                        language = language,
-                        onNewProblem = resetForNewProblem
-                    )
-                }
-
-                item {
-                    SolverFollowUpCard(
-                        strings = strings,
-                        language = language,
-                        followUpTurns = solverState.followUpTurns,
-                        isResponding = solverState.isFollowUpResponding,
-                        streamingReply = solverState.streamingFollowUp,
-                        followUpInput = followUpInput,
-                        onFollowUpInputChange = { followUpInput = it },
-                        onSendFollowUp = onAskFollowUp
-                    )
-                }
-            }
-
-            // Solved History Archive
             item {
                 SolverHistorySection(
                     strings = strings,
-                    history = history,
-                    hasActiveSolution = solverState.activeSolution != null,
-                    onLoadHistoryItem = onLoadHistoryItem,
+                    history = history.filter { it.problemText.contains(query.trim(), ignoreCase = true) },
+                    hasActiveSolution = false,
+                    onLoadHistoryItem = { saved ->
+                        if (!solverState.isSolving) {
+                            problemText = saved.problemText
+                            selectedSubject = HomeworkSubjectTag.entries.firstOrNull { it.key == saved.subjectTag }
+                                ?: HomeworkSubjectTag.GENERAL
+                            attachedImageUri = null
+                            followUpInput = ""
+                            cameraError = null
+                            historyOpen = false
+                            isComposerExpanded = false
+                            onLoadHistoryItem(saved)
+                        }
+                    },
                     onDeleteHistoryItem = onDeleteHistoryItem
                 )
             }
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        val wide = maxWidth >= 840.dp
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center) {
+            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.widthIn(max = ScholarSizes.maxReadableWidth).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Functions, null, tint = MaterialTheme.colorScheme.primary)
+                    Text(strings.navSolver, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
+                    if (!wide) androidx.compose.material3.IconButton(
+                        onClick = { historyOpen = true }, enabled = !solverState.isSolving,
+                        modifier = Modifier.testTag("solver_show_history")
+                    ) { Icon(Icons.Rounded.History, strings.solverHistoryTitle) }
+                }
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.widthIn(max = ScholarSizes.maxReadableWidth).fillMaxSize()
+                ) {
+                    // Answer-First Problem Strip (collapses composer once solution arrives)
+                    item {
+                        val activeSol = solverState.activeSolution
+                        if (activeSol != null && !isComposerExpanded) {
+                            SolverCompactQuestionBanner(
+                                language = language,
+                                subjectLabel = activeSol.detectedSubject.ifBlank {
+                                    if (isAr) selectedSubject.arLabel else selectedSubject.enLabel
+                                },
+                                problemPreview = activeSol.recognizedProblem.ifBlank { problemText },
+                                hasAttachedImage = attachedImageUri != null,
+                                onExpandComposer = { isComposerExpanded = true },
+                                onNewProblem = resetForNewProblem
+                            )
+                        } else {
+                            SolverProblemComposerCard(
+                                strings = strings,
+                                language = language,
+                                problemText = problemText,
+                                onProblemTextChange = { problemText = it },
+                                selectedSubject = selectedSubject,
+                                onSelectSubject = { selectedSubject = it },
+                                attachedImageUri = attachedImageUri,
+                                onClearImage = { attachedImageUri = null },
+                                cameraError = cameraError,
+                                isSolving = solverState.isSolving,
+                                hasActiveSolution = activeSol != null,
+                                onCollapseComposer = { isComposerExpanded = false },
+                                onTakePhotoClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) launchCameraCapture()
+                                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                onPickGalleryClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onSolveClick = {
+                                    onSolveProblem(problemText, attachedImageUri, selectedSubject)
+                                }
+                            )
+                        }
+                    }
 
-            item { Spacer(Modifier.height(ScholarSpacing.lg)) }
+                    if (solverState.isSolving && solverState.activeSolution == null) {
+                        item {
+                            ScholarLoadingState(label = strings.solverSolving)
+                        }
+                    }
+
+                    if (!solverState.solverError.isNullOrBlank()) {
+                        item {
+                            AiActionableErrorCard(
+                                message = solverState.solverError,
+                                language = language,
+                                onOpenAiEngineClick = onOpenAiEngineClick,
+                                onRetry = if (problemText.isNotBlank() || attachedImageUri != null) {
+                                    { onSolveProblem(problemText, attachedImageUri, selectedSubject) }
+                                } else null
+                            )
+                        }
+                    }
+
+                    // Answer-First Solution Presentation
+                    solverState.activeSolution?.let { solution ->
+                        item {
+                            HomeworkSolutionCard(
+                                solution = solution,
+                                strings = strings,
+                                language = language,
+                                onNewProblem = resetForNewProblem
+                            )
+                        }
+
+                        item {
+                            SolverFollowUpCard(
+                                strings = strings,
+                                language = language,
+                                followUpTurns = solverState.followUpTurns,
+                                isResponding = solverState.isFollowUpResponding,
+                                streamingReply = solverState.streamingFollowUp,
+                                followUpInput = followUpInput,
+                                onFollowUpInputChange = { followUpInput = it },
+                                onSendFollowUp = onAskFollowUp
+                            )
+                        }
+                    }
+
+                    item { Spacer(Modifier.height(ScholarSpacing.lg)) }
+                }
+            }
+            if (wide) Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
+                archive()
+            }
+        }
+        if (!wide && historyOpen) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { historyOpen = false }) {
+                Surface(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().fillMaxHeight(.85f)) {
+                    Column {
+                        TextButton(onClick = { historyOpen = false }, modifier = Modifier.align(Alignment.End)) {
+                            Text(if (isAr) "إغلاق" else com.example.core.uiLabel("Close", language))
+                        }
+                        Box(Modifier.weight(1f)) { archive() }
+                    }
+                }
+            }
         }
     }
 }
@@ -474,8 +541,10 @@ private fun HomeworkSolutionCard(
                 title = strings.solverStepsLabel,
                 countBadge = "${solution.steps.size}"
             )
-            solution.steps.forEach { step ->
+            solution.steps.forEachIndexed { index, step ->
+                var expanded by remember(solution, index) { mutableStateOf(true) }
                 Surface(
+                    onClick = { expanded = !expanded },
                     shape = RoundedCornerShape(ScholarRadius.md),
                     border = studioHairlineBorder(0.85f),
                     color = MaterialTheme.colorScheme.surface,
@@ -517,13 +586,17 @@ private fun HomeworkSolutionCard(
                                     }
                                 }
                                 Text(
+                                    modifier = Modifier.weight(1f),
                                     text = step.title,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (expanded) com.example.core.uiLabel("Collapse", language)
+                                        else com.example.core.uiLabel("Expand", language))
                             }
-                            if (step.equation.isNotBlank()) {
+                            if (expanded && step.equation.isNotBlank()) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     shape = RoundedCornerShape(ScholarRadius.xs),
@@ -539,7 +612,7 @@ private fun HomeworkSolutionCard(
                                     )
                                 }
                             }
-                            if (step.reasoning.isNotBlank()) {
+                            if (expanded && step.reasoning.isNotBlank()) {
                                 BilingualEducationalText(
                                     rawText = step.reasoning,
                                     language = language

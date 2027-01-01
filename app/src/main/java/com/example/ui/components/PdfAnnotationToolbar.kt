@@ -70,6 +70,7 @@ import com.example.domain.pdf.ShapeToolKind
 import com.example.ui.components.pdf.StationeryPenItem
 import com.example.ui.theme.ScholarRadius
 
+internal val LocalDockSettings = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalHiddenDockTools = androidx.compose.runtime.compositionLocalOf { emptySet<String>() }
 
 @Composable
@@ -80,7 +81,7 @@ private fun EditDock(language: AppLanguage, hidden: Set<String>, save: (Set<Stri
         listOf("ruler" to if (ar) "المسطرة" else com.example.core.uiLabel("Ruler", language), "text" to if (ar) "النص" else com.example.core.uiLabel("Text", language),
             "image" to if (ar) "الصورة" else com.example.core.uiLabel("Image", language), "layers" to if (ar) "الطبقات" else com.example.core.uiLabel("Layers", language), "search" to if (ar) "البحث" else com.example.core.uiLabel("Search", language),
             "create" to if (ar) "الإضافة" else com.example.core.uiLabel("Create", language), "fullscreen" to if (ar) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen", language),
-            "snapshot" to readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), "gestures" to readerCopy(ReaderCopy.PEN_GESTURES, language),
+            "snapshot" to readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), "settings" to if (ar) "الإعدادات" else com.example.core.uiLabel("Settings", language),
             "awake" to if (ar) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake", language), "night" to if (ar) "القراءة الليلية" else com.example.core.uiLabel("Night reading", language))
     androidx.compose.material3.AlertDialog(
         onDismissRequest = close,
@@ -169,6 +170,7 @@ fun PdfAnnotationToolbar(
         hidden = it
         dockPrefs.edit().putStringSet("hidden", it).apply()
     }, { editDock = false })
+    val openSettings = LocalDockSettings.current ?: onOpenStylusSettings
     var quickActions by remember { mutableStateOf(false) }
     var internalShowSettings by remember { mutableStateOf(false) }
     val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
@@ -211,9 +213,11 @@ fun PdfAnnotationToolbar(
                 ) {
                     QuickTool(ReaderIcons.Grid2x2, readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language),
                         Modifier.testTag("pdf_edit_dock")) { editDock = true }
-                    if ("gestures" !in hidden) QuickTool(ReaderIcons.PenGesture,
-                        readerCopy(ReaderCopy.PEN_GESTURES, language), Modifier.testTag("pdf_gesture_settings")) {
-                        quickActions = false; onOpenStylusSettings()
+                    if ("settings" !in hidden) QuickTool(ReaderIcons.Settings2,
+                        if (isAr) "الإعدادات" else com.example.core.uiLabel("Settings", language),
+                        Modifier.testTag("pdf_open_stylus_settings_button")) {
+                        quickActions = false
+                        openSettings()
                     }
                     if ("snapshot" !in hidden && onPageSnapshot != null) QuickTool(ReaderIcons.PageCapture,
                         readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), Modifier.testTag("pdf_quick_page_snapshot")) {
@@ -500,24 +504,24 @@ private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
                       modifier: Modifier = Modifier, active: Boolean? = null, click: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val enabled = active == true
-    Column(modifier.width(92.dp)
-        .clip(RoundedCornerShape(14.dp))
+    Column(modifier.width(64.dp)
+        .clip(RoundedCornerShape(10.dp))
         .background(if (enabled) scheme.primaryContainer else scheme.surfaceVariant)
         .semantics { if (active != null) selected = active }
         .clickable(onClickLabel = label, onClick = click)
-        .padding(horizontal = 4.dp, vertical = 6.dp),
+        .padding(horizontal = 2.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Box(Modifier.size(21.dp), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (enabled) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp))
+                modifier = Modifier.size(18.dp))
             if (enabled) Icon(ReaderIcons.Check, null, tint = scheme.primary,
-                modifier = Modifier.size(13.dp).align(Alignment.BottomEnd))
+                modifier = Modifier.size(10.dp).align(Alignment.BottomEnd))
         }
         Text(label, style = MaterialTheme.typography.labelSmall,
             color = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            minLines = 2, maxLines = 3,
+            minLines = 2, maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }

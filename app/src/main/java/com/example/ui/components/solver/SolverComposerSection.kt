@@ -195,16 +195,10 @@ fun SolverProblemComposerCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (isAr) "حلّال المسائل الذكي" else com.example.core.uiLabel("AI PROBLEM SOLVER"),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Text(
-                        text = strings.solverTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = if (hasActiveSolution) (if (isAr) "تعديل المسألة" else com.example.core.uiLabel("Edit", language))
+                            else strings.solverNewProblem,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = strings.solverSubtitle,
@@ -236,7 +230,7 @@ fun SolverProblemComposerCard(
                     val selected = selectedSubject == tag
                     FilterChip(
                         selected = selected,
-                        onClick = { onSelectSubject(tag) },
+                        onClick = { onSelectSubject(tag) }, enabled = !isSolving,
                         shape = RoundedCornerShape(ScholarRadius.xs),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -327,12 +321,18 @@ fun SolverProblemComposerCard(
                 }
             }
 
-            // Problem input text field
+            var editor by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(
+                problemText, androidx.compose.ui.text.TextRange(problemText.length))) }
+            LaunchedEffect(problemText) {
+                if (editor.text != problemText) editor = androidx.compose.ui.text.input.TextFieldValue(
+                    problemText, androidx.compose.ui.text.TextRange(problemText.length))
+            }
             OutlinedTextField(
-                value = problemText,
-                onValueChange = onProblemTextChange,
+                value = editor,
+                onValueChange = { editor = it; onProblemTextChange(it.text) },
+                enabled = !isSolving,
                 placeholder = { Text(strings.solverProblemHint, style = MaterialTheme.typography.bodyMedium) },
-                minLines = 3,
+                minLines = 4,
                 maxLines = 6,
                 shape = RoundedCornerShape(ScholarRadius.sm),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -344,6 +344,32 @@ fun SolverProblemComposerCard(
                     .testTag("solver_problem_input")
             )
 
+            if (selectedSubject != HomeworkSubjectTag.BIOLOGY) {
+                val symbols = when (selectedSubject) {
+                    HomeworkSubjectTag.CHEMISTRY -> listOf("→", "⇌", "₂", "₃", "₄", "⁺", "⁻", "Δ")
+                    HomeworkSubjectTag.PHYSICS -> listOf("Δ", "θ", "λ", "μ", "Ω", "²", "×", "÷", "π", "√")
+                    else -> listOf("²", "√", "π", "×", "÷", "±", "≤", "≥", "∫", "∞")
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    symbols.forEach { symbol ->
+                        Surface(
+                            onClick = {
+                                val from = editor.selection.min
+                                val updated = editor.text.replaceRange(from, editor.selection.max, symbol)
+                                editor = androidx.compose.ui.text.input.TextFieldValue(updated,
+                                    androidx.compose.ui.text.TextRange(from + symbol.length))
+                                onProblemTextChange(updated)
+                            },
+                            enabled = !isSolving,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(44.dp).testTag("solver_symbol_$symbol")
+                        ) { Box(contentAlignment = Alignment.Center) { Text(symbol, style = MaterialTheme.typography.titleMedium) } }
+                    }
+                }
+            }
+
             // Input capture options + Primary Solve action
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -351,7 +377,7 @@ fun SolverProblemComposerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalButton(
-                        onClick = onTakePhotoClick,
+                        onClick = onTakePhotoClick, enabled = !isSolving,
                         shape = RoundedCornerShape(ScholarRadius.sm),
                         modifier = Modifier
                             .weight(1f)
@@ -370,7 +396,7 @@ fun SolverProblemComposerCard(
                     }
 
                     OutlinedButton(
-                        onClick = onPickGalleryClick,
+                        onClick = onPickGalleryClick, enabled = !isSolving,
                         shape = RoundedCornerShape(ScholarRadius.sm),
                         modifier = Modifier
                             .weight(1f)
