@@ -137,7 +137,7 @@ object FreehandInkEngine {
                 streamline = smoothingLevel.streamline,
                 simulatePressure = simulatePressure,
                 taperStart = (safeSize * 1.6f).coerceIn(4f, 22f),
-                taperEnd = (safeSize * 2.2f).coerceIn(6f, 30f),
+                taperEnd = (safeSize * 2.6f).coerceIn(6f, 30f),
                 capStart = true,
                 capEnd = true,
                 isComplete = isComplete
@@ -146,13 +146,13 @@ object FreehandInkEngine {
             PdfAnnotationTool.BRUSH_PEN -> {
                 val tiltScale = 1f + avgTilt.coerceIn(0f, 1f) * 0.65f
                 FreehandStrokeOptions(
-                    size = (safeSize * 1.38f * tiltScale).coerceIn(2.0f, 78f),
+                    size = (safeSize * 1.48f * tiltScale).coerceIn(2.0f, 78f),
                     thinning = if (pressureSensitive) (smoothingLevel.thinning + 0.28f).coerceIn(0.35f, 0.82f) else 0.30f,
                     smoothing = (smoothingLevel.smoothing + 0.08f).coerceIn(0.2f, 0.85f),
                     streamline = (smoothingLevel.streamline + 0.05f).coerceIn(0f, 0.78f),
                     simulatePressure = simulatePressure,
                     taperStart = (safeSize * 2.2f).coerceIn(6f, 34f),
-                    taperEnd = (safeSize * 2.8f).coerceIn(8f, 44f),
+                    taperEnd = (safeSize * 3.3f).coerceIn(8f, 44f),
                     capStart = true,
                     capEnd = true,
                     isComplete = isComplete
@@ -160,7 +160,7 @@ object FreehandInkEngine {
             }
 
             PdfAnnotationTool.STANDARD_PEN -> FreehandStrokeOptions(
-                size = safeSize * 1.12f,
+                size = safeSize * 1.03f,
                 thinning = if (pressureSensitive) (smoothingLevel.thinning * 0.82f).coerceIn(0.18f, 0.52f) else 0.08f,
                 smoothing = smoothingLevel.smoothing,
                 streamline = smoothingLevel.streamline,
@@ -173,7 +173,7 @@ object FreehandInkEngine {
             )
 
             PdfAnnotationTool.BALLPOINT_PEN -> FreehandStrokeOptions(
-                size = (safeSize * 0.96f).coerceIn(1.3f, 46f),
+                size = (safeSize * 0.88f).coerceIn(1.3f, 46f),
                 thinning = if (pressureSensitive) 0.16f else 0.05f,
                 smoothing = smoothingLevel.smoothing,
                 streamline = smoothingLevel.streamline,
@@ -186,7 +186,7 @@ object FreehandInkEngine {
             )
 
             PdfAnnotationTool.TECHNICAL_PEN -> FreehandStrokeOptions(
-                size = safeSize,
+                size = safeSize * .90f,
                 thinning = 0.0f,
                 smoothing = smoothingLevel.smoothing,
                 streamline = smoothingLevel.streamline,

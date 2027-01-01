@@ -108,6 +108,28 @@ class PdfReaderExtendedToolsTest {
         } finally { db.close() }
     }
 
+    @Test fun insertBeforePageMovesExistingInkAndBookmarkButNotLayerDefinition() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StudyLocalDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val dao = db.studyLocalDao()
+            val original = PdfFileEntity("doc_insert", "s", "Test.pdf", "/original.pdf", 2, 100, 0, contentHash = "old")
+            dao.upsertPdfFile(original)
+            dao.insertPages((1..2).map { page -> PdfPageEntity(subjectId = "s", pdfFileId = original.id,
+                fileName = original.displayName, pageNumber = page, extractedText = "page $page") })
+            val ink = PdfPageAnnotation(subjectId = "s", pdfFileId = original.id, pageNumber = 2,
+                points = listOf(NormalizedStrokePoint(.2f, .2f)))
+            val bookmark = pageBookmark("s", original.id, 2)
+            val layer = customInkLayer("s", original.id, "layer")
+            dao.upsertAnnotations(listOf(ink, bookmark, layer).map { it.toEntity() })
+            assertTrue(dao.commitAppendedPdf(original, "/new.pdf", 150, "new", 2))
+            assertEquals("page 1", dao.getPage(original.id, 1)!!.extractedText)
+            assertEquals("", dao.getPage(original.id, 2)!!.extractedText)
+            assertEquals("page 2", dao.getPage(original.id, 3)!!.extractedText)
+            assertEquals(setOf(ink.id, bookmark.id), dao.getAnnotationsForPage(original.id, 3).map { it.id }.toSet())
+            assertEquals(layer.id, dao.getAnnotationsForPage(original.id, 1).single().id)
+        } finally { db.close() }
+    }
+
     @Test fun realPdfAppendAndCopyExpansionPreserveOriginalFileAndPageOrder() = runBlocking {
         PDFBoxResourceLoader.init(context)
         val original = File.createTempFile("reader_source", ".pdf", context.cacheDir)
@@ -126,6 +148,17 @@ class PdfReaderExtendedToolsTest {
                 assertEquals(3, d.numberOfPages)
                 assertEquals(612f, d.getPage(0).cropBox.width, .01f)
                 assertEquals(420f, d.getPage(1).cropBox.width, .01f)
+            }
+            PDDocument.load(original).use { d ->
+                PDDocument().use { donor ->
+                    donor.addPage(PDPage(PDRectangle(300f, 400f)))
+                    assertEquals(3, PdfPageEditing.appendPreparedPage(d, donor, appended, 2))
+                }
+            }
+            PDDocument.load(appended).use { d ->
+                assertEquals(612f, d.getPage(0).cropBox.width, .01f)
+                assertEquals(300f, d.getPage(1).cropBox.width, .01f)
+                assertEquals(420f, d.getPage(2).cropBox.width, .01f)
             }
             PdfPageEditing.expandCopy(original, expanded, 2, .5f)
             PDDocument.load(expanded).use { d ->

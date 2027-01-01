@@ -45,9 +45,14 @@ class PdfDrawHoldTest {
         assertEquals(1, state.resolveEffectivePageAnnotations(1, emptyList()).size)
     }
 
+    @Test fun releaseCanSnapWithoutHoldingTheTip() {
+        val (fast, time) = start(false)
+        assertEquals(PdfAnnotationTool.SHAPE_TOOL, fast.finishStroke(autoShapeEnabled = true, nowMs = time + 100L)!!.tool)
+    }
+
     @Test fun quickReleaseAndDisabledOptionKeepHandwriting() {
         val (fast, time) = start(true)
-        assertEquals(PdfAnnotationTool.FOUNTAIN_PEN, fast.finishStroke(autoShapeEnabled = true, nowMs = time + 100L)!!.tool)
+        assertEquals(PdfAnnotationTool.FOUNTAIN_PEN, fast.finishStroke(autoShapeEnabled = false, nowMs = time + 100L)!!.tool)
         val (disabled, later) = start(false)
         assertFalse(disabled.tryHoldShape(later + 700))
         assertEquals(PdfAnnotationTool.FOUNTAIN_PEN, disabled.finishStroke(nowMs = later + 750)!!.tool)

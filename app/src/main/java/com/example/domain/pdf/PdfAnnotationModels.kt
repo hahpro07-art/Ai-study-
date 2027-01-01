@@ -289,7 +289,8 @@ data class PenToolSettings(
     val lassoMask: Int = 15,
     val pattern: InkPattern = InkPattern.SOLID,
     val dashLength: Float = 4f,
-    val dashGap: Float = 3f
+    val dashGap: Float = 3f,
+    val snapOnRelease: Boolean = true
 ) {
     fun sample(point: NormalizedStrokePoint, last: NormalizedStrokePoint?, aspect: Float): NormalizedStrokePoint {
         if (tool !in PdfAnnotationTool.PEN_FAMILY) return point
@@ -316,6 +317,7 @@ data class PenToolSettings(
         put("pressure", pressureSensitive)
         put("tilt", tiltSensitive)
         put("stabilization", stabilization.toDouble())
+        put("snapOnRelease", snapOnRelease)
         put("autoShape", autoShapeEnabled)
         put("predictInk", predictInk)
         put("eraseHighlightsOnly", eraseHighlightsOnly)
@@ -372,6 +374,7 @@ data class PenToolSettings(
                 lassoMask = obj.optInt("lassoMask", 15),
                 laserTrail = obj.optBoolean("laserTrail", true),
                 fadeMillis = obj.optLong("fadeMillis", 1450L).coerceIn(250L, 5000L),
+                snapOnRelease = obj.optBoolean("snapOnRelease", true),
                 autoShapeEnabled = obj.optBoolean(
                     "autoShape",
                     tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL

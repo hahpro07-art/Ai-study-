@@ -375,6 +375,7 @@ object HandwritingBeautifier {
         val strokeH = (maxY - minY).coerceAtLeast(0.002f)
         val strokeCenterY = (minY + maxY) * 0.5f
         val strokeBaseline = maxY
+        val strokeCenterX = (minX + maxX) * .5f
 
         // Only consider recent handwriting strokes (not giant drawings or highlighters)
         val lineNeighbors = recentAnnotations
@@ -390,7 +391,8 @@ object HandwritingBeautifier {
                 if (box.height !in 0.010f..0.095f) return@mapNotNull null
                 val cy = box.y + box.height * 0.5f
                 val verticalBand = max(strokeH, box.height) * 0.6f + 0.004f
-                if (abs(cy - strokeCenterY) <= verticalBand) box else null
+                val horizontalGap = abs(box.x + box.width * .5f - strokeCenterX)
+                if (abs(cy - strokeCenterY) <= verticalBand && horizontalGap < .24f) box else null
             }
             .toList()
 
@@ -407,7 +409,7 @@ object HandwritingBeautifier {
         if (strokeH > 0.11f || strokeH < 0.008f) return points
 
         val alignStrength = (0.30f + intensity * 0.66f).coerceIn(0.25f, 0.91f)
-        val dyShift = ((avgBaseline - strokeBaseline) * alignStrength).coerceIn(-0.018f, 0.018f)
+        val dyShift = ((avgBaseline - strokeBaseline) * alignStrength).coerceIn(-strokeH * .22f, strokeH * .22f)
 
         val heightRatio = (avgHeight / strokeH).coerceIn(0.76f, 1.32f)
         val blendedScaleY = 1f + (heightRatio - 1f) * (alignStrength * 0.65f)

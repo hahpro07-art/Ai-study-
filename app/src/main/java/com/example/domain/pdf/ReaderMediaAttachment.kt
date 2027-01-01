@@ -52,6 +52,40 @@ internal object ReaderMediaAttachment {
         return if (id.matches(Regex("[A-Za-z0-9_-]{11}"))) "https://www.youtube-nocookie.com/embed/$id" else null
     }
 
+    suspend fun fetchTitle(link: String): String? = withContext(Dispatchers.IO) {
+        val embed = embedUrl(link) ?: return@withContext null
+        val youtube = embed.startsWith("https://www.youtube-nocookie.com/")
+        val endpoint = if (youtube) "https://www.youtube.com/oembed?format=json&url=" +
+            java.net.URLEncoder.encode("https://www.youtube.com/watch?v=" + embed.substringAfterLast('/'), "UTF-8") else embed
+        try {
+            val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.instanceFollowRedirects = false
+            try {
+                if (connection.responseCode !in 200..299) return@withContext null
+                val body = connection.inputStream.bufferedReader().use { reader ->
+                    val buffer = CharArray(8192)
+                    val out = StringBuilder()
+                    while (out.length < 262144) {
+                        val read = reader.read(buffer)
+                        if (read < 0) break
+                        out.append(buffer, 0, read)
+                    }
+                    out.toString()
+                }
+                val title = if (youtube) org.json.JSONObject(body).optString("title")
+                else {
+                    val match = Regex("""<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']""",
+                        RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)
+                    match?.let { android.text.Html.fromHtml(it, android.text.Html.FROM_HTML_MODE_LEGACY).toString() }.orEmpty()
+                }
+                title.trim().take(100).takeIf { it.isNotBlank() }
+            } finally { connection.disconnect() }
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    }
+
     fun linkedVideo(subject: String, document: String, page: Int, name: String, link: String): PdfPageAnnotation {
         require(embedUrl(link) != null && name.isNotBlank() && page > 0)
         return PdfPageAnnotation(subjectId = subject, pdfFileId = document, pageNumber = page,

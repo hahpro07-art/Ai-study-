@@ -179,7 +179,7 @@ object ShapeRecognitionEngine {
         rawPoints: List<NormalizedStrokePoint>,
         pageAspectRatio: Float = 0.707f
     ): List<NormalizedStrokePoint>? {
-        if (rawPoints.size < 4) return null
+        if (rawPoints.size < 2) return null
 
         var minX = 1f
         var maxX = 0f
@@ -207,12 +207,14 @@ object ShapeRecognitionEngine {
         val startEndDist = hypot(last.x - first.x, last.y - first.y)
 
         // 1. STRAIGHT LINE CHECK: path length closely matches direct endpoint distance
-        if (startEndDist >= 0.045f && pathLen / startEndDist <= 1.11f) {
+        if (startEndDist >= 0.035f && pathLen / startEndDist <= 1.14f) {
             val maxPerp = maxDistanceFromLine(rawPoints, first, last)
             if (maxPerp <= startEndDist * 0.075f) {
                 return buildStraightLine(first.x, first.y, last.x, last.y)
             }
         }
+
+        if (rawPoints.size < 4) return null
 
         // A single-stroke arrow has a straight shaft followed by two short wings on opposite sides.
         val aspect = pageAspectRatio.coerceIn(.3f, 3f)

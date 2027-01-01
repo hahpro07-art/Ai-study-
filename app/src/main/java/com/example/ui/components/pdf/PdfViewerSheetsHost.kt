@@ -25,7 +25,6 @@ import com.example.domain.pdf.PdfPageAnnotation
 import com.example.ui.components.AddPagesToKnowledgeBaseDialog
 import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.components.PdfAnnotationEditorDialog
-import com.example.ui.components.PdfCreateStickyNoteDialog
 import com.example.ui.components.PdfInDocumentSearchDialog
 import com.example.ui.components.PdfLiveDrawingState
 
@@ -60,8 +59,6 @@ fun PdfViewerSheetsHost(
     onDismissStylusSettingsDialog: () -> Unit,
     editingAnnotation: PdfPageAnnotation?,
     onDismissEditingAnnotation: () -> Unit,
-    pendingStickyNoteAnchor: Triple<Int, NormalizedStrokePoint, String>?,
-    onDismissStickyNoteDialog: () -> Unit,
     showInDocSearchDialog: Boolean,
     inDocSearchInitialQuery: String,
     onSelectPage: (Int) -> Unit,
@@ -214,37 +211,6 @@ fun PdfViewerSheetsHost(
                 onDismissEditingAnnotation()
             },
             onDismiss = onDismissEditingAnnotation
-        )
-    }
-
-    if (pendingStickyNoteAnchor != null && selectedFile != null) {
-        val (notePage, notePt, quotedText) = pendingStickyNoteAnchor
-        PdfCreateStickyNoteDialog(
-            pageNumber = notePage,
-            anchoredQuote = quotedText,
-            language = language,
-            onConfirm = { title, body, colorArgb ->
-                val stickyAnn = PdfPageAnnotation(
-                    subjectId = selectedFile.subjectId,
-                    pdfFileId = selectedFile.id,
-                    pageNumber = notePage,
-                    tool = PdfAnnotationTool.STANDARD_PEN,
-                    colorArgb = colorArgb,
-                    strokeWidthNormalized = 0.005f,
-                    opacity = 1f,
-                    pressureSensitive = false,
-                    isStickyNote = true,
-                    noteTitle = title,
-                    textOverlay = body,
-                    anchoredText = quotedText,
-                    points = com.example.ui.components.imageFrame(notePt.x - .05f, notePt.y - .03f, .24f, .145f)
-                )
-                liveDrawingState.commitStrokeOptimistically(stickyAnn)
-                onAddAnnotation(stickyAnn)
-                onDismissStickyNoteDialog()
-                onShowToast(if (isAr) "تمت إضافة الملاحظة اللاصقة" else com.example.core.uiLabel("Sticky note pinned"))
-            },
-            onDismiss = onDismissStickyNoteDialog
         )
     }
 

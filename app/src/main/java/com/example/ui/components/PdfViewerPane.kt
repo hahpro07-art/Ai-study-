@@ -269,7 +269,7 @@ fun PdfViewerPane(
     onCreateQuickNote: (() -> Unit)? = null,
     onOpenWhiteboardCreator: (() -> Unit)? = null,
     onOpenNotebookCreator: (() -> Unit)? = null,
-    onAppendPdfPage: ((NotebookPaperTemplate, NotebookPaperColor) -> Unit)? = null,
+    onAppendPdfPage: ((NotebookPaperTemplate, NotebookPaperColor, Int) -> Unit)? = null,
     onExpandPdfPageCopy: ((Float) -> Unit)? = null,
     onImportImages: (() -> Unit)? = null,
     onImportPdfOnly: (() -> Unit)? = null,
@@ -293,6 +293,7 @@ fun PdfViewerPane(
     val clipboardManager = LocalClipboardManager.current
     val isAr = language == AppLanguage.AR
 
+    val dockAnchor = remember { DockAnchor() }
     val ui = rememberPdfViewerUiState(penFloatingCorner, undoRedoFloatingCorner)
     val doc = remember(selectedFile?.id) {
         PdfViewerDocState(
@@ -1024,7 +1025,7 @@ fun PdfViewerPane(
                 }
                 }
 
-                CompositionLocalProvider(LocalExtras provides if (selectedFile == null) null else ReaderExtras(
+                CompositionLocalProvider(LocalDockAnchor provides dockAnchor, LocalExtras provides if (selectedFile == null) null else ReaderExtras(
                     layers = { showLayers = true }, video = { openMedia("video") }, audio = { openMedia("audio") },
                     page = if (editablePdf && onAppendPdfPage != null) ({ showPageEdit = "append" }) else null
                 )) {
@@ -1094,6 +1095,7 @@ fun PdfViewerPane(
         }
     }
 
+    CompositionLocalProvider(LocalDockAnchor provides dockAnchor) {
     if (showPageMedia && selectedFile != null) {
         androidx.compose.runtime.key(selectedFile.id, mediaPage, mediaMode) {
             com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, mediaPage, fileAnnotations, isAr, mediaMode, onUpdateAnnotation,
@@ -1105,7 +1107,7 @@ fun PdfViewerPane(
         com.example.ui.components.pdf.PdfPageEditDialog(
             append = showPageEdit == "append", page = currentPageNumber, isAr = isAr,
             onDismiss = { showPageEdit = "" },
-            onAppend = { template, color -> showPageEdit = ""; onAppendPdfPage?.invoke(template, color) },
+            onAppend = { template, color, insertAt -> showPageEdit = ""; onAppendPdfPage?.invoke(template, color, insertAt) },
             onExpand = { fraction -> showPageEdit = ""; onExpandPdfPageCopy?.invoke(fraction) }
         )
     }
@@ -1172,7 +1174,7 @@ fun PdfViewerPane(
     }
 
     if (showImageSource && selectedFile != null) {
-        KnowraAlert(
+        DockPanel(
             onDismissRequest = { showImageSource = false },
             title = { Text(if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image", language)) },
             text = {
@@ -1197,6 +1199,8 @@ fun PdfViewerPane(
                 }
             }
         )
+    }
+
     }
 
     if (ui.showPageNavigatorSheet && selectedFile != null) {
@@ -1253,10 +1257,8 @@ fun PdfViewerPane(
         showStylusSettingsDialog = ui.showStylusSettingsDialog,
         onUpdateHandwritingSettings = onUpdateHandwritingSettings,
         onDismissStylusSettingsDialog = { ui.showStylusSettingsDialog = false },
-        editingAnnotation = ui.editingAnnotation,
+        editingAnnotation = ui.editingAnnotation?.takeUnless { it.isStickyNote },
         onDismissEditingAnnotation = { ui.editingAnnotation = null },
-        pendingStickyNoteAnchor = ui.pendingStickyNoteAnchor,
-        onDismissStickyNoteDialog = { ui.pendingStickyNoteAnchor = null },
         showInDocSearchDialog = ui.showInDocSearchDialog,
         inDocSearchInitialQuery = ui.inDocSearchInitialQuery,
         onSelectPage = onSelectPage,
@@ -2114,7 +2116,8 @@ private fun PdfViewerContinuousReadingList(
                         pageNumber = pageNum,
                         activeTool = toolNow,
                         stabilization = latestActiveToolSettings.stabilization,
-                        autoShapeEnabled = latestActiveToolSettings.autoShapeEnabled,
+                        autoShapeEnabled = if (toolNow in PdfAnnotationTool.PEN_FAMILY)
+                            latestActiveToolSettings.snapOnRelease else latestActiveToolSettings.autoShapeEnabled,
                         beautificationSettings = latestHandwritingSettings.beautification,
                         pageAnnotations = latestAnnotationsByPage[pageNum].orEmpty(),
                         liveDrawingState = liveDrawingState,
@@ -2393,6 +2396,27 @@ private fun PdfViewerContinuousReadingList(
         if (ui.showRuler && officeRect == null && !placement.active) {
             com.example.ui.components.pdf.PdfInteractiveRuler(ui.rulerState, isAr, visibleRects, effectivePdfLocalFile, pdfPageRenderer) { ui.showRuler = false }
         }
+        val existingNote = ui.editingAnnotation?.takeIf { it.isStickyNote }
+        val noteAnchor = ui.pendingStickyNoteAnchor
+        if (existingNote != null || noteAnchor != null) {
+            val draft = remember(existingNote, noteAnchor, selectedFile.id) {
+                existingNote ?: requireNotNull(noteAnchor).let { (page, pt, quote) ->
+                    PdfPageAnnotation(subjectId = selectedFile.subjectId, pdfFileId = selectedFile.id,
+                        pageNumber = page, tool = PdfAnnotationTool.STANDARD_PEN, colorArgb = 0xfffacc15L,
+                        pressureSensitive = false, isStickyNote = true, anchoredText = quote, textOverlay = quote,
+                        points = imageFrame(pt.x - .05f, pt.y - .03f, .32f, .18f))
+                }
+            }
+            val closeNote = { ui.editingAnnotation = null; ui.pendingStickyNoteAnchor = null }
+            InlinePaper(draft, visibleRects, isAr, closeNote, if (existingNote == null) null else ({
+                onDeleteAnnotations(listOf(existingNote))
+                closeNote()
+            })) { note ->
+                liveDrawingState.commitStrokeOptimistically(note)
+                if (existingNote == null) onAddAnnotation(note) else onUpdateAnnotation(note)
+                closeNote()
+            }
+        }
         PlacementOverlay(placement, isAr, visibleRects, ink = Color(activeToolSettings.colorArgb),
             onCommitText = { text ->
                 placement.anchor?.let { (page, point) ->
@@ -2562,7 +2586,7 @@ private fun PdfViewerFloatingOverlays(
                     .coerceAtLeast(96.dp.toPx())
                     .coerceAtMost((viewportHeightPx - edgeMarginPx * 2f).coerceAtLeast(96.dp.toPx()))
                     .toDp()
-            }.coerceAtMost(280.dp)
+            }.coerceAtMost(480.dp)
 
             // Live references on the stationary viewport container (zero layout feedback oscillation!)
             val latestViewportW by rememberUpdatedState(viewportWidthPx)

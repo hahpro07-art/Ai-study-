@@ -58,6 +58,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,7 +99,7 @@ private fun EditDock(language: AppLanguage, hidden: Set<String>, order: List<Pdf
             "create" to if (ar) "الإضافة" else com.example.core.uiLabel("Create", language), "fullscreen" to if (ar) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen", language),
             "snapshot" to readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), "settings" to if (ar) "الإعدادات" else com.example.core.uiLabel("Settings", language),
             "awake" to if (ar) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake", language), "night" to if (ar) "القراءة الليلية" else com.example.core.uiLabel("Night reading", language))
-    KnowraAlert(
+    DockPanel(
         onDismissRequest = close,
         title = { Text(readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language)) },
         text = {
@@ -226,6 +229,7 @@ fun PdfAnnotationToolbar(
     val rulerActive = if (onToggleRuler != null) rulerVisible else activeShapeKind == ShapeToolKind.LINE && activeTool == PdfAnnotationTool.SHAPE_TOOL
 
     val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
+    val anchor = LocalDockAnchor.current
     val anyPopoverOpen = quickActions || isSettingsExpanded
 
     val obsidianSurface = readerSurface
@@ -363,11 +367,7 @@ fun PdfAnnotationToolbar(
             }
 
             // Expandable Auto-Closing Contextual Pen Settings Popover
-            AnimatedVisibility(
-                visible = isSettingsExpanded,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)),
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(80))
-            ) {
+            if (isSettingsExpanded) DockPopup({ setSettingsExpanded(false) }) {
                 PdfPenSettingsPopover(
                     modifier = Modifier,
                     onSelectInk = { inkStyle = it; onSelectTool(it) },
@@ -393,7 +393,7 @@ fun PdfAnnotationToolbar(
                     onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
                     onDismiss = { setSettingsExpanded(false) },
                     language = language,
-                    maxHeightDp = maxPopoverHeightDp
+                    maxHeightDp = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .72f).dp
                 )
             }
         }
@@ -449,7 +449,7 @@ fun PdfAnnotationToolbar(
                 // Keep the physical resize dot on the right even when the lesson is RTL.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().onSizeChanged { onBarMeasured(it.height) },
+                        modifier = Modifier.fillMaxWidth().onGloballyPositioned { anchor?.bounds = it.boundsInWindow() }.onSizeChanged { onBarMeasured(it.height) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -519,7 +519,7 @@ fun PdfAnnotationToolbar(
                                 if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image"), Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
                             CompositionLocalProvider(LocalHiddenDockTools provides hidden) { dockActions() }
                         }
-                        DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
+                        DockAction(Icons.Rounded.AutoAwesome, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
                             Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {
                             setSettingsExpanded(false)
                             quickActions = !quickActions

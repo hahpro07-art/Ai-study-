@@ -524,7 +524,7 @@ private suspend fun StudySession.runIngestIntoSubjectLocked(
 
 /** Add a real writable page, preserving the existing document ID and all page/ink rows. */
 internal fun StudySession.appendPdfPage(
-    fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor
+    fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor, insertAt: Int
 ) {
     val sid = _workspace.value.activeSubjectId ?: return
     val req = "ingest:$sid"
@@ -548,14 +548,14 @@ internal fun StudySession.appendPdfPage(
                 prepared = target
                 templateFile = donor
                 staging = stage
-                val count = com.example.domain.pdf.PdfPageEditing.append(original, stage, previous.pageCount, template, color, donor)
+                val count = com.example.domain.pdf.PdfPageEditing.append(original, stage, previous.pageCount, template, color, donor, insertAt)
                 check(count == previous.pageCount + 1 && stage.length() > 16L)
                 val hash = ContentHashUtil.sha256File(stage)
                 storageManager.preserveVersion(previous)
                 // Commit DB pointer and blank page atomically: never mutate the original binary.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     check(stage.renameTo(target))
-                    check(localDao.commitAppendedPdf(previous, target.absolutePath, target.length(), hash))
+                    check(localDao.commitAppendedPdf(previous, target.absolutePath, target.length(), hash, insertAt))
                     committed = true
                 }
                 // Keep the previous version in history; never delete an external/restored path.
@@ -564,10 +564,10 @@ internal fun StudySession.appendPdfPage(
                     (original.name == "$fileId.pdf" || original.name.startsWith("$fileId.rev_"))) {
                     original.delete()
                 }
-                count
+                insertAt
             }
             onLocalDataMutated()
-            if (_workspace.value.selectedPdfFileId == fileId) selectPdfFile(fileId, newPage)
+            if (_workspace.value.selectedPdfFileId == fileId) selectPdfFile(fileId, newPage, isExplicitNavigation = true)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (err: Exception) {
