@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -666,7 +668,15 @@ fun PdfViewerPane(
     val supportsOfficeInk = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
     val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
     var showPageEdit by rememberSaveable(selectedFile?.id) { mutableStateOf("") }
-    var showPageMedia by rememberSaveable(selectedFile?.id, currentPageNumber) { mutableStateOf(false) }
+    var showPageMedia by remember(selectedFile?.id) { mutableStateOf(false) }
+    var mediaMode by remember(selectedFile?.id) { mutableStateOf("audio") }
+    var mediaPage by remember(selectedFile?.id) { mutableStateOf(currentPageNumber) }
+    fun openMedia(mode: String) {
+        if (showPageMedia) return
+        mediaMode = mode
+        mediaPage = currentPageNumber
+        showPageMedia = true
+    }
     val editablePdf = selectedFile?.docFormat.equals("PDF", true) && !isOfficeVisualFormat
     val sharedMenu = LocalReaderMenu.current
     val menuItems: ReaderItems = { dismiss ->
@@ -766,8 +776,11 @@ fun PdfViewerPane(
                 ui.showInDocSearchDialog = true
             }
             if ("create" !in hidden) createAction()
-            if (selectedFile != null && "layers" !in hidden) {
-                DockAction(Icons.Rounded.Layers, if (isAr) "الطبقات" else com.example.core.uiLabel("Layers")) { showLayers = true }
+            if (selectedFile != null) {
+                if ("sticky" !in hidden) DockAction(Icons.AutoMirrored.Filled.StickyNote2, if (isAr) "ملاحظة لاصقة" else "Sticky note") {
+                    ui.pendingStickyNoteAnchor = Triple(currentPageNumber, NormalizedStrokePoint(.5f, .35f), "")
+                }
+                if ("record" !in hidden) DockAction(Icons.Rounded.Mic, if (isAr) "تسجيل صوتي" else "Record") { openMedia("record") }
             }
             if (gestureState.interactionMode != PdfInteractionMode.READ) {
                 DockAction(ReaderIcons.Hand, if (isAr) "وضع القراءة" else com.example.core.uiLabel("Read")) {
@@ -1004,15 +1017,10 @@ fun PdfViewerPane(
                 }
                 }
 
-                val mediaCount = fileAnnotations.count { it.pageNumber == currentPageNumber && it.isReaderMedia }
-                if (mediaCount > 0 && !placement.active) {
-                    Surface(modifier = Modifier.align(Alignment.CenterStart).padding(8.dp),
-                        shape = MaterialTheme.shapes.large, tonalElevation = 3.dp) {
-                        androidx.compose.material3.TextButton(onClick = { showPageMedia = true }, modifier = Modifier.testTag("reader_page_media")) {
-                            Text(if (isAr) "وسائط ($mediaCount)" else "Media ($mediaCount)")
-                        }
-                    }
-                }
+                CompositionLocalProvider(LocalExtras provides if (selectedFile == null) null else ReaderExtras(
+                    layers = { showLayers = true }, video = { openMedia("video") }, audio = { openMedia("audio") },
+                    page = if (editablePdf && onAppendPdfPage != null) ({ showPageEdit = "append" }) else null
+                )) {
                 if (!placement.active) PdfViewerFloatingOverlays(
                     readingList = listState, spacingPx = pageSpacingPx,
                     dockActions = dockActions,
@@ -1074,13 +1082,14 @@ fun PdfViewerPane(
                     onSaveExtractedSelectionNote = onSaveExtractedSelectionNote,
                     onDismissSelectionAiResult = onDismissSelectionAiResult
                 )
+                }
             }
         }
     }
 
     if (showPageMedia && selectedFile != null) {
-        androidx.compose.runtime.key(selectedFile.id, currentPageNumber) {
-            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, currentPageNumber, fileAnnotations, isAr,
+        androidx.compose.runtime.key(selectedFile.id, mediaPage, mediaMode) {
+            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, mediaPage, fileAnnotations, isAr, mediaMode,
                 onAddAnnotation, onDeleteAnnotations) { showPageMedia = false }
         }
     }
@@ -2032,8 +2041,9 @@ private fun PdfViewerContinuousReadingList(
                     )
                 },
                 onStrokeMove = { pageNum, pt ->
+                    liveDrawingState.predictInk = latestActiveToolSettings.predictInk
                     val effectiveLiveStab = (latestActiveToolSettings.stabilization +
-                        latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost).coerceIn(0f, 0.92f)
+                        latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost).coerceIn(0f, 1f)
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
                     val strokePoint = if (rulerStrokePage == pageNum && toolNow in PdfAnnotationTool.PEN_FAMILY)
                         snapToRuler(pageNum, pt, false) else pt
@@ -2953,16 +2963,12 @@ private fun PdfViewerFloatingOverlays(
         val currentSelSnapshot = doc.activeSelection
         val selLayout = currentSelSnapshot?.let { doc.loadedPageLayouts[it.pageNumber] }
         if (selectedFile != null && currentSelSnapshot != null && selLayout != null) {
-            var flipArabic by remember(selectedFile.id) { mutableStateOf(false) }
-            val original = remember(selLayout, currentSelSnapshot) {
+            val selectedTextStr = remember(selLayout, currentSelSnapshot) {
                 PdfTextSelectionEngine.extractSelectedText(selLayout, currentSelSnapshot)
             }
-            val alternate = remember(original) { PdfTextSelectionEngine.toggleArabicOrder(original) }
-            val selectedTextStr = if (flipArabic) alternate else original
             if (selectedTextStr.isNotBlank()) {
                 PdfSelectionActionToolbar(
                     selectedText = selectedTextStr,
-                    onFlipArabic = if (original != alternate) ({ flipArabic = !flipArabic }) else null,
                     activeScope = currentSelSnapshot.scope,
                     language = language,
                     onChangeScope = { newScope ->

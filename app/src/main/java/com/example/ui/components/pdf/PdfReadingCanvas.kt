@@ -585,6 +585,7 @@ internal fun handlePenStrokeStart(
 
         activeTool == PdfAnnotationTool.LASER_POINTER -> {
             onClearLasso()
+            liveDrawingState.laserStyle = toolSettings
             liveDrawingState.inProgressLaserPoints.clear()
             liveDrawingState.inProgressLaserPoints.add(point)
             liveDrawingState.invalidateDraw()
@@ -679,6 +680,7 @@ internal fun handlePenStrokeMove(
         activeTool == PdfAnnotationTool.LASER_POINTER -> {
             val last = liveDrawingState.inProgressLaserPoints.lastOrNull()
             if (last == null || hypot(point.x - last.x, point.y - last.y) >= 0.0018f) {
+                if (!liveDrawingState.laserStyle.laserTrail) liveDrawingState.inProgressLaserPoints.clear()
                 liveDrawingState.inProgressLaserPoints.add(point)
                 liveDrawingState.invalidateDraw()
             }
@@ -761,6 +763,7 @@ internal fun handlePenStrokeEnd(
                     TemporaryLaserStroke(
                         pageNumber = pageNumber,
                         points = liveDrawingState.inProgressLaserPoints.toList(),
+                        style = liveDrawingState.laserStyle,
                         finishedAtMillis = System.currentTimeMillis()
                     )
                 )

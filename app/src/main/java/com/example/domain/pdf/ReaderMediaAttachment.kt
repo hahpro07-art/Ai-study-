@@ -35,6 +35,29 @@ internal object ReaderMediaAttachment {
             noteTitle = READER_MEDIA_MARKER, anchoredText = file.name, points = emptyList())
     }
 
+    fun embedUrl(link: String): String? {
+        val uri = runCatching { java.net.URI(link.trim()) }.getOrNull() ?: return null
+        if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port != -1) return null
+        val path = uri.path.orEmpty().trim('/')
+        val id = when (uri.host?.lowercase()) {
+            "youtu.be" -> path
+            "youtube.com", "www.youtube.com", "m.youtube.com" -> when {
+                path == "watch" -> uri.query?.split('&')?.firstOrNull { it.startsWith("v=") }?.drop(2)
+                path.startsWith("shorts/") || path.startsWith("embed/") -> path.substringAfter('/')
+                else -> null
+            }
+            "t.me" -> return if (path.matches(Regex("[A-Za-z][A-Za-z0-9_]{3,31}/[0-9]+"))) "https://t.me/$path?embed=1" else null
+            else -> null
+        } ?: return null
+        return if (id.matches(Regex("[A-Za-z0-9_-]{11}"))) "https://www.youtube-nocookie.com/embed/$id" else null
+    }
+
+    fun linkedVideo(subject: String, document: String, page: Int, name: String, link: String): PdfPageAnnotation {
+        require(embedUrl(link) != null && name.isNotBlank() && page > 0)
+        return PdfPageAnnotation(subjectId = subject, pdfFileId = document, pageNumber = page,
+            noteTitle = READER_MEDIA_MARKER, anchoredText = link.trim(), textOverlay = name.trim().take(100))
+    }
+
     fun kind(annotation: PdfPageAnnotation): ReaderMediaKind? {
         if (!annotation.isReaderMedia || !safeName.matches(annotation.anchoredText)) return null
         return if (annotation.anchoredText.endsWith(".m4a")) ReaderMediaKind.AUDIO else ReaderMediaKind.VIDEO

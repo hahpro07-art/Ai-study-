@@ -269,7 +269,10 @@ data class PenToolSettings(
     val pressureSensitive: Boolean = tool.supportsPressure,
     val tiltSensitive: Boolean = tool.supportsTilt,
     val stabilization: Float = if (tool == PdfAnnotationTool.FOUNTAIN_PEN || tool == PdfAnnotationTool.BRUSH_PEN) 0.35f else 0.18f,
-    val autoShapeEnabled: Boolean = tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL
+    val autoShapeEnabled: Boolean = tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL,
+    val predictInk: Boolean = true,
+    val laserTrail: Boolean = true,
+    val fadeMillis: Long = 1450L
 ) {
     val strokeWidthNorm: Float
         get() = (strokeWidthDp / 420f).coerceIn(0.0010f, 0.068f)
@@ -286,6 +289,9 @@ data class PenToolSettings(
         put("tilt", tiltSensitive)
         put("stabilization", stabilization.toDouble())
         put("autoShape", autoShapeEnabled)
+        put("predictInk", predictInk)
+        put("laserTrail", laserTrail)
+        put("fadeMillis", fadeMillis)
     }
 
     companion object {
@@ -311,6 +317,9 @@ data class PenToolSettings(
                     "stabilization",
                     if (tool == PdfAnnotationTool.FOUNTAIN_PEN || tool == PdfAnnotationTool.BRUSH_PEN) 0.35 else 0.18
                 ).toFloat().coerceIn(0f, 1f),
+                predictInk = obj.optBoolean("predictInk", true),
+                laserTrail = obj.optBoolean("laserTrail", true),
+                fadeMillis = obj.optLong("fadeMillis", 1450L).coerceIn(250L, 5000L),
                 autoShapeEnabled = obj.optBoolean(
                     "autoShape",
                     tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL
@@ -701,15 +710,16 @@ data class TemporaryLaserStroke(
     val id: String = UUID.randomUUID().toString(),
     val pageNumber: Int,
     val points: List<NormalizedStrokePoint>,
-    val finishedAtMillis: Long = System.currentTimeMillis()
+    val finishedAtMillis: Long = System.currentTimeMillis(),
+    val style: PenToolSettings = PenToolSettings(PdfAnnotationTool.LASER_POINTER)
 ) {
     val lastUpdatedMillis: Long
         get() = finishedAtMillis
 
     fun computeAlpha(nowMillis: Long): Float {
         val elapsed = (nowMillis - finishedAtMillis).coerceAtLeast(0L)
-        if (elapsed >= 1450L) return 0f
-        return (1f - (elapsed.toFloat() / 1450f)).coerceIn(0f, 1f)
+        if (elapsed >= style.fadeMillis) return 0f
+        return (1f - (elapsed.toFloat() / style.fadeMillis)).coerceIn(0f, 1f)
     }
 
     fun isExpired(nowMillis: Long): Boolean = computeAlpha(nowMillis) <= 0.01f

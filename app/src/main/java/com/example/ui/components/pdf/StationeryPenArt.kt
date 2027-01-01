@@ -70,7 +70,6 @@ fun StationeryPenItem(
 
     Box(
         modifier = modifier
-            .minimumInteractiveComponentSize()
             .width(slotW)
             .height(slotH)
             .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
