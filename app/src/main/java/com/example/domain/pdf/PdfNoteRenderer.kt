@@ -86,10 +86,10 @@ internal fun drawStickyNoteOnAndroidCanvas(
         val pad = unit*.065f
         val pen = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xff24221d.toInt()
-            textSize = unit*.132f
+            textSize = unit*.105f
         }
         val layout = StaticLayout.Builder.obtain(content, 0, content.length, pen, (width-2*pad).toInt().coerceAtLeast(1))
-            .setIncludePad(false).setMaxLines(5).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+            .setIncludePad(false).setMaxLines((height * .78f / (pen.textSize * 1.2f)).toInt().coerceAtLeast(1)).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
         canvas.clipRect(0f,0f,width,height)
         canvas.translate(pad, height*.15f)
         layout.draw(canvas)

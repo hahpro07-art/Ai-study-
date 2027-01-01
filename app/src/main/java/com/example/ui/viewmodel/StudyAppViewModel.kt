@@ -262,8 +262,8 @@ class StudyAppViewModel(
         openImmediately: Boolean = true
     ) = session.createNotebook(subjectId, title, template, paperColor, pageCount, openImmediately)
 
-    fun appendPdfPage(fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor) =
-        session.appendPdfPage(fileId, template, color)
+    fun appendPdfPage(fileId: String, template: NotebookPaperTemplate, color: NotebookPaperColor, insertAt: Int) =
+        session.appendPdfPage(fileId, template, color, insertAt)
 
     fun expandPdfPageCopy(fileId: String, page: Int, fraction: Float) =
         session.expandPdfPageCopy(fileId, page, fraction)

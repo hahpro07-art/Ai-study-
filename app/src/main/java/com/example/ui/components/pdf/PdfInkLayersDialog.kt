@@ -35,21 +35,25 @@ internal fun PdfInkLayersDialog(
             confirmButton = { TextButton(onClick = { onRemove(target, false); deleting = null }) { Text(if (isAr) "حذف" else "Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(if (isAr) "إلغاء" else "Cancel") } })
     }
+    var showDefaults by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     fun validName() = name.trim().isNotEmpty() && name.length <= 60 &&
         customLayers.none { it.id != editing?.id && it.anchoredText.equals(name.trim(), true) }
-    KnowraAlert(onDismissRequest = onDismiss,
+    com.example.ui.components.DockPanel(onDismissRequest = onDismiss,
         title = { Text(if (isAr) "طبقات الملاحظات" else "Ink layers") },
         text = {
             Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isAr) "الطبقات الافتراضية" else "Default categories", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (isAr) "الطبقات" else "Layers", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = { showDefaults = !showDefaults }) { Text(if (isAr) "الافتراضية" else "Defaults") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(activeLayer.isEmpty(), { onSelect("") })
                     Text(if (isAr) "تلقائي حسب الأداة" else "Automatic by tool", Modifier.weight(1f))
                     if (hasSelection) TextButton(onClick = { onMoveSelection("") }) { Text(if (isAr) "نقل" else "Move") }
                 }
-                PdfInkLayer.entries.forEach { layer ->
+                if (showDefaults) PdfInkLayer.entries.forEach { layer ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (isAr) layer.ar else layer.en, Modifier.weight(1f))
                         Switch(layer.name !in hidden, { onVisibility(layer.name, it) }, modifier = Modifier.testTag("pdf_layer_${layer.name.lowercase()}"))
@@ -64,7 +68,7 @@ internal fun PdfInkLayersDialog(
                     val here = remember(contents, layer.id) { contents.filter { it.customLayerId == layer.id } }
                     Surface(shape = MaterialTheme.shapes.medium, color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Canvas(Modifier.padding(5.dp).size(34.dp,44.dp)) {
+                            Canvas(Modifier.padding(7.dp).size(48.dp,60.dp)) {
                                 drawRect(Color.White)
                                 here.forEach { mark ->
                                     val b = mark.boundingBox
@@ -80,7 +84,13 @@ internal fun PdfInkLayersDialog(
                                     }
                                 }
                             }
-                            Text(layer.anchoredText, Modifier.weight(1f).clickable(enabled = !frozen) { onSelect(layer.id) }.padding(vertical = 12.dp))
+                            Column(Modifier.weight(1f).clickable(enabled = !frozen) { onSelect(layer.id) }.padding(vertical = 12.dp)) {
+                                Text(layer.anchoredText, style = MaterialTheme.typography.titleSmall)
+                                Text(if (isAr) "${here.size} عنصر" else "${here.size} items",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (selected) Text(if (isAr) "نشطة" else "Active", color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
                             IconButton(onClick = { onLock(layer.id) }) {
                                 Icon(if (frozen) Icons.Default.Lock else Icons.Default.LockOpen, if (isAr) "قفل الطبقة" else "Lock layer")
                             }

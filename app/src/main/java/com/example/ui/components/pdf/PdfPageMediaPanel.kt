@@ -12,6 +12,8 @@ import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalConfiguration
 import android.os.Build
 import android.widget.MediaController
 import android.widget.VideoView
@@ -19,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -124,7 +127,6 @@ internal fun PdfPageMediaPanel(
     }
     var pausedAt by remember { mutableLongStateOf(0L) }
     var requesting by remember { mutableStateOf(mode == "record") }
-    var name by remember { mutableStateOf("") }
     var link by remember { mutableStateOf("") }
     fun begin() {
         pausedAt = 0L
@@ -167,8 +169,7 @@ internal fun PdfPageMediaPanel(
                 }
             }
         }
-    } else if (play == null && !requesting) Popup(alignment = androidx.compose.ui.AbsoluteAlignment.CenterRight, onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+    } else if (play == null && !requesting) com.example.ui.components.DockPopup(onDismiss, right = !videoMode) {
         Surface(Modifier.padding(12.dp).widthIn(max = 346.dp).fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge, shadowElevation = 8.dp) {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,16 +179,26 @@ internal fun PdfPageMediaPanel(
                     IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
                 }
                 if (videoMode) {
-                    OutlinedTextField(name, { name = it.take(100) }, label = { Text(if (isAr) "اسم الفيديو" else "Video name") }, singleLine = true)
                     val valid = ReaderMediaAttachment.embedUrl(link) != null
+                    var saving by remember { mutableStateOf(false) }
+                    val scope = rememberCoroutineScope()
                     OutlinedTextField(link, { link = it.take(2048) }, label = { Text("YouTube / Telegram") }, singleLine = true,
                         isError = link.isNotEmpty() && !valid)
                     Button(onClick = {
-                        val item = ReaderMediaAttachment.linkedVideo(file.subjectId, file.id, page, name, link)
-                        latestAdd(item)
-                        name = ""; link = ""; play = item
-                    }, enabled = name.isNotBlank() && valid, modifier = Modifier.testTag("reader_insert_video")) {
-                        Text(if (isAr) "حفظ وفتح" else "Save and open")
+                        val url = link
+                        saving = true
+                        scope.launch {
+                            try {
+                                val title = ReaderMediaAttachment.fetchTitle(url)
+                                    ?: if (isAr) "فيديو" else "Video"
+                                val item = ReaderMediaAttachment.linkedVideo(file.subjectId, file.id, page, title, url)
+                                latestAdd(item)
+                                link = ""; play = item
+                            } finally { saving = false }
+                        }
+                    }, enabled = valid && !saving, modifier = Modifier.testTag("reader_insert_video")) {
+                        Text(if (saving) { if (isAr) "جارٍ تحميل الاسم…" else "Loading title…" }
+                            else if (isAr) "حفظ وفتح" else "Save and open")
                     }
                 } else Button(onClick = { begin() }, modifier = Modifier.testTag("reader_record_audio")) {
                     Text(if (isAr) "تسجيل" else "Record")
@@ -203,6 +214,7 @@ internal fun PdfPageMediaPanel(
                         var more by remember(item.id) { mutableStateOf(false) }
                         Box {
                             IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, if (isAr) "خيارات" else "Options") }
+                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
                             DropdownMenu(more, { more = false }) {
                                 DropdownMenuItem({ Text(if (isAr) "تعديل الاسم" else "Rename") }, { more = false; renaming = item })
                                 if (audio) DropdownMenuItem({ Text(if (isAr) "مشاركة" else "Share") }, {
@@ -219,6 +231,7 @@ internal fun PdfPageMediaPanel(
                                     }.onFailure { error = if (isAr) "تعذّرت مشاركة التسجيل" else "Unable to share recording" }
                                 })
                                 DropdownMenuItem({ Text(if (isAr) "إزالة" else "Remove") }, { more = false; remove = item })
+                            }
                             }
                         }
                     }
@@ -247,16 +260,27 @@ internal fun PdfPageMediaPanel(
         else {
             val handler = LocalUriHandler.current
             var delta by remember { mutableStateOf(Offset.Zero) }
-            var mini by remember { mutableStateOf(false) }
-            Popup(alignment = Alignment.Center, offset = IntOffset(delta.x.toInt(), delta.y.toInt())) {
-                Surface(Modifier.width(if (mini) 230.dp else 370.dp), shape = MaterialTheme.shapes.large, shadowElevation = 8.dp) {
+            var scale by remember { mutableFloatStateOf(1f) }
+            val screen = LocalConfiguration.current
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val panelWidth = (370 * scale).dp.coerceAtMost((screen.screenWidthDp - 16).dp)
+            val panelHeight = (214 * scale).dp.coerceAtMost((screen.screenHeightDp - 100).dp.coerceAtLeast(120.dp))
+            val limitX = with(density) { ((screen.screenWidthDp.dp - panelWidth) / 2).toPx().coerceAtLeast(0f) }
+            val limitY = with(density) { ((screen.screenHeightDp.dp - panelHeight - 64.dp) / 2).toPx().coerceAtLeast(0f) }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            Popup(alignment = Alignment.Center, offset = IntOffset(delta.x.coerceIn(-limitX, limitX).toInt(), delta.y.coerceIn(-limitY, limitY).toInt())) {
+                Surface(Modifier.width(panelWidth), shape = MaterialTheme.shapes.large, shadowElevation = 8.dp) {
                     Column {
-                        Row(Modifier.padding(start = 12.dp).pointerInput(Unit) {
-                            detectDragGestures { change, drag -> change.consume(); delta += drag }
+                        Row(Modifier.padding(start = 12.dp).pointerInput(limitX, limitY) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                delta = Offset((delta.x + drag.x).coerceIn(-limitX, limitX), (delta.y + drag.y).coerceIn(-limitY, limitY))
+                            }
                         }, verticalAlignment = Alignment.CenterVertically) {
                             Text(item.textOverlay, Modifier.weight(1f), maxLines = 1)
                             TextButton(onClick = { runCatching { handler.openUri(item.anchoredText) } }) { Text(if (isAr) "خارجي" else "Open") }
-                            TextButton(onClick = { mini = !mini }) { Text(if (mini) "+" else "−") }
+                            TextButton(onClick = { scale = (scale - .25f).coerceAtLeast(.65f) }) { Text("−") }
+                            TextButton(onClick = { scale = (scale + .25f).coerceAtMost(2f) }) { Text("+") }
                             IconButton(onClick = { play = null }) { Icon(Icons.Rounded.Close, if (isAr) "إغلاق" else "Close") }
                         }
                         AndroidView(factory = { ctx ->
@@ -264,15 +288,21 @@ internal fun PdfPageMediaPanel(
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
                                 settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                webChromeClient = android.webkit.WebChromeClient()
                                 webViewClient = object : android.webkit.WebViewClient() {
                                     override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest) = request.isForMainFrame
                                 }
-                                loadUrl(embed)
+                                // YouTube needs a referrer identifying the embedding application.
+                                if (embed.startsWith("https://www.youtube-nocookie.com/")) {
+                                    loadUrl(embed + "?controls=1&playsinline=1", mapOf("Referer" to "https://${ctx.packageName}/"))
+                                } else loadUrl(embed)
                             }
-                        }, modifier = Modifier.fillMaxWidth().height(if (mini) 1.dp else 214.dp),
+                        }, modifier = Modifier.fillMaxWidth().height(panelHeight),
                             onRelease = { it.stopLoading(); it.destroy() })
                     }
                 }
+            }
             }
         }
     }
@@ -286,13 +316,21 @@ private fun MediaPlayback(item: PdfPageAnnotation, isAr: Boolean, dismiss: () ->
     var error by remember { mutableStateOf(file == null) }
     var playing by remember { mutableStateOf(false) }
     var prepared by remember { mutableStateOf(false) }
+    var position by remember(item) { mutableFloatStateOf(0f) }
+    var duration by remember(item) { mutableFloatStateOf(1f) }
+    var volume by remember(item) { mutableFloatStateOf(1f) }
+    var speed by remember(item) { mutableFloatStateOf(1f) }
+    fun time(value: Float): String {
+        val seconds = value.toInt().coerceAtLeast(0) / 1000
+        return "%d:%02d".format(seconds / 60, seconds % 60)
+    }
     val player = remember(item, audio) { if (audio && file != null) MediaPlayer() else null }
     var video by remember { mutableStateOf<VideoView?>(null) }
     DisposableEffect(player, file) {
         if (player != null && file != null) {
             try {
                 player.setDataSource(file.absolutePath)
-                player.setOnPreparedListener { prepared = true }
+                player.setOnPreparedListener { duration = it.duration.toFloat().coerceAtLeast(1f); prepared = true }
                 player.setOnCompletionListener { playing = false }
                 player.setOnErrorListener { _, _, _ -> error = true; playing = false; true }
                 player.prepareAsync()
@@ -313,16 +351,47 @@ private fun MediaPlayback(item: PdfPageAnnotation, isAr: Boolean, dismiss: () ->
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    KnowraAlert(onDismissRequest = dismiss, title = { Text(if (isAr) "تشغيل الوسائط" else "Play media") },
+    LaunchedEffect(player, playing, prepared) {
+        while (playing && prepared) {
+            position = runCatching { player?.currentPosition?.toFloat() ?: 0f }.getOrDefault(0f)
+            delay(200)
+        }
+    }
+    com.example.ui.components.DockPanel(onDismissRequest = dismiss, title = { Text(if (isAr) "تشغيل الوسائط" else "Play media") },
         text = {
             when {
                 error -> Text(if (isAr) "الملف غير متاح أو لا يدعم الجهاز تشغيله." else "The file is missing or the device cannot play it.")
-                audio -> Button(onClick = {
-                    if (player != null && prepared) {
-                        if (playing) player.pause() else player.start()
-                        playing = !playing
+                audio -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Slider(position.coerceIn(0f, duration), { next ->
+                        position = next
+                        if (prepared) runCatching { player?.seekTo(next.toInt()) }
+                    }, enabled = prepared, valueRange = 0f..duration)
+                    Text("${time(position)} / ${time(duration)}")
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        TextButton(enabled = prepared, onClick = {
+                            position = (position - 10000f).coerceAtLeast(0f); runCatching { player?.seekTo(position.toInt()) }
+                        }) { Text("−10s") }
+                        Button(enabled = prepared, onClick = {
+                            if (player != null && prepared) runCatching {
+                                if (playing) player.pause() else { player.start(); player.playbackParams = player.playbackParams.setSpeed(speed) }
+                                playing = !playing
+                            }.onFailure { error = true }
+                        }) { Text(if (playing) { if (isAr) "إيقاف مؤقت" else "Pause" } else { if (isAr) "تشغيل" else "Play" }) }
+                        TextButton(enabled = prepared, onClick = {
+                            position = (position + 10000f).coerceAtMost(duration); runCatching { player?.seekTo(position.toInt()) }
+                        }) { Text("+10s") }
                     }
-                }, enabled = prepared) { Text(if (playing) { if (isAr) "إيقاف مؤقت" else "Pause" } else { if (isAr) "تشغيل" else "Play" }) }
+                    Text(if (isAr) "الصوت" else "Volume")
+                    Slider(volume, { volume = it; runCatching { player?.setVolume(it, it) } }, enabled = prepared)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+                            FilterChip(speed == value, {
+                                speed = value
+                                if (playing) runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(value) } }
+                            }, { Text("${value}×") })
+                        }
+                    }
+                }
                 file != null -> AndroidView(factory = { ctx ->
                     VideoView(ctx).apply {
                         val controls = MediaController(ctx); controls.setAnchorView(this); setMediaController(controls)

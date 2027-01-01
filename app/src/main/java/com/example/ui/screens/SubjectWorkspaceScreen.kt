@@ -304,7 +304,7 @@ fun SubjectWorkspaceScreen(
             onCreateQuickNote = documentActions.onCreateQuickNote,
             onOpenWhiteboardCreator = { showWhiteboardDialog = true },
             onOpenNotebookCreator = { showNotebookDialog = true },
-            onAppendPdfPage = { template, color -> selectedPdf?.id?.let { documentActions.onAppendPdfPage(it, template, color) } },
+            onAppendPdfPage = { template, color, insertAt -> selectedPdf?.id?.let { documentActions.onAppendPdfPage(it, template, color, insertAt) } },
             onExpandPdfPageCopy = { fraction -> selectedPdf?.id?.let { documentActions.onExpandPdfPageCopy(it, workspace.currentPageNumber, fraction) } },
             onImportImages = documentActions.onImportImages,
             onImportPdfOnly = documentActions.onImportPdfOnly,

@@ -46,7 +46,7 @@ fun PdfPenSettingsPopover(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    Surface(modifier = Modifier.widthIn(max = 400.dp), color = readerSurface, shape = MaterialTheme.shapes.large) {
+    Surface(modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(), color = readerSurface, shape = MaterialTheme.shapes.large, shadowElevation = 6.dp) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(modifier.fillMaxWidth().heightIn(max = maxHeightDp).testTag("pdf_pen_settings_panel")
                 .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
@@ -201,6 +201,9 @@ fun PdfPenSettingsPopover(
                         onUpdateToolSettings(activeToolSettings.copy(opacity = it))
                     }
                     if (activeTool in PdfAnnotationTool.PEN_FAMILY) {
+                        PenSwitch(if (isAr) "تصحيح الأشكال تلقائيًا عند رفع القلم" else "Snap shapes on release", ink.snapOnRelease) {
+                            onUpdateToolSettings(ink.copy(snapOnRelease = it))
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(if (isAr) "تصحيح الشكل عند تثبيت القلم" else "Draw and hold to snap")
@@ -255,7 +258,7 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
     update: (HandwritingToolSettings) -> Unit, close: () -> Unit) {
     val current = settings.beautification
     fun set(value: HandwritingBeautificationSettings) = update(settings.copy(beautification = value))
-    KnowraAlert(onDismissRequest = close, title = { Text(if (ar) "تحسين الخط" else "Handwriting") },
+    DockPanel(onDismissRequest = close, title = { Text(if (ar) "تحسين الخط" else "Handwriting") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 PenSwitch(if (ar) "تحسين أثناء الكتابة" else "Real-time smoothing", current.enabled) { set(current.copy(enabled = it)) }
@@ -293,7 +296,33 @@ private fun PenSwitch(label: String, value: Boolean, update: (Boolean) -> Unit) 
 @Composable
 private fun PenSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, tag: String, update: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.widthIn(max = 84.dp), fontSize = 13.sp)
+        var info by remember(tag) { mutableStateOf(false) }
+        val ar = title.any { it.code in 0x0600..0x06ff }
+        val description = when (tag) {
+            "pdf_pen_stabilization_slider" -> "يخفف اهتزاز اليد. زيادته تجعل الخط أنعم وأبطأ." to "Filters hand tremor. Higher values add smoothing and lag."
+            "pdf_pen_opacity_slider" -> "كلما زادت العتامة، ظهر الحبر أوضح وغطّى ما تحته." to "Higher opacity hides more of the page under the ink."
+            "nib_contrast" -> "يغيّر عرض الخط حسب اتجاه الحركة." to "Varies line width with stroke direction."
+            "nib_angle" -> "يحدد اتجاه الطرف العريض للقلم." to "Rotates the broad edge of the nib."
+            "ink_flow" -> "يضبط كثافة الحبر على الورق." to "Controls the ink density on paper."
+            "pen_dash" -> "طول كل جزء من الخط المتقطع." to "Length of each dash."
+            "pen_gap" -> "المسافة بين الشرطات أو النقاط." to "Space between dashes or dots."
+            "laser_fade" -> "زمن اختفاء أثر الليزر بالثواني." to "Seconds before laser marks fade."
+            "ink_alignment_strength" -> "مقدار تنعيم الخط وتقريبه من السطر." to "Strength of smoothing and alignment."
+            else -> when {
+                tag.contains("pressure") -> "تأثير ضغط اليد على سمك الخط." to "How strongly pressure affects width."
+                tag.contains("eraser") -> "عرض المنطقة التي تمسحها الحركة." to "Width of the erased area."
+                else -> "عرض الأثر الذي يتركه القلم." to "Width of the mark on paper."
+            }
+        }
+        Text(title, Modifier.widthIn(max = 112.dp), fontSize = 13.sp)
+        Box {
+            Text("!", Modifier.padding(5.dp).size(23.dp).border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                .clickable { info = true }, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                color = MaterialTheme.colorScheme.primary)
+            DropdownMenu(info, { info = false }) {
+                Text(if (ar) description.first else description.second, Modifier.widthIn(max = 244.dp).padding(12.dp))
+            }
+        }
         com.example.ui.components.KnowraSlider(value.coerceIn(range), update, Modifier.weight(1f).testTag(tag), valueRange = range)
         Text("%.2f".format(value), fontSize = 12.sp)
     }

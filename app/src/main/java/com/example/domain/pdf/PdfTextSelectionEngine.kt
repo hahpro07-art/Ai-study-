@@ -783,7 +783,15 @@ object PdfTextSelectionEngine {
             out.append(w.text)
             lastLineIdx = w.lineIndex
         }
-        return automaticArabicOrder(out.toString().trim())
+        // Determine direction from surrounding glyphs even for a single ambiguous word.
+        val selected = out.toString().trim()
+        val lines = layout.words.subList(start, end + 1).map { it.lineIndex }.distinct()
+        val context = layout.words.filter { it.lineIndex in lines }.groupBy { it.lineIndex }
+        return selected.split('\n').mapIndexed { index, part ->
+            val line = context[lines.getOrNull(index)]?.joinToString(" ") { it.text }.orEmpty()
+            if (line.isNotBlank() && automaticArabicOrder(line) != line) toggleArabicOrder(part)
+            else automaticArabicOrder(part)
+        }.joinToString("\n")
     }
 
     // Score each selected line so that words with no direction cues follow their neighbours.
@@ -793,7 +801,9 @@ object PdfTextSelectionEngine {
             when {
                 word in setOf("في", "من", "إلى", "على", "هذا", "هذه", "هو", "هي", "مع", "مرحبا", "اهلا", "أهلا", "أهلاً", "سهلا") -> 3
                 word.startsWith("ال") && word.length >= 4 -> 2
-                word.endsWith("ة") -> 1
+                word.endsWith("ة") -> 2
+                word.startsWith("ة") || word.startsWith("ى") -> -3
+                word.endsWith("ى") || word.endsWith("ات") || word.endsWith("ون") -> 2
                 else -> 0
             }
         }.sum()

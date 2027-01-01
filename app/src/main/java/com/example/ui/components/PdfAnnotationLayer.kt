@@ -142,6 +142,7 @@ class PdfLiveDrawingState {
     private var lastMotionAnchor: NormalizedStrokePoint? = null
     private var holdAttempted = false
     private var latestRawInkPoint: NormalizedStrokePoint? = null
+    private val rawShapeSamples = ArrayList<NormalizedStrokePoint>()
     var livePageAspectRatio: Float = .707f
     private val HOLD_TIME_MS = 480L
 
@@ -156,7 +157,7 @@ class PdfLiveDrawingState {
         val box = inProgressPoints
         val span = hypot(box.maxOf { it.x } - box.minOf { it.x }, box.maxOf { it.y } - box.minOf { it.y })
         if (span < .035f) return false  // never correct an accidental tap or a tiny letter
-        val raw = if (latestRawInkPoint != null) box.dropLast(1) + latestRawInkPoint!! else box
+        val raw = rawShapeSamples.toList().ifEmpty { box.toList() }
         val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(raw, livePageAspectRatio) ?: return false
         heldShapePreview = snapped
         invalidatePage(activePageNumber)
@@ -168,6 +169,7 @@ class PdfLiveDrawingState {
         heldShapePreview = null
         lastMotionAnchor = null
         latestRawInkPoint = null
+        rawShapeSamples.clear()
         holdAttempted = false
         holdGestureRevision++
     }
@@ -645,6 +647,7 @@ class PdfLiveDrawingState {
         lastMotionAtMs = nowMs
         lastMotionAnchor = firstPoint
         latestRawInkPoint = firstPoint
+        rawShapeSamples.add(firstPoint)
         livePageAspectRatio = pageAspectRatio.coerceIn(.3f, 3f)
         activePageNumber = meta.pageNumber
         inProgressStrokeMeta = if (activeCustomLayerId.isNotBlank()) meta.copy(customLayerId = activeCustomLayerId) else meta
@@ -663,6 +666,16 @@ class PdfLiveDrawingState {
     ) {
         val meta = inProgressStrokeMeta
         latestRawInkPoint = point
+        val rawPrevious = rawShapeSamples.lastOrNull()
+        if (rawPrevious == null || hypot(rawPrevious.x - point.x, rawPrevious.y - point.y) > .00045f) {
+            // Bound memory and retain first/last samples during a long continuous stroke.
+            if (rawShapeSamples.size >= 2048) {
+                val compact = rawShapeSamples.filterIndexed { index, _ -> index % 2 == 0 }
+                rawShapeSamples.clear()
+                rawShapeSamples.addAll(compact)
+            }
+            rawShapeSamples.add(point)
+        }
         val anchor = lastMotionAnchor
         if (anchor == null || hypot(point.x - anchor.x, point.y - anchor.y) >= .0028f) {
             lastMotionAtMs = nowMs
@@ -730,6 +743,7 @@ class PdfLiveDrawingState {
         tryHoldShape(nowMs)
         val meta = inProgressStrokeMeta
         val held = heldShapePreview
+        val recognitionSamples = rawShapeSamples.toList()
         val rawPts = if (inProgressPoints.size >= 4 && meta != null && meta.tool in PdfAnnotationTool.PEN_FAMILY && latestRawInkPoint != null)
             inProgressPoints.dropLast(1) + latestRawInkPoint!!
         else inProgressPoints.toList()
@@ -767,6 +781,14 @@ class PdfLiveDrawingState {
                 isShapeSnapped = true
                 listOf(rawPts.first(), rawPts.last())
             }
+            autoShapeEnabled && meta.tool in PdfAnnotationTool.PEN_FAMILY -> {
+                // Keep dots and small handwritten loops. Only larger strokes are automatic.
+                val span = maxOf((rawPts.maxOf { it.x } - rawPts.minOf { it.x }) * livePageAspectRatio,
+                    rawPts.maxOf { it.y } - rawPts.minOf { it.y })
+                val snapped = if (span >= .048f) ShapeRecognitionEngine.trySnapFreehandToShape(recognitionSamples.ifEmpty { rawPts }, livePageAspectRatio) else null
+                isShapeSnapped = snapped != null
+                snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
+            }
             autoShapeEnabled && meta.tool !in PdfAnnotationTool.PEN_FAMILY -> {
                 val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts, livePageAspectRatio)
                 isShapeSnapped = snapped != null
@@ -800,9 +822,9 @@ class PdfLiveDrawingState {
                 beautificationSettings.writingFont == com.example.domain.pdf.HandwritingStylePreset.CALLIGRAPHIC_NASKH))
 
         val completed = meta.withPencilPressure(finalPoints).copy(
-            tool = if (held != null) PdfAnnotationTool.SHAPE_TOOL else meta.tool,
+            tool = if (isShapeSnapped && meta.tool in PdfAnnotationTool.PEN_FAMILY) PdfAnnotationTool.SHAPE_TOOL else meta.tool,
             points = finalPoints,
-            pressureSensitive = if (held != null) false else effectivePressureSensitive
+            pressureSensitive = if (isShapeSnapped) false else effectivePressureSensitive
         )
         if (commitOptimistically && completed.tool != PdfAnnotationTool.LASER_POINTER) {
             commitStrokeOptimistically(completed)
@@ -1397,7 +1419,7 @@ internal fun isDotStrokeInPixels(
 
 // --- HIGH-QUALITY BAKED ANDROID CANVAS PEN RENDERER (ALL 10+ TOOLS) ---
 
-private val PENCIL_ANDROID_DASH = DashPathEffect(floatArrayOf(1.6f, 0.8f, 3.1f, 1.2f, 0.7f, 0.9f), 0f)
+private val PENCIL_ANDROID_DASH = DashPathEffect(floatArrayOf(0.8f, 0.5f, 1.7f, 0.7f, 0.45f, 0.6f), 0f)
 private val HIGHLIGHTER_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
 
 private fun PdfPageAnnotation.withPencilPressure(samples: List<NormalizedStrokePoint>): PdfPageAnnotation {
@@ -1545,12 +1567,12 @@ internal fun drawAnnotationToAndroidCanvas(
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
             // Soft outer graphite shading (widens naturally when M-Pencil is tilted!)
             paint.style = Paint.Style.STROKE
-            paint.alpha = (alphaInt * 0.23f * tiltAlphaScale).roundToInt().coerceIn(16, 128)
+            paint.alpha = (alphaInt * 0.16f * tiltAlphaScale).roundToInt().coerceIn(16, 128)
             paint.strokeWidth = baseWidthPx * 1.96f * tiltShadeWidth
             canvas.drawPath(path, paint)
 
             // Crisp textured graphite core
-            paint.alpha = (alphaInt * 0.67f * tiltAlphaScale).roundToInt().coerceIn(28, 235)
+            paint.alpha = (alphaInt * 0.58f * tiltAlphaScale).roundToInt().coerceIn(28, 235)
             paint.strokeWidth = baseWidthPx * 0.88f * (1f + avgTilt * 0.45f)
             paint.pathEffect = PENCIL_ANDROID_DASH
             canvas.drawPath(path, paint)
@@ -1626,7 +1648,7 @@ private fun fillSmoothAndroidPath(
 
 // --- ZERO-ALLOCATION LIVE STROKE RENDERER (COMPOSE DRAWSCOPE) ---
 
-private val PENCIL_COMPOSE_DASH = PathEffect.dashPathEffect(floatArrayOf(1.6f, 0.8f, 3.1f, 1.2f, 0.7f, 0.9f), 0f)
+private val PENCIL_COMPOSE_DASH = PathEffect.dashPathEffect(floatArrayOf(0.8f, 0.5f, 1.7f, 0.7f, 0.45f, 0.6f), 0f)
 private val LASSO_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
 private val LASSO_BOX_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
 
@@ -1913,12 +1935,12 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
             val tiltAlphaScale = 1f - entry.avgTilt * 0.28f
             drawPath(
                 path = entry.path,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.23f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.16f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
                 style = Stroke(width = entry.baseWidthPx * 1.96f * tiltShadeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = entry.path,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.67f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.58f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
                 style = Stroke(
                     width = entry.baseWidthPx * 0.88f * (1f + entry.avgTilt * 0.45f),
                     cap = StrokeCap.Round,
@@ -2110,7 +2132,7 @@ private fun DrawScope.drawLivePdfAnnotation(
             val tiltAlphaScale = 1f - avgTilt * 0.28f
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.23f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.16f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
                 style = Stroke(
                     width = baseWidthPx * 1.96f * tiltShadeWidth,
                     cap = StrokeCap.Round,
@@ -2119,7 +2141,7 @@ private fun DrawScope.drawLivePdfAnnotation(
             )
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.67f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.58f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
                 style = Stroke(
                     width = baseWidthPx * 0.88f * (1f + avgTilt * 0.45f),
                     cap = StrokeCap.Round,

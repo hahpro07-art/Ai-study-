@@ -10,26 +10,33 @@ import kotlinx.coroutines.withContext
 internal object PdfPageEditing {
     suspend fun append(
         source: File, output: File, expectedPageCount: Int,
-        template: NotebookPaperTemplate, color: NotebookPaperColor, templateFile: File
+        template: NotebookPaperTemplate, color: NotebookPaperColor, templateFile: File, insertAt: Int = expectedPageCount + 1
     ): Int = withContext(Dispatchers.IO) {
         PDDocument.load(source).use { document ->
             require(document.numberOfPages == expectedPageCount && expectedPageCount > 0)
             require(!document.isEncrypted) { "Encrypted PDF cannot be edited" }
-            val last = document.getPage(expectedPageCount - 1)
+            require(insertAt in 1..expectedPageCount + 1)
+            val last = document.getPage((insertAt - 1).coerceAtMost(expectedPageCount - 1))
             val crop = last.cropBox
             val rotated = last.rotation.mod(180) == 90
             val width = (if (rotated) crop.height else crop.width).toInt().coerceIn(72, 4000)
             val height = (if (rotated) crop.width else crop.height).toInt().coerceIn(72, 4000)
             NotebookPdfGenerator.createNotebookPdf(templateFile, template, color, 1, width, height)
-            PDDocument.load(templateFile).use { blank -> appendPreparedPage(document, blank, output) }
+            PDDocument.load(templateFile).use { blank -> appendPreparedPage(document, blank, output, insertAt) }
         }
     }
 
     // Keep the donor open until save: its page content/resources may be referenced by importPage.
-    internal fun appendPreparedPage(document: PDDocument, blank: PDDocument, output: File): Int {
+    internal fun appendPreparedPage(document: PDDocument, blank: PDDocument, output: File, insertAt: Int = document.numberOfPages + 1): Int {
         require(blank.numberOfPages == 1)
+        require(insertAt in 1..document.numberOfPages + 1)
+        val following = if (insertAt <= document.numberOfPages) document.getPage(insertAt - 1) else null
         val imported = document.importPage(blank.getPage(0))
         imported.resources = blank.getPage(0).resources
+        if (following != null) {
+            document.pages.remove(imported)
+            document.pages.insertBefore(imported, following)
+        }
         document.save(output)
         return document.numberOfPages
     }

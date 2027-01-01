@@ -399,6 +399,7 @@ private fun DrawScope.drawShapeStylus(accent: Color) {
         lineTo(cx - w * .21f, h * .31f); close()
     }
     drawPath(nib, Color(0xFF263238))
+    drawCircle(accent, w * .055f, Offset(cx, h * .12f))
     drawRoundRect(brush = porcelainBarrel,
         topLeft = Offset(cx - w * .28f, h * .29f), size = Size(w * .56f, h * .73f),
         cornerRadius = CornerRadius(w * .06f))

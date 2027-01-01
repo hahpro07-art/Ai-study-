@@ -264,3 +264,53 @@ private fun InlinePageEditor(anchor: Pair<Int, NormalizedStrokePoint>, pages: ()
         keyboard?.show()
     }
 }
+
+@Composable
+internal fun InlinePaper(note: PdfPageAnnotation, pages: () -> List<PageViewportRect>, ar: Boolean,
+    cancel: () -> Unit, remove: (() -> Unit)?, save: (PdfPageAnnotation) -> Unit) {
+    val focus = remember { FocusRequester() }
+    var text by remember(note.id) { mutableStateOf(listOf(note.noteTitle, note.textOverlay).filter { it.isNotBlank() }.joinToString("\n")) }
+    var ink by remember(note.id) { mutableLongStateOf(note.colorArgb) }
+    BackHandler { cancel() }
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+        val page = pages().firstOrNull { it.pageNumber == note.pageNumber }
+        val bounds = note.boundingBox
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val x = page?.let { it.leftPx + bounds.x * it.widthPx } ?: 0f
+        val y = page?.let { it.topPx + bounds.y * it.heightPx } ?: 0f
+        val w = with(density) { (bounds.width * (page?.widthPx ?: 0f)).toDp() }.coerceIn(244.dp, 430.dp)
+        val maxW = constraints.maxWidth
+        val maxH = constraints.maxHeight
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures {} })
+        Surface(Modifier.width(w).layout { measurable, c ->
+            val child = measurable.measure(c)
+            layout(child.width, child.height) {
+                child.place(x.roundToInt().coerceIn(0, (maxW-child.width).coerceAtLeast(0)),
+                    y.roundToInt().coerceIn(0, (maxH-child.height).coerceAtLeast(0)))
+            }
+        }, color = Color(ink), shadowElevation = 5.dp, shape = RoundedCornerShape(3.dp)) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf(0xfffacc15L,0xff65dcb2L,0xff76ccffL,0xffff879dL,0xffc09affL).forEach { value ->
+                        Surface(onClick = { ink = value }, modifier = Modifier.size(32.dp),
+                            border = androidx.compose.foundation.BorderStroke(if (ink == value) 2.dp else 1.dp, Color.White),
+                            color = Color(value), shape = androidx.compose.foundation.shape.CircleShape) {}
+                    }
+                }
+                androidx.compose.foundation.text.BasicTextField(text, { text = it.take(4000) },
+                    Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 100.dp, max = 210.dp)
+                        .background(Color.White.copy(alpha = .68f)).padding(12.dp).focusRequester(focus)
+                        .testTag("pdf_sticky_note_body_input"),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.Black))
+                Row(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .68f)), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = cancel) { Text(if (ar) "إلغاء" else "Cancel", color = Color.Black) }
+                    if (remove != null) TextButton(onClick = remove) { Text(if (ar) "حذف" else "Delete", color = Color.Black) }
+                    TextButton(enabled = text.isNotBlank(), onClick = {
+                        save(note.copy(textOverlay = text.trim(), noteTitle = "", colorArgb = ink))
+                    }) { Text(if (ar) "حفظ" else "Save", color = Color.Black) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(note.id) { focus.requestFocus() }
+}

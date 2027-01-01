@@ -8,6 +8,8 @@ import androidx.room.Upsert
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
+data class PageListReference(val id: String, val pages: String)
+
 const val UNFILED_SUBJECT_ID = "__unfiled__"
 
 @Dao
@@ -42,17 +44,87 @@ interface StudyLocalDao {
         newPath: String, newCount: Int, bytes: Long, hash: String): Int
 
     @Transaction
-    suspend fun commitAppendedPdf(previous: PdfFileEntity, newPath: String, bytes: Long, hash: String): Boolean {
+    suspend fun commitAppendedPdf(previous: PdfFileEntity, newPath: String, bytes: Long, hash: String, insertAt: Int = previous.pageCount + 1): Boolean {
         val current = getPdfFileById(previous.id) ?: return false
         if (current.subjectId != previous.subjectId) return false
         val next = previous.pageCount + 1
+        require(insertAt in 1..next)
         if (updateAppendedPdf(previous.id, previous.localPath, previous.pageCount, previous.contentHash,
                 newPath, next, bytes, hash) != 1) return false
+        if (insertAt < next) {
+            stageShiftedPages(previous.id, insertAt, next)
+            finishShiftedPages(previous.id, next)
+            shiftChunks(previous.id, insertAt)
+            shiftAnnotations(previous.id, insertAt)
+            shiftReadingPosition(previous.id, insertAt)
+            shiftDocumentBlocks(previous.id, insertAt)
+            stageCheckpoints(previous.id, insertAt, next)
+            finishCheckpoints(previous.id, next)
+            shiftExplanationPage(previous.id, insertAt)
+            shiftCourseTopics(previous.subjectId, previous.displayName, insertAt)
+            updateInsertedFileMetadata(previous.id, insertAt,
+                previous.diagramPages().sorted().joinToString(",") { (if (it >= insertAt) it + 1 else it).toString() })
+            fun csv(pages: String) = pages.split(',').mapNotNull { it.trim().toIntOrNull() }
+                .joinToString(",") { (if (it >= insertAt) it + 1 else it).toString() }
+            fun json(pages: String): String {
+                val array = org.json.JSONArray(pages)
+                return org.json.JSONArray().apply {
+                    for (i in 0 until array.length()) {
+                        val page = array.getInt(i)
+                        put(if (page >= insertAt) page + 1 else page)
+                    }
+                }.toString()
+            }
+            for (ref in semanticPageLists(previous.id)) updateSemanticPageList(ref.id, csv(ref.pages))
+            for (ref in topicPageLists(previous.id)) updateTopicPageList(ref.id, json(ref.pages))
+            for (ref in explanationPageLists(previous.id)) updateExplanationPageList(ref.id, json(ref.pages))
+            for (ref in versionPageLists(previous.id)) updateVersionPageList(ref.id, json(ref.pages))
+        }
         insertPages(listOf(PdfPageEntity(subjectId = current.subjectId, pdfFileId = current.id,
-            fileName = current.displayName, pageNumber = next, extractedText = "",
-            ocrProcessed = true, pageHash = "$hash:$next")))
+            fileName = current.displayName, pageNumber = insertAt, extractedText = "",
+            ocrProcessed = true, pageHash = "$hash:$insertAt")))
         return true
     }
+
+    // Two-phase shift avoids violating the unique (file, page) index in SQLite.
+    @Query("UPDATE pdf_pages SET pageNumber = pageNumber + :offset WHERE pdfFileId = :id AND pageNumber >= :at")
+    suspend fun stageShiftedPages(id: String, at: Int, offset: Int)
+    @Query("UPDATE pdf_pages SET pageNumber = pageNumber - :offset + 1 WHERE pdfFileId = :id AND pageNumber > :offset")
+    suspend fun finishShiftedPages(id: String, offset: Int)
+    @Query("UPDATE pdf_chunks SET pageNumber = pageNumber + 1 WHERE pdfFileId = :id AND pageNumber >= :at")
+    suspend fun shiftChunks(id: String, at: Int)
+    @Query("UPDATE pdf_annotations SET pageNumber = pageNumber + 1 WHERE pdfFileId = :id AND pageNumber >= :at AND noteTitle != 'knowra_custom_layer_v1'")
+    suspend fun shiftAnnotations(id: String, at: Int)
+    @Query("UPDATE pdf_reading_positions SET pageNumber = pageNumber + CASE WHEN pageNumber >= :at THEN 1 ELSE 0 END, visiblePageNumber = visiblePageNumber + CASE WHEN visiblePageNumber >= :at THEN 1 ELSE 0 END WHERE documentId = :id")
+    suspend fun shiftReadingPosition(id: String, at: Int)
+    @Query("UPDATE pdf_files SET lastReadPage = lastReadPage + CASE WHEN lastReadPage >= :at THEN 1 ELSE 0 END, diagramPageNumbersCsv = :diagrams WHERE id = :id")
+    suspend fun updateInsertedFileMetadata(id: String, at: Int, diagrams: String)
+    @Query("UPDATE document_blocks SET pageNumber = pageNumber + 1 WHERE documentId = :id AND pageNumber >= :at")
+    suspend fun shiftDocumentBlocks(id: String, at: Int)
+    @Query("UPDATE page_processing_checkpoints SET checkpointId = checkpointId || ':shift', pageNumber = pageNumber + :offset WHERE documentId = :id AND pageNumber >= :at")
+    suspend fun stageCheckpoints(id: String, at: Int, offset: Int)
+    @Query("UPDATE page_processing_checkpoints SET checkpointId = documentId || '::p' || (pageNumber - :offset + 1), pageNumber = pageNumber - :offset + 1 WHERE documentId = :id AND pageNumber > :offset")
+    suspend fun finishCheckpoints(id: String, offset: Int)
+    @Query("UPDATE topic_explanations SET pageNumber = pageNumber + 1 WHERE documentId = :id AND pageNumber >= :at")
+    suspend fun shiftExplanationPage(id: String, at: Int)
+    @Query("UPDATE course_topics SET startPage = startPage + CASE WHEN startPage >= :at THEN 1 ELSE 0 END, endPage = endPage + CASE WHEN endPage >= :at THEN 1 ELSE 0 END WHERE subjectId = :subject AND sourceFileName = :name")
+    suspend fun shiftCourseTopics(subject: String, name: String, at: Int)
+    @Query("SELECT chunkId AS id, pageNumbersCsv AS pages FROM semantic_chunks WHERE documentId = :id")
+    suspend fun semanticPageLists(id: String): List<PageListReference>
+    @Query("UPDATE semantic_chunks SET pageNumbersCsv = :pages WHERE chunkId = :id")
+    suspend fun updateSemanticPageList(id: String, pages: String)
+    @Query("SELECT topicId AS id, pageNumbersJson AS pages FROM knowledge_topics WHERE documentId = :id")
+    suspend fun topicPageLists(id: String): List<PageListReference>
+    @Query("UPDATE knowledge_topics SET pageNumbersJson = :pages WHERE topicId = :id")
+    suspend fun updateTopicPageList(id: String, pages: String)
+    @Query("SELECT explanationId AS id, sourcePageNumbersJson AS pages FROM topic_explanations WHERE documentId = :id")
+    suspend fun explanationPageLists(id: String): List<PageListReference>
+    @Query("UPDATE topic_explanations SET sourcePageNumbersJson = :pages WHERE explanationId = :id")
+    suspend fun updateExplanationPageList(id: String, pages: String)
+    @Query("SELECT versionId AS id, sourcePageNumbersJson AS pages FROM topic_explanation_versions WHERE documentId = :id")
+    suspend fun versionPageLists(id: String): List<PageListReference>
+    @Query("UPDATE topic_explanation_versions SET sourcePageNumbersJson = :pages WHERE versionId = :id")
+    suspend fun updateVersionPageList(id: String, pages: String)
 
     @Query("UPDATE pdf_files SET ocrApplied = :ocrApplied, diagramPageNumbersCsv = :diagramCsv WHERE id = :pdfFileId")
     suspend fun updatePdfOcrMetadata(pdfFileId: String, ocrApplied: Boolean, diagramCsv: String)
