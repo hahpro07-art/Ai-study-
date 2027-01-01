@@ -6,6 +6,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -46,23 +47,28 @@ class FloatingStudyWindowTest {
         assertEquals(52f, bubble.width, .01f)
         assertEquals(312f, bubble.x + bubble.width, .01f)
         for (edge in StudyDockEdge.entries) {
-            val dock = StudyWindowGeometry.dock(1280f, 800f, edge, .44f)
+            val dock = StudyWindowGeometry.dock(1280f, 800f, edge)
             val a = dock.assistant
             val r = dock.reader
-            assertTrue(a.x + a.width <= r.x || r.x + r.width <= a.x ||
-                a.y + a.height <= r.y || r.y + r.height <= a.y)
+            assertTrue(a.x + a.width <= r.x || r.x + r.width <= a.x)
+            assertEquals((1280f - StudyWindowGeometry.DIVIDER) * .30f, a.width, .01f)
+            assertEquals((1280f - StudyWindowGeometry.DIVIDER) * .70f, r.width, .01f)
+            assertEquals(800f, a.height, .01f)
             assertEquals(1280f * 800f, a.width * a.height + r.width * r.height +
                 dock.divider.width * dock.divider.height, .5f)
-            assertTrue(r.width > 0f && r.height > 0f)
-        }
-        for (edge in StudyDockEdge.entries) {
             val compact = StudyWindowGeometry.dock(400f, 720f, edge, .85f)
-            assertTrue(compact.reader.width > 0f && compact.reader.height > 0f)
+            assertTrue(compact.reader.width >= (400f - StudyWindowGeometry.DIVIDER) * .60f - .01f)
+            assertEquals(720f, compact.reader.height, .01f)
         }
         val squareNearRight = com.example.ui.screens.workspace.StudyWindowBounds(840f, 180f, 400f, 400f)
-        assertEquals(StudyDockEdge.RIGHT, StudyWindowGeometry.closestEdge(squareNearRight, 1280f, 800f))
-        assertEquals(StudyDockEdge.BOTTOM, StudyWindowGeometry.closestEdge(
-            com.example.ui.screens.workspace.StudyWindowBounds(16f, 500f, 320f, 250f), 360f, 760f))
+        assertEquals(StudyDockEdge.RIGHT, StudyWindowGeometry.closestEdge(squareNearRight, 1280f))
+        assertEquals(StudyDockEdge.LEFT, StudyWindowGeometry.closestEdge(
+            com.example.ui.screens.workspace.StudyWindowBounds(16f, 500f, 300f, 250f), 1280f))
+        assertTrue(StudyWindowGeometry.shouldUndock(StudyDockEdge.LEFT, 26f))
+        assertTrue(StudyWindowGeometry.shouldUndock(StudyDockEdge.RIGHT, -26f))
+        assertFalse(StudyWindowGeometry.shouldUndock(StudyDockEdge.RIGHT, 26f))
+        assertFalse(StudyWindowGeometry.shouldUndock(StudyDockEdge.LEFT, 10f))
+
     }
 
     @Test fun elapsedStudyTimerUsesMonotonicTime() {
@@ -96,9 +102,23 @@ class FloatingStudyWindowTest {
         compose.onNodeWithTag("tablet_tab_kb").performClick()
         compose.onNodeWithTag("draft_KNOWLEDGE").assertIsDisplayed()
         compose.onNodeWithTag("tablet_tab_tutor").performClick()
-        compose.onNodeWithTag("study_window_pin").performClick()
+        compose.onNodeWithTag("study_window_pin").assertDoesNotExist()
+        val grip = compose.onNodeWithTag("study_window_drag")
+        grip.performTouchInput { longClick(durationMillis = 850L) }
         compose.onNodeWithTag("study_window_split_divider").assertIsDisplayed()
         compose.onNodeWithTag("reader").assertIsDisplayed()
+        val docked = compose.onNodeWithTag("study_reader_region").fetchSemanticsNode().boundsInRoot
+        val assistant = compose.onNodeWithTag("floating_study_window").fetchSemanticsNode().boundsInRoot
+        assertTrue(docked.width > assistant.width * 2f)
+        if (direction == LayoutDirection.Rtl) assertTrue(assistant.right <= docked.left)
+        else assertTrue(docked.right <= assistant.left)
+        grip.performTouchInput {
+            val dx = if (direction == LayoutDirection.Rtl) 90f else -90f
+            swipe(center, center + Offset(dx, 0f), durationMillis = 450L)
+        }
+        compose.onNodeWithTag("study_window_split_divider").assertDoesNotExist()
+        compose.onNodeWithTag("study_reader_region").assertIsDisplayed()
+        compose.onNodeWithTag("draft_TUTOR").assertTextContains("Draft")
         compose.onNodeWithTag("study_window_expand").performClick()
         compose.onNodeWithTag("study_window_expand").performClick()
         compose.onNodeWithTag("study_window_minimize").performClick()

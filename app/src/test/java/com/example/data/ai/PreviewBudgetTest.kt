@@ -37,12 +37,18 @@ class PreviewBudgetTest {
 
     @Test fun unusedDailyAndWeeklyAmountsAccumulateUnderOneMonthlyLimit() {
         val unit = ProUsage.CREDIT
-        val dayTwo = ProUsage.meter(1, 2400 * unit, 0)
-        assertEquals(21600 * unit, dayTwo.unlocked - dayTwo.used)
-        assertEquals(60000 * unit, ProUsage.meter(6, 0, 0).unlocked)
-        assertEquals(96000 * unit, ProUsage.meter(7, 0, 0).unlocked)
-        assertEquals(324000 * unit, ProUsage.meter(27, 0, ProUsage.MONTH).unlocked)
-        assertEquals(275000 * unit, ProUsage.meter(0, 0, 100000 * unit).total)
+        val day = ProUsage.DAY_MS
+        val slot = ProUsage.SIX_HOUR_MS
+        val period = 31 * day
+        assertEquals(3000 * unit, ProUsage.meter(0L, 0, 0, period).unlocked)
+        assertEquals(6000 * unit, ProUsage.meter(slot, 0, 0, period).unlocked)
+        val dayTwo = ProUsage.meter(day, 600 * unit, 0, period)
+        assertEquals(14400 * unit, dayTwo.unlocked - dayTwo.used)
+        assertEquals(87000 * unit, ProUsage.meter(7 * day, 0, 0, period).unlocked)
+        assertEquals(486000 * unit, ProUsage.meter(30 * day, 0, ProUsage.MONTH, period).unlocked)
+        assertEquals(360000 * unit, ProUsage.meter(28 * day - slot, 0, 0, 28 * day).unlocked)
+        assertEquals(395000 * unit, ProUsage.meter(0L, 0, 100000 * unit, period).total)
+
     }
 
     @Test fun annualTermKeepsItsOriginalDayAcrossFebruary() {

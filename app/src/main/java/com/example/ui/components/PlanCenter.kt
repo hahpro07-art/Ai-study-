@@ -44,9 +44,9 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
     val remote by MeteredStudy.view.collectAsState()
     val authoritative = MeteredStudy.enabled && plan == "pro"
     val snapshot = remote?.takeIf { authoritative && it.uid == uid }
-    LaunchedEffect(authoritative, uid, open, snapshot?.nextDay) {
+    LaunchedEffect(authoritative, uid, open, snapshot?.nextSlot) {
         if (authoritative && uid != null) {
-            if (!open && snapshot != null) delay((snapshot.nextDay - System.currentTimeMillis()).coerceAtLeast(1000))
+            if (!open && snapshot != null) delay((snapshot.nextSlot - System.currentTimeMillis()).coerceAtLeast(1000))
             try {
                 MeteredStudy.refresh(uid)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -121,6 +121,8 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
                 if (snapshot != null) {
                     val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
                     fun dateLabel(time: Long) = format.format(java.util.Date(time))
+                    Text(if (ar) "حصة الست ساعات ${snapshot.sixHour}%" else "6-hour usage ${snapshot.sixHour}%")
+                    Text(if (ar) "التجديد التالي ${dateLabel(snapshot.nextSlot)}" else "Next release ${dateLabel(snapshot.nextSlot)}")
                     Text(if (ar) "اليومي ⁦${snapshot.daily}%⁩ · الأسبوعي ⁦${snapshot.weekly}%⁩"
                          else "Daily ${snapshot.daily}% · Weekly ${snapshot.weekly}%")
                     Text(if (ar) "الإضافة اليومية ${dateLabel(snapshot.nextDay)}" else "Daily release ${dateLabel(snapshot.nextDay)}")
@@ -130,7 +132,7 @@ internal fun PlanMeter(uid: String?, ar: Boolean) {
                     Text(if (ar) "النسبة غير متاحة حاليًا" else "Usage unavailable")
                 } else if (estimate != null) {
                     val released = estimate.percent(estimate.unlocked)
-                    Text(if (ar) "المستخدم من الحصة المتاحة حتى اليوم $released%" else "Used of allowance released so far $released%")
+                    Text(if (ar) "المستخدم من الحصة المتاحة حاليًا $released%" else "Used of allowance released so far $released%")
                     Text(if (ar) "تقدير على هذا الجهاز منذ بدء التتبع" else "Device estimate since tracking began")
                 } else {
                     Text(if (ar) "تقدير يومي حسب عدد الطلبات" else "Daily estimate based on requests")

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,7 +38,6 @@ fun PdfPenSettingsPopover(
     onDeleteCustomPenPreset: (String) -> Unit,
     onToggleFavoriteColor: (Long) -> Unit,
     onClearCurrentPageAnnotations: () -> Unit,
-    onOpenStylusSettings: () -> Unit,
     onDismiss: () -> Unit,
     language: AppLanguage = AppLanguage.AR,
     onSelectInk: (PdfAnnotationTool) -> Unit = {},
@@ -53,9 +51,6 @@ fun PdfPenSettingsPopover(
                 .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isAr) activeTool.titleAr else com.example.core.uiLabel(activeTool.titleEn), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    IconButton(onClick = onOpenStylusSettings) {
-                        Icon(Icons.Rounded.Settings, if (isAr) "إعدادات الكتابة" else com.example.core.uiLabel("Writing settings"))
-                    }
                     IconButton(onClick = onDismiss) { Icon(ReaderIcons.X, if (isAr) "إغلاق" else com.example.core.uiLabel("Close")) }
                 }
                 if (activeTool == PdfAnnotationTool.ERASER) {

@@ -30,7 +30,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -59,6 +58,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppLanguage
+import com.example.core.ReaderCopy
+import com.example.core.readerCopy
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
@@ -69,21 +70,21 @@ import com.example.domain.pdf.ShapeToolKind
 import com.example.ui.components.pdf.StationeryPenItem
 import com.example.ui.theme.ScholarRadius
 
-internal val LocalDockSettings = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalHiddenDockTools = androidx.compose.runtime.compositionLocalOf { emptySet<String>() }
 
 @Composable
-private fun EditDock(ar: Boolean, hidden: Set<String>, save: (Set<String>) -> Unit, close: () -> Unit) {
+private fun EditDock(language: AppLanguage, hidden: Set<String>, save: (Set<String>) -> Unit, close: () -> Unit) {
+    val ar = language.resolved() == AppLanguage.AR
     var draft by remember { mutableStateOf(hidden) }
     val choices = PdfAnnotationTool.DOCK_TOOLS.map { it.name to if (ar) it.titleAr else com.example.core.uiLabel(it.titleEn) } +
-        listOf("ruler" to if (ar) "المسطرة" else "Ruler", "text" to if (ar) "النص" else "Text",
-            "image" to if (ar) "الصورة" else "Image", "layers" to if (ar) "الطبقات" else "Layers", "search" to if (ar) "البحث" else "Search",
-            "create" to if (ar) "الإضافة" else "Create", "fullscreen" to if (ar) "ملء الشاشة" else "Fullscreen",
-            "snapshot" to if (ar) "لقطة الصفحة" else "Page snapshot", "gestures" to if (ar) "إيماءات القلم" else "Pen gestures",
-            "awake" to if (ar) "إبقاء الشاشة مضاءة" else "Keep screen awake", "night" to if (ar) "القراءة الليلية" else "Night reading")
+        listOf("ruler" to if (ar) "المسطرة" else com.example.core.uiLabel("Ruler", language), "text" to if (ar) "النص" else com.example.core.uiLabel("Text", language),
+            "image" to if (ar) "الصورة" else com.example.core.uiLabel("Image", language), "layers" to if (ar) "الطبقات" else com.example.core.uiLabel("Layers", language), "search" to if (ar) "البحث" else com.example.core.uiLabel("Search", language),
+            "create" to if (ar) "الإضافة" else com.example.core.uiLabel("Create", language), "fullscreen" to if (ar) "ملء الشاشة" else com.example.core.uiLabel("Fullscreen", language),
+            "snapshot" to readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), "gestures" to readerCopy(ReaderCopy.PEN_GESTURES, language),
+            "awake" to if (ar) "إبقاء الشاشة مضاءة" else com.example.core.uiLabel("Keep screen awake", language), "night" to if (ar) "القراءة الليلية" else com.example.core.uiLabel("Night reading", language))
     androidx.compose.material3.AlertDialog(
         onDismissRequest = close,
-        title = { Text(if (ar) "تخصيص الشريط العائم" else "Customize floating dock") },
+        title = { Text(readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 choices.forEach { (id, label) ->
@@ -96,8 +97,8 @@ private fun EditDock(ar: Boolean, hidden: Set<String>, save: (Set<String>) -> Un
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { save(draft); close() }) { Text(if (ar) "حفظ" else "Save") } },
-        dismissButton = { TextButton(onClick = { draft = emptySet() }) { Text(if (ar) "استعادة الافتراضي" else "Reset") } }
+        confirmButton = { TextButton(onClick = { save(draft); close() }) { Text(if (ar) "حفظ" else com.example.core.uiLabel("Save", language)) } },
+        dismissButton = { TextButton(onClick = { draft = emptySet() }) { Text(if (ar) "استعادة الافتراضي" else com.example.core.uiLabel("Reset", language)) } }
     )
 }
 
@@ -160,12 +161,11 @@ fun PdfAnnotationToolbar(
 ) {
     val isAr = language == AppLanguage.AR
 
-    val openSettings = LocalDockSettings.current ?: onOpenStylusSettings
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val dockPrefs = remember(context) { context.getSharedPreferences("knowra_dock", android.content.Context.MODE_PRIVATE) }
     var hidden by remember(dockPrefs) { mutableStateOf(dockPrefs.getStringSet("hidden", null).orEmpty().toSet()) }
     var editDock by remember { mutableStateOf(false) }
-    if (editDock) EditDock(isAr, hidden, {
+    if (editDock) EditDock(language, hidden, {
         hidden = it
         dockPrefs.edit().putStringSet("hidden", it).apply()
     }, { editDock = false })
@@ -209,19 +209,14 @@ fun PdfAnnotationToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QuickTool(Icons.Rounded.Settings, if (isAr) "إعدادات التطبيق" else com.example.core.uiLabel("Settings"),
-                        Modifier.testTag("pdf_open_stylus_settings_button")) {
-                        quickActions = false
-                        openSettings()
-                    }
-                    QuickTool(ReaderIcons.InkOptions, if (isAr) "تخصيص الشريط" else "Customize dock",
+                    QuickTool(ReaderIcons.Grid2x2, readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language),
                         Modifier.testTag("pdf_edit_dock")) { editDock = true }
-                    if ("gestures" !in hidden) QuickTool(ReaderIcons.InkOptions,
-                        if (isAr) "إيماءات القلم" else "Pen gestures", Modifier.testTag("pdf_gesture_settings")) {
+                    if ("gestures" !in hidden) QuickTool(ReaderIcons.PenGesture,
+                        readerCopy(ReaderCopy.PEN_GESTURES, language), Modifier.testTag("pdf_gesture_settings")) {
                         quickActions = false; onOpenStylusSettings()
                     }
-                    if ("snapshot" !in hidden && onPageSnapshot != null) QuickTool(ReaderIcons.Image,
-                        if (isAr) "لقطة الصفحة" else "Page snapshot", Modifier.testTag("pdf_quick_page_snapshot")) {
+                    if ("snapshot" !in hidden && onPageSnapshot != null) QuickTool(ReaderIcons.PageCapture,
+                        readerCopy(ReaderCopy.PAGE_SNAPSHOT, language), Modifier.testTag("pdf_quick_page_snapshot")) {
                         quickActions = false; onPageSnapshot()
                     }
                     if ("fullscreen" !in hidden && onToggleFullscreen != null) QuickTool(
@@ -341,10 +336,6 @@ fun PdfAnnotationToolbar(
                     onDeleteCustomPenPreset = onDeleteCustomPenPreset,
                     onToggleFavoriteColor = onToggleFavoriteColor,
                     onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
-                    onOpenStylusSettings = {
-                        setSettingsExpanded(false)
-                        onOpenStylusSettings()
-                    },
                     onDismiss = { setSettingsExpanded(false) },
                     language = language,
                     maxHeightDp = maxPopoverHeightDp
@@ -504,21 +495,29 @@ fun PdfAnnotationToolbar(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
                       modifier: Modifier = Modifier, active: Boolean? = null, click: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val enabled = active == true
-    Box(modifier.size(48.dp).clip(CircleShape)
-        .background(if (enabled) scheme.primary else scheme.surfaceVariant)
+    Column(modifier.width(92.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(if (enabled) scheme.primaryContainer else scheme.surfaceVariant)
         .semantics { if (active != null) selected = active }
-        .combinedClickable(onClick = click, onLongClickLabel = label, onLongClick = {
-            android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show()
-        }), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = if (enabled) scheme.onPrimary else scheme.onSurfaceVariant)
-        if (enabled) Text("✓", modifier = Modifier.align(Alignment.BottomCenter),
-            color = scheme.onPrimary, style = MaterialTheme.typography.labelSmall)
+        .clickable(onClickLabel = label, onClick = click)
+        .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = if (enabled) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp))
+            if (enabled) Icon(ReaderIcons.Check, null, tint = scheme.primary,
+                modifier = Modifier.size(13.dp).align(Alignment.BottomEnd))
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            minLines = 2, maxLines = 3,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }

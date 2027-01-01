@@ -26,6 +26,16 @@ class UiCatalogTest {
         }
     }
 
+    @Test fun readerActionsAreLocalizedAndDistinct() {
+        for (locale in AppLanguage.entries.filterNot { it == AppLanguage.SYSTEM }) {
+            val labels = ReaderCopy.entries.map { readerCopy(it, locale) }
+            assertTrue(locale.code, labels.all { it.isNotBlank() })
+            assertEquals(locale.code, labels.size, labels.distinct().size)
+        }
+        assertEquals("إيماءات القلم", readerCopy(ReaderCopy.PEN_GESTURES, AppLanguage.AR))
+        assertEquals("Capture page", readerCopy(ReaderCopy.PAGE_SNAPSHOT, AppLanguage.EN))
+    }
+
     @Test fun languageChangesRefreshDialogsWithoutChangingOriginalEnglish() {
         val saved = UiLocaleState.current
         try {

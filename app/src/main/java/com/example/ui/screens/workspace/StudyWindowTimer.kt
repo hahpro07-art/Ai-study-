@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.example.core.AppLanguage
 import com.example.core.uiLabel
 import kotlinx.coroutines.delay
@@ -62,7 +63,7 @@ private fun timerTitle(language: AppLanguage): String = when (language.resolved(
 }
 
 @Composable
-internal fun StudyWindowTimer(language: AppLanguage) {
+internal fun StudyWindowTimer(language: AppLanguage, buttonSize: Dp = 42.dp) {
     val ar = language == AppLanguage.AR
     var accumulated by rememberSaveable { mutableLongStateOf(0L) }
     var startedAt by rememberSaveable { mutableLongStateOf(-1L) }
@@ -76,7 +77,7 @@ internal fun StudyWindowTimer(language: AppLanguage) {
     }
     val running = startedAt >= 0L
     Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.size(42.dp).testTag("study_timer_open")) {
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(buttonSize).testTag("study_timer_open")) {
             Icon(Icons.Rounded.Timer, contentDescription = timerTitle(language),
                 tint = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp))

@@ -8,12 +8,19 @@ Create the (default) Firestore database in knowra-2007 before distribution. Revi
 
 ## Before enabling payments
 
-1. In Play Console select com.knowra.app and offer only knowra_plus and knowra_pro_ai. Each needs two auto-renewing base plans named monthly and yearly with one-month and one-year periods. Set country availability and prices for each. The app displays the matching recurring formatted price. Introductory offers are excluded.
+1. In Play Console select com.knowra.app and offer only knowra_plus and knowra_pro_ai. Each needs two auto-renewing base plans named monthly and yearly with one-month and one-year periods. Set country availability and prices for each. The agreed Pro AI monthly price in Jordan is JOD 5.50; configure that in Play Console (not as a hardcoded app price). The app displays the matching recurring formatted price. Introductory offers are excluded.
 2. Plus includes the app with a personal Gemini API key option. Pro includes hosted AI. Legacy products remain recognizable for restoration. Confirm app access rules, terms, regional amounts and existing customer migrations before opening checkout. Do not use preview counters to decide entitlements.
 3. Enable Google Play Android Developer API and IAM Service Account Credentials. Grant a dedicated service account app-specific subscription read and management permissions in Play Console. Grant the quota runtime identity Service Account Token Creator on that account only. Set PLAY_SERVICE_ACCOUNT to its email in the quota deployment environment. Keep PLAY_CHECKOUT_ENABLED disabled outside testing until the release checklist passes.
 4. Deploy the knowra-quota functions with Firebase App Check configured. Connect Play real-time developer notifications to the knowra-play Pub/Sub topic and give the Google Play notification publisher permission. Verify delivery. Verification binds the purchase to the signed-in account. Acknowledgement follows a successful entitlement write. Confirm the database denies client reads and writes to playReceipts.
 5. Use a closed test environment and license testers. Enable PLAY_CHECKOUT_ENABLED=true there. Test both products and both periods, legacy restoration if applicable, cancel, pending completion, wrong account, restore after reinstall, grace period, refunds and expiry. Check token acknowledgement in Play. If a notification is missed, opening plans or restoring purchases rechecks ownership. Manage existing subscriptions via Google Play. In-app plan replacement is disabled while subscribed.
 6. Disable new checkout by removing the flag and redeploying. Keep verification and notifications running for existing subscribers.
+
+## Pro AI usage policy
+
+- One internal cost-based budget for project-funded text, OCR, topics, explanations, tests and attachments; no per-feature message limit.
+- Monthly base USD 3.60. Cumulative release: USD 0.03 every six hours, USD 0.12/day, USD 0.84/week; unused released capacity stays available within the cycle. The remaining base unlocks in the final six-hour slot to account for month length.
+- Carry 35% of unused base for one next cycle, up to USD 1.26; maximum combined monthly budget USD 4.86. Spend the carry first. Existing consumption is preserved during migration.
+- Default to Gemini 3.1 Flash-Lite and choose 3.5 Flash-Lite for harder tasks. 80/20 is an operational target, not a guaranteed request split. Meter actual provider usage; use local extraction and cached study results when possible. Validate pricing, actual mix and cost before enabling production checkout.
 
 ## Hosted text and OCR rollout
 

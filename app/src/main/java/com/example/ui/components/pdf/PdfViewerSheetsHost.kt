@@ -193,7 +193,8 @@ fun PdfViewerSheetsHost(
             settings = handwritingSettings,
             language = language,
             onUpdateSettings = onUpdateHandwritingSettings,
-            onDismiss = onDismissStylusSettingsDialog
+            onDismiss = onDismissStylusSettingsDialog,
+            gesturesOnly = true
         )
     }
 

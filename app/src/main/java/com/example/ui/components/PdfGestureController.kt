@@ -101,7 +101,7 @@ class PdfGestureState(
     initialZoom: Float = 1f
 ) {
     var interactionMode by mutableStateOf(initialMode)
-    var zoomScale by mutableFloatStateOf(initialZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, MAX_ZOOM) ?: MIN_ZOOM)
+    var zoomScale by mutableFloatStateOf(initialZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, MAX_ZOOM) ?: com.example.core.PdfReadingZoom.FIT)
     var panOffsetX by mutableFloatStateOf(0f)
     var panOffsetY by mutableFloatStateOf(0f)
     var viewportWidthPx by mutableFloatStateOf(0f)
@@ -191,7 +191,7 @@ class PdfGestureState(
     }
 
     fun setViewportTransform(targetZoom: Float, targetPanX: Float, targetPanY: Float = 0f) {
-        zoomScale = targetZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, maxZoomForPage(basePageWidthPx)) ?: MIN_ZOOM
+        zoomScale = targetZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, maxZoomForPage(basePageWidthPx)) ?: com.example.core.PdfReadingZoom.FIT
         panOffsetX = targetPanX
         panOffsetY = 0f
         clampPanOffsets()
@@ -215,8 +215,8 @@ class PdfGestureState(
     }
 
     companion object {
-        const val MIN_ZOOM = 1.0f
-        const val MAX_ZOOM = 15.0f
+        const val MIN_ZOOM = com.example.core.PdfReadingZoom.MIN
+        const val MAX_ZOOM = com.example.core.PdfReadingZoom.MAX
 
         // Compose packs width and height into one Constraints value. The tallest
         // supported page has width/height = .45, so 14400 px implies at most 32000 px.
@@ -319,7 +319,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                                     centroidY = singleTouchDownPos.y,
                                     currentZoom = gestureState.zoomScale
                                 )
-                                val targetZoom = if (gestureState.zoomScale > 1.25f) 1.0f else 2.1f
+                                val targetZoom = if (gestureState.zoomScale < .95f || gestureState.zoomScale > 1.25f) 1.0f else 2.1f
                                 val mult = targetZoom / gestureState.zoomScale.coerceAtLeast(0.5f)
                                 gestureState.applyFocalZoomAndPanX(
                                     zoomMultiplier = mult,

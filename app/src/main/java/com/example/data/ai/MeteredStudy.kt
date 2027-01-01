@@ -15,7 +15,8 @@ import kotlinx.coroutines.withContext
 internal object MeteredStudy {
     val enabled = BuildConfig.METERED_STUDY
     data class View(val uid: String, val daily: Int, val weekly: Int, val monthly: Int,
-                    val nextDay: Long, val nextWeek: Long, val renews: Long)
+                    val nextDay: Long, val nextWeek: Long, val renews: Long,
+                    val sixHour: Int = daily, val nextSlot: Long = nextDay)
     val view = MutableStateFlow<View?>(null)
 
     private suspend fun request(uid: String, data: Map<String, Any>): Map<*, *> {
@@ -28,7 +29,9 @@ internal object MeteredStudy {
         val values = result["view"] as? Map<*, *> ?: result
         fun number(key: String) = values[key] as Number
         view.value = View(uid, number("daily").toInt(), number("weekly").toInt(), number("monthly").toInt(),
-            number("nextDay").toLong(), number("nextWeek").toLong(), number("renews").toLong())
+            number("nextDay").toLong(), number("nextWeek").toLong(), number("renews").toLong(),
+            (values["sixHour"] as? Number)?.toInt() ?: number("daily").toInt(),
+            (values["nextSlot"] as? Number)?.toLong() ?: number("nextDay").toLong())
         return result
     }
 

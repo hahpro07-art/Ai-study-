@@ -170,6 +170,7 @@ class RtlDragAndPenDockTest {
                         onOpenStylusSettings = {},
                         language = AppLanguage.AR,
                         dockScale = 1f,
+                        onPageSnapshot = {},
                     )
                 }
             }
@@ -182,7 +183,10 @@ class RtlDragAndPenDockTest {
         composeTestRule.onNodeWithTag("pdf_annotation_undo").assertDoesNotExist()
         composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
         composeTestRule.onNodeWithTag("pdf_dock_quick_actions_strip").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_open_stylus_settings_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_open_stylus_settings_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("pdf_edit_dock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_gesture_settings").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_quick_page_snapshot").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
         val pen = composeTestRule.onNodeWithTag("pdf_tool_fountain_pen")
         pen.performClick()
@@ -224,7 +228,6 @@ class RtlDragAndPenDockTest {
                         onDeleteCustomPenPreset = {},
                         onToggleFavoriteColor = {},
                         onClearCurrentPageAnnotations = {},
-                        onOpenStylusSettings = {},
                         onDismiss = {},
                         language = AppLanguage.AR
                     )

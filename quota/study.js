@@ -1,6 +1,10 @@
 'use strict';
 // Integer nano-USD. 10,000 nano-USD per internal credit, with no rounding per turn.
-const DAY = 86400000, MONTH = 2400000000;
+const DAY = 86400000, SLOT = DAY / 4;
+// Pro AI: $3.60/month, $0.03/6-hour slot, $0.12/day, $0.84/week.
+// Credits are integer nano-USD, not message counts.
+const MONTH = 3600000000, LEGACY_MONTH = 2400000000;
+const SLOT_BUDGET = 30000000, DAILY_BUDGET = 120000000, WEEKLY_BUDGET = 840000000;
 const rates = new Map([
   ['gemini-3.1-flash-lite', [250, 25, 1500]],
   ['gemini-3.5-flash-lite', [300, 30, 2500]]
@@ -26,22 +30,28 @@ function current(account, ledger, now) {
   let start = previous(account.expires, n);
   // Play may move the billing day at month-end. Keep the verified prior boundary.
   if (ledger && ledger.end <= now && Math.abs(ledger.end - start) < 4 * DAY) start = ledger.end;
-  if (ledger && ledger.end > now) return ledger;
+  if (ledger && ledger.end > now) return ledger.base === MONTH ? ledger : {...ledger, base: MONTH};
   // Do not transfer a bonus a second time. Consume it before current base units.
   const skippedAnnualMonth = ledger && ledger.end < start && ledger.termEnd === account.expires;
+  const previousBase = ledger?.base === MONTH ? MONTH : LEGACY_MONTH;
   const unused = ledger && ledger.end === start ?
-    Math.max(0, MONTH - Math.max(0, ledger.spent - ledger.bonus)) : (skippedAnnualMonth ? MONTH : 0);
-  return {start, end, termEnd:account.expires, spent: 0, bonus: Math.floor(unused * 35 / 100), pending: {}};
+    Math.max(0, previousBase - Math.max(0, ledger.spent - ledger.bonus)) : (skippedAnnualMonth ? previousBase : 0);
+  return {start, end, termEnd:account.expires, base:MONTH, spent: 0, bonus: Math.floor(unused * 35 / 100), pending: {}};
 }
 function limits(ledger, now) {
-  const day = Math.max(0, Math.floor((now - ledger.start) / DAY));
-  const week = Math.floor(day / 7);
-  const daily = Math.min(MONTH, (day + 1) * 120000000) + ledger.bonus;
-  const weekly = Math.min(MONTH, (week + 1) * 600000000) + ledger.bonus;
+  const elapsed = Math.max(0, now - ledger.start);
+  const slot = Math.floor(elapsed / SLOT), day = Math.floor(elapsed / DAY), week = Math.floor(day / 7);
+  // A short billing month must not strand part of the paid monthly allowance.
+  const finalSlot = now >= ledger.end - SLOT;
+  const released = cap => (finalSlot ? MONTH : Math.min(MONTH, cap)) + ledger.bonus;
+  const sixHour = released((slot + 1) * SLOT_BUDGET);
+  const daily = released((day + 1) * DAILY_BUDGET);
+  const weekly = released((week + 1) * WEEKLY_BUDGET);
   const total = MONTH + ledger.bonus;
   const pct = cap => Math.min(100, Math.floor(ledger.spent * 100 / cap));
-  return {available: Math.min(daily, weekly) - ledger.spent, view: {
-    daily: pct(daily), weekly: pct(weekly), monthly: pct(total), renews: ledger.end,
+  return {available: Math.max(0, Math.min(sixHour, daily, weekly, total) - ledger.spent), view: {
+    sixHour: pct(sixHour), daily: pct(daily), weekly: pct(weekly), monthly: pct(total), renews: ledger.end,
+    nextSlot: Math.min(ledger.end, ledger.start + (slot + 1) * SLOT),
     nextDay: Math.min(ledger.end, ledger.start + (day + 1) * DAY),
     nextWeek: Math.min(ledger.end, ledger.start + (week + 1) * 7 * DAY)
   }};
