@@ -1,7 +1,6 @@
 package com.example.domain.pdf
 
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -31,8 +30,8 @@ enum class HandwritingStylePreset(
     NEAT_PRINT(
         titleAr = "مطبعي منتظم (Neat Print)",
         titleEn = "Neat Print",
-        subtitleAr = "تقويم أقوى للخطوط المستقيمة والزوايا",
-        subtitleEn = "Crisper stems, straighter strokes, cleaner geometry"
+        subtitleAr = "تنعيم أوضح للحواف والزوايا",
+        subtitleEn = "Crisper edges and cleaner curves"
     ),
     CURSIVE_FLOW(
         titleAr = "انسيابي سريع (Cursive Flow)",
@@ -51,8 +50,7 @@ enum class HandwritingStylePreset(
 
 /**
  * Language profile for handwriting beautification.
- * Arabic mode protects diacritics/dots (`النقاط`) and favors horizontal baseline flow;
- * English mode favors slightly stronger vertical stem regularization.
+ * Arabic and English modes retain their direction and natural slant; neither aligns strokes.
  */
 enum class HandwritingLanguageMode(
     val titleAr: String,
@@ -78,7 +76,6 @@ data class HandwritingBeautificationSettings(
     val writingFont: HandwritingStylePreset = HandwritingStylePreset.SIMPLE_NOTE,
     val dynamicBold: Boolean = false,
     val writingLanguage: HandwritingLanguageMode = HandwritingLanguageMode.AUTO,
-    val unifySizeAndSpacing: Boolean = false,
     val snappingIntensity: Float = 0.55f // 0.15f (Weak) .. 0.55f (Standard) .. 0.95f (Strong)
 ) {
     val clampedIntensity: Float
@@ -115,13 +112,9 @@ data class HandwritingBeautificationSettings(
  *    proportional to `snappingIntensity`.
  * 3. **Style-Aware Curve Smoothing**: Chaikin corner-cutting rounds jagged corners into smooth
  *    natural curves according to `writingFont` (`SimpleNote`, `Naskh`, `Neat Print`, `Cursive Flow`).
- * 4. **Axis & Baseline Regularization**: Gently aligns near-horizontal connectors and near-vertical
- *    stems without distorting intentional loops or diagonals.
- * 5. **Dynamic Bold**: Modulates per-point pressure based on stroke direction (classic calligraphic
+ * 4. **Dynamic Bold**: Modulates per-point pressure based on stroke direction (classic calligraphic
  *    thick downstrokes / crisp upstrokes) and speed so letters look expressive and balanced.
- * 6. **Unify Font Size & Line Spacing**: Compares the stroke against recent nearby strokes on the
- *    same horizontal writing line and gently pulls baseline drift and outlier height toward the
- *    line's running baseline & median cap height.
+ * No page-baseline alignment, posture correction or resizing is applied.
  */
 object HandwritingBeautifier {
 
@@ -131,7 +124,7 @@ object HandwritingBeautifier {
     fun beautifyStroke(
         points: List<NormalizedStrokePoint>,
         settings: HandwritingBeautificationSettings,
-        recentPageAnnotations: List<PdfPageAnnotation> = emptyList()
+        @Suppress("UNUSED_PARAMETER") recentPageAnnotations: List<PdfPageAnnotation> = emptyList()
     ): List<NormalizedStrokePoint> {
         if (!settings.enabled || points.size <= 1) return points
 
@@ -174,15 +167,7 @@ object HandwritingBeautifier {
             }
         }
 
-        // 4. Subtle axis & posture regularization (language- & style-aware)
-        working = applyPostureRegularization(working, settings)
-
-        // 5. Optional Unify Font Size & Line Spacing across strokes on the same writing line
-        if (settings.unifySizeAndSpacing && recentPageAnnotations.isNotEmpty()) {
-            working = unifyWithWritingLine(working, recentPageAnnotations, intensity)
-        }
-
-        // 6. Optional Dynamic Bold (calligraphic directional pressure contrast)
+        // 4. Optional Dynamic Bold (calligraphic directional pressure contrast)
         if (settings.dynamicBold || settings.writingFont == HandwritingStylePreset.CALLIGRAPHIC_NASKH) {
             working = applyDynamicBoldPressure(
                 points = working,
@@ -273,152 +258,20 @@ object HandwritingBeautifier {
             val q = NormalizedStrokePoint(
                 x = p0.x * keep + p1.x * ratio,
                 y = p0.y * keep + p1.y * ratio,
-                pressure = p0.pressure * keep + p1.pressure * ratio
+                pressure = p0.pressure * keep + p1.pressure * ratio,
+                tilt = p0.tilt * keep + p1.tilt * ratio
             )
             val r = NormalizedStrokePoint(
                 x = p0.x * ratio + p1.x * keep,
                 y = p0.y * ratio + p1.y * keep,
-                pressure = p0.pressure * ratio + p1.pressure * keep
+                pressure = p0.pressure * ratio + p1.pressure * keep,
+                tilt = p0.tilt * ratio + p1.tilt * keep
             )
             out.add(q)
             out.add(r)
         }
         out.add(points.last())
         return out
-    }
-
-    /**
-     * Gently straightens nearly-horizontal or nearly-vertical handwriting segments
-     * without erasing organic letter curves.
-     */
-    private fun applyPostureRegularization(
-        points: List<NormalizedStrokePoint>,
-        settings: HandwritingBeautificationSettings
-    ): List<NormalizedStrokePoint> {
-        if (points.size < 3) return points
-        val intensity = settings.clampedIntensity
-        val basePull = when (settings.writingFont) {
-            HandwritingStylePreset.NEAT_PRINT -> 0.42f * intensity
-            HandwritingStylePreset.SIMPLE_NOTE -> 0.26f * intensity
-            HandwritingStylePreset.CALLIGRAPHIC_NASKH -> 0.24f * intensity
-            HandwritingStylePreset.CURSIVE_FLOW -> 0.16f * intensity
-        }
-        val horizontalBoost = when (settings.writingLanguage) {
-            HandwritingLanguageMode.ARABIC -> 1.25f
-            HandwritingLanguageMode.ENGLISH -> 0.90f
-            HandwritingLanguageMode.AUTO -> 1.05f
-        }
-        val verticalBoost = when (settings.writingLanguage) {
-            HandwritingLanguageMode.ENGLISH -> 1.22f
-            HandwritingLanguageMode.ARABIC -> 0.92f
-            HandwritingLanguageMode.AUTO -> 1.05f
-        }
-
-        // Check overall stroke orientation: if the whole stroke is nearly a straight horizontal
-        // or vertical bar (like a cross-bar, underline, Alif, or 'l'), gently straighten wobble.
-        val first = points.first()
-        val last = points.last()
-        val totalDx = last.x - first.x
-        val totalDy = last.y - first.y
-        val chord = hypot(totalDx, totalDy)
-        if (chord < 0.008f) return points
-
-        var maxDev = 0f
-        for (i in 1 until points.lastIndex) {
-            maxDev = max(maxDev, perpendicularDistance(points[i], first, last))
-        }
-        val straightnessRatio = maxDev / chord
-        if (straightnessRatio < 0.16f) {
-            val angleDeg = abs(Math.toDegrees(atan2(totalDy.toDouble(), totalDx.toDouble()))).toFloat()
-            val nearHorizontal = angleDeg < 12f || angleDeg > 168f
-            val nearVertical = angleDeg in 78f..102f
-            if (nearHorizontal || nearVertical) {
-                val pull = (basePull * if (nearHorizontal) horizontalBoost else verticalBoost).coerceIn(0f, 0.72f)
-                val targetY = (first.y + last.y) * 0.5f
-                val targetX = (first.x + last.x) * 0.5f
-                return points.mapIndexed { idx, p ->
-                    val frac = idx.toFloat() / points.lastIndex.coerceAtLeast(1)
-                    if (nearHorizontal) {
-                        val idealY = first.y + (last.y - first.y) * frac
-                        val levelY = idealY * (1f - pull * 0.65f) + targetY * (pull * 0.65f)
-                        p.copy(y = p.y * (1f - pull) + levelY * pull)
-                    } else {
-                        val idealX = first.x + (last.x - first.x) * frac
-                        val levelX = idealX * (1f - pull * 0.65f) + targetX * (pull * 0.65f)
-                        p.copy(x = p.x * (1f - pull) + levelX * pull)
-                    }
-                }
-            }
-        }
-        return points
-    }
-
-    /**
-     * Unifies baseline alignment and cap-height consistency with recent strokes written
-     * on the same horizontal text line.
-     */
-    private fun unifyWithWritingLine(
-        points: List<NormalizedStrokePoint>,
-        recentAnnotations: List<PdfPageAnnotation>,
-        intensity: Float
-    ): List<NormalizedStrokePoint> {
-        var minX = Float.MAX_VALUE
-        var minY = Float.MAX_VALUE
-        var maxX = Float.MIN_VALUE
-        var maxY = Float.MIN_VALUE
-        for (p in points) {
-            if (p.x < minX) minX = p.x
-            if (p.y < minY) minY = p.y
-            if (p.x > maxX) maxX = p.x
-            if (p.y > maxY) maxY = p.y
-        }
-        val strokeH = (maxY - minY).coerceAtLeast(0.002f)
-        val strokeCenterY = (minY + maxY) * 0.5f
-        val strokeBaseline = maxY
-        val strokeCenterX = (minX + maxX) * .5f
-
-        // Only consider recent handwriting strokes (not giant drawings or highlighters)
-        val lineNeighbors = recentAnnotations
-            .asReversed()
-            .asSequence()
-            .filter {
-                it.tool in PdfAnnotationTool.PEN_FAMILY &&
-                    it.points.size >= 3
-            }
-            .take(14)
-            .mapNotNull { ann ->
-                val box = ann.boundingBox
-                if (box.height !in 0.010f..0.095f) return@mapNotNull null
-                val cy = box.y + box.height * 0.5f
-                val verticalBand = max(strokeH, box.height) * 0.6f + 0.004f
-                val horizontalGap = abs(box.x + box.width * .5f - strokeCenterX)
-                if (abs(cy - strokeCenterY) <= verticalBand && horizontalGap < .24f) box else null
-            }
-            .toList()
-
-        if (lineNeighbors.isEmpty()) return points
-
-        fun median(values: List<Float>): Float {
-            val sorted = values.sorted()
-            return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2f
-        }
-        val avgBaseline = median(lineNeighbors.map { it.y + it.height })
-        val avgHeight = median(lineNeighbors.map { it.height })
-
-        // Only unify handwriting-sized strokes (ignore large diagrams or tall arrows)
-        if (strokeH > 0.11f || strokeH < 0.008f) return points
-
-        val alignStrength = (0.30f + intensity * 0.66f).coerceIn(0.25f, 0.91f)
-        val dyShift = ((avgBaseline - strokeBaseline) * alignStrength).coerceIn(-strokeH * .22f, strokeH * .22f)
-
-        val heightRatio = (avgHeight / strokeH).coerceIn(0.76f, 1.32f)
-        val blendedScaleY = 1f + (heightRatio - 1f) * (alignStrength * 0.65f)
-        val pivotY = strokeBaseline
-
-        return points.map { p ->
-            val scaledY = pivotY + (p.y - pivotY) * blendedScaleY + dyShift
-            p.copy(y = scaledY)
-        }
     }
 
     /**

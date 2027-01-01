@@ -2632,7 +2632,7 @@ class StudyEngineUnitTest {
         )
         assertEquals(arabicDot, com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(arabicDot, beautifyArabic))
 
-        // Strong snapping + Neat Print reduces vertical wobble on a near-horizontal stroke
+        // Strong smoothing + Neat Print reduces tremor without aligning the stroke.
         val neatSettings = com.example.domain.pdf.HandwritingBeautificationSettings(
             enabled = true,
             writingFont = com.example.domain.pdf.HandwritingStylePreset.NEAT_PRINT,
@@ -2644,13 +2644,13 @@ class StudyEngineUnitTest {
         assertTrue(smoothed.size >= 3)
         val rawSpreadY = rawJitteryLine.maxOf { it.y } - rawJitteryLine.minOf { it.y }
         val smoothSpreadY = smoothed.maxOf { it.y } - smoothed.minOf { it.y }
-        assertTrue("Expected beautifier to flatten wobble ($smoothSpreadY < $rawSpreadY)", smoothSpreadY < rawSpreadY)
+        assertTrue("Expected beautifier to reduce wobble ($smoothSpreadY < $rawSpreadY)", smoothSpreadY < rawSpreadY)
         // Dynamic bold modulates pressure along the stroke
         assertTrue(smoothed.any { kotlin.math.abs(it.pressure - 0.8f) > 0.03f })
     }
 
     @Test
-    fun handwritingBeautifierUnifiesBaselineAcrossStrokesOnSameLine() {
+    fun handwritingBeautifierDoesNotAlignToNeighboringStrokesOrChangeSlant() {
         val existingLineStroke = com.example.domain.pdf.PdfPageAnnotation(
             id = "line_prev_1",
             subjectId = "s1",
@@ -2668,23 +2668,42 @@ class StudyEngineUnitTest {
             com.example.domain.pdf.NormalizedStrokePoint(0.33f, 0.418f),
             com.example.domain.pdf.NormalizedStrokePoint(0.36f, 0.382f)
         )
-        val unifySettings = com.example.domain.pdf.HandwritingBeautificationSettings(
+        val smoothingSettings = com.example.domain.pdf.HandwritingBeautificationSettings(
             enabled = true,
-            unifySizeAndSpacing = true,
             snappingIntensity = 0.85f
         )
-        val unified = com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(
+        val smoothed = com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(
             points = driftedNextStroke,
-            settings = unifySettings,
+            settings = smoothingSettings,
             recentPageAnnotations = listOf(existingLineStroke)
         )
-        val prevBaseline = existingLineStroke.boundingBox.y + existingLineStroke.boundingBox.height
-        val rawBaseline = driftedNextStroke.maxOf { it.y }
-        val newBaseline = unified.maxOf { it.y }
-        assertTrue(
-            "Expected unified baseline ($newBaseline) to move closer to line baseline ($prevBaseline) than raw ($rawBaseline)",
-            kotlin.math.abs(newBaseline - prevBaseline) < kotlin.math.abs(rawBaseline - prevBaseline)
+        val withoutNeighbors = com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(
+            points = driftedNextStroke, settings = smoothingSettings
         )
+        assertEquals(withoutNeighbors, smoothed)
+        assertEquals(driftedNextStroke.first(), smoothed.first())
+        assertEquals(driftedNextStroke.last(), smoothed.last())
+        val tiltedStem = (0..8).map { i ->
+            com.example.domain.pdf.NormalizedStrokePoint(.3f + .002f*i, .25f + .012f*i)
+        }
+        for (language in com.example.domain.pdf.HandwritingLanguageMode.entries) {
+            val result = com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(
+                tiltedStem, smoothingSettings.copy(writingLanguage = language)
+            )
+            assertEquals(tiltedStem.first(), result.first())
+            assertEquals(tiltedStem.last(), result.last())
+        }
+    }
+
+    @Test
+    fun retiredHandwritingAlignmentCannotBeReenabledFromLegacyBackup() {
+        val codec = com.example.core.SafePreferencesBackupCodec
+        val restored = codec.applySafeExportMap(
+            com.example.core.AppPreferences(),
+            mapOf("hw_beautify_unify_size" to "true", "hw_beautify_enabled" to "true")
+        )
+        assertTrue(restored.handwritingSettings.beautification.enabled)
+        assertEquals("false", codec.toSafeExportMap(restored)["hw_beautify_unify_size"])
     }
 
     @Test

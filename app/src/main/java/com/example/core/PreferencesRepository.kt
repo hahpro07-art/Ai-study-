@@ -313,7 +313,6 @@ class PreferencesRepository(private val context: Context) {
                 writingFont = com.example.domain.pdf.HandwritingStylePreset.fromKey(prefs[Keys.BEAUTIFY_FONT]),
                 dynamicBold = prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] ?: false,
                 writingLanguage = com.example.domain.pdf.HandwritingLanguageMode.fromKey(prefs[Keys.BEAUTIFY_LANGUAGE]),
-                unifySizeAndSpacing = prefs[Keys.BEAUTIFY_UNIFY_SIZE] ?: false,
                 snappingIntensity = (prefs[Keys.BEAUTIFY_SNAPPING]
                     ?: com.example.domain.pdf.HandwritingBeautificationSettings.SNAP_STANDARD).coerceIn(
                     com.example.domain.pdf.HandwritingBeautificationSettings.MIN_SNAPPING,
@@ -390,7 +389,6 @@ class PreferencesRepository(private val context: Context) {
                 writingFont = com.example.domain.pdf.HandwritingStylePreset.fromKey(prefs[Keys.BEAUTIFY_FONT]),
                 dynamicBold = prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] ?: false,
                 writingLanguage = com.example.domain.pdf.HandwritingLanguageMode.fromKey(prefs[Keys.BEAUTIFY_LANGUAGE]),
-                unifySizeAndSpacing = prefs[Keys.BEAUTIFY_UNIFY_SIZE] ?: false,
                 snappingIntensity = (prefs[Keys.BEAUTIFY_SNAPPING]
                     ?: com.example.domain.pdf.HandwritingBeautificationSettings.SNAP_STANDARD).coerceIn(
                     com.example.domain.pdf.HandwritingBeautificationSettings.MIN_SNAPPING,
@@ -625,7 +623,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.BEAUTIFY_FONT] = settings.beautification.writingFont.name
             prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] = settings.beautification.dynamicBold
             prefs[Keys.BEAUTIFY_LANGUAGE] = settings.beautification.writingLanguage.name
-            prefs[Keys.BEAUTIFY_UNIFY_SIZE] = settings.beautification.unifySizeAndSpacing
+            prefs[Keys.BEAUTIFY_UNIFY_SIZE] = false // Retired; keep the persisted key for older versions.
             prefs[Keys.BEAUTIFY_SNAPPING] = settings.beautification.clampedIntensity
             prefs[Keys.PRESSURE_ERASER_ENABLED] = settings.pressureEraserEnabled
             prefs[Keys.PRESSURE_ERASER_THRESHOLD] = settings.clampedPressureEraserThreshold
@@ -1217,7 +1215,7 @@ object SafePreferencesBackupCodec {
         "hw_beautify_font" to prefs.handwritingSettings.beautification.writingFont.name,
         "hw_beautify_dynamic_bold" to prefs.handwritingSettings.beautification.dynamicBold.toString(),
         "hw_beautify_language" to prefs.handwritingSettings.beautification.writingLanguage.name,
-        "hw_beautify_unify_size" to prefs.handwritingSettings.beautification.unifySizeAndSpacing.toString(),
+        "hw_beautify_unify_size" to "false", // Legacy backup compatibility; never restore alignment.
         "hw_beautify_snapping" to prefs.handwritingSettings.beautification.snappingIntensity.toString(),
         "hw_pressure_eraser_enabled" to prefs.handwritingSettings.pressureEraserEnabled.toString(),
         "hw_pressure_eraser_threshold" to prefs.handwritingSettings.clampedPressureEraserThreshold.toString(),
@@ -1304,8 +1302,6 @@ object SafePreferencesBackupCodec {
                 writingLanguage = safeMap["hw_beautify_language"]?.let {
                     com.example.domain.pdf.HandwritingLanguageMode.fromKey(it)
                 } ?: hw.beautification.writingLanguage,
-                unifySizeAndSpacing = safeMap["hw_beautify_unify_size"]?.toBooleanStrictOrNull()
-                    ?: hw.beautification.unifySizeAndSpacing,
                 snappingIntensity = safeMap["hw_beautify_snapping"]?.toFloatOrNull()
                     ?: hw.beautification.snappingIntensity
             ),
