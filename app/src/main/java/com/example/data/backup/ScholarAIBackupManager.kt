@@ -60,6 +60,37 @@ class ScholarAIBackupManager private constructor(
     private val oneDriveProvider: OneDriveBackupProvider by lazy { OneDriveBackupProvider() }
 
     private val liveAuthUser = MutableStateFlow<FirebaseUser?>(runCatching { Firebase.auth.currentUser }.getOrNull())
+    internal data class RestoreOffer(
+        val manifest: BackupManifest, val snapshot: BackupSnapshotEntry,
+        val files: List<String>? = null, val loading: Boolean = false, val failed: Boolean = false
+    )
+    private val offer = MutableStateFlow<RestoreOffer?>(null)
+    internal val restoreOffer: StateFlow<RestoreOffer?> = offer
+
+    internal fun postpone(review: RestoreOffer) {
+        if (offer.value?.manifest === review.manifest) {
+            changes.defer(review.manifest.firebaseUid, true)
+            offer.value = null
+        }
+    }
+
+    internal fun preview(review: RestoreOffer) {
+        val uid = review.manifest.firebaseUid
+        val loading = review.copy(loading = true, failed = false)
+        if (review.loading || !offer.compareAndSet(review, loading)) return
+        scope.launch {
+            val names = try {
+                check(Firebase.auth.currentUser?.uid == uid)
+                restorer.previewFiles(googleDriveProvider, review.manifest, review.snapshot)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            if (Firebase.auth.currentUser?.uid == uid) {
+                offer.compareAndSet(loading, loading.copy(files = names, loading = false, failed = names == null))
+            }
+        }
+    }
+
     private val liveProgress = MutableStateFlow(BackupProgress())
     private val liveSnapshots = MutableStateFlow<List<BackupSnapshotEntry>>(emptyList())
     private val liveLoadingHistory = MutableStateFlow(false)
@@ -140,6 +171,7 @@ class ScholarAIBackupManager private constructor(
         user: FirebaseUser?,
         claimLocalOwnershipAndSync: suspend (String) -> Unit
     ): DriveAuthOutcome.NeedsUserConsent? {
+        if (offer.value?.manifest?.firebaseUid != user?.uid) offer.value = null
         liveAuthUser.value = user
         livePendingLocalChanges.value = user?.uid?.let(changes::pending) == true
         if (user == null) {
@@ -171,7 +203,11 @@ class ScholarAIBackupManager private constructor(
             // An existing account can already have the Drive permission on a different device.
             // Obtain a token for this Firebase user's Google email, without copying credentials.
             var consent: DriveAuthOutcome.NeedsUserConsent? = null
-            if (prefs.cloudBackup.driveAutoConnectDisabledForUid != uid &&
+            val initialized = prefs.cloudBackup.initialRestoreDoneForUid == uid
+            if (initialized && prefs.cloudBackup.googleDriveConnected) {
+                scheduleAfterVerifiedInitialization(user)
+            } else if ((initialized || BackupInitializationPolicy.shouldDiscover(initialized, changes.deferred(uid))) &&
+                prefs.cloudBackup.driveAutoConnectDisabledForUid != uid &&
                 !com.example.data.remote.AccountDeletion.started(appContext, uid)) {
                 when (val outcome = GoogleDriveAuthManager.requestDriveAuthorization(appContext)) {
                     is DriveAuthOutcome.Authorized -> finalizeGoogleDriveConnected(user)
@@ -187,7 +223,7 @@ class ScholarAIBackupManager private constructor(
                 }
             }
             // Do not let Firestore's metadata-only subject rows decide whether Drive restore is needed.
-            // The initial restore has already been attempted (or explicitly requires Google consent).
+            // Discovery never writes study rows. Only the user can start a restore.
             runCatching { claimLocalOwnershipAndSync(uid) }
                 .onFailure { if (it is CancellationException) throw it else Log.w(TAG, "Local ownership sync warning: ${it.javaClass.simpleName}") }
             return consent
@@ -220,6 +256,7 @@ class ScholarAIBackupManager private constructor(
         GoogleDriveAuthManager.clearCachedToken()
         oneDriveProvider.disconnect()
         prefsRepo.recordExplicitSignOut()
+        offer.value = null
         liveAuthUser.value = null
         liveSnapshots.value = emptyList()
         liveNeedsDriveReauth.value = false
@@ -297,16 +334,23 @@ class ScholarAIBackupManager private constructor(
             email = user.email.orEmpty(),
             clearFolderIds = false
         )
-        initializeDriveForAccount(user)
+        if (prefsRepo.getPreferencesNow().cloudBackup.initialRestoreDoneForUid == user.uid) {
+            scheduleAfterVerifiedInitialization(user)
+        } else initializeDriveForAccount(user)
     }
 
     private suspend fun scheduleAfterVerifiedInitialization(user: FirebaseUser) {
         val cb = prefsRepo.getPreferencesNow().cloudBackup
-        if (Firebase.auth.currentUser?.uid != user.uid || cb.initialRestoreDoneForUid != user.uid) return
+        if (!cb.googleDriveConnected || Firebase.auth.currentUser?.uid != user.uid || cb.initialRestoreDoneForUid != user.uid) return
         BackupScheduler.syncPeriodicBackupSchedule(
             context = appContext, enabled = cb.autoBackupEnabled,
             frequency = BackupFrequency.fromKey(cb.frequencyKey), wifiOnly = cb.wifiOnly
         )
+        if (cb.autoBackupEnabled && BackupFrequency.fromKey(cb.frequencyKey) == BackupFrequency.ON_CHANGES) {
+            changes.pendingSlot(user.uid)?.let {
+                BackupScheduler.scheduleDebouncedChangeBackup(appContext, cb.wifiOnly, it)
+            }
+        }
     }
 
     /**
@@ -320,46 +364,23 @@ class ScholarAIBackupManager private constructor(
         if (!cb.googleDriveConnected || prefs.accountIdentity.localDataOwnerUid.let { it.isNotBlank() && it != user.uid } ||
             com.example.data.remote.AccountDeletion.started(appContext, user.uid)) return@withLock
         try {
+            if (cb.initialRestoreDoneForUid == user.uid) return@withLock
             val folders = googleDriveProvider.ensureBackupFolderStructure(cb.toRemoteFolderIds()).getOrThrow()
             persistFolderIds(folders)
             val manifest = googleDriveProvider.readManifest(folders).getOrThrow()
             check(manifest == null || manifest.firebaseUid == user.uid) { "Backup belongs to a different account" }
             check(Firebase.auth.currentUser?.uid == user.uid)
             liveSnapshots.value = manifest?.allAvailableSnapshots().orEmpty()
-            val localFiles = database.studyLocalDao().getAllPdfFilesForBackup().filterNot { it.isTrashed }
-            val presentCount = localFiles.count { file ->
-                val path = BackupCollector.resolveRestoredLocalPath(file.localPath, appContext.filesDir, file.id)
-                java.io.File(path).let { it.isFile && it.length() > 0L }
-            }
-            val deletedSubjects = prefsRepo.getDeletedSubjectIdsNow()
-            val deletedPdfs = prefsRepo.getDeletedPdfIdsNow()
             val candidate = manifest?.let(BackupInitializationPolicy::preferredSnapshot)
-            val shouldRestore = candidate != null && BackupInitializationPolicy.shouldRestore(
-                cb.initialRestoreDoneForUid == user.uid, localFiles.size, presentCount,
-                deletedSubjects.isNotEmpty() || deletedPdfs.isNotEmpty(), candidate
-            )
-            if (shouldRestore && candidate != null && manifest != null) {
-                // Revoke the old initialization marker too, to repair devices affected by older builds.
-                prefsRepo.resetInitialRestoreForUid(user.uid)
+            if (manifest != null && candidate != null) {
                 BackupScheduler.cancelAllScheduledBackups(appContext)
-                liveProgress.value = BackupProgress(BackupState.RESTORING, 0.04f,
-                    "جارٍ استعادة بيانات حسابك من Google Drive", "Restoring your account from Google Drive")
-                val result = restorer.restoreSnapshot(
-                    provider = googleDriveProvider, manifest = manifest, snapshot = candidate,
-                    strategy = ConflictResolutionStrategy.KEEP_NEWER,
-                    onProgress = { prog -> liveProgress.value = prog },
-                    folderIds = folders, localDeletedSubjectIds = deletedSubjects, localDeletedPdfIds = deletedPdfs,
-                    isAuthorized = { Firebase.auth.currentUser?.uid == user.uid }
-                )
-                check(BackupInitializationPolicy.restoreVerified(result)) {
-                    result.errorMessageEn.ifBlank { "Restore incomplete: missing or corrupted documents" }
-                }
-                check(Firebase.auth.currentUser?.uid == user.uid)
-                prefsRepo.setLocalDataOwnerUid(user.uid)
-                livePendingLocalChanges.value = false
+                liveProgress.value = BackupProgress()
+                changes.defer(user.uid, true)
+                offer.value = RestoreOffer(manifest, candidate)
+                return@withLock
             }
+            changes.defer(user.uid, false)
             // A null manifest is safe only after successful, authenticated discovery above.
-            prefsRepo.markInitialRestoreDoneForUid(user.uid)
             val latest = manifest?.latestSnapshot
             prefsRepo.recordBackupRunStatus(
                 status = if (latest == null) "CONNECTED" else "SUCCESS",
@@ -369,19 +390,19 @@ class ScholarAIBackupManager private constructor(
                 snapshotId = latest?.snapshotId,
                 errorMessage = ""
             )
-            scheduleAfterVerifiedInitialization(user)
-            // First-ever backup is safe only when Drive positively has no snapshot and the device has real data.
-            if (latest == null && (presentCount > 0 || database.workspaceLocalDao().getAllChatMessagesForBackup().isNotEmpty())) {
-                val options = prefsRepo.getPreferencesNow().cloudBackup
-                if (options.autoBackupEnabled && BackupFrequency.fromKey(options.frequencyKey) != BackupFrequency.MANUAL_ONLY) {
-                    BackupScheduler.enqueueImmediateBackup(appContext, wifiOnly = options.wifiOnly, reason = "initial_connect")
-                }
+            if (database.studyLocalDao().getAllPdfFilesForBackup().any { !it.isTrashed } ||
+                database.workspaceLocalDao().getAllChatMessagesForBackup().isNotEmpty()) {
+                changes.mark(user.uid)
+                livePendingLocalChanges.value = true
             }
+            check(Firebase.auth.currentUser?.uid == user.uid)
+            prefsRepo.markInitialRestoreDoneForUid(user.uid)
+            scheduleAfterVerifiedInitialization(user)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (Firebase.auth.currentUser?.uid != user.uid) return@withLock
-            prefsRepo.resetInitialRestoreForUid(user.uid)
+            changes.defer(user.uid, true)
             BackupScheduler.cancelAllScheduledBackups(appContext)
             liveNeedsDriveReauth.value = e is DriveAuthorizationRequiredException
             prefsRepo.recordBackupRunStatus(
@@ -395,32 +416,8 @@ class ScholarAIBackupManager private constructor(
         }
     }
 
-    /**
-     * Triggers an expedited background backup whenever the user leaves/closes the app
-     * and there are unsynced local mutations (including deletions).
-     */
-    fun onAppBackgrounded() {
-        val user = liveAuthUser.value ?: runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
-        if (liveAccountSwitchNotice.value != null) return
-        if (!livePendingLocalChanges.value) return
-        scope.launch {
-            val prefs = prefsRepo.getPreferencesNow()
-            val owner = prefs.accountIdentity.localDataOwnerUid
-            if (owner.isNotBlank() && owner != user.uid) return@launch
-            val cb = prefs.cloudBackup
-            if (!cb.googleDriveConnected || !cb.autoBackupEnabled || cb.initialRestoreDoneForUid != user.uid) return@launch
-            if (BackupFrequency.fromKey(cb.frequencyKey) == BackupFrequency.MANUAL_ONLY) return@launch
-            BackupScheduler.enqueueImmediateBackup(
-                context = appContext,
-                wifiOnly = cb.wifiOnly,
-                reason = "app_exit",
-                replaceExisting = true,
-                expedited = true
-            )
-        }
-    }
-
     fun disconnectGoogleDrive() {
+        offer.value = null
         scope.launch {
             BackupScheduler.cancelAllScheduledBackups(appContext)
             googleDriveProvider.disconnect()
@@ -435,45 +432,21 @@ class ScholarAIBackupManager private constructor(
     fun setAutoBackupEnabled(enabled: Boolean) {
         scope.launch {
             prefsRepo.setBackupOptions(autoBackupEnabled = enabled)
-            val cb = prefsRepo.getPreferencesNow().cloudBackup
-            if (cb.googleDriveConnected && cb.initialRestoreDoneForUid == liveAuthUser.value?.uid) {
-                BackupScheduler.syncPeriodicBackupSchedule(
-                    context = appContext,
-                    enabled = enabled,
-                    frequency = BackupFrequency.fromKey(cb.frequencyKey),
-                    wifiOnly = cb.wifiOnly
-                )
-            }
+            liveAuthUser.value?.let { scheduleAfterVerifiedInitialization(it) }
         }
     }
 
     fun setWifiOnly(wifiOnly: Boolean) {
         scope.launch {
             prefsRepo.setBackupOptions(wifiOnly = wifiOnly)
-            val cb = prefsRepo.getPreferencesNow().cloudBackup
-            if (cb.googleDriveConnected && cb.initialRestoreDoneForUid == liveAuthUser.value?.uid) {
-                BackupScheduler.syncPeriodicBackupSchedule(
-                    context = appContext,
-                    enabled = cb.autoBackupEnabled,
-                    frequency = BackupFrequency.fromKey(cb.frequencyKey),
-                    wifiOnly = wifiOnly
-                )
-            }
+            liveAuthUser.value?.let { scheduleAfterVerifiedInitialization(it) }
         }
     }
 
     fun setBackupFrequency(frequency: BackupFrequency) {
         scope.launch {
             prefsRepo.setBackupOptions(frequencyKey = frequency.key)
-            val cb = prefsRepo.getPreferencesNow().cloudBackup
-            if (cb.googleDriveConnected && cb.initialRestoreDoneForUid == liveAuthUser.value?.uid) {
-                BackupScheduler.syncPeriodicBackupSchedule(
-                    context = appContext,
-                    enabled = cb.autoBackupEnabled,
-                    frequency = frequency,
-                    wifiOnly = cb.wifiOnly
-                )
-            }
+            liveAuthUser.value?.let { scheduleAfterVerifiedInitialization(it) }
         }
     }
 
@@ -636,9 +609,8 @@ class ScholarAIBackupManager private constructor(
 
         if (isBackground) {
             val frequency = BackupFrequency.fromKey(cb.frequencyKey)
-            if (expectedUid != user.uid || !cb.autoBackupEnabled || frequency == BackupFrequency.MANUAL_ONLY ||
-                (reason == "change_debounced" && frequency != BackupFrequency.ON_CHANGES) ||
-                (reason in setOf("app_exit", "change_debounced") && !changes.pending(user.uid))) {
+            val allowed = BackupScheduler.allows(frequency, reason, changes.pending(user.uid))
+            if (expectedUid != user.uid || !cb.autoBackupEnabled || !allowed) {
                 return@withLock BackupRunResult(success = true)
             }
         }
@@ -736,6 +708,18 @@ class ScholarAIBackupManager private constructor(
         }
     }
 
+    internal fun confirmOffer(review: RestoreOffer, strategy: ConflictResolutionStrategy) {
+        val uid = review.manifest.firebaseUid
+        if (Firebase.auth.currentUser?.uid != uid || offer.value?.manifest !== review.manifest) return
+        postpone(review)
+        liveProgress.value = BackupProgress(BackupState.RESTORING, 0f, "جارٍ التحقق من النسخة…", "Checking backup…")
+        restoreSnapshot(review.snapshot, strategy) { result ->
+            if (!result.success && Firebase.auth.currentUser?.uid == uid) {
+                liveProgress.value = BackupProgress(BackupState.ERROR, 0f, result.errorMessageAr, result.errorMessageEn)
+            }
+        }
+    }
+
     fun restoreSnapshot(
         snapshot: BackupSnapshotEntry,
         strategy: ConflictResolutionStrategy,
@@ -770,6 +754,12 @@ class ScholarAIBackupManager private constructor(
 
                 if (manifest.firebaseUid != user.uid) return@withLock RestoreResult(false,
                     errorMessageAr = "النسخة تتبع حساباً آخر", errorMessageEn = "Backup belongs to another account")
+                if (manifest.allAvailableSnapshots().none { it.snapshotId == snapshot.snapshotId &&
+                        it.archiveSha256 == snapshot.archiveSha256 && it.archiveRemoteFileId == snapshot.archiveRemoteFileId }) {
+                    return@withLock RestoreResult(false, errorMessageAr = "تغيّرت النسخة، حدّث السجل.",
+                        errorMessageEn = "Backup changed. Refresh history.")
+                }
+                changes.defer(user.uid, true)
                 prefsRepo.resetInitialRestoreForUid(user.uid)
                 BackupScheduler.cancelAllScheduledBackups(appContext)
                 val restoreOutcome = restorer.restoreSnapshot(
@@ -788,7 +778,8 @@ class ScholarAIBackupManager private constructor(
                     prefsRepo.setLocalDataOwnerUid(user.uid)
                     prefsRepo.markInitialRestoreDoneForUid(user.uid)
                     liveAccountSwitchNotice.value = null
-                    livePendingLocalChanges.value = false
+                    changes.defer(user.uid, false)
+                    livePendingLocalChanges.value = changes.pending(user.uid)
                     scheduleAfterVerifiedInitialization(user)
                 } else {
                     prefsRepo.recordBackupRunStatus(status = "RESTORE_REQUIRED", errorMessage = restoreOutcome.errorMessageEn)

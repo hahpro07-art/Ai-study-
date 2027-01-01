@@ -130,15 +130,7 @@ internal object BackupInitializationPolicy {
         return latest
     }
 
-    fun shouldRestore(
-        initialized: Boolean,
-        localDocumentCount: Int,
-        localPresentDocuments: Int,
-        localHasDeletions: Boolean,
-        candidate: BackupSnapshotEntry
-    ): Boolean = !initialized ||
-        (candidate.documentCount > 0 && ((localDocumentCount == 0 && !localHasDeletions) ||
-            (localDocumentCount > 0 && localPresentDocuments < localDocumentCount)))
+    fun shouldDiscover(initialized: Boolean, deferred: Boolean) = !initialized && !deferred
 
     fun wouldReplaceWithIncompleteBackup(
         manifest: BackupManifest?,
