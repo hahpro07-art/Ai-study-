@@ -39,6 +39,17 @@ class ReaderInkRegressionTest {
         assertEquals("الدرس PDF 12", PdfTextSelectionEngine.automaticArabicOrder("الدرس PDF 12"))
     }
 
+    @Test fun exactHitOnArabicWordSurvivesReversedNeighbours() {
+        val words = listOf("سردلا", "الأرض", "مويلا", "باتكلا").mapIndexed { i, word ->
+            PdfTextWord(i, 0, word, NormalizedPdfRect(.1f * i, .1f, .1f, .05f), .15f, true)
+        }
+        val layout = PdfPageTextLayout("d", 1, words, emptyList(), PdfTextExtractionSource.PDF_NATIVE_COORDINATES)
+        val selection = PdfTextSelectionRange("d", 1, 1, 1)
+        assertEquals(1, PdfTextSelectionEngine.findWordAt(layout, .101f, .12f)?.indexInPage)
+        assertEquals("الأرض", PdfTextSelectionEngine.extractSelectedText(layout, selection))
+        assertEquals("الدرس ⟦الأرض⟧ اليوم الكتاب", PdfTextSelectionEngine.selectionContext(layout, selection))
+    }
+
     @Test fun shortArabicSelectionUsesTheWholeLineDirection() {
         val words = listOf("سردلا", "باتك", "مويلا", "PDF").mapIndexed { i, word ->
             PdfTextWord(i, 0, word, NormalizedPdfRect(.1f * i, .1f, .1f, .05f), .15f, true)

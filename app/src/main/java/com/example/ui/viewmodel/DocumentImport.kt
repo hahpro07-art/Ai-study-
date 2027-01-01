@@ -555,15 +555,10 @@ internal fun StudySession.appendPdfPage(
                 // Commit DB pointer and blank page atomically: never mutate the original binary.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     check(stage.renameTo(target))
-                    check(localDao.commitAppendedPdf(previous, target.absolutePath, target.length(), hash, insertAt))
+                    check(requireNotNull(annotationRepository).insertPage(previous, target.absolutePath, target.length(), hash, insertAt))
                     committed = true
                 }
-                // Keep the previous version in history; never delete an external/restored path.
-                val managedDir = File(context.filesDir, "study_pdfs").canonicalFile
-                if (original.canonicalFile.parentFile == managedDir &&
-                    (original.name == "$fileId.pdf" || original.name.startsWith("$fileId.rev_"))) {
-                    original.delete()
-                }
+                // Keep both files accessible for undo and redo.
                 insertAt
             }
             onLocalDataMutated()

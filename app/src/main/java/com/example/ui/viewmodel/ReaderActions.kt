@@ -429,7 +429,12 @@ internal fun StudySession.undoPdfAnnotation() {
     val repo = annotationRepository ?: return
     val fileId = _workspace.value.selectedPdfFileId ?: return
     viewModelScope.launch {
-        repo.undo(fileId)
+        val path = localDao.getPdfFileById(fileId)?.localPath
+        if (repo.undo(fileId) && localDao.getPdfFileById(fileId)?.localPath != path) {
+            onLocalDataMutated()
+            if (_workspace.value.selectedPdfFileId == fileId)
+                selectPdfFile(fileId, _workspace.value.currentPageNumber, isExplicitNavigation = true)
+        }
     }
 }
 
@@ -437,7 +442,12 @@ internal fun StudySession.redoPdfAnnotation() {
     val repo = annotationRepository ?: return
     val fileId = _workspace.value.selectedPdfFileId ?: return
     viewModelScope.launch {
-        repo.redo(fileId)
+        val path = localDao.getPdfFileById(fileId)?.localPath
+        if (repo.redo(fileId) && localDao.getPdfFileById(fileId)?.localPath != path) {
+            onLocalDataMutated()
+            if (_workspace.value.selectedPdfFileId == fileId)
+                selectPdfFile(fileId, _workspace.value.currentPageNumber, isExplicitNavigation = true)
+        }
     }
 }
 

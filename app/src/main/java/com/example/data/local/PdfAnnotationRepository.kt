@@ -43,6 +43,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 sealed class UndoableAnnotationCommand {
+    data class InsertPage(val before: PdfFileEntity, val after: PdfFileEntity, val at: Int) : UndoableAnnotationCommand()
     data class AddAnnotation(val annotation: PdfPageAnnotation) : UndoableAnnotationCommand()
     data class DeleteAnnotations(val deletedAnnotations: List<PdfPageAnnotation>) : UndoableAnnotationCommand()
     data class ReplaceAnnotations(
@@ -119,7 +120,7 @@ class PdfAnnotationRepository(
             // Laser pointer strokes are strictly temporary and never persisted.
             return
         }
-        withContext(Dispatchers.IO) {
+        editHistory {
             localDao.upsertAnnotation(annotation.toEntity())
             if (recordUndo) {
                 pushUndoCommand(
@@ -132,7 +133,7 @@ class PdfAnnotationRepository(
 
     suspend fun updateAnnotation(annotation: PdfPageAnnotation, recordUndo: Boolean = true) {
         if (annotation.tool == PdfAnnotationTool.LASER_POINTER) return
-        withContext(Dispatchers.IO) {
+        editHistory {
             val previous = localDao.getAnnotationById(annotation.id)?.toDomainModel()
             val updated = annotation.copy(updatedAtMillis = System.currentTimeMillis())
             localDao.upsertAnnotation(updated.toEntity())
@@ -156,7 +157,7 @@ class PdfAnnotationRepository(
         recordUndo: Boolean = true
     ) {
         if (annotations.isEmpty()) return
-        withContext(Dispatchers.IO) {
+        editHistory {
             localDao.deleteAnnotationsByIds(annotations.map { it.id })
             if (recordUndo) {
                 pushUndoCommand(
@@ -174,7 +175,7 @@ class PdfAnnotationRepository(
         recordUndo: Boolean = true
     ) {
         if (oldAnnotations.isEmpty() && newAnnotations.isEmpty()) return
-        withContext(Dispatchers.IO) {
+        editHistory {
             localDao.replaceAnnotationRows(oldAnnotations.map { it.id }, newAnnotations.map { it.toEntity() })
             if (recordUndo) {
                 pushUndoCommand(
@@ -189,9 +190,9 @@ class PdfAnnotationRepository(
     }
 
     suspend fun clearPageAnnotations(pdfFileId: String, pageNumber: Int) {
-        withContext(Dispatchers.IO) {
+        editHistory {
             val existing = getAnnotationsForPage(pdfFileId, pageNumber).filterNot { it.isReaderMetadata }
-            if (existing.isEmpty()) return@withContext
+            if (existing.isEmpty()) return@editHistory
             localDao.deleteAnnotationsByIds(existing.map { it.id })
             pushUndoCommand(
                 pdfFileId = pdfFileId,
@@ -200,58 +201,48 @@ class PdfAnnotationRepository(
         }
     }
 
-    suspend fun undo(pdfFileId: String): Boolean {
-        val command = historyMutex.withLock {
-            val stack = undoStackByFile[pdfFileId] ?: return@withLock null
-            if (stack.isEmpty()) return@withLock null
-            val cmd = stack.removeLast()
-            val redoStack = redoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
-            redoStack.addLast(cmd)
-            refreshHistoryStateLocked(pdfFileId)
-            cmd
-        } ?: return false
+    private suspend fun <T> editHistory(action: suspend () -> T): T =
+        historyMutex.withLock { withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { action() } }
 
-        withContext(Dispatchers.IO) {
-            when (command) {
-                is UndoableAnnotationCommand.AddAnnotation -> {
-                    localDao.deleteAnnotationById(command.annotation.id)
-                }
-                is UndoableAnnotationCommand.DeleteAnnotations -> {
-                    localDao.upsertAnnotations(command.deletedAnnotations.map { it.toEntity() })
-                }
-                is UndoableAnnotationCommand.ReplaceAnnotations -> {
-                    localDao.replaceAnnotationRows(command.newAnnotations.map { it.id }, command.oldAnnotations.map { it.toEntity() })
-                }
+    internal suspend fun insertPage(before: PdfFileEntity, path: String, bytes: Long, hash: String, at: Int) =
+        editHistory {
+            val after = before.copy(localPath = path, fileSizeBytes = bytes, contentHash = hash, pageCount = before.pageCount + 1)
+            if (!localDao.commitAppendedPdf(before, path, bytes, hash, at)) return@editHistory false
+            pushUndoCommand(before.id, UndoableAnnotationCommand.InsertPage(before, after, at))
+            true
+        }
+
+    suspend fun undo(pdfFileId: String): Boolean = replay(pdfFileId, false)
+    suspend fun redo(pdfFileId: String): Boolean = replay(pdfFileId, true)
+
+    private suspend fun replay(id: String, forward: Boolean): Boolean = editHistory {
+        val from = (if (forward) redoStackByFile else undoStackByFile)[id] ?: return@editHistory false
+        val cmd = from.lastOrNull() ?: return@editHistory false
+        when (cmd) {
+            is UndoableAnnotationCommand.InsertPage -> {
+                val target = if (forward) cmd.after else cmd.before
+                val file = PdfStorageManager.resolveLocalPdfFile(context, target) ?: return@editHistory false
+                if (!file.isFile || file.length() != target.fileSizeBytes) return@editHistory false
+                val ok = if (forward) localDao.commitAppendedPdf(cmd.before, target.localPath,
+                    target.fileSizeBytes, target.contentHash, cmd.at)
+                else localDao.undoPageInsertion(cmd.before, cmd.after, cmd.at)
+                if (!ok) return@editHistory false
+            }
+            is UndoableAnnotationCommand.AddAnnotation -> if (forward) localDao.upsertAnnotation(cmd.annotation.toEntity())
+                else localDao.deleteAnnotationById(cmd.annotation.id)
+            is UndoableAnnotationCommand.DeleteAnnotations -> if (forward)
+                localDao.deleteAnnotationsByIds(cmd.deletedAnnotations.map { it.id })
+                else localDao.upsertAnnotations(cmd.deletedAnnotations.map { it.toEntity() })
+            is UndoableAnnotationCommand.ReplaceAnnotations -> {
+                val remove = if (forward) cmd.oldAnnotations else cmd.newAnnotations
+                val restore = if (forward) cmd.newAnnotations else cmd.oldAnnotations
+                localDao.replaceAnnotationRows(remove.map { it.id }, restore.map { it.toEntity() })
             }
         }
-        return true
-    }
-
-    suspend fun redo(pdfFileId: String): Boolean {
-        val command = historyMutex.withLock {
-            val redoStack = redoStackByFile[pdfFileId] ?: return@withLock null
-            if (redoStack.isEmpty()) return@withLock null
-            val cmd = redoStack.removeLast()
-            val undoStack = undoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
-            undoStack.addLast(cmd)
-            refreshHistoryStateLocked(pdfFileId)
-            cmd
-        } ?: return false
-
-        withContext(Dispatchers.IO) {
-            when (command) {
-                is UndoableAnnotationCommand.AddAnnotation -> {
-                    localDao.upsertAnnotation(command.annotation.toEntity())
-                }
-                is UndoableAnnotationCommand.DeleteAnnotations -> {
-                    localDao.deleteAnnotationsByIds(command.deletedAnnotations.map { it.id })
-                }
-                is UndoableAnnotationCommand.ReplaceAnnotations -> {
-                    localDao.replaceAnnotationRows(command.oldAnnotations.map { it.id }, command.newAnnotations.map { it.toEntity() })
-                }
-            }
-        }
-        return true
+        from.removeLast()
+        (if (forward) undoStackByFile else redoStackByFile).getOrPut(id) { ArrayDeque() }.addLast(cmd)
+        refreshHistoryStateLocked(id)
+        true
     }
 
     /**
@@ -483,16 +474,14 @@ class PdfAnnotationRepository(
         }
     }
 
-    private suspend fun pushUndoCommand(pdfFileId: String, command: UndoableAnnotationCommand) {
-        historyMutex.withLock {
-            val undoStack = undoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
-            undoStack.addLast(command)
-            while (undoStack.size > 50) {
-                undoStack.removeFirst()
-            }
-            redoStackByFile[pdfFileId]?.clear()
-            refreshHistoryStateLocked(pdfFileId)
+    private fun pushUndoCommand(pdfFileId: String, command: UndoableAnnotationCommand) {
+        val undoStack = undoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
+        undoStack.addLast(command)
+        while (undoStack.size > 50) {
+            undoStack.removeFirst()
         }
+        redoStackByFile[pdfFileId]?.clear()
+        refreshHistoryStateLocked(pdfFileId)
     }
 
     private fun refreshHistoryStateLocked(pdfFileId: String) {
