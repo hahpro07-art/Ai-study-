@@ -88,8 +88,9 @@ class PdfDrawHoldTest {
             assertEquals(preview, state.heldShapePreview)
             val result = state.finishStroke(nowMs = now + 520)!!
             assertEquals(preview, result.points)
-            val bounds = result.boundingBox
-            assertEquals(bounds.width * aspect, bounds.height, .0001f)
+            val widthPhysical = (result.points.maxOf { it.x } - result.points.minOf { it.x }) * aspect
+            val heightPhysical = result.points.maxOf { it.y } - result.points.minOf { it.y }
+            assertEquals(widthPhysical, heightPhysical, .0001f)
         }
     }
 
