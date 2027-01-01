@@ -10,6 +10,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
 class BackupChangesTest {
+    @Test fun onChangeRequiresPendingChangesAndRejectsLegacyJobs() {
+        val mode = BackupFrequency.ON_CHANGES
+        assertEquals(600L, BackupScheduler.DEBOUNCE_DELAY_SECONDS)
+        assertTrue(BackupScheduler.allows(mode, "change_debounced", true))
+        assertFalse(BackupScheduler.allows(mode, "change_debounced", false))
+        for (legacy in listOf("app_exit", "initial_connect", "periodic_on_changes")) {
+            assertFalse(BackupScheduler.allows(mode, legacy, true))
+        }
+        assertFalse(BackupScheduler.allows(BackupFrequency.MANUAL_ONLY, "change_debounced", true))
+        assertTrue(BackupScheduler.allows(BackupFrequency.DAILY, "periodic_daily", false))
+        assertTrue(BackupScheduler.allows(BackupFrequency.WEEKLY, "periodic_weekly", false))
+    }
+
     @Test fun postponementAndQueueArePerAccountAndSurviveRestart() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("backup_review", 0)
         val state = BackupChanges(prefs)

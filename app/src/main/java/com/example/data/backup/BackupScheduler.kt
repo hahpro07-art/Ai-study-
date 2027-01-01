@@ -24,7 +24,14 @@ object BackupScheduler {
     private const val WORK_PERIODIC = "scholarai_cloud_backup_periodic"
 
     const val KEY_TRIGGER_REASON = "trigger_reason"
-    private const val DEBOUNCE_DELAY_SECONDS = 600L
+    internal const val DEBOUNCE_DELAY_SECONDS = 600L
+
+    internal fun allows(frequency: BackupFrequency, reason: String, pending: Boolean): Boolean =
+        when (frequency) {
+            BackupFrequency.ON_CHANGES -> reason == "change_debounced" && pending
+            BackupFrequency.DAILY, BackupFrequency.WEEKLY -> reason == "periodic_${frequency.key.lowercase()}"
+            BackupFrequency.MANUAL_ONLY -> false
+        }
 
     private fun buildConstraints(wifiOnly: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

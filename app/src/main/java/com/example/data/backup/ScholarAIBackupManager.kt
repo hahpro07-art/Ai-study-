@@ -375,12 +375,12 @@ class ScholarAIBackupManager private constructor(
             if (manifest != null && candidate != null) {
                 BackupScheduler.cancelAllScheduledBackups(appContext)
                 liveProgress.value = BackupProgress()
+                changes.defer(user.uid, true)
                 offer.value = RestoreOffer(manifest, candidate)
                 return@withLock
             }
             changes.defer(user.uid, false)
             // A null manifest is safe only after successful, authenticated discovery above.
-            prefsRepo.markInitialRestoreDoneForUid(user.uid)
             val latest = manifest?.latestSnapshot
             prefsRepo.recordBackupRunStatus(
                 status = if (latest == null) "CONNECTED" else "SUCCESS",
@@ -395,6 +395,8 @@ class ScholarAIBackupManager private constructor(
                 changes.mark(user.uid)
                 livePendingLocalChanges.value = true
             }
+            check(Firebase.auth.currentUser?.uid == user.uid)
+            prefsRepo.markInitialRestoreDoneForUid(user.uid)
             scheduleAfterVerifiedInitialization(user)
         } catch (e: CancellationException) {
             throw e
@@ -607,11 +609,7 @@ class ScholarAIBackupManager private constructor(
 
         if (isBackground) {
             val frequency = BackupFrequency.fromKey(cb.frequencyKey)
-            val allowed = when (frequency) {
-                BackupFrequency.ON_CHANGES -> reason == "change_debounced" && changes.pending(user.uid)
-                BackupFrequency.DAILY, BackupFrequency.WEEKLY -> reason == "periodic_${frequency.key.lowercase()}"
-                BackupFrequency.MANUAL_ONLY -> false
-            }
+            val allowed = BackupScheduler.allows(frequency, reason, changes.pending(user.uid))
             if (expectedUid != user.uid || !cb.autoBackupEnabled || !allowed) {
                 return@withLock BackupRunResult(success = true)
             }
