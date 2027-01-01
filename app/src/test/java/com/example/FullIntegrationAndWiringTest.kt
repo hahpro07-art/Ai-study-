@@ -395,7 +395,9 @@ class FullIntegrationAndWiringTest {
         val designMd = File("../DESIGN.md")
         assertTrue("DESIGN.md must exist at repo root", designMd.exists())
         val designText = designMd.readText()
-        assertTrue(designText.contains("#FAF9F5") && designText.contains("#0066C4"))
+        assertTrue(designText.contains("#F7F9FC") && designText.contains("#1A6FC4"))
+        assertTrue(designText.contains("#0B1730") && designText.contains("#65D5F5"))
+        assertTrue(designText.contains("8-point grid") && designText.contains("Surface hierarchy"))
 
         val root = File("src/main/java/com/example")
         val colorText = File(root, "ui/theme/Color.kt").readText()
