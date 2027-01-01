@@ -144,6 +144,7 @@ import com.example.ui.components.pdf.PdfContinuousPageSurface
 import com.example.ui.components.pdf.PdfEmptyStateView
 import com.example.ui.components.pdf.PdfExtractedTextView
 import com.example.ui.components.pdf.PdfFullscreenCornerControls
+import com.example.ui.components.pdf.PdfFocusReaderHeader
 import com.example.ui.components.pdf.PdfPageNavigatorSheet
 import com.example.ui.components.pdf.PdfReadingControlsBar
 import com.example.ui.components.pdf.PdfViewerSheetsHost
@@ -234,6 +235,7 @@ fun PdfViewerPane(
     onUpdateAnnotation: (PdfPageAnnotation) -> Unit = {},
     onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit = {},
     onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
+    onRefineRecognizedInk: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
     onClearPageAnnotations: (Int) -> Unit = {},
     onUpdateToolSettings: (PenToolSettings) -> Unit = {},
     onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
@@ -480,10 +482,52 @@ fun PdfViewerPane(
         if (selectedCustomLayer in lockedLayers) selectedCustomLayer = ""
     }
     val hiddenCustom = remember(layerNames) { layerNames.filter { it.startsWith("layer_") }.toSet() }
+    val handwritingProfile = handwritingSettings.beautification
+    val recognitionLanguage = when (handwritingProfile.writingLanguage) {
+        com.example.domain.pdf.HandwritingLanguageMode.ARABIC -> "ar"
+        com.example.domain.pdf.HandwritingLanguageMode.ENGLISH -> "en-US"
+        else -> if (isAr) "ar" else "en-US"
+    }
+    val contextualInk = remember(selectedFile?.id, recognitionLanguage, handwritingProfile.enabled) {
+        com.example.domain.pdf.ContextualHandwriting()
+    }
+    var pendingWord by remember(contextualInk) { mutableStateOf(emptyList<PdfPageAnnotation>()) }
+    val currentSavedInk by rememberUpdatedState(fileAnnotations)
+    val latestRefineCallback by rememberUpdatedState(onRefineRecognizedInk)
+    val latestRecognitionPage by rememberUpdatedState(currentPageNumber)
+    LaunchedEffect(contextualInk, handwritingProfile.enabled) {
+        if (handwritingProfile.enabled && selectedFile != null) contextualInk.prepare(recognitionLanguage)
+    }
+    LaunchedEffect(contextualInk, pendingWord) {
+        if (!handwritingProfile.enabled || pendingWord.isEmpty()) return@LaunchedEffect
+        delay(800L)
+        if (gestureState.isStylusWritingActive || gestureState.isMultiTouchActive) return@LaunchedEffect
+        val snapshot = pendingWord
+        val saved = snapshot.mapNotNull { candidate ->
+            currentSavedInk.firstOrNull { it.id == candidate.id && it.points == candidate.points && it.pageNumber == candidate.pageNumber }
+        }
+        if (saved.size == snapshot.size && saved.first().pageNumber == latestRecognitionPage) {
+            val refined = kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                contextualInk.refine(saved, recognitionLanguage, liveDrawingState.livePageAspectRatio)
+            }
+            if (refined != null && !gestureState.isStylusWritingActive && saved.first().pageNumber == latestRecognitionPage &&
+                saved.all { old -> currentSavedInk.any { it == old } }) latestRefineCallback(saved, refined)
+        }
+        pendingWord = emptyList()
+    }
     val addReaderAnnotation: (PdfPageAnnotation) -> Unit = { annotation ->
         val layer = selectedCustomLayer
-        onAddAnnotation(if (layer.isNotBlank() && !annotation.isReaderMetadata && annotation.customLayerId.isBlank())
-            annotation.copy(customLayerId = layer) else annotation)
+        val actual = if (layer.isNotBlank() && !annotation.isReaderMetadata && annotation.customLayerId.isBlank())
+            annotation.copy(customLayerId = layer) else annotation
+        onAddAnnotation(actual)
+    }
+    val queueFinishedInk: (PdfPageAnnotation) -> Unit = { actual ->
+        if (handwritingProfile.enabled && com.example.domain.pdf.ContextualHandwriting.eligible(actual)) {
+            val previous = pendingWord.lastOrNull()
+            pendingWord = if (previous != null && actual.createdAtMillis - previous.createdAtMillis in 0..1800 &&
+                com.example.domain.pdf.ContextualHandwriting.near(previous, actual)) (pendingWord + actual).takeLast(24)
+                else listOf(actual)
+        } else pendingWord = emptyList()
     }
     var showLayers by rememberSaveable { mutableStateOf(false) }
     val visibleInkLayers = remember(layerNames) {
@@ -919,6 +963,7 @@ fun PdfViewerPane(
                         ui = ui,
                         doc = doc,
                         onAddAnnotation = addReaderAnnotation,
+                        onFinishedInk = queueFinishedInk,
                         onDeleteAnnotations = onDeleteAnnotations,
                         onReplaceAnnotations = onReplaceAnnotations,
                         executeStylusTrigger = executeStylusTrigger,
@@ -1040,6 +1085,27 @@ fun PdfViewerPane(
                     page = if (editablePdf && onAppendPdfPage != null) ({ showPageEdit = "append" }) else null,
                     pages = { ui.showPageNavigatorSheet = !ui.showPageNavigatorSheet }, pagesVisible = ui.showPageNavigatorSheet
                 )) {
+                if (selectedFile != null && isFullscreen && onToggleFullscreen == null) {
+                    PdfFocusReaderHeader(
+                        documentTitle = selectedFile.displayName,
+                        currentPageNumber = currentPageNumber,
+                        totalPages = safeTotalPages,
+                        zoomScale = { gestureState.zoomScale },
+                        isAr = isAr,
+                        onBack = onBack,
+                        onOpenFiles = onToggleFilesDrawer,
+                        onOpenPageNavigator = { ui.showPageNavigatorSheet = true },
+                        modifier = Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopRight)
+                            .zIndex(40f).padding(8.dp)
+                    )
+                }
+                if (selectedFile != null && isFullscreen && onToggleFullscreen == null &&
+                    (activeSourceHighlight != null || previousReadingPosition != null)) {
+                    PdfSourceNavigationBanner(activeSourceHighlight, previousReadingPosition, isAr,
+                        onReturnToPreviousPosition, onDismissSourceHighlight,
+                        modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 380.dp)
+                            .zIndex(34f).padding(bottom = 64.dp))
+                }
                 if (!placement.active) PdfViewerFloatingOverlays(
                     readingList = listState, spacingPx = pageSpacingPx,
                     dockActions = dockActions,
@@ -1945,6 +2011,7 @@ private fun PdfViewerContinuousReadingList(
     ui: PdfViewerUiState,
     doc: PdfViewerDocState,
     onAddAnnotation: (PdfPageAnnotation) -> Unit,
+    onFinishedInk: (PdfPageAnnotation) -> Unit,
     onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit,
     onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit,
     executeStylusTrigger: (StylusHardwareTrigger) -> Unit,
@@ -2157,6 +2224,7 @@ private fun PdfViewerContinuousReadingList(
                                 ui.lastTinyDotAddedAtMs = System.currentTimeMillis()
                             }
                             onAddAnnotation(annotation)
+                            onFinishedInk(annotation)
                         },
                         onDeleteAnnotations = onDeleteAnnotations,
                         onReplaceAnnotations = onReplaceAnnotations
@@ -2609,7 +2677,12 @@ private fun PdfViewerFloatingOverlays(
                     edgeMarginPx = edgeMarginPx
                 ).x
             }
-            val clampedY = clampedInitial.y
+            val permanentFocus = isFullscreen && onToggleFullscreen == null
+            val headerWidthPx = with(density) { 304.dp.toPx() }
+            val headerHeightPx = with(density) { 64.dp.toPx() }
+            val clampedY = if (permanentFocus && clampedX + actualW > viewportWidthPx - headerWidthPx &&
+                clampedInitial.y < headerHeightPx) minOf(headerHeightPx, (viewportHeightPx - actualH - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+                else clampedInitial.y
             val preferExpandUpward = dockBelowCenter
             val maxPopoverHeightDp = with(density) {
                 val spaceAbove = clampedY - edgeMarginPx - 8.dp.toPx()
@@ -2912,7 +2985,7 @@ private fun PdfViewerFloatingOverlays(
                 viewportWidthPx = viewportWidthPx,
                 viewportHeightPx = viewportHeightPx,
                 edgeMarginPx = floatingEdgeMarginPx,
-                extraVerticalStackOffsetPx = 0f,
+                extraVerticalStackOffsetPx = if (isFullscreen && onToggleFullscreen == null && ui.localPenCorner == PdfFloatingCorner.TOP_RIGHT) with(density) { 64.dp.toPx() } else 0f,
                 onCornerSnapped = { snapped ->
                     ui.localPenCorner = snapped
                     onPenFloatingCornerChanged(snapped)
@@ -2924,7 +2997,7 @@ private fun PdfViewerFloatingOverlays(
                 Surface(
                     onClick = { ui.showPenStripExpanded = true },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = readerSurface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 3.dp,
                     modifier = dragMod.size(50.dp).readerEntrance(Unit).testTag("pdf_toolbar_restore_fab")
@@ -2932,7 +3005,7 @@ private fun PdfViewerFloatingOverlays(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(ReaderIcons.InkOptions,
                             if (isAr) "إظهار شريط الكتابة، اسحب للتحريك" else com.example.core.uiLabel("Show pen tools, drag to move"),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(25.dp))
+                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
                         Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(13.dp)
                             .background(Color(activeToolSettings.colorArgb), CircleShape)
                             .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape))
@@ -2952,7 +3025,7 @@ private fun PdfViewerFloatingOverlays(
                 viewportWidthPx = viewportWidthPx,
                 viewportHeightPx = viewportHeightPx,
                 edgeMarginPx = floatingEdgeMarginPx,
-                extraVerticalStackOffsetPx = stackOffset,
+                extraVerticalStackOffsetPx = stackOffset + if (isFullscreen && onToggleFullscreen == null && safeUndoCorner == PdfFloatingCorner.TOP_RIGHT) with(density) { 64.dp.toPx() } else 0f,
                 onCornerSnapped = { snapped ->
                     ui.localUndoRedoCorner = snapped
                     onUndoRedoFloatingCornerChanged(snapped)

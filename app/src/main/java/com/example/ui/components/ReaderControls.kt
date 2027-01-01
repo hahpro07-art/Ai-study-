@@ -20,9 +20,10 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSurfaces
+import com.example.ui.theme.scholarColors
 
 internal val readerSurface: Color
-    @Composable get() = ScholarSurfaces.overlay
+    @Composable get() = if (MaterialTheme.scholarColors.isDark) ScholarSurfaces.overlay else Color.White
 
 @Composable
 internal fun Modifier.readerEntrance(key: Any?): Modifier {

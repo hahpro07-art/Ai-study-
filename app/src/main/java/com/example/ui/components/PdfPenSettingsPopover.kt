@@ -280,6 +280,9 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
                     PenSwitch(if (ar) "سماكة متغيرة" else "Dynamic weight", current.dynamicBold) { set(current.copy(dynamicBold = it)) }
                     HorizontalDivider()
                     Text(if (ar) "لغة الكتابة" else com.example.core.readerCopy(com.example.core.ReaderCopy.WRITING_LANGUAGE), style = MaterialTheme.typography.titleMedium)
+                    Text(if (ar) "التعرّف محلي. يُنزّل نموذج اللغة عبر Wi-Fi مرة واحدة، ويحافظ التحسين على خطك." else
+                        "Recognition stays on this device. A language model downloads once over Wi-Fi; your original writing style is retained.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                         HandwritingLanguageMode.entries.forEach { language ->
                             FilterChip(current.writingLanguage == language, { set(current.copy(writingLanguage = language)) },

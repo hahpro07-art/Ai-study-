@@ -410,6 +410,8 @@ class StudyAppViewModel(
         newAnnotations: List<PdfPageAnnotation>
     ) = session.replacePdfAnnotations(oldAnnotations, newAnnotations)
 
+    fun refineRecognizedInk(old: List<PdfPageAnnotation>, updated: List<PdfPageAnnotation>) = session.refineRecognizedInk(old, updated)
+
     fun clearPageAnnotations(pageNumber: Int) = session.clearPageAnnotations(pageNumber)
 
     fun updatePenToolSettings(settings: PenToolSettings) = session.updatePenToolSettings(settings)

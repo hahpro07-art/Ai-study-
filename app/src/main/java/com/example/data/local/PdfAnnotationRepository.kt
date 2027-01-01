@@ -192,6 +192,19 @@ class PdfAnnotationRepository(
         }
     }
 
+    /** Late recognition must never resurrect undo/eraser edits or overwrite moved ink. */
+    suspend fun refineUnchangedInk(old: List<PdfPageAnnotation>, updated: List<PdfPageAnnotation>): Boolean =
+        editHistory {
+            if (old.isEmpty() || old.size != updated.size || old.map { it.id } != updated.map { it.id }) return@editHistory false
+            val fileId = old.first().pdfFileId
+            if (old.any { it.pdfFileId != fileId || it.tool !in PdfAnnotationTool.PEN_FAMILY || it.isReaderMetadata }) return@editHistory false
+            if (old.zip(updated).any { (a,b) -> a.copy(points = b.points, updatedAtMillis = b.updatedAtMillis) != b }) return@editHistory false
+            if (old.any { localDao.getAnnotationById(it.id)?.toDomainModel() != it }) return@editHistory false
+            localDao.replaceAnnotationRows(old.map { it.id }, updated.map { it.toEntity() })
+            pushUndoCommand(fileId, UndoableAnnotationCommand.ReplaceAnnotations(old, updated))
+            true
+        }
+
     suspend fun clearPageAnnotations(pdfFileId: String, pageNumber: Int) {
         editHistory {
             val existing = getAnnotationsForPage(pdfFileId, pageNumber).filterNot { it.isReaderMetadata }
