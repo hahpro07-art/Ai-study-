@@ -233,6 +233,7 @@ internal fun ActiveSubjectWorkspaceHost(
                 openImmediately = true
             )
         },
+        onReorderPdfPage = viewModel::reorderPdfPage,
         onAppendPdfPage = viewModel::appendPdfPage,
         onExpandPdfPageCopy = viewModel::expandPdfPageCopy,
         onImportImages = onImportImages,

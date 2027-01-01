@@ -842,14 +842,14 @@ internal class DocumentTeachingRequests(private val service: StudyAiService) {
             }
             PdfSelectionAiAction.DEFINE -> if (language == AppLanguage.AR) {
                 """
-                عرّف المصطلح أو العبارة المحددة تعريفاً علمياً دقيقاً ومركزاً للطالب الجامعي:
+                اشرح معنى النص بين ⟦ ⟧ بكلمات أخرى حسب الجملة المحيطة. لا تكرر الكلمة نفسها كتعريف. إذا تعددت المعاني اذكر القرينة أو وضح الاحتمالات عند نقص السياق.
                 1) التعريف العلمي الدقيق (مع إبقاء المصطلح الإنجليزي بين قوسين).
                 2) الوظيفة / الأهمية أو الفكرة الجوهرية في سياق الصفحة.
                 3) مثال سريع أو نقطة امتحان مميزة إن وجدت.
                 """.trimIndent()
             } else {
                 """
-                Define the selected term or phrase clearly for a university student:
+                Define the occurrence between ⟦ ⟧ using nearby clues. Paraphrase its meaning without defining a word by itself. Acknowledge ambiguity if needed.
                 1) Concise scientific definition.
                 2) Role/significance in the page context.
                 3) Key distinction or exam tip if relevant.

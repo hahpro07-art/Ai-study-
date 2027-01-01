@@ -20,7 +20,7 @@ internal class DockAnchor {
 internal val LocalDockAnchor = staticCompositionLocalOf<DockAnchor?> { null }
 
 @Composable
-internal fun DockPopup(close: () -> Unit, right: Boolean = false, content: @Composable () -> Unit) {
+internal fun DockPopup(close: () -> Unit, right: Boolean = false, pinned: Boolean = false, content: @Composable () -> Unit) {
     val bar = LocalDockAnchor.current?.bounds ?: Rect.Zero
     val gap = with(androidx.compose.ui.platform.LocalDensity.current) { ScholarSpacing.xs.roundToPx() }
     val position = remember(bar, right, gap) {
@@ -37,15 +37,15 @@ internal fun DockPopup(close: () -> Unit, right: Boolean = false, content: @Comp
         }
     }
     Popup(popupPositionProvider = position, onDismissRequest = close,
-        properties = PopupProperties(focusable = true), content = content)
+        properties = PopupProperties(focusable = !pinned, dismissOnClickOutside = !pinned), content = content)
 }
 
 @Composable
-internal fun DockPanel(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
+internal fun DockPanel(onDismissRequest: () -> Unit, pinned: Boolean = false, maxWidth: Dp = ScholarSizes.maxUtilityWidth, title: @Composable () -> Unit,
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit,
     dismissButton: @Composable () -> Unit = {}) {
-    DockPopup(onDismissRequest) {
-        Surface(Modifier.padding(ScholarSpacing.xs).widthIn(max = ScholarSizes.maxUtilityWidth).fillMaxWidth()
+    DockPopup(onDismissRequest, pinned = pinned) {
+        Surface(Modifier.padding(ScholarSpacing.xs).widthIn(max = maxWidth).fillMaxWidth()
             .heightIn(max = (LocalConfiguration.current.screenHeightDp * .72f).dp),
             shape = MaterialTheme.shapes.large, color = ScholarSurfaces.overlay, shadowElevation = ScholarElevation.floating, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
             Column(Modifier.padding(ScholarSpacing.md), verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)) {

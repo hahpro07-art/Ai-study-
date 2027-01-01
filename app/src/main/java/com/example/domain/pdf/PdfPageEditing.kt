@@ -8,6 +8,23 @@ import kotlinx.coroutines.withContext
 
 /** Edits a new file, never overwriting the source or changing existing page numbers. */
 internal object PdfPageEditing {
+    suspend fun reorder(source: File, output: File, expected: Int, from: Int, to: Int?): Int =
+        withContext(Dispatchers.IO) {
+            PDDocument.load(source).use { document ->
+                require(!document.isEncrypted && document.numberOfPages == expected)
+                require(from in 1..expected && expected > 1)
+                require(to == null || (to in 1..expected && to != from))
+                val page = document.getPage(from - 1)
+                document.pages.remove(page)
+                if (to != null) {
+                    if (to == expected) document.addPage(page)
+                    else document.pages.insertBefore(page, document.getPage(to - 1))
+                }
+                document.save(output)
+                document.numberOfPages
+            }
+        }
+
     suspend fun append(
         source: File, output: File, expectedPageCount: Int,
         template: NotebookPaperTemplate, color: NotebookPaperColor, templateFile: File, insertAt: Int = expectedPageCount + 1

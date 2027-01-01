@@ -269,6 +269,7 @@ fun PdfViewerPane(
     onCreateQuickNote: (() -> Unit)? = null,
     onOpenWhiteboardCreator: (() -> Unit)? = null,
     onOpenNotebookCreator: (() -> Unit)? = null,
+    onReorderPdfPage: ((String, Int, Int?, String) -> Unit)? = null,
     onAppendPdfPage: ((NotebookPaperTemplate, NotebookPaperColor, Int) -> Unit)? = null,
     onExpandPdfPageCopy: ((Float) -> Unit)? = null,
     onImportImages: (() -> Unit)? = null,
@@ -295,7 +296,7 @@ fun PdfViewerPane(
 
     val dockAnchor = remember { DockAnchor() }
     val ui = rememberPdfViewerUiState(penFloatingCorner, undoRedoFloatingCorner)
-    val doc = remember(selectedFile?.id) {
+    val doc = remember(selectedFile?.id, selectedFile?.localPath) {
         PdfViewerDocState(
             initialReadingMode = initialReadingMode,
             initialZoomPreset = initialZoomPreset,
@@ -355,10 +356,16 @@ fun PdfViewerPane(
     }
 
     val gestureState = rememberPdfGestureState(initialMode = PdfInteractionMode.READ)
-    val liveDrawingState = rememberPdfLiveDrawingState()
-    val bakedInkCachePool = rememberDocumentBakedInkCachePool(selectedFile?.id.orEmpty())
+    val revision = selectedFile?.localPath.orEmpty()
+    val liveDrawingState = androidx.compose.runtime.key(selectedFile?.id, revision) { rememberPdfLiveDrawingState() }
+    LaunchedEffect(selectedFile?.id, revision) {
+        ui.lassoSelection = null
+        ui.editingAnnotation = null
+        ui.pendingStickyNoteAnchor = null
+    }
+    val bakedInkCachePool = rememberDocumentBakedInkCachePool(selectedFile?.id.orEmpty() + revision)
 
-    LaunchedEffect(ui.activeShapeKind) {
+    LaunchedEffect(liveDrawingState, ui.activeShapeKind) {
         liveDrawingState.activeShapeKind = ui.activeShapeKind
     }
     LaunchedEffect(selectedFile?.id) {
@@ -379,7 +386,7 @@ fun PdfViewerPane(
         toolSettingsMap[ui.activeTool] ?: PenToolSettings.defaultFor(ui.activeTool)
     }
 
-    val onAspectRatioMeasuredCallback = remember(selectedFile?.id) {
+    val onAspectRatioMeasuredCallback = remember(doc) {
         { pageNum: Int, ratio: Float -> doc.pageAspectRatios[pageNum] = ratio }
     }
 
@@ -494,7 +501,7 @@ fun PdfViewerPane(
     val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
-    val placement = remember(selectedFile?.id) { ObjectPlacement() }
+    val placement = remember(selectedFile?.id, revision) { ObjectPlacement() }
     val latestFileId by rememberUpdatedState(selectedFile?.id)
     var pickerFileId by rememberSaveable { mutableStateOf<String?>(null) }
     var showImageSource by rememberSaveable { mutableStateOf(false) }
@@ -1105,7 +1112,8 @@ fun PdfViewerPane(
 
     if (showPageEdit.isNotBlank() && selectedFile != null) {
         com.example.ui.components.pdf.PdfPageEditDialog(
-            append = showPageEdit == "append", page = currentPageNumber, isAr = isAr,
+            append = showPageEdit == "append", page = currentPageNumber,
+            spread = doc.pdfReadingMode == com.example.domain.ecosystem.PdfReadingMode.TWO_PAGE_SPREAD, isAr = isAr,
             onDismiss = { showPageEdit = "" },
             onAppend = { template, color, insertAt -> showPageEdit = ""; onAppendPdfPage?.invoke(template, color, insertAt) },
             onExpand = { fraction -> showPageEdit = ""; onExpandPdfPageCopy?.invoke(fraction) }
@@ -1174,31 +1182,25 @@ fun PdfViewerPane(
     }
 
     if (showImageSource && selectedFile != null) {
-        DockPanel(
-            onDismissRequest = { showImageSource = false },
-            title = { Text(if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image", language)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DockPopup({ showImageSource = false }) {
+            androidx.compose.material3.Surface(Modifier.padding(8.dp).widthIn(max = 280.dp).fillMaxWidth(),
+                shape = MaterialTheme.shapes.large, shadowElevation = 6.dp) {
+                Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.OutlinedButton(
                         onClick = { showImageSource = false; imagePicker.launch(arrayOf("image/*")) },
-                        modifier = Modifier.fillMaxWidth().testTag("pdf_image_from_gallery")
-                    ) { Text(if (isAr) "اختيار من الجهاز" else com.example.core.uiLabel("Pick Photo", language)) }
+                        modifier = Modifier.weight(1f).testTag("pdf_image_from_gallery")
+                    ) { Text(if (isAr) "المعرض" else com.example.core.uiLabel("Gallery", language)) }
                     androidx.compose.material3.Button(
                         onClick = {
                             showImageSource = false
                             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchPlacementCamera()
                             else cameraPermission.launch(android.Manifest.permission.CAMERA)
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("pdf_image_from_camera")
-                    ) { Text(if (isAr) "التقاط صورة بالكاميرا" else com.example.core.uiLabel("Camera Snap", language)) }
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showImageSource = false }) {
-                    Text(if (isAr) "إلغاء" else com.example.core.uiLabel("Cancel", language))
+                        modifier = Modifier.weight(1f).testTag("pdf_image_from_camera")
+                    ) { Text(if (isAr) "الكاميرا" else com.example.core.uiLabel("Camera", language)) }
                 }
             }
-        )
+        }
     }
 
     }
@@ -1220,6 +1222,17 @@ fun PdfViewerPane(
                 onSelectPage(targetPage)
             },
             onInvalidPageInput = { msg -> ui.stylusToastMessage = msg },
+            onEditPage = if (editablePdf) ({ page ->
+                doc.activeSelection = null
+                ui.lassoSelection = null
+                onSelectPage(page)
+                ui.showPenStripExpanded = true
+                ui.activeTool = PdfAnnotationTool.FOUNTAIN_PEN
+                gestureState.interactionMode = PdfInteractionMode.PEN
+            }) else null,
+            onReorder = if (editablePdf && onReorderPdfPage != null) ({ from, to ->
+                onReorderPdfPage(selectedFile.id, from, to, selectedFile.localPath)
+            }) else null,
             onToggleBookmark = { page ->
                 val existing = fileAnnotations.filter { it.isPageBookmark && it.pageNumber == page }
                 if (existing.isNotEmpty()) onDeleteAnnotations(existing)
@@ -2421,8 +2434,8 @@ private fun PdfViewerContinuousReadingList(
             onCommitText = { text ->
                 placement.anchor?.let { (page, point) ->
                     val annotation = PdfPageAnnotation(subjectId = selectedFile.subjectId, pdfFileId = selectedFile.id,
-                        pageNumber = page, colorArgb = activeToolSettings.colorArgb, points = listOf(point),
-                        strokeWidthNormalized = .004f, pressureSensitive = false, textOverlay = text)
+                        pageNumber = page, colorArgb = placement.textInk ?: activeToolSettings.colorArgb, points = listOf(point),
+                        noteTitle = placement.textStyle, strokeWidthNormalized = .004f, pressureSensitive = false, textOverlay = text)
                     liveDrawingState.commitStrokeOptimistically(annotation)
                     onAddAnnotation(annotation)
                 }
@@ -2548,7 +2561,7 @@ private fun PdfViewerFloatingOverlays(
                 val firstLayout = !ui.floatingToolbarInitialized
                 if (firstLayout) {
                     ui.penDockWidthFraction = prefs.getFloat("width", targetWidthDp.value / maxAllowedWidthDp.value)
-                    ui.penDockScale = prefs.getFloat("scale", 1f)
+                    ui.penDockScale = prefs.getFloat("scale", 1f).coerceIn(.85f, 1.25f)
                     ui.floatingToolbarInitialized = true
                 }
                 if (firstLayout || prefs.contains("x")) {
@@ -2632,7 +2645,7 @@ private fun PdfViewerFloatingOverlays(
                         val startOffsetX = latestClampedX
                         val startOffsetY = latestClampedY
                         var engaged = false
-                        val slopPx = if (resizing) viewConfiguration.touchSlop else viewConfiguration.touchSlop * .5f
+                        val slopPx = viewConfiguration.touchSlop * .5f
 
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -2641,7 +2654,9 @@ private fun PdfViewerFloatingOverlays(
                             if (change.changedToUpIgnoreConsumed() || !change.pressed) {
                                 if (engaged) {
                                     change.consume()
-                                    val dxRoom = latestViewportW - latestToolbarSize.width - 2 * latestEdgeMarginPx
+                                    val finalWidth = if (resizing) ui.penDockWidthFraction * (latestViewportW - 2 * latestEdgeMarginPx)
+                                        else latestToolbarSize.width.toFloat()
+                                    val dxRoom = latestViewportW - finalWidth - 2 * latestEdgeMarginPx
                                     val dyRoom = latestViewportH - latestToolbarSize.height - 2 * latestEdgeMarginPx
                                     val edit = prefs.edit()
                                     if (dxRoom > 1f) edit.putFloat("x", ((ui.floatingToolbarOffsetX - latestEdgeMarginPx) / dxRoom).coerceIn(0f, 1f))
@@ -2665,9 +2680,9 @@ private fun PdfViewerFloatingOverlays(
                                 change.consume()
                                 if (resizing) {
                                     val next = FloatingToolbarViewportMath.computeResizeState(
-                                        startFraction, startScale, startOffsetX, startWidth, dx, dy,
+                                        startFraction, startScale, startOffsetX, startWidth, dx, dy / density.density,
                                         latestViewportW, latestEdgeMarginPx,
-                                        isRtl = startPos.x < startOffsetX + startWidth / 2f,
+                                        isRtl = false,
                                         minFraction = 0f, maxFraction = latestMaxFraction,
                                         minWidthPx = latestMinWidth
                                     )
@@ -3118,7 +3133,7 @@ private fun PdfViewerFloatingOverlays(
                         doc.activeSelection = null
                     },
                     onAiAction = { aiAction ->
-                        val ctxText = selLayout.fullText.ifBlank {
+                        val ctxText = PdfTextSelectionEngine.selectionContext(selLayout, currentSelSnapshot).ifBlank {
                             pagesByNumber[currentSelSnapshot.pageNumber]?.extractedText.orEmpty()
                         }
                         onRunSelectionAiAction(aiAction, selectedTextStr, currentSelSnapshot.pageNumber, ctxText)

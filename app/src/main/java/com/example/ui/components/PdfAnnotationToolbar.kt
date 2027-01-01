@@ -523,13 +523,13 @@ fun PdfAnnotationToolbar(
                                 if (isAr) "إدراج صورة" else com.example.core.uiLabel("Insert image"), Modifier.testTag("pdf_insert_image_button"), onClick = onInsertImage)
                             CompositionLocalProvider(LocalHiddenDockTools provides hidden) { dockActions() }
                         }
-                        DockAction(Icons.Rounded.AutoAwesome, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
+                        DockAction(ReaderIcons.Tune, if (isAr) "أدوات سريعة" else com.example.core.uiLabel("Quick tools"),
                             Modifier.size(40.dp).testTag("pdf_quick_actions_toggle"), active = quickActions) {
                             setSettingsExpanded(false)
                             quickActions = !quickActions
                         }
                         Box(
-                            modifier = resizeHandleModifier.size(32.dp, 44.dp).testTag("pdf_toolbar_resize_handle"),
+                            modifier = resizeHandleModifier.size(40.dp, 48.dp).testTag("pdf_toolbar_resize_handle"),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
@@ -560,17 +560,16 @@ private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
                       modifier: Modifier = Modifier, active: Boolean? = null, click: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val enabled = active == true
-    Column(modifier.width(64.dp)
-        .clip(MaterialTheme.shapes.small)
-        .background(if (enabled) scheme.primaryContainer else scheme.surfaceVariant)
-        .semantics { if (active != null) selected = active }
-        .clickable(onClickLabel = label, onClick = click)
-        .padding(ScholarSpacing.xxs),
+    Surface(onClick = click, modifier = modifier.width(80.dp).semantics {
+        if (active != null) selected = active
+    }, shape = MaterialTheme.shapes.large,
+        color = if (enabled) scheme.primaryContainer else scheme.surfaceContainerHigh) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xxs)) {
         Box(Modifier.size(ScholarSizes.iconLg), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (enabled) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(ScholarSizes.iconSm))
+                modifier = Modifier.size(22.dp))
             if (enabled) Icon(ReaderIcons.Check, null, tint = scheme.primary,
                 modifier = Modifier.size(8.dp).align(Alignment.BottomEnd))
         }
@@ -579,5 +578,6 @@ private fun QuickTool(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             minLines = 2, maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
     }
 }

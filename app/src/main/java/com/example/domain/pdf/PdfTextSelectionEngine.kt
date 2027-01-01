@@ -644,8 +644,8 @@ object PdfTextSelectionEngine {
         // 1. Exact word box hit (with minimal sub-character edge tolerance)
         layout.words.firstOrNull { word ->
             val b = word.bounds
-            x in (b.x - 0.004f)..(b.x + b.width + 0.004f) &&
-                y in (b.y - 0.004f)..(b.y + b.height + 0.004f)
+            x in b.x..(b.x + b.width) &&
+                y in b.y..(b.y + b.height)
         }?.let { return it }
 
         // 2. Very tight perimeter tolerance only (never snap across blank margins or distant paragraphs)
@@ -674,6 +674,7 @@ object PdfTextSelectionEngine {
         val x = normX.coerceIn(0f, 1f)
         val y = normY.coerceIn(0f, 1f)
 
+        findWordAt(layout, x, y, 0f)?.let { return it.indexInPage }
         var bestIndex = 0
         var bestScore = Float.MAX_VALUE
         for (word in layout.words) {
@@ -789,9 +790,28 @@ object PdfTextSelectionEngine {
         val context = layout.words.filter { it.lineIndex in lines }.groupBy { it.lineIndex }
         return selected.split('\n').mapIndexed { index, part ->
             val line = context[lines.getOrNull(index)]?.joinToString(" ") { it.text }.orEmpty()
-            if (line.isNotBlank() && automaticArabicOrder(line) != line) toggleArabicOrder(part)
-            else automaticArabicOrder(part)
+            val reverseLine = automaticArabicOrder(line) != line
+            part.split(' ').joinToString(" ") { word ->
+                val reverse = toggleArabicOrder(word)
+                when {
+                    automaticArabicOrder(word) != word -> reverse
+                    automaticArabicOrder(reverse) == word -> word
+                    reverseLine -> reverse
+                    else -> word
+                }
+            }
         }.joinToString("\n")
+    }
+
+    internal fun selectionContext(layout: PdfPageTextLayout, selection: PdfTextSelectionRange): String {
+        if (layout.words.isEmpty()) return ""
+        val start = selection.normalizedStart.coerceIn(layout.words.indices)
+        val end = selection.normalizedEnd.coerceIn(start, layout.words.lastIndex)
+        fun slice(first: Int, last: Int) = if (last < first) "" else extractSelectedText(layout,
+            selection.copy(startWordIndex = first, endWordIndex = last))
+        val left = slice(max(0, start - 60), start - 1).takeLast(600)
+        val right = slice(end + 1, min(layout.words.lastIndex, end + 60)).take(600)
+        return "$left ⟦${slice(start, end).take(580)}⟧ $right".trim()
     }
 
     // Score each selected line so that words with no direction cues follow their neighbours.

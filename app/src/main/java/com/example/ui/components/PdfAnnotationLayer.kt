@@ -1466,6 +1466,7 @@ internal fun drawAnnotationToAndroidCanvas(
     }
     if (annotation.textOverlay.isNotBlank()) {
         drawTextNoteOnAndroidCanvas(
+            style = annotation.noteTitle,
             canvas = canvas,
             text = annotation.textOverlay,
             anchor = pts.first(),
@@ -1849,6 +1850,7 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
     if (annotation.textOverlay.isNotBlank()) {
         drawIntoCanvas { canvas ->
             drawTextNoteOnAndroidCanvas(
+                style = annotation.noteTitle,
                 canvas = canvas.nativeCanvas,
                 text = annotation.textOverlay,
                 anchor = pts.first(),
@@ -2017,6 +2019,7 @@ private fun DrawScope.drawLivePdfAnnotation(
     if (annotation.textOverlay.isNotBlank()) {
         drawIntoCanvas { canvas ->
             drawTextNoteOnAndroidCanvas(
+                style = annotation.noteTitle,
                 canvas = canvas.nativeCanvas,
                 text = annotation.textOverlay,
                 anchor = pointsOverride.first(),

@@ -108,6 +108,35 @@ class PdfReaderExtendedToolsTest {
         } finally { db.close() }
     }
 
+    @Test fun pageAndStrokeHistoryReplayInRevisionOrder() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StudyLocalDatabase::class.java).allowMainThreadQueries().build()
+        val first = File.createTempFile("before", ".pdf", context.cacheDir).apply { writeBytes(ByteArray(100)) }
+        val second = File.createTempFile("after", ".pdf", context.cacheDir).apply { writeBytes(ByteArray(150)) }
+        try {
+            val dao = db.studyLocalDao()
+            val repo = PdfAnnotationRepository(context, dao, PdfPageRenderer())
+            val original = PdfFileEntity("history", "s", "Test.pdf", first.path, 1, 100, 0, contentHash = "old")
+            dao.upsertPdfFile(original)
+            dao.insertPages(listOf(PdfPageEntity(subjectId = "s", pdfFileId = original.id,
+                fileName = original.displayName, pageNumber = 1, extractedText = "original")))
+            val ink = PdfPageAnnotation(subjectId = "s", pdfFileId = original.id, pageNumber = 1,
+                points = listOf(NormalizedStrokePoint(.2f, .2f)))
+            repo.addAnnotation(ink)
+            assertTrue(repo.insertPage(original, second.path, 150, "new", 1))
+            repo.addAnnotation(ink.copy(id = "new_ink"))
+            assertTrue(repo.undo(original.id))
+            assertTrue(dao.getAnnotationsForPage(original.id, 1).isEmpty())
+            assertTrue(repo.undo(original.id))
+            assertEquals(first.path, dao.getPdfFileById(original.id)!!.localPath)
+            assertEquals("original", dao.getPage(original.id, 1)!!.extractedText)
+            assertEquals(ink.id, dao.getAnnotationsForPage(original.id, 1).single().id)
+            assertTrue(repo.undo(original.id))
+            repeat(3) { assertTrue(repo.redo(original.id)) }
+            assertEquals("new_ink", dao.getAnnotationsForPage(original.id, 1).single().id)
+            assertEquals(ink.id, dao.getAnnotationsForPage(original.id, 2).single().id)
+        } finally { db.close(); first.delete(); second.delete() }
+    }
+
     @Test fun insertBeforePageMovesExistingInkAndBookmarkButNotLayerDefinition() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(context, StudyLocalDatabase::class.java).allowMainThreadQueries().build()
         try {
@@ -127,6 +156,37 @@ class PdfReaderExtendedToolsTest {
             assertEquals("page 2", dao.getPage(original.id, 3)!!.extractedText)
             assertEquals(setOf(ink.id, bookmark.id), dao.getAnnotationsForPage(original.id, 3).map { it.id }.toSet())
             assertEquals(layer.id, dao.getAnnotationsForPage(original.id, 1).single().id)
+        } finally { db.close() }
+    }
+
+    @Test fun movingDeletingAndRestoringKeepsPageDataWithItsSheet() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, StudyLocalDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val dao = db.studyLocalDao()
+            val source = PdfFileEntity("order", "s", "Book.pdf", "/source.pdf", 3, 100, 0,
+                diagramPageNumbersCsv = "1", contentHash = "v1")
+            dao.upsertPdfFile(source)
+            dao.insertPages((1..3).map { PdfPageEntity(subjectId = "s", pdfFileId = source.id,
+                fileName = source.displayName, pageNumber = it, extractedText = "p$it") })
+            val mark = pageBookmark("s", source.id, 1)
+            val layer = customInkLayer("s", source.id, "A")
+            dao.upsertAnnotations(listOf(mark, layer).map { it.toEntity() })
+            val moved = source.copy(localPath = "/moved.pdf", contentHash = "v2", diagramPageNumbersCsv = "3")
+            val move = dao.changePageOrder(source, moved, 1, 3)
+            assertEquals("p2", dao.getPage(source.id, 1)!!.extractedText)
+            assertEquals("p1", dao.getPage(source.id, 3)!!.extractedText)
+            assertEquals(mark.id, dao.getAnnotationsForPage(source.id, 3).single().id)
+            assertEquals(layer.id, dao.getAnnotationsForPage(source.id, 1).single().id)
+            val deleted = moved.copy(localPath = "/short.pdf", pageCount = 2, contentHash = "v3")
+            val deletion = dao.changePageOrder(moved, deleted, 3, null)
+            assertTrue(dao.getAnnotationsForPage(source.id, 3).isEmpty())
+            assertTrue(dao.getPdfFileById(source.id)!!.diagramPages().isEmpty())
+            dao.changePageOrder(moved, deleted, 3, null, deletion)
+            dao.changePageOrder(source, moved, 1, 3, move)
+            assertEquals("p1", dao.getPage(source.id, 1)!!.extractedText)
+            assertEquals("p3", dao.getPage(source.id, 3)!!.extractedText)
+            assertEquals(setOf(mark.id, layer.id), dao.getAnnotationsForPage(source.id, 1).map { it.id }.toSet())
+            assertEquals(setOf(1), dao.getPdfFileById(source.id)!!.diagramPages())
         } finally { db.close() }
     }
 
@@ -166,6 +226,13 @@ class PdfReaderExtendedToolsTest {
                 assertEquals(612f, d.getPage(0).cropBox.width, .01f)
                 assertEquals(630f, d.getPage(1).cropBox.width, .01f)
             }
+            assertEquals(2, PdfPageEditing.reorder(original, appended, 2, 1, 2))
+            PDDocument.load(appended).use { d ->
+                assertEquals(420f, d.getPage(0).cropBox.width, .01f)
+                assertEquals(612f, d.getPage(1).cropBox.width, .01f)
+            }
+            assertEquals(1, PdfPageEditing.reorder(appended, expanded, 2, 1, null))
+            PDDocument.load(expanded).use { d -> assertEquals(612f, d.getPage(0).cropBox.width, .01f) }
             assertArrayEquals(bytes, original.readBytes())
         } finally { original.delete(); appended.delete(); expanded.delete() }
     }

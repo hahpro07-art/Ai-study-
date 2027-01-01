@@ -25,6 +25,11 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import com.example.ui.components.KnowraAlert
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.GridView
@@ -107,9 +112,47 @@ fun PdfPageNavigatorSheet(
     onJumpToPage: (Int) -> Unit,
     onInvalidPageInput: (String) -> Unit,
     onDismiss: () -> Unit,
-    onToggleBookmark: ((Int) -> Unit)? = null
+    onToggleBookmark: ((Int) -> Unit)? = null,
+    onEditPage: ((Int) -> Unit)? = null,
+    onReorder: ((Int, Int?) -> Unit)? = null
 ) {
     val safeTotal = totalPages.coerceAtLeast(1)
+    var pending by remember(pdfLocalFile, safeTotal) { mutableStateOf<Pair<Int, Boolean>?>(null) }
+    pending?.let { (from, deleting) ->
+        var input by remember(from) { mutableStateOf("") }
+        val destination = input.toIntOrNull()
+        val valid = destination != null && destination in 1..safeTotal && destination != from
+        KnowraAlert(onDismissRequest = { pending = null },
+            title = { Text(if (deleting) (if (isAr) "حذف الصفحة $from؟" else "Delete page $from?")
+                else (if (isAr) "نقل الصفحة $from" else "Move page $from")) },
+            text = {
+                if (deleting) Text(if (isAr) "ستُحذف الصفحة وكتابتها وإشاراتها. يمكنك التراجع أثناء الجلسة."
+                    else "This removes the page, its notes and bookmarks. You can undo during this session.")
+                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(input, { value -> input = value.filter { it.isDigit() }.take(7) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth().testTag("page_destination"),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        isError = input.isNotEmpty() && !valid,
+                        label = { Text(if (isAr) "رقم الصفحة بعد النقل (1–$safeTotal)" else "Final position (1–$safeTotal)") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton({ input = "1" }, enabled = from != 1) { Text(if (isAr) "البداية" else "First") }
+                        TextButton({ input = safeTotal.toString() }, enabled = from != safeTotal) { Text(if (isAr) "النهاية" else "Last") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pending = null
+                    onReorder?.invoke(from, if (deleting) null else destination)
+                    onDismiss()
+                }, enabled = safeTotal > 1 && (deleting || valid), modifier = Modifier.testTag("confirm_page_change")) {
+                    if (deleting) Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error)
+                    else Text(if (isAr) "نقل" else "Move")
+                }
+            },
+            dismissButton = { TextButton({ pending = null }) { Text(if (isAr) "إلغاء" else "Cancel") } })
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember { mutableStateOf(PageNavigatorTab.THUMBNAILS) }
     var sliderPage by remember(currentPageNumber) { mutableFloatStateOf(currentPageNumber.coerceIn(1, safeTotal).toFloat()) }
@@ -385,18 +428,42 @@ fun PdfPageNavigatorSheet(
                             val pageNum = idx + 1
                             val isCurrent = pageNum == currentPageNumber
                             val marksCount = annotationsByPage[pageNum]?.size ?: 0
-                            PdfPageThumbnailTile(
-                                pageNumber = pageNum,
-                                isCurrent = isCurrent,
-                                marksCount = marksCount,
-                                isAr = isAr,
-                                pdfLocalFile = pdfLocalFile,
-                                pdfPageRenderer = pdfPageRenderer,
-                                onClick = {
-                                    onJumpToPage(pageNum)
-                                    onDismiss()
+                            Box {
+                                PdfPageThumbnailTile(
+                                    pageNumber = pageNum,
+                                    isCurrent = isCurrent,
+                                    marksCount = marksCount,
+                                    isAr = isAr,
+                                    pdfLocalFile = pdfLocalFile,
+                                    pdfPageRenderer = pdfPageRenderer,
+                                    onClick = {
+                                        onJumpToPage(pageNum)
+                                        onDismiss()
+                                    }
+                                )
+                                if (onEditPage != null || onReorder != null) {
+                                    var menu by remember(pageNum) { mutableStateOf(false) }
+                                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                                        Surface(shape = MaterialTheme.shapes.large, shadowElevation = 2.dp) {
+                                            IconButton({ menu = true }, Modifier.size(44.dp).testTag("page_options_$pageNum")) {
+                                                Icon(Icons.Rounded.MoreHoriz, if (isAr) "خيارات الصفحة $pageNum" else "Page $pageNum options")
+                                            }
+                                        }
+                                        DropdownMenu(menu, { menu = false }) {
+                                            if (onEditPage != null) DropdownMenuItem(
+                                                { Text(if (isAr) "تعديل الصفحة" else "Edit page") },
+                                                { menu = false; onEditPage(pageNum); onDismiss() })
+                                            if (onReorder != null) {
+                                                DropdownMenuItem({ Text(if (isAr) "نقل إلى…" else "Move to…") },
+                                                    { menu = false; pending = pageNum to false }, enabled = safeTotal > 1)
+                                                DropdownMenuItem({ Text(if (isAr) "حذف الصفحة" else "Delete page",
+                                                    color = if (safeTotal > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline) },
+                                                    { menu = false; pending = pageNum to true }, enabled = safeTotal > 1)
+                                            }
+                                        }
+                                    }
                                 }
-                            )
+                            }
                         }
                     }
                 }

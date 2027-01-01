@@ -20,9 +20,11 @@ import com.example.ui.components.KnowraAlert
 
 @Composable
 internal fun PdfPageEditDialog(
-    append: Boolean, page: Int, isAr: Boolean, onDismiss: () -> Unit,
+    append: Boolean, page: Int, spread: Boolean = false, isAr: Boolean, onDismiss: () -> Unit,
     onAppend: (NotebookPaperTemplate, NotebookPaperColor, Int) -> Unit, onExpand: (Float) -> Unit
 ) {
+    val anchorPage = remember { page }
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     var before by remember { mutableStateOf(false) }
     var template by remember { mutableStateOf(NotebookPaperTemplate.BLANK) }
     var paper by remember { mutableStateOf(NotebookPaperColor.WHITE) }
@@ -30,20 +32,20 @@ internal fun PdfPageEditDialog(
     com.example.ui.components.DockPanel(
         onDismissRequest = onDismiss,
         title = { Text(if (append) { if (isAr) "إضافة صفحة" else "Add page" }
-            else { if (isAr) "توسيع الصفحة $page" else "Expand page $page" }) },
+            else { if (isAr) "توسيع الصفحة $anchorPage" else "Expand page $anchorPage" }) },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (append) {
-                    Text(if (isAr) "مكان الصفحة الجديدة بالنسبة للصفحة $page" else "Insert relative to page $page")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(before, { before = true }, { Text(if (isAr) "فوق / قبل" else "Above / before") })
-                        FilterChip(!before, { before = false }, { Text(if (isAr) "تحت / بعد" else "Below / after") })
+                    Text(if (isAr) "مكان الصفحة الجديدة بالنسبة للصفحة $anchorPage" else "Insert relative to page $anchorPage")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val first = if (!spread) (if (isAr) "فوق" else "Above")
+                            else if (rtl) (if (isAr) "يمين" else "Right") else (if (isAr) "يسار" else "Left")
+                        val second = if (!spread) (if (isAr) "تحت" else "Below")
+                            else if (rtl) (if (isAr) "يسار" else "Left") else (if (isAr) "يمين" else "Right")
+                        FilterChip(before, { before = true }, { Text(first) })
+                        FilterChip(!before, { before = false }, { Text(second) })
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { before = !isAr }) { Text(if (isAr) "يسار" else "Left") }
-                        OutlinedButton(onClick = { before = isAr }) { Text(if (isAr) "يمين" else "Right") }
-                    }
-                    Text(if (isAr) "رقم الصفحة الجديدة: ${if (before) page else page + 1}" else "New page number: ${if (before) page else page + 1}")
+                    Text(if (isAr) "رقم الصفحة الجديدة: ${if (before) anchorPage else anchorPage + 1}" else "New page number: ${if (before) anchorPage else anchorPage + 1}")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NotebookPaperTemplate.entries.forEach { option ->
                             Surface(onClick = { template = option }, modifier = Modifier.width(98.dp).testTag("append_template_${option.name}"),
@@ -74,7 +76,7 @@ internal fun PdfPageEditDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { if (append) onAppend(template, paper, if (before) page else page + 1) else onExpand(fraction) }) {
+        confirmButton = { TextButton(onClick = { if (append) onAppend(template, paper, if (before) anchorPage else anchorPage + 1) else onExpand(fraction) }) {
             Text(if (append) { if (isAr) "إضافة" else "Add" } else { if (isAr) "إنشاء نسخة" else "Create copy" })
         } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "Cancel") } }
