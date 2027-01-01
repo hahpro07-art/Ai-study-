@@ -786,17 +786,18 @@ object PdfTextSelectionEngine {
         return automaticArabicOrder(out.toString().trim())
     }
 
-    // Score the complete line so that words with no direction cues follow their neighbours.
+    // Score each selected line so that words with no direction cues follow their neighbours.
     internal fun automaticArabicOrder(text: String): String = text.split('\n').joinToString("\n") { line ->
         fun score(value: String) = arabicWord.findAll(value).map { match ->
             val word = match.value
             when {
-                word in setOf("في", "من", "إلى", "على", "هذا", "هذه", "هو", "هي", "مع", "مرحبا") -> 3
+                word in setOf("في", "من", "إلى", "على", "هذا", "هذه", "هو", "هي", "مع", "مرحبا", "اهلا", "أهلا", "أهلاً", "سهلا") -> 3
                 word.startsWith("ال") && word.length >= 4 -> 2
                 word.endsWith("ة") -> 1
                 else -> 0
             }
         }.sum()
+        if (!arabicWord.containsMatchIn(line)) return@joinToString line
         val reversed = toggleArabicOrder(line)
         if (score(reversed) >= score(line) + 2) reversed else line
     }

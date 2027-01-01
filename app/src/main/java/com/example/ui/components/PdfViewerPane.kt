@@ -466,6 +466,9 @@ fun PdfViewerPane(
     var lockedLayers by remember(lockKey) { mutableStateOf(locks.getStringSet(lockKey, null).orEmpty().toSet()) }
     LaunchedEffect(liveDrawingState, lockedLayers) { liveDrawingState.lockedLayers = lockedLayers }
     val customLayers = remember(fileAnnotations) { fileAnnotations.filter { it.isInkLayerDefinition } }
+    LaunchedEffect(customLayers, lockedLayers) {
+        if (selectedCustomLayer in lockedLayers) selectedCustomLayer = ""
+    }
     val hiddenCustom = remember(layerNames) { layerNames.filter { it.startsWith("layer_") }.toSet() }
     val addReaderAnnotation: (PdfPageAnnotation) -> Unit = { annotation ->
         val layer = selectedCustomLayer
@@ -1093,7 +1096,7 @@ fun PdfViewerPane(
 
     if (showPageMedia && selectedFile != null) {
         androidx.compose.runtime.key(selectedFile.id, mediaPage, mediaMode) {
-            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, mediaPage, fileAnnotations, isAr, mediaMode,
+            com.example.ui.components.pdf.PdfPageMediaPanel(selectedFile, mediaPage, fileAnnotations, isAr, mediaMode, onUpdateAnnotation,
                 onAddAnnotation, onDeleteAnnotations) { showPageMedia = false }
         }
     }
@@ -1118,6 +1121,10 @@ fun PdfViewerPane(
                 locks.edit().putStringSet(lockKey, lockedLayers).apply()
                 if (selectedCustomLayer == id) selectedCustomLayer = ""
                 ui.lassoSelection = null
+            },
+            onReorder = { from, to ->
+                val arranged = customLayers.toMutableList().apply { add(to, removeAt(from)) }
+                onReplaceAnnotations(customLayers, arranged.mapIndexed { index, layer -> layer.copy(textOverlay = "order:$index") })
             },
             onRemove = { definition, keep ->
                 val members = fileAnnotations.filter { it.customLayerId == definition.id && !it.isReaderMetadata }
@@ -1256,7 +1263,14 @@ fun PdfViewerPane(
         onDismissInDocSearchDialog = { ui.showInDocSearchDialog = false },
         showClearPageConfirmDialog = ui.showClearPageConfirmDialog,
         onDismissClearPageConfirmDialog = { ui.showClearPageConfirmDialog = false },
-        onConfirmClearPageAnnotations = { onClearPageAnnotations(currentPageNumber) },
+        onConfirmClearPageAnnotations = {
+            if (lockedLayers.isEmpty() && layerNames.isEmpty()) onClearPageAnnotations(currentPageNumber)
+            else {
+                val editable = liveDrawingState.resolveEffectivePageAnnotations(currentPageNumber,
+                    fileAnnotations.filter { it.pageNumber == currentPageNumber }).filter { liveDrawingState.canEdit(it) }
+                if (editable.isNotEmpty()) onDeleteAnnotations(editable)
+            }
+        },
         onShowToast = { msg -> ui.stylusToastMessage = msg }
     )
 }
@@ -2050,7 +2064,7 @@ private fun PdfViewerContinuousReadingList(
                         pdfFileId = file.id,
                         point = strokePoint,
                         activeTool = toolNow,
-                        toolSettings = latestActiveToolSettings,
+                        toolSettings = latestToolSettingsMap[toolNow] ?: latestActiveToolSettings,
                         eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
                         eraserMode = latestEraserBehavior,
                         pageAnnotations = latestAnnotationsByPage[pageNum].orEmpty(),
@@ -2069,8 +2083,9 @@ private fun PdfViewerContinuousReadingList(
                 },
                 onStrokeMove = { pageNum, pt ->
                     liveDrawingState.predictInk = latestActiveToolSettings.predictInk
-                    val effectiveLiveStab = (latestActiveToolSettings.stabilization +
-                        latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost).coerceIn(0f, 1f)
+                    val boost = if (latestActiveTool in PdfAnnotationTool.PEN_FAMILY)
+                        latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost else 0f
+                    val effectiveLiveStab = (latestActiveToolSettings.stabilization + boost).coerceIn(0f, 1f)
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
                     val strokePoint = if (rulerStrokePage == pageNum && toolNow in PdfAnnotationTool.PEN_FAMILY)
                         snapToRuler(pageNum, pt, false) else pt
@@ -2355,6 +2370,7 @@ private fun PdfViewerContinuousReadingList(
                         val effectivePageAnns = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
                         val tappedAnnotation = PdfAnnotationGeometry.hitTestTapAnnotation(effectivePageAnns, normX, normY)
                         when {
+                            tappedAnnotation != null && !liveDrawingState.canEdit(tappedAnnotation) -> doc.activeSelection = null
                             tappedAnnotation?.isInlineImage == true -> doc.activeSelection = null
                             tappedAnnotation != null -> {
                                 doc.activeSelection = null
@@ -2696,6 +2712,7 @@ private fun PdfViewerFloatingOverlays(
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides parentDirection) {
                 PdfAnnotationToolbar(
+                    savedPens = toolSettingsMap,
                     onTrayMeasured = { trayPx = it },
                     dockActions = dockActions,
                     interactionMode = gestureState.interactionMode,

@@ -18,6 +18,7 @@ import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.isReaderMetadata
+import com.example.domain.pdf.isInkLayerDefinition
 import com.example.domain.pdf.validCustomLayerId
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PenToolSettings
@@ -74,15 +75,24 @@ class PdfAnnotationRepository(
     private val _toolSettings = MutableStateFlow<Map<PdfAnnotationTool, PenToolSettings>>(loadSavedToolSettings())
     val toolSettings: StateFlow<Map<PdfAnnotationTool, PenToolSettings>> = _toolSettings.asStateFlow()
 
+    // Rank lives only on layer metadata. Stable sorting preserves stroke order within each layer.
+    private fun stack(items: List<PdfPageAnnotation>): List<PdfPageAnnotation> {
+        val definitions = items.filter { it.isInkLayerDefinition }
+        if (definitions.isEmpty()) return items
+        val ranks = definitions.sortedBy { it.textOverlay.removePrefix("order:").toIntOrNull() ?: Int.MAX_VALUE }
+            .mapIndexed { index, layer -> layer.id to index }.toMap()
+        return items.sortedBy { ranks[if (it.isInkLayerDefinition) it.id else it.customLayerId] ?: -1 }
+    }
+
     fun observeAnnotationsForFile(pdfFileId: String): Flow<List<PdfPageAnnotation>> {
         return localDao.observeAnnotationsForFile(pdfFileId)
-            .map { entities -> entities.mapNotNull { it.toDomainModel() } }
+            .map { entities -> stack(entities.mapNotNull { it.toDomainModel() }) }
             .flowOn(Dispatchers.Default)
     }
 
     suspend fun getAnnotationsForFile(pdfFileId: String): List<PdfPageAnnotation> {
         return withContext(Dispatchers.IO) {
-            localDao.getAnnotationsForFile(pdfFileId).mapNotNull { it.toDomainModel() }
+            stack(localDao.getAnnotationsForFile(pdfFileId).mapNotNull { it.toDomainModel() })
         }
     }
 

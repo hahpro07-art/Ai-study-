@@ -279,6 +279,11 @@ data class PenToolSettings(
     val laserTrail: Boolean = true,
     val fadeMillis: Long = 1450L,
     val eraseHighlightsOnly: Boolean = false,
+    val areaErase: Boolean = false,
+    val nibAngle: Float = 45f,
+    val nibContrast: Float = 0f,
+    val inkFlow: Float = 1f,
+    val pressureGain: Float = 1f,
     val returnAfterErase: Boolean = false,
     val rectangularLasso: Boolean = false,
     val lassoMask: Int = 15,
@@ -286,6 +291,17 @@ data class PenToolSettings(
     val dashLength: Float = 4f,
     val dashGap: Float = 3f
 ) {
+    fun sample(point: NormalizedStrokePoint, last: NormalizedStrokePoint?, aspect: Float): NormalizedStrokePoint {
+        if (tool !in PdfAnnotationTool.PEN_FAMILY) return point
+        val edge = if (last != null && nibContrast > 0f) {
+            val direction = kotlin.math.atan2(point.y-last.y, (point.x-last.x)*aspect)
+            val width = kotlin.math.abs(kotlin.math.sin(direction - nibAngle * .017453293f))
+            1f - nibContrast*(1f-width)*.84f
+        } else 1f
+        val force = if (pressureSensitive) point.pressure*pressureGain else 1f
+        return point.copy(pressure = (force*edge).coerceIn(.15f,1.6f), tilt = if (tiltSensitive) point.tilt else 0f)
+    }
+
     val strokeWidthNorm: Float
         get() = (strokeWidthDp / 420f).coerceIn(0.0010f, 0.068f)
 
@@ -303,6 +319,11 @@ data class PenToolSettings(
         put("autoShape", autoShapeEnabled)
         put("predictInk", predictInk)
         put("eraseHighlightsOnly", eraseHighlightsOnly)
+        put("areaErase", areaErase)
+        put("nibAngle", nibAngle.toDouble())
+        put("nibContrast", nibContrast.toDouble())
+        put("inkFlow", inkFlow.toDouble())
+        put("pressureGain", pressureGain.toDouble())
         put("returnAfterErase", returnAfterErase)
         put("rectangularLasso", rectangularLasso)
         put("lassoMask", lassoMask)
@@ -337,6 +358,11 @@ data class PenToolSettings(
                     if (tool == PdfAnnotationTool.FOUNTAIN_PEN || tool == PdfAnnotationTool.BRUSH_PEN) 0.35 else 0.18
                 ).toFloat().coerceIn(0f, 1f),
                 predictInk = obj.optBoolean("predictInk", true),
+                areaErase = obj.optBoolean("areaErase",false),
+                nibAngle = obj.optDouble("nibAngle",45.0).toFloat().coerceIn(0f,180f),
+                nibContrast = obj.optDouble("nibContrast",0.0).toFloat().coerceIn(0f,1f),
+                inkFlow = obj.optDouble("inkFlow",1.0).toFloat().coerceIn(.25f,1f),
+                pressureGain = obj.optDouble("pressureGain",1.0).toFloat().coerceIn(.5f,2f),
                 eraseHighlightsOnly = obj.optBoolean("eraseHighlightsOnly", false),
                 returnAfterErase = obj.optBoolean("returnAfterErase", false),
                 rectangularLasso = obj.optBoolean("rectangularLasso", false),

@@ -1,5 +1,6 @@
 package com.example.domain.pdf
 
+import com.example.domain.rag.NormalizedPdfRect
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint

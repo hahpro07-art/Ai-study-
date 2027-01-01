@@ -214,6 +214,35 @@ object ShapeRecognitionEngine {
             }
         }
 
+        // A single-stroke arrow has a straight shaft followed by two short wings on opposite sides.
+        val aspect = pageAspectRatio.coerceIn(.3f, 3f)
+        fun length(p: NormalizedStrokePoint, q: NormalizedStrokePoint) = hypot((p.x-q.x)*aspect,p.y-q.y)
+        val endIndex = rawPoints.indices.maxBy { length(first, rawPoints[it]) }
+        val tip = rawPoints[endIndex]
+        val shaft = length(first,tip)
+        if (shaft > .055f && endIndex in 1..rawPoints.size-4 &&
+            maxDistanceFromLine(rawPoints.subList(0,endIndex+1), first,tip) < shaft*.07f) {
+            val dx = (tip.x-first.x)*aspect/shaft
+            val dy = (tip.y-first.y)/shaft
+            var left = false
+            var right = false
+            var returned = false
+            var valid = true
+            for (i in endIndex+1..rawPoints.lastIndex) {
+                val q = rawPoints[i]
+                val x = (tip.x-q.x)*aspect/shaft
+                val y = (tip.y-q.y)/shaft
+                val back = x*dx + y*dy
+                val side = x*dy - y*dx
+                if (back !in -.035f.. .43f || abs(side) > .35f) { valid = false; break }
+                if ((left || right) && hypot(x,y) < .07f) returned = true
+                if (back > .075f && abs(side) > .05f) {
+                    if (side > 0) left = true else right = true
+                }
+            }
+            if (valid && left && right && returned) return buildArrow(first.x,first.y,tip.x,tip.y,aspect)
+        }
+
         // 2. CLOSED SHAPE CHECK (Circle / Ellipse / Rectangle / Triangle)
         val isClosed = startEndDist <= diag * 0.30f && pathLen >= diag * 1.9f
         if (!isClosed || pathLen > 3.65f * diag || boxW < 0.003f || boxH < 0.0005f) return null

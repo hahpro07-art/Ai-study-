@@ -176,7 +176,7 @@ internal fun PlacementOverlay(state: ObjectPlacement, isAr: Boolean, pages: () -
                     try {
                         c.translate(page.leftPx, page.topPx)
                         if (image.isStickyNote) com.example.domain.pdf.drawStickyNoteOnAndroidCanvas(
-                            c, image.noteTitle, image.textOverlay.ifBlank { image.anchoredText }, b, image.colorArgb,
+                            c, image.noteTitle, image.textOverlay.ifBlank { image.anchoredText }, b, image.colorArgb.toInt(),
                             page.widthPx, page.heightPx, android.graphics.Paint()
                         ) else drawInlineImage(c, image, page.widthPx, page.heightPx)
                     } finally { c.restore() }

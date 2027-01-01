@@ -80,11 +80,16 @@ internal val LocalExtras = androidx.compose.runtime.staticCompositionLocalOf<Rea
 internal val LocalDockSettings = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalHiddenDockTools = androidx.compose.runtime.compositionLocalOf { emptySet<String>() }
 
+private val extraPens = listOf(PdfAnnotationTool.BALLPOINT_PEN, PdfAnnotationTool.TECHNICAL_PEN,
+    PdfAnnotationTool.BRUSH_PEN, PdfAnnotationTool.STANDARD_PEN)
+private val availableTools = PdfAnnotationTool.DOCK_TOOLS + extraPens
+
 @Composable
-private fun EditDock(language: AppLanguage, hidden: Set<String>, save: (Set<String>) -> Unit, close: () -> Unit) {
+private fun EditDock(language: AppLanguage, hidden: Set<String>, order: List<PdfAnnotationTool>, save: (Set<String>, List<PdfAnnotationTool>) -> Unit, close: () -> Unit) {
     val ar = language.resolved() == AppLanguage.AR
     var draft by remember { mutableStateOf(hidden) }
-    val choices = PdfAnnotationTool.DOCK_TOOLS.map { it.name to if (ar) it.titleAr else com.example.core.uiLabel(it.titleEn) } +
+    var sorted by remember { mutableStateOf(order) }
+    val choices = sorted.map { it.name to if (ar) it.titleAr else com.example.core.uiLabel(it.titleEn) } +
         listOf("record" to if (ar) "تسجيل" else "Record", "sticky" to if (ar) "ملاحظة لاصقة" else "Sticky note",
             "beauty" to if (ar) "تحسين الخط" else "Handwriting", "ruler" to if (ar) "المسطرة" else com.example.core.uiLabel("Ruler", language), "text" to if (ar) "النص" else com.example.core.uiLabel("Text", language),
             "image" to if (ar) "الصورة" else com.example.core.uiLabel("Image", language), "layers" to if (ar) "الطبقات" else com.example.core.uiLabel("Layers", language), "search" to if (ar) "البحث" else com.example.core.uiLabel("Search", language),
@@ -96,22 +101,35 @@ private fun EditDock(language: AppLanguage, hidden: Set<String>, save: (Set<Stri
         title = { Text(readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                choices.forEach { (id, label) ->
+                choices.forEachIndexed { index, (id, label) ->
                     Row(Modifier.fillMaxWidth().clickable {
                         draft = if (id in draft) draft - id else draft + id
                     }, verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Checkbox(id !in draft, null, Modifier.size(44.dp))
-                        if (PdfAnnotationTool.DOCK_TOOLS.any { it.name == id }) {
-                            Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
+                        if (index < sorted.size) {
+                            val pen = sorted[index]
+                            StationeryPenItem(pen, Color(pen.defaultColorArgb), false, label, .85f,
+                                onClick = { draft = if (id in draft) draft - id else draft + id },
+                                onDoubleClick = { draft = if (id in draft) draft - id else draft + id })
                         }
-                        Text(label)
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        if (index < sorted.size) {
+                            fun move(by: Int) {
+                                sorted = sorted.toMutableList().apply { add(index + by, removeAt(index)) }
+                            }
+                            IconButton({ move(-1) }, enabled = index > 0, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.KeyboardArrowUp, if (ar) "تقديم" else "Earlier")
+                            }
+                            IconButton({ move(1) }, enabled = index < sorted.lastIndex, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.KeyboardArrowDown, if (ar) "تأخير" else "Later")
+                            }
+                        }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { save(draft); close() }) { Text(if (ar) "حفظ" else com.example.core.uiLabel("Save", language)) } },
-        dismissButton = { TextButton(onClick = { draft = emptySet() }) { Text(if (ar) "استعادة الافتراضي" else com.example.core.uiLabel("Reset", language)) } }
+        confirmButton = { TextButton(onClick = { save(draft, sorted); close() }) { Text(if (ar) "حفظ" else com.example.core.uiLabel("Save", language)) } },
+        dismissButton = { TextButton(onClick = { draft = extraPens.map { it.name }.toSet(); sorted = availableTools }) { Text(if (ar) "استعادة الافتراضي" else com.example.core.uiLabel("Reset", language)) } }
     )
 }
 
@@ -169,6 +187,7 @@ fun PdfAnnotationToolbar(
     preferExpandUpward: Boolean = false,
     maxPopoverHeightDp: Dp = 320.dp,
     onTrayMeasured: (Int) -> Unit = {},
+    savedPens: Map<PdfAnnotationTool, PenToolSettings> = emptyMap(),
     dockActions: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -176,11 +195,20 @@ fun PdfAnnotationToolbar(
 
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val dockPrefs = remember(context) { context.getSharedPreferences("knowra_dock", android.content.Context.MODE_PRIVATE) }
-    var hidden by remember(dockPrefs) { mutableStateOf(dockPrefs.getStringSet("hidden", null).orEmpty().toSet()) }
+    var hidden by remember(dockPrefs) {
+        val prior = dockPrefs.getStringSet("hidden", null).orEmpty().toSet()
+        mutableStateOf(if (dockPrefs.contains("order")) prior else prior + extraPens.map { it.name })
+    }
     var editDock by remember { mutableStateOf(false) }
-    if (editDock) EditDock(language, hidden, {
-        hidden = it
-        dockPrefs.edit().putStringSet("hidden", it).apply()
+    var order by remember(dockPrefs) {
+        val ids = dockPrefs.getString("order", "").orEmpty().split(',')
+        val tools = availableTools
+        mutableStateOf((ids.mapNotNull { id -> tools.find { it.name == id } } + tools).distinct())
+    }
+    if (editDock) EditDock(language, hidden, order, { updated, arranged ->
+        hidden = updated
+        order = arranged
+        dockPrefs.edit().putStringSet("hidden", updated).putString("order", arranged.joinToString(",") { it.name }).apply()
     }, { editDock = false })
     val openSettings = LocalDockSettings.current ?: onOpenStylusSettings
     var beauty by remember { mutableStateOf(false) }
@@ -193,7 +221,8 @@ fun PdfAnnotationToolbar(
         if (next) quickActions = false
     }
     var inkStyle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
-    val currentInk = if (activeTool in PdfAnnotationTool.INK_STYLES) activeTool else inkStyle
+    val chosenInk = if (activeTool in PdfAnnotationTool.INK_STYLES) activeTool else inkStyle
+    val currentInk = if (chosenInk.name in hidden) chosenInk else PdfAnnotationTool.FOUNTAIN_PEN
     val rulerActive = if (onToggleRuler != null) rulerVisible else activeShapeKind == ShapeToolKind.LINE && activeTool == PdfAnnotationTool.SHAPE_TOOL
 
     val capsuleRadius = (26f * dockScale).coerceIn(20f, 32f).dp
@@ -451,7 +480,7 @@ fun PdfAnnotationToolbar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            PdfAnnotationTool.DOCK_TOOLS.filterNot { it.name in hidden }.forEach { slot ->
+                            order.filterNot { it.name in hidden }.forEach { slot ->
                                 val tool = if (slot == PdfAnnotationTool.FOUNTAIN_PEN) currentInk else slot
                                 val selected = interactionMode != PdfInteractionMode.READ && activeTool == tool && (!rulerActive || onToggleRuler != null)
                                 fun select(double: Boolean) {
@@ -461,7 +490,7 @@ fun PdfAnnotationToolbar(
                                     if (!selected) onSelectTool(tool)
                                     setSettingsExpanded(if (selected) !isSettingsExpanded else double)
                                 }
-                                StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else tool.defaultColorArgb),
+                                StationeryPenItem(tool, Color(if (selected) activeToolSettings.colorArgb else savedPens[tool]?.colorArgb ?: tool.defaultColorArgb),
                                     selected, if (isAr) tool.titleAr else com.example.core.uiLabel(tool.titleEn), dockScale,
                                     onClick = { select(false) }, onDoubleClick = { select(true) })
                                 if (tool == PdfAnnotationTool.SHAPE_TOOL && "ruler" !in hidden) {
