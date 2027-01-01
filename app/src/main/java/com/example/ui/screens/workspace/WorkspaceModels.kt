@@ -214,6 +214,7 @@ data class WorkspaceDocumentActions(
     val onUpdateAnnotation: (PdfPageAnnotation) -> Unit = {},
     val onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit = {},
     val onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
+    val onRefineRecognizedInk: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
     val onClearPageAnnotations: (Int) -> Unit = {},
     val onUpdatePenToolSettings: (PenToolSettings) -> Unit = {},
     val onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},

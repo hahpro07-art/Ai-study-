@@ -3,6 +3,7 @@ package com.example.ui.components.pdf
 import androidx.compose.ui.draw.rotate
 import com.example.ui.components.readerEntrance
 import com.example.ui.components.ReaderIcons
+import com.example.ui.components.readerSurface
 import com.example.ui.components.tourAnchor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -15,6 +16,8 @@ import com.example.ui.components.LocalReaderSection
 import com.example.ui.components.ReaderSection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,6 +63,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +82,8 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
+import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.roundToInt
 
 /** A text-only switcher. Back is available inside the same menu. */
 @Composable
@@ -652,6 +658,75 @@ fun PdfFullscreenCornerControls(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+    }
+}
+
+
+/** Fixed reader capsule. Only document navigation belongs here; ink controls remain independent. */
+@Composable
+internal fun PdfFocusReaderHeader(
+    documentTitle: String,
+    currentPageNumber: Int,
+    totalPages: Int,
+    zoomScale: () -> Float,
+    isAr: Boolean,
+    onBack: (() -> Unit)?,
+    onOpenFiles: (() -> Unit)?,
+    onOpenPageNavigator: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var zoomPercent by remember { mutableStateOf((zoomScale() * 100f).roundToInt()) }
+    var zoomVisible by remember { mutableStateOf(false) }
+    val latestZoom = androidx.compose.runtime.rememberUpdatedState(zoomScale)
+    LaunchedEffect(Unit) {
+        var previous = zoomPercent
+        snapshotFlow { (latestZoom.value() * 100f).roundToInt() }.collectLatest { percent ->
+            if (percent == previous) return@collectLatest
+            previous = percent
+            zoomPercent = percent
+            zoomVisible = true
+            kotlinx.coroutines.delay(1300L)
+            zoomVisible = false
+        }
+    }
+    Column(modifier.widthIn(max = 300.dp).testTag("reader_focus_header"),
+        horizontalAlignment = androidx.compose.ui.AbsoluteAlignment.Right,
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = readerSurface,
+            border = studioHairlineBorder(.75f), shadowElevation = 3.dp) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val total = totalPages.coerceAtLeast(1)
+                    if (onBack != null) IconButton(onClick = onBack,
+                        modifier = Modifier.size(42.dp).testTag("workspace_back_button")) {
+                        Icon(ReaderIcons.ArrowLeft,
+                            if (isAr) "العودة إلى المكتبة" else com.example.core.uiLabel("Back to library"),
+                            modifier = Modifier.size(20.dp).rotate(if (isAr) 180f else 0f))
+                    }
+                    val nameModifier = Modifier.weight(1f, fill = false)
+                        .then(if (onOpenFiles != null) Modifier.clickable(onClick = onOpenFiles) else Modifier)
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                    Text(documentTitle, nameModifier.testTag("reader_focus_document_name"),
+                        style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.clip(RoundedCornerShape(ScholarRadius.pill))
+                        .clickable(onClick = onOpenPageNavigator)
+                        .testTag("reader_focus_pages")
+                        .minimumInteractiveComponentSize()
+                        .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        Text("${currentPageNumber.coerceIn(1, total)} / $total",
+                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(visible = zoomVisible, enter = fadeIn(), exit = fadeOut()) {
+            Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = readerSurface,
+                border = studioHairlineBorder(.75f), shadowElevation = 2.dp,
+                modifier = Modifier.testTag("reader_focus_zoom")) {
+                Text("$zoomPercent%", Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelMedium)
             }
         }
     }

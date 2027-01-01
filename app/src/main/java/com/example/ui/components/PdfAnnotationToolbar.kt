@@ -242,7 +242,7 @@ fun PdfAnnotationToolbar(
     val anchor = LocalDockAnchor.current
     val anyPopoverOpen = quickActions || isSettingsExpanded || beauty
 
-    val obsidianSurface = ScholarSurfaces.toolbar
+    val obsidianSurface = readerSurface
     val obsidianRim = if (anyPopoverOpen) MaterialTheme.colorScheme.primary.copy(alpha = .48f)
         else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)
     val iconMutedOnDark = MaterialTheme.colorScheme.onSurfaceVariant
@@ -264,7 +264,7 @@ fun PdfAnnotationToolbar(
             if (quickActions) DockPopup({ quickActions = false }) {
                 Surface(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large, color = ScholarSurfaces.overlay,
+                    shape = MaterialTheme.shapes.large, color = readerSurface,
                     shadowElevation = ScholarElevation.floating,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
