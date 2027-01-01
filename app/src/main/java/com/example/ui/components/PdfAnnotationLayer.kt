@@ -919,6 +919,14 @@ fun rememberDocumentBakedInkCachePool(documentKey: String): DocumentBakedInkCach
  * that page's effective strokes actually change. During 120Hz pen writing or scrolling, hundreds
  * of existing strokes render as ONE single GPU bitmap blit (~0.1ms)!
  */
+internal object InkRasterQuality {
+    // Keep the cache bounded, but never magnify a lower-resolution ink bitmap.
+    const val MAX_EDGE = 1120
+    fun canBake(width: Float, height: Float): Boolean =
+        width.isFinite() && height.isFinite() && width >= 1f && height >= 1f &&
+            width <= MAX_EDGE && height <= MAX_EDGE
+}
+
 class PageBakedInkCache {
     private var backingBitmap: Bitmap? = null
     private var cachedImageBitmap: ImageBitmap? = null
@@ -944,15 +952,16 @@ class PageBakedInkCache {
             return null
         }
 
-        // Cap baked offscreen ink bitmap cleanly at <= 1120px on the longest edge (~3.2MB max)
-        // so scrolling & zooming never trigger UI-thread GC pauses.
-        val maxEdge = max(canvasW, canvasH).coerceAtLeast(1f)
-        val scale = (1120f / maxEdge).coerceAtMost(1f)
-        val targetW = (canvasW * scale).roundToInt().coerceIn(64, 1120)
-        val targetH = (canvasH * scale).roundToInt().coerceAtLeast(64).coerceAtMost(1120)
+        // One pixel per displayed pixel; use cached vector paths above the bitmap budget.
+        if (!InkRasterQuality.canBake(canvasW, canvasH)) {
+            release()
+            return null
+        }
+        val targetW = kotlin.math.ceil(canvasW).toInt().coerceAtLeast(1)
+        val targetH = kotlin.math.ceil(canvasH).toInt().coerceAtLeast(1)
 
         val effectiveRevision = revisionKey * 31 + smoothingLevel.ordinal * 97
-        val sizeChanged = abs(targetW - bakedWidthPx) > 96 || abs(targetH - bakedHeightPx) > 96
+        val sizeChanged = targetW != bakedWidthPx || targetH != bakedHeightPx
         val existing = cachedImageBitmap
         if (existing != null && !sizeChanged && bakedKey == effectiveRevision) {
             return existing
@@ -1144,7 +1153,8 @@ fun Modifier.drawDirectPdfInk(
         //    baked GPU bitmap blit for dense handwritten pages >= 14 strokes — 0ms per-frame CPU outline math!)
         val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, savedAnnotations)
         if (effectiveAnnotations.isNotEmpty()) {
-            if (effectiveAnnotations.size < 14 || documentSize != null || w * h > 8_000_000f) {
+            if (effectiveAnnotations.size < 64 || documentSize != null || !InkRasterQuality.canBake(w, h) ||
+                liveDrawingState.inProgressStrokeMeta?.pageNumber == pageNumber) {
                 // Zero bitmap allocation, zero GC pause, cached Path geometry, 100% vector-sharp at any zoom!
                 bakedInkCachePool?.releaseForPage(pageNumber)
                 localFallbackCache?.release()
@@ -1159,7 +1169,6 @@ fun Modifier.drawDirectPdfInk(
                     )
                 }
             } else {
-                vectorStrokeCache.clear()
                 val isErasing = liveDrawingState.isErasingPage(pageNumber)
                 val isDraggingLasso = liveDrawingState.isDraggingLassoOnPage(pageNumber)
                 val hasOptimistic = liveDrawingState.hasOptimisticChangesForPage(pageNumber)
@@ -1182,7 +1191,14 @@ fun Modifier.drawDirectPdfInk(
                     drawImage(
                         image = bakedImage,
                         dstOffset = IntOffset.Zero,
-                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High
+                    )
+                } else {
+                    // Allocation failure must never make committed ink disappear.
+                    vectorStrokeCache.pruneToIds(effectiveAnnotations)
+                    for (ann in effectiveAnnotations) drawCachedCompletedPdfAnnotation(
+                        ann, w, h, vectorStrokeCache, smoothingLevel
                     )
                 }
             }
@@ -1679,18 +1695,8 @@ private class PageVectorStrokeCache {
 
     fun pruneToIds(active: List<PdfPageAnnotation>) {
         if (entries.isEmpty()) return
-        val iter = entries.keys.iterator()
-        while (iter.hasNext()) {
-            val cachedId = iter.next()
-            var stillExists = false
-            for (i in active.indices) {
-                if (active[i].id == cachedId) {
-                    stillExists = true
-                    break
-                }
-            }
-            if (!stillExists) iter.remove()
-        }
+        val activeIds = active.mapTo(HashSet(active.size)) { it.id }
+        entries.keys.retainAll(activeIds)
     }
 
     fun getOrBuild(

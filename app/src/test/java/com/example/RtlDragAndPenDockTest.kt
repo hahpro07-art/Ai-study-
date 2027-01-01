@@ -78,6 +78,21 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
+    fun dockResizeStopsAtPenStripAndLastUtilityOnTablet() {
+        val dock = com.example.ui.components.FloatingToolbarViewportMath
+        for (rtl in listOf(false, true)) {
+            val sign = if (rtl) -1f else 1f
+            val maximum = 760f / 1184f
+            val smallest = dock.computeResizeState(.55f, 1f, 200f, 600f, -2000f * sign, 0f,
+                1200f, 8f, rtl, minFraction = 0f, maxFraction = maximum, minWidthPx = 440f)
+            val largest = dock.computeResizeState(.55f, 1f, 200f, 600f, 2000f * sign, 0f,
+                1200f, 8f, rtl, minFraction = 0f, maxFraction = maximum, minWidthPx = 440f)
+            assertEquals(440f, smallest.widthFraction * 1184f, .1f)
+            assertEquals(760f, largest.widthFraction * 1184f, .1f)
+        }
+    }
+
+    @Test
     fun dragGhostCardMovesRightWhenDraggedRightInArabicRtl() {
         val doc = PdfFileEntity(
             id = "doc_1",

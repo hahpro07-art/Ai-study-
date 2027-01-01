@@ -5,6 +5,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
@@ -198,6 +201,7 @@ fun PdfAnnotationToolbar(
     preferExpandUpward: Boolean = false,
     maxPopoverHeightDp: Dp = 320.dp,
     onTrayMeasured: (Int) -> Unit = {},
+    onMinimumTrayWidth: (Int) -> Unit = {},
     savedPens: Map<PdfAnnotationTool, PenToolSettings> = emptyMap(),
     dockActions: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
@@ -244,6 +248,13 @@ fun PdfAnnotationToolbar(
         else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)
     val iconMutedOnDark = MaterialTheme.colorScheme.onSurfaceVariant
     val iconActiveBlue = MaterialTheme.colorScheme.primary
+
+    val visiblePenCount = order.count { it.name !in hidden } +
+        if (PdfAnnotationTool.SHAPE_TOOL.name !in hidden && "ruler" !in hidden) 1 else 0
+    val minimumTrayPx = with(LocalDensity.current) {
+        ((36f * dockScale.coerceIn(.84f, 1.25f) + 1f) * visiblePenCount).dp.roundToPx()
+    }
+    SideEffect { onMinimumTrayWidth(minimumTrayPx) }
 
     val contextualPanels: @Composable () -> Unit = {
         // Keep a persistent slot so opening, closing and switching tools share one size animation.
@@ -493,6 +504,7 @@ fun PdfAnnotationToolbar(
                             modifier = Modifier
                                 .weight(1f)
                                 .horizontalScroll(rememberScrollState())
+                                .wrapContentWidth(Alignment.Start, unbounded = true)
                                 .onSizeChanged { onTrayMeasured(it.width) },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp)
