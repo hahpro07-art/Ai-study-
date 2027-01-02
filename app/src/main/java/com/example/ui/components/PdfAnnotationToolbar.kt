@@ -288,6 +288,13 @@ fun PdfAnnotationToolbar(
                             QuickTool(ReaderIcons.PageDesign, if (isAr) "تصميم الصفحة" else com.example.core.uiLabel("Page design", language)) { quickActions = false; add() }
                         }
                     }
+                    QuickTool(ReaderIcons.PenGesture, if (isAr) "تحسين الخط" else "Handwriting",
+                        Modifier.testTag("pdf_quick_handwriting_beautification"),
+                        active = handwritingSettings.beautification.enabled) {
+                        quickActions = false
+                        setSettingsExpanded(false)
+                        beauty = true
+                    }
                     QuickTool(ReaderIcons.Grid2x2, readerCopy(ReaderCopy.CUSTOMIZE_DOCK, language),
                         Modifier.testTag("pdf_edit_dock")) { quickActions = false; editDock = true }
                     if ("settings" !in hidden) QuickTool(ReaderIcons.Settings2,

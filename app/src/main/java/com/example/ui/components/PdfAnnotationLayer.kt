@@ -61,6 +61,8 @@ import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.drawStickyNoteOnAndroidCanvas
 import com.example.domain.pdf.drawTextNoteOnAndroidCanvas
 import com.example.domain.pdf.PdfAnnotationGeometry
+import com.example.domain.pdf.PageViewportRect
+import com.example.domain.pdf.PdfInkWorkspace
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.ShapeRecognitionEngine
@@ -187,13 +189,20 @@ class PdfLiveDrawingState {
     var optimisticRevision: Int = 0
         private set
 
-    // In-memory batched eraser session (zero DB thrashing while dragging eraser!)
+    // One gesture can erase on several visible sheets, while preserving each PDF page's
+    // original coordinates. Room/Undo receives the combined diff only when the pen lifts.
+    private class EraserPageSession(val original: Map<String, PdfPageAnnotation>) {
+        val touched = HashSet<String>()
+        val working = original.values.toMutableList()
+        var lastPoint: NormalizedStrokePoint? = null
+        var hasChanges = false
+    }
     var erasingPageNumber: Int = -1
         private set
-    private var eraserOriginalsById: Map<String, PdfPageAnnotation> = emptyMap()
-    private val eraserTouchedOriginalIds: MutableSet<String> = HashSet(16)
-    private val eraserWorkingList: MutableList<PdfPageAnnotation> = ArrayList(64)
-    private var eraserHasChanges: Boolean = false
+    private val eraserPages = LinkedHashMap<Int, EraserPageSession>()
+    private val documentEraserCursors = HashMap<Int, NormalizedStrokePoint>()
+    var isDocumentErasing = false
+        private set
     var eraserRevision: Int = 0
         private set
 
@@ -256,7 +265,7 @@ class PdfLiveDrawingState {
         }
     }
 
-    fun isErasingPage(pageNumber: Int): Boolean = erasingPageNumber == pageNumber
+    fun isErasingPage(pageNumber: Int): Boolean = eraserPages.containsKey(pageNumber)
 
     fun isDraggingLassoOnPage(pageNumber: Int): Boolean =
         lassoDragPageNumber == pageNumber && lassoDragPreviewById.isNotEmpty()
@@ -320,7 +329,7 @@ class PdfLiveDrawingState {
     }
 
     fun currentErasingAnnotationsForPage(pageNumber: Int): List<PdfPageAnnotation>? {
-        return if (erasingPageNumber == pageNumber) eraserWorkingList else null
+        return eraserPages[pageNumber]?.working
     }
 
     /**
@@ -398,9 +407,7 @@ class PdfLiveDrawingState {
         pageNumber: Int,
         savedAnnotations: List<PdfPageAnnotation>
     ): List<PdfPageAnnotation> {
-        if (erasingPageNumber == pageNumber) {
-            return filteredInk(eraserWorkingList)
-        }
+        eraserPages[pageNumber]?.let { return filteredInk(it.working) }
         val hasLassoDrag = lassoDragPageNumber == pageNumber && lassoDragPreviewById.isNotEmpty()
         val pendingAdds = pendingCommittedByPage[pageNumber]
         val pendingDeletes = pendingDeletedByPage[pageNumber]
@@ -484,53 +491,100 @@ class PdfLiveDrawingState {
         invalidateDraw()
     }
 
-    fun beginEraserSession(
-        pageNumber: Int,
-        savedPageAnnotations: List<PdfPageAnnotation>
-    ) {
-        val effective = resolveEffectivePageAnnotations(pageNumber, savedPageAnnotations)
+    private fun createEraserPage(page: Int, saved: List<PdfPageAnnotation>): EraserPageSession =
+        eraserPages.getOrPut(page) {
+            EraserPageSession(resolveEffectivePageAnnotations(page, saved).associateBy { it.id })
+        }
+
+    fun beginEraserSession(pageNumber: Int, savedPageAnnotations: List<PdfPageAnnotation>) {
+        resetEraserSessions()
         activePageNumber = pageNumber
-        eraserCursorPoint = null
         erasingPageNumber = pageNumber
-        eraserOriginalsById = effective.associateBy { it.id }
-        eraserTouchedOriginalIds.clear()
-        eraserWorkingList.clear()
-        eraserWorkingList.addAll(effective)
-        eraserHasChanges = false
-        eraserRevision++
+        createEraserPage(pageNumber, savedPageAnnotations)
         invalidatePage(pageNumber)
     }
 
-    fun applyLiveEraseAt(
-        point: NormalizedStrokePoint,
-        eraserRadiusNorm: Float,
-        eraserMode: EraserBehaviorMode
-    ): Boolean {
-        // Interpolate sparse motion events so a fast pass does not skip thin strokes.
-        val last = eraserCursorPoint
+    fun applyLiveEraseAt(point: NormalizedStrokePoint, eraserRadiusNorm: Float,
+        eraserMode: EraserBehaviorMode): Boolean {
+        val page = erasingPageNumber
+        val session = eraserPages[page] ?: return false
         eraserCursorPoint = point
+        return applyEraserPageSample(page, session, point, eraserRadiusNorm, eraserMode)
+    }
+
+    fun beginDocumentEraserSession(highlightsOnly: Boolean) {
+        resetEraserSessions()
+        areaErase = false
+        eraseHighlightsOnly = highlightsOnly
+        isDocumentErasing = true
+    }
+
+    /**
+     * Project the SAME physical pointer center into each visible page's own coordinates.
+     * Do not clamp Y to [0,1]: a circle straddling the seam must hit the next page
+     * even before its center enters that page. No PDF content or saved anchors move.
+     */
+    fun applyDocumentEraseAt(centerPage: Int, point: NormalizedStrokePoint, visiblePages: List<PageViewportRect>,
+        annotationsForPage: (Int) -> List<PdfPageAnnotation>, radius: Float, mode: EraserBehaviorMode) {
+        if (!isDocumentErasing) return
+        val center = visiblePages.firstOrNull { it.pageNumber == centerPage } ?: return
+        val vx = center.leftPx + point.x * center.widthPx
+        val vy = center.topPx + point.y * center.heightPx
+        activePageNumber = centerPage
+        erasingPageNumber = centerPage
+        eraserCursorPoint = point
+        val previousCursors = documentEraserCursors.keys.toSet()
+        documentEraserCursors.clear()
+        for (rect in visiblePages) {
+            if (!rect.writableMargins || rect.widthPx <= 0f || rect.heightPx <= 0f) continue
+            val mapped = point.copy(x = (vx - rect.leftPx) / rect.widthPx,
+                y = (vy - rect.topPx) / rect.heightPx)
+            // Allow a little extra for the existing stroke-width-aware hit-test.
+            val reach = radius + .04f
+            if (mapped.y < -reach || mapped.y > 1f + reach ||
+                mapped.x < -PdfInkWorkspace.SIDE - reach || mapped.x > 1f + PdfInkWorkspace.SIDE + reach) continue
+            val page = rect.pageNumber
+            val session = createEraserPage(page, annotationsForPage(page))
+            if (mapped.y >= -radius && mapped.y <= 1f + radius)
+                documentEraserCursors[page] = mapped
+            applyEraserPageSample(page, session, mapped, radius, mode)
+        }
+        // On re-entry, do not interpolate across an unrelated excursion or scrolled-off page.
+        for ((page, session) in eraserPages) {
+            if (page !in documentEraserCursors) session.lastPoint = null
+        }
+        for (page in previousCursors) if (page !in documentEraserCursors) invalidatePage(page)
+    }
+
+    fun eraserCursorForPage(page: Int): NormalizedStrokePoint? =
+        if (isDocumentErasing) documentEraserCursors[page]
+        else eraserCursorPoint.takeIf { activePageNumber == page }
+
+    private fun applyEraserPageSample(page: Int, session: EraserPageSession, point: NormalizedStrokePoint,
+        radius: Float, mode: EraserBehaviorMode): Boolean {
+        val last = session.lastPoint
+        session.lastPoint = point
         var changed = false
-        if (last != null && eraserWorkingList.isNotEmpty()) {
-            val distance = hypot(point.x - last.x, point.y - last.y)
-            val steps = kotlin.math.ceil(distance / eraserRadiusNorm.coerceAtLeast(.001f)).toInt().coerceIn(1, 48)
+        if (last != null && session.working.isNotEmpty()) {
+            val steps = kotlin.math.ceil(hypot(point.x - last.x, point.y - last.y) /
+                radius.coerceAtLeast(.001f)).toInt().coerceIn(1, 48)
             for (i in 1 until steps) {
                 val u = i.toFloat() / steps
                 val sample = point.copy(x = last.x + (point.x - last.x) * u, y = last.y + (point.y - last.y) * u)
-                if (eraseSample(sample, eraserRadiusNorm, eraserMode)) changed = true
+                if (eraseSample(session, sample, radius, mode)) changed = true
             }
         }
-        return eraseSample(point, eraserRadiusNorm, eraserMode) || changed
+        changed = eraseSample(session, point, radius, mode) || changed
+        invalidatePage(page)
+        return changed
     }
 
-    private fun eraseSample(point: NormalizedStrokePoint, eraserRadiusNorm: Float,
+    private fun eraseSample(session: EraserPageSession, point: NormalizedStrokePoint, eraserRadiusNorm: Float,
         eraserMode: EraserBehaviorMode): Boolean {
-        if (erasingPageNumber < 0 || eraserWorkingList.isEmpty()) {
-            invalidatePage(erasingPageNumber)
-            return false
-        }
+        if (session.working.isEmpty()) return false
 
         var modified = false
-        val iterator = eraserWorkingList.listIterator()
+        val iterator = session.working.listIterator()
         val pendingAdditions = ArrayList<PdfPageAnnotation>(4)
 
         while (iterator.hasNext()) {
@@ -548,8 +602,8 @@ class PdfLiveDrawingState {
             }
 
             modified = true
-            if (eraserOriginalsById.containsKey(ann.id)) {
-                eraserTouchedOriginalIds.add(ann.id)
+            if (session.original.containsKey(ann.id)) {
+                session.touched.add(ann.id)
             }
             when (eraserMode) {
                 EraserBehaviorMode.WHOLE_STROKE -> {
@@ -571,30 +625,35 @@ class PdfLiveDrawingState {
         }
 
         if (pendingAdditions.isNotEmpty()) {
-            eraserWorkingList.addAll(pendingAdditions)
+            session.working.addAll(pendingAdditions)
         }
 
         if (modified) {
-            eraserHasChanges = true
+            session.hasChanges = true
             eraserRevision++
         }
-        invalidatePage(erasingPageNumber)
         return modified
     }
 
     fun commitEraserSession(nowMs: Long = System.currentTimeMillis()): BatchedEraserDiff? {
         val page = erasingPageNumber
-        eraserCursorPoint = null
-        if (page < 0) {
-            invalidatePage(activePageNumber)
-            return null
-        }
+        val diff = eraserPages[page]?.let { commitEraserPage(page, it, nowMs) }
+        resetEraserSessions()
+        return diff
+    }
 
-        val diff = if (eraserHasChanges) {
-            val deleted = eraserTouchedOriginalIds.mapNotNull { eraserOriginalsById[it] }
+    fun commitDocumentEraserSession(nowMs: Long = System.currentTimeMillis()): List<BatchedEraserDiff> {
+        val diffs = eraserPages.mapNotNull { (page, session) -> commitEraserPage(page, session, nowMs) }
+        resetEraserSessions()
+        return diffs
+    }
+
+    private fun commitEraserPage(page: Int, session: EraserPageSession, nowMs: Long): BatchedEraserDiff? {
+        val diff = if (session.hasChanges) {
+            val deleted = session.touched.mapNotNull { session.original[it] }
             val created = ArrayList<PdfPageAnnotation>()
-            for (ann in eraserWorkingList) {
-                if (!eraserOriginalsById.containsKey(ann.id) || ann.id in eraserTouchedOriginalIds) {
+            for (ann in session.working) {
+                if (!session.original.containsKey(ann.id) || ann.id in session.touched) {
                     created.add(ann)
                 }
             }
@@ -632,14 +691,18 @@ class PdfLiveDrawingState {
             optimisticRevision++
         }
 
-        erasingPageNumber = -1
-        eraserOriginalsById = emptyMap()
-        eraserTouchedOriginalIds.clear()
-        eraserWorkingList.clear()
-        eraserHasChanges = false
-        eraserRevision++
-        invalidatePage(page)
         return diff
+    }
+
+    private fun resetEraserSessions() {
+        val affected = eraserPages.keys.toSet() + documentEraserCursors.keys
+        erasingPageNumber = -1
+        isDocumentErasing = false
+        eraserCursorPoint = null
+        eraserPages.clear()
+        documentEraserCursors.clear()
+        eraserRevision++
+        affected.forEach(::invalidatePage)
     }
 
     fun startStroke(meta: PdfPageAnnotation, firstPoint: NormalizedStrokePoint,
@@ -848,14 +911,7 @@ class PdfLiveDrawingState {
         inProgressMarkupRect = null
         shapeStartPoint = null
         shapeCurrentPoint = null
-        if (erasingPageNumber >= 0) {
-            erasingPageNumber = -1
-            eraserOriginalsById = emptyMap()
-            eraserTouchedOriginalIds.clear()
-            eraserWorkingList.clear()
-            eraserHasChanges = false
-            eraserRevision++
-        }
+        resetEraserSessions()
         if (lassoDragPageNumber >= 0) {
             lassoDragPageNumber = -1
             lassoDragOriginals = emptyList()
@@ -1287,19 +1343,20 @@ fun Modifier.drawDirectPdfInk(
                 )
             }
 
-            // 7. Active Eraser cursor ring
-            val eraserPt = liveDrawingState.eraserCursorPoint
-            if (eraserPt != null) {
-                val baseDim = min(w, h)
-                val radiusPx = (eraserRadiusNorm * baseDim).coerceAtLeast(1f)
-                val center = Offset(eraserPt.x * w, eraserPt.y * h)
-                drawCircle(
-                    color = Color(0xFFE53935).copy(alpha = 0.88f),
-                    radius = radiusPx,
-                    center = center,
-                    style = Stroke(width = 2.2f)
-                )
-            }
+        }
+
+        // 7. One eraser cursor, projected onto every touched sheet.
+        val eraserPt = liveDrawingState.eraserCursorForPage(pageNumber)
+        if (eraserPt != null) {
+            val baseDim = min(w, h)
+            val radiusPx = (eraserRadiusNorm * baseDim).coerceAtLeast(1f)
+            val center = Offset(eraserPt.x * w, eraserPt.y * h)
+            drawCircle(
+                color = Color(0xFFE53935).copy(alpha = 0.88f),
+                radius = radiusPx,
+                center = center,
+                style = Stroke(width = 2.2f)
+            )
         }
 
         // 7b. Stylus Hover Cursor (Huawei M-Pencil / S-Pen precision nib ring)
