@@ -609,3 +609,13 @@ test('Only the backend can access study balances and receipts', async () => {
     }
   }
 });
+
+test("clients cannot access backup keys, settlement records or mutate plans", async () => {
+  const db = testEnv.authenticatedContext(ALICE_UID).firestore();
+  for (const path of ['backupKeys','studyMeters']) {
+    const ref = db.collection(path).doc(ALICE_UID);
+    await assertFails(ref.get());
+    await assertFails(ref.set({key:'test'}));
+  }
+  await assertFails(db.collection('planAccounts').doc(ALICE_UID).set({plan:'pro'}));
+});

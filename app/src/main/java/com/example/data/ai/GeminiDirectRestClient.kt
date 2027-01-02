@@ -2750,6 +2750,7 @@ object GeminiDirectRestClient {
         }
 
         return JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", StudyScope.SYSTEM))))
             .put("contents", JSONArray().put(contentObj))
             .put("generationConfig", genConfig)
             .apply {

@@ -809,6 +809,19 @@ internal class StudyMaterialRequests(private val service: StudyAiService) {
         }
 
         return flow {
+            var verdict = ""
+            val previous = recentHistory.lastOrNull { it.senderRole == "TUTOR" }?.content.orEmpty()
+            service.streamWithResilientFallback(
+                GeminiModelOption.GEMINI_3_1_FLASH_LITE, emptyList(),
+                pageSnapshots.filter { it.fileName == "Student image" },
+                StudyScope.classify(question, previous), "StudyScope"
+            ).collect { verdict = it }
+            if (!StudyScope.allowed(verdict)) {
+                emit(if (language == AppLanguage.AR)
+                    "بقدر أساعدك بالأسئلة التعليمية فقط. احكيلي شو حاب تتعلّم أو ابعث سؤال من مادتك."
+                else "I can only help with learning. Please ask a study question or share what you want to learn.")
+                return@flow
+            }
             var latest = ""
             service.streamWithResilientFallback(selectedModel, pdfSources, pageSnapshots, prompt, "AiTutor", taskProfile = com.example.domain.ai.AiTaskProfile.TUTOR_CHAT).collect { partial ->
                 latest = partial

@@ -972,7 +972,7 @@ class StudyAiService(
 
         if (MeteredStudy.enabled) {
             emit(MeteredStudy.generate(effectiveGeminiModel, textPrompt, buildPrimaryRestParts(pdfSources, pageSnapshots),
-                false, DEFAULT_MAX_OUTPUT_TOKENS, taskLabel, onUsageRecorded))
+                false, if (taskLabel == "StudyScope") 256 else DEFAULT_MAX_OUTPUT_TOKENS, taskLabel, onUsageRecorded))
             return@flow
         }
         streamFirebaseSdkWithRecovery(ctx)

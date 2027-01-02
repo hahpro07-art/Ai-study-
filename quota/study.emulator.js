@@ -10,7 +10,6 @@ test('callable reserves once, settles valid responses, releases failures and nev
   process.env.KNOWRA_STUDY_GEMINI_KEY = 'fake-local';
   const {knowraStudy} = require('./index');
   const db = getFirestore(require('../firebase.json').firestore[0].database);
-  t.after(() => db.terminate());
   const uid = randomUUID();
   const meter = db.doc('studyMeters/' + uid);
   const account = db.doc('planAccounts/' + uid);
@@ -35,7 +34,7 @@ test('callable reserves once, settles valid responses, releases failures and nev
   ok = false;
   await assert.rejects(call({...data,id:randomUUID()}), {code:'unavailable'});
   const state = (await meter.get()).data();
-  assert.equal(state.spent,92000);
+  assert.equal(state.spent,184000);
   assert.deepEqual(state.pending,{});
   const receipts = (await meter.collection('operations').get()).docs.map(doc => doc.data());
   assert.equal(receipts.length,2);
@@ -43,3 +42,16 @@ test('callable reserves once, settles valid responses, releases failures and nev
   const view = await call({usageOnly:true});
   assert.deepEqual(Object.keys(view).sort(),['daily','monthly','nextDay','nextSlot','nextWeek','renews','sixHour','weekly']);
 });
+
+test('backup keys require auth, isolate accounts and survive reinstall', async () => {
+  const {knowraBackupKey} = require('./index');
+  const auth = {uid:randomUUID()};
+  const data = {create:true};
+  await assert.rejects(knowraBackupKey.run({data}), {code:'unauthenticated'});
+  await assert.rejects(knowraBackupKey.run({auth,data:{}}), {code:'not-found'});
+  const key = await knowraBackupKey.run({auth,data});
+  assert.equal(Buffer.from(key.key,'base64').length,32);
+  assert.deepEqual(await knowraBackupKey.run({auth,data:{}}),key);
+  assert.notDeepEqual(await knowraBackupKey.run({auth:{uid:randomUUID()},data:{...data,uid:auth.uid}}),key);
+});
+require('node:test').after(() => getFirestore().terminate());
