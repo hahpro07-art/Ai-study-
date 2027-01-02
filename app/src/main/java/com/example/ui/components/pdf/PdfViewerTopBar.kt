@@ -81,7 +81,8 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
-import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 
 /** A text-only switcher. Back is available inside the same menu. */
 @Composable
@@ -662,32 +663,18 @@ fun PdfFullscreenCornerControls(
 }
 
 
-/**
- * Reader-only feedback attached to the current zoom percentage. A newer keyed effect cancels
- * the preceding timeout, so a stale timeout cannot hide the current percentage.
- */
-internal class ReaderZoomFeedback(initialPercent: Int) {
-    var observedPercent by mutableStateOf(initialPercent)
-        private set
-    var visible by mutableStateOf(false)
-        private set
+/** One feedback timer per reader; renewed by the actual viewport's rounded zoom events. */
+internal const val READER_ZOOM_VISIBLE_MILLIS = 1300L
 
-    fun shouldDisplay(percent: Int): Boolean = visible || percent != observedPercent
-
-    suspend fun onScaleChanged(
-        percent: Int,
-        awaitTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
-    ) {
-        if (percent == observedPercent) return
-        observedPercent = percent
-        visible = true
-        awaitTimeout(VISIBLE_MILLIS)
-        // The effect is keyed by the percentage and is cancelled on a newer change.
-        if (observedPercent == percent) visible = false
-    }
-
-    companion object {
-        const val VISIBLE_MILLIS = 1300L
+internal suspend fun collectReaderZoomFeedback(
+    events: Flow<Int>,
+    awaitTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    display: (Int?) -> Unit
+) {
+    events.collectLatest { percent ->
+        display(percent)
+        awaitTimeout(READER_ZOOM_VISIBLE_MILLIS)
+        display(null)
     }
 }
 
@@ -697,7 +684,7 @@ internal fun PdfFocusReaderHeader(
     documentTitle: String,
     currentPageNumber: Int,
     totalPages: Int,
-    zoomScale: () -> Float,
+    zoomEvents: Flow<Int>,
     isAr: Boolean,
     onBack: (() -> Unit)?,
     onOpenFiles: (() -> Unit)?,
@@ -705,15 +692,11 @@ internal fun PdfFocusReaderHeader(
     modifier: Modifier = Modifier,
     awaitZoomTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
 ) {
-    val zoomPercent = (zoomScale() * 100f).roundToInt()
-    val feedback = remember(documentTitle) { ReaderZoomFeedback(zoomPercent) }
+    var displayedZoom by remember(documentTitle, zoomEvents) { mutableStateOf<Int?>(null) }
     val latestTimeout = androidx.compose.runtime.rememberUpdatedState(awaitZoomTimeout)
-    LaunchedEffect(feedback, zoomPercent) {
-        feedback.onScaleChanged(zoomPercent, latestTimeout.value)
+    LaunchedEffect(documentTitle, zoomEvents) {
+        collectReaderZoomFeedback(zoomEvents, latestTimeout.value) { displayedZoom = it }
     }
-    // Display a newly observed percent on the very first recomposition, even before the
-    // coroutine starts. Only the deferred dismissal requires the effect.
-    val zoomVisible = feedback.shouldDisplay(zoomPercent)
     Column(modifier.widthIn(max = 300.dp).testTag("reader_focus_header"),
         horizontalAlignment = androidx.compose.ui.AbsoluteAlignment.Right,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -744,7 +727,7 @@ internal fun PdfFocusReaderHeader(
                 }
             }
         }
-        if (zoomVisible) {
+        displayedZoom?.let { zoomPercent ->
             Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = readerSurface,
                 border = studioHairlineBorder(.75f), shadowElevation = 2.dp,
                 modifier = Modifier.testTag("reader_focus_zoom")) {

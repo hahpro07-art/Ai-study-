@@ -1090,7 +1090,7 @@ fun PdfViewerPane(
                         documentTitle = selectedFile.displayName,
                         currentPageNumber = currentPageNumber,
                         totalPages = safeTotalPages,
-                        zoomScale = { gestureState.zoomScale },
+                        zoomEvents = gestureState.zoomFeedbackEvents,
                         isAr = isAr,
                         onBack = onBack,
                         onOpenFiles = onToggleFilesDrawer,
