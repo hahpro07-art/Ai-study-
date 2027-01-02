@@ -45,6 +45,9 @@ import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.domain.ecosystem.PdfReadingMode
 import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.NormalizedStrokePoint
+import com.example.domain.pdf.PdfAnnotationTool
+import com.example.domain.pdf.PenToolSettings
 import com.example.ui.components.PdfSplitWorkspace
 import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.WorkspaceSplitDisplayMode
@@ -264,6 +267,54 @@ class LandscapePenVisibilityTest {
         composeTestRule.waitForIdle()
         println("[PhoneLandscapeSplitRTL_xxhdpi] handled=$handled view=${view.width}x${view.height} page=$pageBounds list=$listBounds addedAnnotations=${addedAnnotations.size} drawY=$drawY startX=$startX endX=$endX")
         assertTrue("Stylus stroke must commit in phone landscape split!", addedAnnotations.isNotEmpty())
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w800dp-h1180dp-port-xhdpi")
+    fun oneStylusEraserGestureAtSeamCommitsBothPagesAndKeepsNote() {
+        val ink = (1..2).map { page ->
+            val y = if (page == 1) .996f else .004f
+            PdfPageAnnotation(subjectId = sampleFile.subjectId, pdfFileId = sampleFile.id, pageNumber = page,
+                points = listOf(NormalizedStrokePoint(.497f, y), NormalizedStrokePoint(.503f, y)))
+        }
+        val note = ink[1].copy(id = "seam_note", isStickyNote = true, textOverlay = "Keep note")
+        val annotations = mutableStateListOf<PdfPageAnnotation>().apply { addAll(ink + note) }
+        val batches = mutableListOf<List<PdfPageAnnotation>>()
+        val hostViewHolder = arrayOfNulls<android.view.View>(1)
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                StudyCompanionTheme(darkTheme = false) {
+                    hostViewHolder[0] = LocalView.current
+                    Box(Modifier.size(600.dp, 1050.dp)) {
+                        PdfViewerPane(selectedFile = sampleFile, currentPageNumber = 1, totalPages = 5,
+                            currentPageEntity = samplePage, renderedBitmap = null, isRendering = false,
+                            language = AppLanguage.AR, allDocumentPages = listOf(samplePage),
+                            toolSettingsMap = mapOf(PdfAnnotationTool.ERASER to PenToolSettings.defaultFor(PdfAnnotationTool.ERASER)),
+                            fileAnnotations = annotations.toList(),
+                            onPreviousPage = {}, onNextPage = {}, onExplainThisPage = {}, onExplainSelectedSnippet = {},
+                            onDeleteAnnotations = { deleted -> batches.add(deleted); annotations.removeAll(deleted.toSet()) },
+                            onReplaceAnnotations = { deleted, added ->
+                                batches.add(deleted); annotations.removeAll(deleted.toSet()); annotations.addAll(added)
+                            },
+                            modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag("pdf_tool_eraser").performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.waitForIdle()
+        val first = composeTestRule.onNodeWithTag("pdf_continuous_page_1").getUnclippedBoundsInRoot()
+        val second = composeTestRule.onNodeWithTag("pdf_continuous_page_2").getUnclippedBoundsInRoot()
+        assertTrue(kotlin.math.abs(first.bottom.value - second.top.value) < 0.5f)
+        val density = composeTestRule.density.density
+        val x = (first.left.value + first.right.value) / 2f * density
+        val y = (first.bottom.value - 3f) * density
+        // Stay entirely on the first page while the eraser radius crosses the seam.
+        dispatchStylusStroke(hostViewHolder[0]!!, x - 3f*density, y, x + 3f*density, y)
+        composeTestRule.waitForIdle()
+        assertTrue("Exactly one undoable deletion for both pages", batches.size == 1 && batches.single().toSet() == ink.toSet())
+        assertTrue("Sticky note must remain", annotations.toList() == listOf(note))
     }
 
     private fun dispatchStylusStroke(

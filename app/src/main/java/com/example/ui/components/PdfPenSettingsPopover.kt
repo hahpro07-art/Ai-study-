@@ -267,7 +267,8 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
-                PenSwitch(if (ar) "تحسين أثناء الكتابة" else "Real-time smoothing", current.enabled) { set(current.copy(enabled = it)) }
+                PenSwitch(if (ar) "تحسين الخط أثناء الكتابة" else "Improve handwriting while writing", current.enabled,
+                    Modifier.testTag("pdf_handwriting_beautification_switch")) { set(current.copy(enabled = it)) }
                 if (current.enabled) {
                     HorizontalDivider()
                     Text(if (ar) "نمط الكتابة" else com.example.core.readerCopy(com.example.core.ReaderCopy.WRITING_STYLE), style = MaterialTheme.typography.titleMedium)
@@ -298,10 +299,10 @@ internal fun InkCorrectionDialog(ar: Boolean, settings: HandwritingToolSettings,
 }
 
 @Composable
-private fun PenSwitch(label: String, value: Boolean, update: (Boolean) -> Unit) {
+private fun PenSwitch(label: String, value: Boolean, modifier: Modifier = Modifier, update: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(value, update)
+        Switch(value, update, modifier = modifier)
     }
 }
 

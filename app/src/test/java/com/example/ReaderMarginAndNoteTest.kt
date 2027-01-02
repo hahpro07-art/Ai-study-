@@ -129,6 +129,51 @@ class ReaderMarginAndNoteTest {
         assertTrue(canContinuePdfStrokeAcrossPages(PdfAnnotationTool.FOUNTAIN_PEN, areaErase = false))
     }
 
+    @Test fun documentEraserFootprintTouchesBothSheetsBeforeCenterCrossesSeam() {
+        for (mode in EraserBehaviorMode.entries) for (zoom in listOf(.8f, 1f, 2f)) {
+            val pages = listOf(PageViewportRect(1, -80f, -420f * zoom, 800f * zoom, 1000f * zoom, true),
+                PageViewportRect(2, -80f, 580f * zoom, 800f * zoom, 1000f * zoom, true))
+            val ink = (1..2).associateWith { page ->
+                val y = if (page == 1) .995f else .005f
+                PdfPageAnnotation(subjectId = "s", pdfFileId = "f", pageNumber = page,
+                    points = listOf(NormalizedStrokePoint(.498f, y), NormalizedStrokePoint(.502f, y)))
+            }
+            val notes = ink.mapValues { (_, ann) -> ann.copy(id = "note_${ann.pageNumber}", isStickyNote = true, textOverlay = "Keep") }
+            val distant = ink.getValue(2).copy(id = "distant", points = listOf(NormalizedStrokePoint(.5f,.2f)))
+            val annotations = { p: Int -> listOf(ink.getValue(p), notes.getValue(p)) + listOf(distant).filter { it.pageNumber == p } }
+            val live = PdfLiveDrawingState()
+            live.beginDocumentEraserSession(false)
+            // The pointer never enters page 2; the radius itself extends into it.
+            live.applyDocumentEraseAt(1, NormalizedStrokePoint(.5f,.995f), pages, annotations, .025f, mode)
+            assertTrue(live.isErasingPage(1))
+            assertTrue(live.isErasingPage(2))
+            assertEquals(listOf(notes.getValue(1)), live.resolveEffectivePageAnnotations(1, annotations(1)))
+            assertEquals(setOf(notes.getValue(2), distant), live.resolveEffectivePageAnnotations(2, annotations(2)).toSet())
+            assertTrue(checkNotNull(live.eraserCursorForPage(2)).y < 0f)
+            val diff = live.commitDocumentEraserSession()
+            assertEquals(ink.values.toSet(), diff.flatMap { it.deletedOriginals }.toSet())
+            assertTrue(diff.flatMap { it.createdRemainders }.isEmpty())
+            assertFalse(live.isDocumentErasing)
+            assertFalse(live.resolveEffectivePageAnnotations(2, annotations(2)).contains(ink.getValue(2)))
+            assertNull(live.eraserCursorForPage(2))
+        }
+    }
+
+    @Test fun documentEraserCancellationRestoresEveryTouchedPage() {
+        val pages = listOf(PageViewportRect(1, 0f, 0f, 800f, 1000f, true),
+            PageViewportRect(2, 0f, 1000f, 800f, 1000f, true))
+        val ink = (1..2).map { page -> PdfPageAnnotation(subjectId = "s", pdfFileId = "f", pageNumber = page,
+            points = listOf(NormalizedStrokePoint(.5f, if (page == 1) .998f else .002f))) }
+        val saved = { p: Int -> ink.filter { it.pageNumber == p } }
+        val live = PdfLiveDrawingState()
+        live.beginDocumentEraserSession(false)
+        live.applyDocumentEraseAt(2, NormalizedStrokePoint(.5f,.001f), pages, saved, .025f, EraserBehaviorMode.WHOLE_STROKE)
+        assertTrue(live.resolveEffectivePageAnnotations(1, saved(1)).isEmpty())
+        live.cancelAllActive()
+        for (page in 1..2) assertEquals(saved(page), live.resolveEffectivePageAnnotations(page, saved(page)))
+        assertTrue(live.commitDocumentEraserSession().isEmpty())
+    }
+
     @Test fun noteTextFitsNarrowAndWideCardsInBothWritingDirections() {
         for (text in listOf("A long note with several lines. ".repeat(12), "ملاحظة طويلة للدراسة والتجربة ".repeat(12))) {
             for ((w,h) in listOf(90 to 65, 180 to 65, 260 to 180, 520 to 360)) {

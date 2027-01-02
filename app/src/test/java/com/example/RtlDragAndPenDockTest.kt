@@ -259,6 +259,37 @@ class RtlDragAndPenDockTest {
     }
 
     @Test
+    fun handwritingImprovementIsReachableInQuickToolsOnNarrowDock() {
+        val settings = androidx.compose.runtime.mutableStateOf(HandwritingToolSettings())
+        val rtl = androidx.compose.runtime.mutableStateOf(true)
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                StudyCompanionTheme(darkTheme = false) {
+                    Box(Modifier.size(360.dp, 640.dp)) {
+                        PdfAnnotationToolbar(interactionMode = PdfInteractionMode.PEN,
+                            activeTool = PdfAnnotationTool.FOUNTAIN_PEN,
+                            activeToolSettings = PenToolSettings.defaultFor(PdfAnnotationTool.FOUNTAIN_PEN),
+                            handwritingSettings = settings.value,
+                            eraserBehaviorMode = EraserBehaviorMode.PARTIAL_SPLIT,
+                            hasActiveLassoSelection = false, onSelectTool = {}, onUpdateToolSettings = {},
+                            onUpdateHandwritingSettings = { settings.value = it }, onSelectEraserBehavior = {},
+                            onClearCurrentPageAnnotations = {}, onDeleteLassoSelection = {}, onClearLassoSelection = {},
+                            onOpenStylusSettings = {}, language = if (rtl.value) AppLanguage.AR else AppLanguage.EN)
+                    }
+                }
+            }
+        }
+        for (ar in listOf(true, false)) {
+            composeTestRule.runOnIdle { rtl.value = ar; settings.value = HandwritingToolSettings() }
+            composeTestRule.onNodeWithTag("pdf_quick_actions_toggle").performClick()
+            composeTestRule.onNodeWithTag("pdf_quick_handwriting_beautification").performScrollTo().performClick()
+            composeTestRule.onNodeWithTag("pdf_handwriting_beautification_switch").assertIsDisplayed().performClick()
+            composeTestRule.runOnIdle { assertTrue(settings.value.beautification.enabled) }
+            composeTestRule.onNodeWithText(if(ar) "تم" else "Done").performClick()
+        }
+    }
+
+    @Test
     fun shapeSettingsPopoverRendersAllModernShapeTiles() {
         var selectedShape: ShapeToolKind? = null
         composeTestRule.setContent {

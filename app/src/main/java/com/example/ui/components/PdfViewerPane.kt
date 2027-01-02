@@ -175,7 +175,7 @@ import kotlin.math.roundToInt
  * Visual & UX hierarchy:
  * - [PdfViewerTopBar]: Slim header with document name, reading progress badge, Pen toggle,
  *   Search, and one grouped 3-section actions menu (AI & Study / Reading & View / Annotate & Export).
- * - Calm reading canvas with subtle desk contrast, 8dp page separation, and responsive tablet margins.
+ * - Continuous reading canvas with zero inter-page layout spacing and writable tablet margins.
  * - [PdfReadingControlsBar]: Floating bottom capsule in READ mode (AutoMirrored arrows, Page Navigator
  *   sheet trigger with real thumbnails/marks/index, contextual zoom reset, fullscreen toggle).
  * - Zero duplicate controls: Undo/Redo and Pen restore pills never overlap the expanded toolbar.
@@ -2144,6 +2144,19 @@ private fun PdfViewerContinuousReadingList(
                     if (ui.showToolSettingsPopover) ui.showToolSettingsPopover = false
                     val file = latestSelectedFile
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
+                    val settingsNow = latestToolSettingsMap[toolNow] ?: PenToolSettings.defaultFor(toolNow)
+                    // PDF pages are one erasing surface. Area selection and the Office viewer keep
+                    // their original behaviour; only ordinary stroke erasing spans the document.
+                    if (toolNow == PdfAnnotationTool.ERASER && latestOffice == null && !settingsNow.areaErase) {
+                        if (!liveDrawingState.isDocumentErasing) {
+                            ui.lassoSelection = null
+                            liveDrawingState.beginDocumentEraserSession(settingsNow.eraseHighlightsOnly)
+                        }
+                        liveDrawingState.applyDocumentEraseAt(pageNum, pt, visibleRects(),
+                            { latestAnnotationsByPage[it].orEmpty() },
+                            latestHandwritingSettings.effectiveEraserRadiusNorm, latestEraserBehavior)
+                        return@pdfDocumentStylusDispatcher
+                    }
                     rulerStrokePage = -1
                     val strokePoint = if (toolNow in PdfAnnotationTool.PEN_FAMILY) snapToRuler(pageNum, pt, true) else pt
                     handlePenStrokeStart(
@@ -2152,7 +2165,7 @@ private fun PdfViewerContinuousReadingList(
                         pdfFileId = file.id,
                         point = strokePoint,
                         activeTool = toolNow,
-                        toolSettings = latestToolSettingsMap[toolNow] ?: latestActiveToolSettings,
+                        toolSettings = settingsNow,
                         eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
                         eraserMode = latestEraserBehavior,
                         pageAnnotations = latestAnnotationsByPage[pageNum].orEmpty(),
@@ -2170,6 +2183,12 @@ private fun PdfViewerContinuousReadingList(
                     )
                 },
                 onStrokeMove = { pageNum, pt ->
+                    if (liveDrawingState.isDocumentErasing) {
+                        liveDrawingState.applyDocumentEraseAt(pageNum, pt, visibleRects(),
+                            { latestAnnotationsByPage[it].orEmpty() },
+                            latestHandwritingSettings.effectiveEraserRadiusNorm, latestEraserBehavior)
+                        return@pdfDocumentStylusDispatcher
+                    }
                     liveDrawingState.predictInk = latestActiveToolSettings.predictInk
                     val boost = if (latestActiveTool in PdfAnnotationTool.PEN_FAMILY)
                         latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost else 0f
@@ -2198,7 +2217,14 @@ private fun PdfViewerContinuousReadingList(
                 },
                 onStrokeEnd = { pageNum, continuingOnNextPage ->
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
-                    handlePenStrokeEnd(
+                    if (liveDrawingState.isDocumentErasing) {
+                        if (continuingOnNextPage) return@pdfDocumentStylusDispatcher
+                        val diffs = liveDrawingState.commitDocumentEraserSession()
+                        val deleted = diffs.flatMap { it.deletedOriginals }
+                        val created = diffs.flatMap { it.createdRemainders }
+                        if (created.isEmpty() && deleted.isNotEmpty()) onDeleteAnnotations(deleted)
+                        else if (deleted.isNotEmpty() || created.isNotEmpty()) onReplaceAnnotations(deleted, created)
+                    } else handlePenStrokeEnd(
                         pageNumber = pageNum,
                         activeTool = toolNow,
                         stabilization = latestActiveToolSettings.stabilization,
