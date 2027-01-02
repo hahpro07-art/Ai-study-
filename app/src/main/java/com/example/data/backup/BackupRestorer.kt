@@ -149,7 +149,17 @@ class BackupRestorer(
 
         // Step 3: Safe extraction with strict path-traversal protection
         val extractedDir = File(stagingDir, "extracted")
-        BackupCompressor.extractZipArchiveSafely(archiveFile, extractedDir)
+        val verifiedZip = when (snapshot.backupFormatVersion) {
+            1 -> archiveFile
+            2 -> {
+                val plain = File(stagingDir, "verified.zip")
+                BackupArchive.forAccount(manifest.firebaseUid, snapshot.snapshotId, create = false)
+                    .open(archiveFile, plain)
+                plain
+            }
+            else -> error("Unsupported backup format")
+        }
+        BackupCompressor.extractZipArchiveSafely(verifiedZip, extractedDir)
         val dbExportFile = File(extractedDir, "database_export.json")
         if (!dbExportFile.exists()) {
             throw IllegalStateException("Corrupted backup archive: database_export.json missing.")

@@ -109,7 +109,7 @@ data class BackupManifest(
 
     companion object {
         const val CURRENT_MANIFEST_VERSION = 1
-        const val CURRENT_BACKUP_FORMAT_VERSION = 1
+        const val CURRENT_BACKUP_FORMAT_VERSION = 2
         const val CURRENT_DB_SCHEMA_VERSION = 15
     }
 }
@@ -373,7 +373,7 @@ object BackupJsonCodec {
                 .orEmpty()
             BackupManifest(
                 manifestVersion = obj.intVal("manifestVersion", BackupManifest.CURRENT_MANIFEST_VERSION),
-                backupFormatVersion = obj.intVal("backupFormatVersion", BackupManifest.CURRENT_BACKUP_FORMAT_VERSION),
+                backupFormatVersion = obj.intVal("backupFormatVersion", 1),
                 firebaseUid = obj.strVal("firebaseUid"),
                 userEmail = obj.strVal("userEmail"),
                 updatedAtMillis = obj.longVal("updatedAtMillis", 0L),
@@ -417,7 +417,7 @@ object BackupJsonCodec {
         createdAtMillis = m.longVal("createdAtMillis", 0L),
         appVersion = m.strVal("appVersion"),
         dbSchemaVersion = m.intVal("dbSchemaVersion", BackupManifest.CURRENT_DB_SCHEMA_VERSION),
-        backupFormatVersion = m.intVal("backupFormatVersion", BackupManifest.CURRENT_BACKUP_FORMAT_VERSION),
+        backupFormatVersion = m.intVal("backupFormatVersion", 1),
         archiveFileName = m.strVal("archiveFileName"),
         archiveRemoteFileId = m.strVal("archiveRemoteFileId"),
         archiveSha256 = m.strVal("archiveSha256"),

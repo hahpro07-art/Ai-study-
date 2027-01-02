@@ -87,16 +87,21 @@ class BackupUploader(
             val nowMs = System.currentTimeMillis()
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMs))
             val snapshotId = "snap_${stamp}_${UUID.randomUUID().toString().take(6)}"
-            val archiveName = "knowra_state_$snapshotId.zip"
+            val archiveName = "knowra_state_$snapshotId.zip.enc"
             val archiveFile = File(stagingDir, archiveName)
 
-            val compressed = BackupCompressor.createZipArchive(
+            val plain = BackupCompressor.createZipArchive(
                 entries = listOf(
                     ZipSourceEntry("database_export.json", dbExportFile),
                     ZipSourceEntry("preferences_export.json", prefsExportFile)
                 ),
-                outputZipFile = archiveFile
+                outputZipFile = File(stagingDir, "state.zip")
             )
+            val cipher = BackupArchive.forAccount(firebaseUid, snapshotId,
+                create = existingManifest?.allAvailableSnapshots().orEmpty().none { it.backupFormatVersion >= 2 })
+            cipher.seal(plain.archiveFile, archiveFile)
+            val compressed = plain.copy(archiveFile = archiveFile,
+                sha256 = BackupVerifier.computeSha256(archiveFile), sizeBytes = archiveFile.length())
 
             val bytesToUpload = compressed.sizeBytes + incrementalPlan.assetsToUpload.sumOf { it.sizeBytes }
             val quota = provider.getStorageQuota().getOrNull()
@@ -152,7 +157,7 @@ class BackupUploader(
             val archiveRemoteId = provider.uploadFileStreaming(
                 parentFolderId = folderIds.latestFolderId,
                 fileName = archiveName,
-                mimeType = "application/zip",
+                mimeType = "application/octet-stream",
                 sourceFile = compressed.archiveFile,
                 existingFileId = null
             ).getOrThrow()

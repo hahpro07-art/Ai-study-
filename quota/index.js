@@ -181,7 +181,7 @@ exports.knowraStudy = onCall({enforceAppCheck:true, secrets:[studyKey], timeoutS
       if (!result.ok) throw new HttpsError(result.status === 429 ? 'resource-exhausted' : 'unavailable', 'Study service unavailable');
       return result.json();
     }
-    const {totalTokens} = await invoke('countTokens', {contents:body.contents});
+    const {totalTokens} = await invoke('countTokens', {generateContentRequest:{...body, model:'models/' + model}});
     body.generationConfig.maxOutputTokens = await db.runTransaction(async tx => {
       const [active, state, old] = await tx.getAll(account, meter, receipt);
       if (old.exists) throw new HttpsError('already-exists','Request already received');
@@ -205,11 +205,12 @@ exports.knowraStudy = onCall({enforceAppCheck:true, secrets:[studyKey], timeoutS
     try {
       const response = await invoke('generateContent',body);
       const answer = response.candidates?.[0];
+      const usage = response.usageMetadata;
+      // Account for provider usage even if validation rejects a truncated or malformed answer.
+      const view = await finish(study.cost(model,usage));
       const text = answer?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('').trim();
       if (!text || answer.finishReason !== 'STOP') throw new HttpsError('aborted','Incomplete answer');
       if (data.json === true) JSON.parse(text);
-      const usage = response.usageMetadata;
-      const view = await finish(study.cost(model,usage));
       return {text, usage, view};
     } catch (error) {
       await finish(0).catch(() => {}); // Unsettled holds expire even after a worker crash.
@@ -219,4 +220,19 @@ exports.knowraStudy = onCall({enforceAppCheck:true, secrets:[studyKey], timeoutS
     if (error instanceof HttpsError) throw error;
     throw new HttpsError(error.studyCode || 'unavailable','Study request unavailable');
   }
+});
+
+// One recoverable encryption key per Firebase account, never stored with the cloud archive.
+exports.knowraBackupKey = onCall({enforceAppCheck:true, maxInstances:4}, async request => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated','Sign in');
+  const ref = db.collection('backupKeys').doc(uid);
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    if (snapshot.exists) return {key:snapshot.get('key')};
+    if (request.data?.create !== true) throw new HttpsError('not-found','Recovery key missing');
+    const key = require('node:crypto').randomBytes(32).toString('base64');
+    tx.create(ref,{key,createdAt:FieldValue.serverTimestamp()});
+    return {key};
+  });
 });

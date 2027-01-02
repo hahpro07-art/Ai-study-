@@ -60,7 +60,7 @@ android {
       return "\"$escaped\""
     }
 
-    buildConfigField("boolean", "METERED_STUDY", providers.gradleProperty("KNOWRA_METERED_STUDY").orNull.toBoolean().toString())
+    buildConfigField("boolean", "METERED_STUDY", "true")
     buildConfigField("String", "UPDATE_MANIFEST_URL", resolveBuildConfigString("UPDATE_MANIFEST_URL"))
     buildConfigField("String", "UPDATE_MANIFEST_DRIVE_FILE_ID", resolveBuildConfigString("UPDATE_MANIFEST_DRIVE_FILE_ID"))
     buildConfigField("String", "UPDATE_SIGNING_PUBLIC_KEY_BASE64", resolveBuildConfigString("UPDATE_SIGNING_PUBLIC_KEY_BASE64"))
@@ -168,6 +168,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation("com.android.billingclient:billing:8.3.0")
+  implementation("com.google.crypto.tink:tink-android:1.18.0")
   implementation("com.google.firebase:firebase-functions")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))

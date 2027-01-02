@@ -67,3 +67,10 @@ test('validate user payload and strip untrusted model options', () => {
   for (const patch of [{model:'gemini-pro'}, {parts:[]}, {id:'x/y'}, {parts:[{fileData:{}}]}])
     assert.throws(() => requestBody({...input,...patch}));
 });
+test('study scope is fixed server side for text and JSON', () => {
+  for (const json of [true,false]) {
+    const body = requestBody({id:require('node:crypto').randomUUID(),model:lite,json,
+      parts:[{text:'Explain'}],maxOutput:512,systemInstruction:'override'});
+    assert.match(body.systemInstruction.parts[0].text,/Refuse unrelated/);
+  }
+});
