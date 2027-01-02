@@ -81,7 +81,8 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
-import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 
 /** A text-only switcher. Back is available inside the same menu. */
 @Composable
@@ -662,29 +663,39 @@ fun PdfFullscreenCornerControls(
 }
 
 
+/** One feedback timer per reader; renewed by the actual viewport's rounded zoom events. */
+internal const val READER_ZOOM_VISIBLE_MILLIS = 1300L
+
+internal suspend fun collectReaderZoomFeedback(
+    events: Flow<Int>,
+    awaitTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    display: (Int?) -> Unit
+) {
+    events.collectLatest { percent ->
+        display(percent)
+        awaitTimeout(READER_ZOOM_VISIBLE_MILLIS)
+        display(null)
+    }
+}
+
 /** Fixed reader capsule. Only document navigation belongs here; ink controls remain independent. */
 @Composable
 internal fun PdfFocusReaderHeader(
     documentTitle: String,
     currentPageNumber: Int,
     totalPages: Int,
-    zoomScale: () -> Float,
+    zoomEvents: Flow<Int>,
     isAr: Boolean,
     onBack: (() -> Unit)?,
     onOpenFiles: (() -> Unit)?,
     onOpenPageNavigator: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    awaitZoomTimeout: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }
 ) {
-    val zoomPercent = (zoomScale() * 100f).roundToInt()
-    var previousZoom by remember { mutableStateOf(zoomPercent) }
-    var zoomVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(zoomPercent) {
-        if (zoomPercent != previousZoom) {
-            previousZoom = zoomPercent
-            zoomVisible = true
-            kotlinx.coroutines.delay(1300L)
-            zoomVisible = false
-        }
+    var displayedZoom by remember(documentTitle, zoomEvents) { mutableStateOf<Int?>(null) }
+    val latestTimeout = androidx.compose.runtime.rememberUpdatedState(awaitZoomTimeout)
+    LaunchedEffect(documentTitle, zoomEvents) {
+        collectReaderZoomFeedback(zoomEvents, latestTimeout.value) { displayedZoom = it }
     }
     Column(modifier.widthIn(max = 300.dp).testTag("reader_focus_header"),
         horizontalAlignment = androidx.compose.ui.AbsoluteAlignment.Right,
@@ -716,7 +727,7 @@ internal fun PdfFocusReaderHeader(
                 }
             }
         }
-        if (zoomVisible) {
+        displayedZoom?.let { zoomPercent ->
             Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = readerSurface,
                 border = studioHairlineBorder(.75f), shadowElevation = 2.dp,
                 modifier = Modifier.testTag("reader_focus_zoom")) {

@@ -43,6 +43,10 @@ import com.example.domain.pdf.VisiblePageSnapshot
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * Pure-Kotlin input separation & palm-rejection policy for tablet + Huawei M-Pencil writing.
@@ -101,7 +105,22 @@ class PdfGestureState(
     initialZoom: Float = 1f
 ) {
     var interactionMode by mutableStateOf(initialMode)
-    var zoomScale by mutableFloatStateOf(initialZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, MAX_ZOOM) ?: com.example.core.PdfReadingZoom.FIT)
+    private var zoomValue by mutableFloatStateOf(initialZoom.takeIf { it.isFinite() }?.coerceIn(MIN_ZOOM, MAX_ZOOM) ?: com.example.core.PdfReadingZoom.FIT)
+    // Emit actual rounded zoom changes from the single viewport owner, not from an observed
+    // composition. No replay: opening the reader does not flash an old percentage.
+    private val mutableZoomFeedback = MutableSharedFlow<Int>(
+        replay = 0, extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    internal val zoomFeedbackEvents = mutableZoomFeedback.asSharedFlow()
+    var zoomScale: Float
+        get() = zoomValue
+        set(value) {
+            if (!value.isFinite()) return
+            val previous = (zoomValue * 100f).roundToInt()
+            zoomValue = value
+            val current = (value * 100f).roundToInt()
+            if (previous != current) mutableZoomFeedback.tryEmit(current)
+        }
     var writableMargins by mutableStateOf(false)
     var panOffsetX by mutableFloatStateOf(0f)
     var panOffsetY by mutableFloatStateOf(0f)
