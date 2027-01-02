@@ -4,6 +4,10 @@ import com.example.data.local.PdfAnnotationRepository
 import com.example.domain.pdf.*
 import com.example.ui.components.PdfGestureState
 import com.example.ui.components.PdfLiveDrawingState
+import com.example.ui.components.StylusPointerMemory
+import com.example.ui.components.StylusStrokeTracker
+import com.example.ui.components.canContinuePdfStrokeAcrossPages
+import com.example.ui.components.dispatchStylusSample
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +83,50 @@ class ReaderMarginAndNoteTest {
             assertEquals(listOf(note), live.resolveEffectivePageAnnotations(2, listOf(note)))
             assertEquals(listOf(note), PdfAnnotationGeometry.erasePartially(note, .35f, .35f, .01f))
         }
+    }
+
+    @Test fun oneEraserGestureCrossesAdjacentPagesInBothDirectionsAndPreservesNotes() {
+        for (mode in EraserBehaviorMode.entries) for (hardware in listOf(false, true)) for (down in listOf(false, true)) {
+            val rects = listOf(PageViewportRect(1, 100f, 0f, 800f, 1000f, true),
+                PageViewportRect(2, 100f, 1000f, 800f, 1000f, true))
+            val ink = (1..2).associateWith { page ->
+                val y = if (page == 1) .99f else .01f
+                PdfPageAnnotation(subjectId = "s", pdfFileId = "f", pageNumber = page,
+                    points = listOf(NormalizedStrokePoint(.495f, y), NormalizedStrokePoint(.505f, y)))
+            }
+            val notes = ink.mapValues { (_, ann) -> ann.copy(id = "note_${ann.pageNumber}", isStickyNote = true, textOverlay = "Keep") }
+            val live = PdfLiveDrawingState()
+            val tracker = StylusStrokeTracker(PdfGestureState(), StylusPointerMemory(), StylusPressureEraserController())
+            val completed = mutableListOf<Int>()
+            val start: (Int, NormalizedStrokePoint) -> Unit = { page, point ->
+                live.beginEraserSession(page, listOf(ink.getValue(page), notes.getValue(page)))
+                live.applyLiveEraseAt(point, .025f, mode)
+            }
+            val move: (Int, NormalizedStrokePoint) -> Unit = { page, point ->
+                assertTrue(live.isErasingPage(page))
+                live.applyLiveEraseAt(point, .025f, mode)
+            }
+            val end: (Int, Boolean) -> Unit = { page, continuing ->
+                assertEquals(completed.isEmpty(), continuing)
+                val diff = checkNotNull(live.commitEraserSession())
+                assertEquals(page, diff.pageNumber)
+                assertEquals(listOf(ink.getValue(page)), diff.deletedOriginals)
+                assertTrue(diff.createdRemainders.isEmpty())
+                completed.add(page)
+                assertEquals(listOf(notes.getValue(page)), live.resolveEffectivePageAnnotations(page,
+                    listOf(ink.getValue(page), notes.getValue(page))))
+            }
+            val allow = canContinuePdfStrokeAcrossPages(PdfAnnotationTool.ERASER, areaErase = false)
+            for (y in if (down) listOf(980f, 1020f) else listOf(1020f, 980f)) {
+                dispatchStylusSample(500f, y, 1f, 0f, true, PdfInteractionMode.PEN,
+                    hardware, rects, tracker, allow, end, {}, {}, start, move, { _, _ -> }, { _, _ -> })
+            }
+            end(checkNotNull(tracker.currentPageNumber), false)
+            assertEquals(if (down) listOf(1, 2) else listOf(2, 1), completed)
+        }
+        assertFalse(canContinuePdfStrokeAcrossPages(PdfAnnotationTool.ERASER, areaErase = true))
+        assertFalse(canContinuePdfStrokeAcrossPages(PdfAnnotationTool.LASSO, areaErase = false))
+        assertTrue(canContinuePdfStrokeAcrossPages(PdfAnnotationTool.FOUNTAIN_PEN, areaErase = false))
     }
 
     @Test fun noteTextFitsNarrowAndWideCardsInBothWritingDirections() {

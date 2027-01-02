@@ -317,6 +317,7 @@ internal fun PdfContinuousPageSurface(
         modifier = Modifier
             .fillMaxWidth()
             .height(zoomedPageHeightDp)
+            .testTag("pdf_continuous_page_$pageNumber")
             .drawWithContent { clipRect { this@drawWithContent.drawContent() } }
             .drawDirectPdfInk(
                 pageNumber = pageNumber,

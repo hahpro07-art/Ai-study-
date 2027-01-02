@@ -702,7 +702,7 @@ internal fun PdfFocusReaderHeader(
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(shape = RoundedCornerShape(ScholarRadius.pill), color = readerSurface,
             border = studioHairlineBorder(.75f), shadowElevation = 3.dp) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            CompositionLocalProvider(LocalLayoutDirection provides (if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr)) {
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val total = totalPages.coerceAtLeast(1)
                     if (onBack != null) IconButton(onClick = onBack,

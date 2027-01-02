@@ -543,8 +543,7 @@ fun PdfViewerPane(
         fileAnnotations.count { it.pageNumber == currentPageNumber && !it.isReaderMetadata }
     }
     val density = LocalDensity.current
-    val pageSpacingDp = 0.dp
-    val pageSpacingPx = with(density) { pageSpacingDp.toPx() }
+    val pageSpacingPx = 0f // Continuous paper: no inter-page padding, including zoom calculations.
 
     val officeOutput = remember(selectedFile?.id, selectedFile?.docFormat) { OfficeOutput() }
     val placement = remember(selectedFile?.id, revision) { ObjectPlacement() }
@@ -942,7 +941,6 @@ fun PdfViewerPane(
                         basePageWidthDp = basePageWidthDp,
                         viewportWidthPx = viewportWidthPx,
                         basePageWidthPx = basePageWidthPx,
-                        pageSpacingDp = pageSpacingDp,
                         effectivePdfLocalFile = effectivePdfLocalFile,
                         pdfPageRenderer = pdfPageRenderer,
                         renderedBitmap = renderedBitmap,
@@ -1990,7 +1988,6 @@ private fun PdfViewerContinuousReadingList(
     basePageWidthDp: androidx.compose.ui.unit.Dp,
     viewportWidthPx: Float,
     basePageWidthPx: Float,
-    pageSpacingDp: androidx.compose.ui.unit.Dp,
     effectivePdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
     renderedBitmap: Bitmap?,
@@ -2069,8 +2066,8 @@ private fun PdfViewerContinuousReadingList(
             liveDrawingState.tryHoldShape()
         }
     }
-    val allowCrossPageForTool = effectiveTool.isDrawingTool ||
-        effectiveTool == PdfAnnotationTool.LASER_POINTER
+    val areaErase = toolSettingsMap[PdfAnnotationTool.ERASER]?.areaErase == true
+    val allowCrossPageForTool = canContinuePdfStrokeAcrossPages(ui.activeTool, areaErase)
     val onExpireLaserStrokesCallback = remember(ui.laserStrokes) {
         { nowMillis: Long ->
             ui.laserStrokes.removeAll { it.isExpired(nowMillis) }
@@ -2126,6 +2123,7 @@ private fun PdfViewerContinuousReadingList(
                 gestureState = gestureState,
                 handwritingSettings = handwritingSettings,
                 allowCrossPageContinuation = allowCrossPageForTool,
+                allowCrossPageEraser = !areaErase,
                 getVisiblePageRects = visibleRects,
                 onAutoEdgeScroll = { deltaPx -> if (latestOffice == null) listState.dispatchRawDelta(deltaPx) },
                 onPageActivated = { activatedPage -> liveDrawingState.activePageNumber = activatedPage },
@@ -2198,7 +2196,7 @@ private fun PdfViewerContinuousReadingList(
                         onReplaceAnnotations = onReplaceAnnotations
                     )
                 },
-                onStrokeEnd = { pageNum ->
+                onStrokeEnd = { pageNum, continuingOnNextPage ->
                     val toolNow = if (ui.syncHardwareEraserOverride.get()) PdfAnnotationTool.ERASER else latestActiveTool
                     handlePenStrokeEnd(
                         pageNumber = pageNum,
@@ -2229,7 +2227,7 @@ private fun PdfViewerContinuousReadingList(
                         onDeleteAnnotations = onDeleteAnnotations,
                         onReplaceAnnotations = onReplaceAnnotations
                     )
-                    if (toolNow == PdfAnnotationTool.ERASER && latestActiveToolSettings.returnAfterErase &&
+                    if (!continuingOnNextPage && toolNow == PdfAnnotationTool.ERASER && latestActiveToolSettings.returnAfterErase &&
                         latestActiveTool == PdfAnnotationTool.ERASER) {
                         ui.activeTool = ui.previousTool.takeIf { it != PdfAnnotationTool.ERASER } ?: PdfAnnotationTool.FOUNTAIN_PEN
                     }
@@ -2343,7 +2341,7 @@ private fun PdfViewerContinuousReadingList(
             state = listState,
             userScrollEnabled = allowListSingleFingerScroll,
             contentPadding = PaddingValues(top = 0.dp, bottom = 68.dp),
-            verticalArrangement = Arrangement.spacedBy(pageSpacingDp),
+            verticalArrangement = Arrangement.Top,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("pdf_continuous_pages_list")

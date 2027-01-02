@@ -538,6 +538,7 @@ fun PdfAnnotationToolbar(
                             Spacer(Modifier.padding(horizontal = 6.dp).size(1.dp, 24.dp)
                                 .background(MaterialTheme.colorScheme.outlineVariant))
                             if ("beauty" !in hidden) DockAction(ReaderIcons.PenGesture, if (isAr) "تحسين الخط" else "Handwriting",
+                                modifier = Modifier.testTag("pdf_handwriting_beautification_button"),
                                 active = handwritingSettings.beautification.enabled) { setSettingsExpanded(false); quickActions = false; beauty = !beauty }
                             if ("text" !in hidden && onAddTextNote != null) DockAction(ReaderIcons.Type,
                                 if (isAr) "إضافة نص" else com.example.core.uiLabel("Add text"), Modifier.testTag("pdf_add_text_note_button"), onClick = onAddTextNote)
