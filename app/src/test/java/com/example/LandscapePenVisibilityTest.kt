@@ -174,6 +174,10 @@ class LandscapePenVisibilityTest {
             }
         }
         verifyPenToolbarVisibleAndBounded("PhonePortraitRTL_xxhdpi")
+        val firstPage = composeTestRule.onNodeWithTag("pdf_continuous_page_1").getUnclippedBoundsInRoot()
+        val secondPage = composeTestRule.onNodeWithTag("pdf_continuous_page_2").getUnclippedBoundsInRoot()
+        assertTrue("PDF pages must touch without any layout gap",
+            kotlin.math.abs(firstPage.bottom.value - secondPage.top.value) <= 0.5f)
         val listBounds = composeTestRule.onNodeWithTag("pdf_continuous_pages_list").getUnclippedBoundsInRoot()
         val tbBounds = composeTestRule.onNodeWithTag("pdf_annotation_toolbar").getUnclippedBoundsInRoot()
         val density = composeTestRule.density.density

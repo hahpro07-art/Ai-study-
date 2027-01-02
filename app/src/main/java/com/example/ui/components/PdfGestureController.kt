@@ -30,6 +30,7 @@ import com.example.domain.pdf.ContinuousPdfStylusMapper
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PageViewportRect
+import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfInputSourcePolicy
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PdfZoomAnchorMath
@@ -984,6 +985,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
     gestureState: PdfGestureState,
     handwritingSettings: HandwritingToolSettings,
     allowCrossPageContinuation: Boolean,
+    allowCrossPageEraser: Boolean,
     getVisiblePageRects: () -> List<PageViewportRect>,
     onAutoEdgeScroll: (deltaPx: Float) -> Unit,
     onPageActivated: (pageNumber: Int) -> Unit,
@@ -993,7 +995,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
     onStylusHover: (pageNumber: Int, point: NormalizedStrokePoint?) -> Unit,
     onStrokeStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
     onStrokeMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
-    onStrokeEnd: (pageNumber: Int) -> Unit,
+    onStrokeEnd: (pageNumber: Int, continuingOnNextPage: Boolean) -> Unit,
     onStrokeCancel: () -> Unit,
     onMarkupStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
     onMarkupMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
@@ -1001,6 +1003,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
 ): Modifier = composed {
     val latestSettings by rememberUpdatedState(handwritingSettings)
     val latestAllowCrossPage by rememberUpdatedState(allowCrossPageContinuation)
+    val latestAllowCrossPageEraser by rememberUpdatedState(allowCrossPageEraser)
     val latestGetRects by rememberUpdatedState(getVisiblePageRects)
     val latestOnAutoEdgeScroll by rememberUpdatedState(onAutoEdgeScroll)
     val latestOnPageActivated by rememberUpdatedState(onPageActivated)
@@ -1035,6 +1038,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         tracker = tracker,
                         settings = latestSettings,
                         allowCrossPage = latestAllowCrossPage,
+                        allowCrossPageEraser = latestAllowCrossPageEraser,
                         getRects = latestGetRects,
                         onAutoEdgeScroll = latestOnAutoEdgeScroll,
                         onPageActivated = latestOnPageActivated,
@@ -1058,14 +1062,14 @@ fun Modifier.pdfDocumentStylusDispatcher(
     }
 }
 
-private class StylusPointerMemory {
+internal class StylusPointerMemory {
     var lastStylusTapUpTimeMs: Long = 0L
     var lastStylusTapUpPos: Offset = Offset.Zero
     var lastStylusTapDownTimeMs: Long = 0L
     var lastHoveredPage: Int? = null
 }
 
-private class StylusStrokeTracker(
+internal class StylusStrokeTracker(
     val gestureState: PdfGestureState,
     val memory: StylusPointerMemory,
     val pressureEraserController: StylusPressureEraserController
@@ -1112,6 +1116,7 @@ private fun processStylusPointerEvent(
     tracker: StylusStrokeTracker,
     settings: HandwritingToolSettings,
     allowCrossPage: Boolean,
+    allowCrossPageEraser: Boolean,
     getRects: () -> List<PageViewportRect>,
     onAutoEdgeScroll: (deltaPx: Float) -> Unit,
     onPageActivated: (pageNumber: Int) -> Unit,
@@ -1121,7 +1126,7 @@ private fun processStylusPointerEvent(
     onStylusHover: (pageNumber: Int, point: NormalizedStrokePoint?) -> Unit,
     onStrokeStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
     onStrokeMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
-    onStrokeEnd: (pageNumber: Int) -> Unit,
+    onStrokeEnd: (pageNumber: Int, continuingOnNextPage: Boolean) -> Unit,
     onStrokeCancel: () -> Unit,
     onMarkupStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
     onMarkupMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
@@ -1207,7 +1212,7 @@ private fun processStylusPointerEvent(
             } else {
                 val activePage = tracker.currentPageNumber
                 if (tracker.activeStrokeStarted && activePage != null) {
-                    onStrokeEnd(activePage)
+                    onStrokeEnd(activePage, false)
                 } else if (tracker.activeMarkupStarted && activePage != null) {
                     val s = tracker.startNormalizedPt
                     val e = tracker.lastNormalizedPt
@@ -1356,7 +1361,7 @@ private fun processStylusPointerEvent(
             StylusPressureEraserTransition.EXIT_TO_PEN -> {
                 val activePage = tracker.currentPageNumber
                 if (tracker.activeStrokeStarted && activePage != null) {
-                    onStrokeEnd(activePage)
+                    onStrokeEnd(activePage, false)
                     tracker.activeStrokeStarted = false
                 }
                 tracker.lastEraserDispatchState = false
@@ -1367,6 +1372,7 @@ private fun processStylusPointerEvent(
     }
 
     val effectiveEraserActive = isHardwareEraser || tracker.pressureEraserController.isPressureEraserActive
+    val crossPageForGesture = if (effectiveEraserActive) allowCrossPageEraser else allowCrossPage
     val pressure = settings.applyPenPressureSensitivity(rawPressure)
     val currentTilt = if (isStylus) StylusHardwareEventBus.latestHardwareTilt else 0f
 
@@ -1383,7 +1389,7 @@ private fun processStylusPointerEvent(
                 effectiveEraserActive = effectiveEraserActive,
                 rects = rects,
                 tracker = tracker,
-                allowCrossPage = allowCrossPage,
+                allowCrossPage = crossPageForGesture,
                 onStrokeEnd = onStrokeEnd,
                 onHardwareEraser = onHardwareEraser,
                 onPageActivated = onPageActivated,
@@ -1406,7 +1412,7 @@ private fun processStylusPointerEvent(
             effectiveEraserActive = effectiveEraserActive,
             rects = rects,
             tracker = tracker,
-                allowCrossPage = allowCrossPage,
+                allowCrossPage = crossPageForGesture,
                 onStrokeEnd = onStrokeEnd,
             onHardwareEraser = onHardwareEraser,
             onPageActivated = onPageActivated,
@@ -1427,7 +1433,7 @@ private fun processStylusPointerEvent(
             effectiveEraserActive = effectiveEraserActive,
             rects = rects,
             tracker = tracker,
-                allowCrossPage = allowCrossPage,
+                allowCrossPage = crossPageForGesture,
                 onStrokeEnd = onStrokeEnd,
             onHardwareEraser = onHardwareEraser,
             onPageActivated = onPageActivated,
@@ -1442,7 +1448,7 @@ private fun processStylusPointerEvent(
     if (!isStylus &&
         StylusInputPolicy.allowAutoEdgeScrollForStylus() &&
         tracker.activeStrokeStarted &&
-        allowCrossPage &&
+        crossPageForGesture &&
         tracker.maxTravelPx > 14f
     ) {
         val edgeZonePx = (viewportHeightPx * 0.085f).coerceIn(36f, 84f)
@@ -1551,7 +1557,7 @@ private fun handleStylusPointerLift(
     onHardwareEraser: (Boolean) -> Unit,
     onSingleTapDot: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
     onStylusHover: (pageNumber: Int, point: NormalizedStrokePoint?) -> Unit,
-    onStrokeEnd: (pageNumber: Int) -> Unit,
+    onStrokeEnd: (pageNumber: Int, continuingOnNextPage: Boolean) -> Unit,
     onMarkupEnd: (pageNumber: Int, startPoint: NormalizedStrokePoint, endPoint: NormalizedStrokePoint) -> Unit
 ) {
     val activePage = tracker.currentPageNumber
@@ -1564,7 +1570,7 @@ private fun handleStylusPointerLift(
             if (isQuickTapDot && startPt != null) {
                 onSingleTapDot(activePage, startPt)
             }
-            onStrokeEnd(activePage)
+            onStrokeEnd(activePage, false)
 
             if (tracker.activePointerWasStylus &&
                 settings.enableCanvasStylusDoubleTap &&
@@ -1621,7 +1627,7 @@ private fun handleStylusPointerLift(
     tracker.resetActiveStrokeState()
 }
 
-private fun dispatchStylusSample(
+internal fun dispatchStylusSample(
     vx: Float,
     vy: Float,
     samplePressure: Float,
@@ -1632,7 +1638,7 @@ private fun dispatchStylusSample(
     rects: List<PageViewportRect>,
     tracker: StylusStrokeTracker,
     allowCrossPage: Boolean,
-    onStrokeEnd: (pageNumber: Int) -> Unit,
+    onStrokeEnd: (pageNumber: Int, continuingOnNextPage: Boolean) -> Unit,
     onHardwareEraser: (Boolean) -> Unit,
     onPageActivated: (pageNumber: Int) -> Unit,
     onStrokeStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
@@ -1702,12 +1708,12 @@ private fun dispatchStylusSample(
         val stayRect = rects.firstOrNull { it.pageNumber == prevPageNum }
         val nextRect = rects.firstOrNull { it.pageNumber == mapped.pageNumber }
         val previous = tracker.lastNormalizedPt
-        if (allowCrossPage && !effectiveEraserActive && stayRect?.writableMargins == true &&
+        if (allowCrossPage && stayRect?.writableMargins == true &&
             nextRect != null && previous != null) {
             val split = ContinuousPdfStylusMapper.computeBoundarySplit(stayRect, nextRect,
                 tracker.lastViewportPos.x, tracker.lastViewportPos.y, previous, vx, vy, mapped.point)
             onStrokeMove(prevPageNum, split.exitPoint)
-            onStrokeEnd(prevPageNum)
+            onStrokeEnd(prevPageNum, true)
             tracker.currentPageNumber = mapped.pageNumber
             onPageActivated(mapped.pageNumber)
             onStrokeStart(mapped.pageNumber, split.entryPoint)
@@ -1760,3 +1766,7 @@ private const val STYLUS_TAP_MAX_DURATION_MS = 230L
 private const val STYLUS_TAP_MAX_TRAVEL_PX = 14f
 private const val STYLUS_DOUBLE_TAP_WINDOW_MS = 340L
 private const val STYLUS_DOUBLE_TAP_SLOP_PX = 34f
+
+internal fun canContinuePdfStrokeAcrossPages(tool: PdfAnnotationTool, areaErase: Boolean): Boolean =
+    tool.isDrawingTool || tool == PdfAnnotationTool.LASER_POINTER ||
+        (tool == PdfAnnotationTool.ERASER && !areaErase)
